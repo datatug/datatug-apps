@@ -17,7 +17,7 @@ import {
   ElementRef,
   Injector,
 } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
 import {
   IonBackButton,
   IonButton,
@@ -605,6 +605,8 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     });
     this.route.queryParamMap.pipe(takeUntil(this.destroyed$)).subscribe({
       next: (queryParamMap) => {
+        this.urlParameters.set(queryParamMap);
+        this.applyUrlParameters();
         const envId = queryParamMap.get('env');
         if (envId) this.dataTugNavContext.setCurrentEnvironment(envId);
         const requested = ['tutorial', 'tutoril'].includes(
@@ -725,6 +727,8 @@ export class BoardPageComponent implements OnInit, OnDestroy {
           if (parameter && def.defaultValue !== undefined)
             this.setParameterValue(parameter, def.defaultValue);
         }
+        this.appliedUrlParameters.clear();
+        this.applyUrlParameters();
         this.loading.set(false);
         const project = activityProjectFromRef(this.projectRef());
         // Every successful adoption — including a replacement emission of the
@@ -1201,6 +1205,21 @@ export class BoardPageComponent implements OnInit, OnDestroy {
 
   parameterText(parameter: IParamWithDefAndValue): string {
     return parameter.val == null ? '' : String(parameter.val);
+  }
+
+  private readonly urlParameters = signal<ParamMap | undefined>(undefined);
+  /** The URL value last applied per parameter: a later URL change never resets what the user typed since. */
+  private readonly appliedUrlParameters = new Map<string, string>();
+
+  /** A URL query parameter sets the board parameter with its id; `env` and `mode` keep their own meaning. */
+  private applyUrlParameters(): void {
+    for (const parameter of this.parameters() ?? []) {
+      const { id } = parameter.def;
+      const raw = id === 'env' || id === 'mode' ? null : (this.urlParameters()?.get(id) ?? null);
+      if (raw === null || raw === this.appliedUrlParameters.get(id)) continue;
+      this.appliedUrlParameters.set(id, raw);
+      this.setParameterValue(parameter, raw);
+    }
   }
 
   setParameterValue(parameter: IParamWithDefAndValue, raw: unknown): void {

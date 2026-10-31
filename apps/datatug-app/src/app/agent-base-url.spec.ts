@@ -2,6 +2,7 @@ import { GITHUB_STORE_ID } from '@datatug/project-address';
 import { describe, expect, it } from 'vitest';
 import {
   agentBaseUrlOfPath,
+  agentProbeAllowedOnPath,
   DEFAULT_AGENT_STORE_ID,
   GITHUB_STORE_IDS,
   NO_AGENT_BASE_URL,
@@ -86,6 +87,22 @@ describe('agentBaseUrlOfPath', () => {
   it('has an address no request can reach, and not an empty one (the semantic client needs a non-empty base)', () => {
     expect(NO_AGENT_BASE_URL).not.toBe('');
     expect(new URL(NO_AGENT_BASE_URL).protocol).toBe('about:');
+  });
+});
+
+describe('agentProbeAllowedOnPath', () => {
+  it('allows the probe on a local-agent store page and on the start page', () => {
+    expect(agentProbeAllowedOnPath('/')).toBe(true);
+    expect(agentProbeAllowedOnPath('/store/localhost:8989/project/p1/queries')).toBe(true);
+  });
+
+  it("refuses it on a Space project's pages (DataTug Cloud and Detective) and on a GitHub project's", () => {
+    expect(
+      agentProbeAllowedOnPath('/space/sp1/store/firestore/project/cp1/overview'),
+    ).toBe(false);
+    expect(agentProbeAllowedOnPath('/space/sp1/store/firestore/project/cp1/query/q1')).toBe(false);
+    expect(agentProbeAllowedOnPath('/project/github.com/owner/repo')).toBe(false);
+    expect(agentProbeAllowedOnPath('/store/github.com/project/owner~repo')).toBe(false);
   });
 });
 

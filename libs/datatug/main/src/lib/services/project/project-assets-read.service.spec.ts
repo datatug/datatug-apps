@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { Subject, firstValueFrom, of, throwError } from 'rxjs';
+import { ProjectAssetsApiService } from './project-assets-api.service';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
 import { map } from 'rxjs';
 import { ProjectService } from './project.service';
@@ -294,5 +295,30 @@ describe('ProjectAssetsReadService', () => {
       ),
     ).rejects.toThrow('exceeds 100 items');
     expect(github.getBoard).not.toHaveBeenCalled();
+  });
+
+  it('reports a saved board only for its own project and environment', () => {
+    const saves = new Subject<{
+      ref: { storeId: string; spaceID?: string; projectId: string; projectApi?: 'cloud' | 'local' };
+      environment: string;
+    }>();
+    TestBed.overrideProvider(ProjectAssetsApiService, {
+      useValue: { boardSaved$: saves.asObservable() },
+    });
+    const ref = { storeId: 'firestore', spaceID: 'S1', projectId: 'p' };
+    const seen: string[] = [];
+    TestBed.inject(ProjectAssetsReadService)
+      .boardsChanged(ref, 'dev')
+      .subscribe(() => seen.push('changed'));
+    saves.next({ ref, environment: 'dev' });
+    saves.next({ ref, environment: 'prod' });
+    saves.next({ ref: { ...ref, spaceID: 'S2' }, environment: 'dev' });
+    saves.next({ ref: { ...ref, projectId: 'other' }, environment: 'dev' });
+    expect(seen).toEqual(['changed']);
+    // The same project reference, by the same comparison the rest of the app uses.
+    saves.next({ ref: { ...ref }, environment: 'dev' });
+    expect(seen).toEqual(['changed', 'changed']);
+    saves.next({ ref: { ...ref, projectApi: 'cloud' }, environment: 'dev' });
+    expect(seen).toHaveLength(2);
   });
 });

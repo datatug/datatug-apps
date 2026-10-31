@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -108,6 +109,10 @@ class BaselineTest(unittest.TestCase):
                 return json.dumps({"artifacts": artifacts if artifacts is not None else [marker]}).encode()
             if path == "/actions/workflows/deploy.yml":
                 return json.dumps({"id": 358505433, "path": ".github/workflows/deploy.yml"}).encode()
+            if path == "/actions/workflows/ci.yml":
+                return json.dumps({"id": 358505432, "path": ".github/workflows/ci.yml"}).encode()
+            if path.startswith("/actions/workflows/ci.yml/runs?"):
+                return json.dumps({"workflow_runs": []}).encode()
             if path == "/actions/runs/90":
                 return json.dumps(run if run is not None else deployed_run).encode()
             if "/actions/runs/90/jobs?" in path:
@@ -249,6 +254,67 @@ class BaselineTest(unittest.TestCase):
         later[0]["updated_at"] = "unexpected"
         with self.assertRaises(ValueError):
             self.deploy_baseline(skipped)
+
+
+class WorkflowCancellationTest(unittest.TestCase):
+    def jobs(self):
+        source = (Path(__file__).parents[1] / "workflows" / "ci.yml").read_text()
+        jobs = {}
+        current = None
+        for line in source.splitlines():
+            match = re.fullmatch(r"  ([a-z0-9-]+):", line)
+            if match:
+                current = match.group(1)
+                jobs[current] = []
+            elif current:
+                jobs[current].append(line)
+        return {name: "\n".join(lines) for name, lines in jobs.items()}, source
+
+    def test_required_jobs_admit_failure_but_honor_workflow_cancellation(self):
+        jobs, source = self.jobs()
+        ordinary = " && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'"
+        expected = {name: ordinary for name in (
+            "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-query-mobile",
+            "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "deploy-gate", "journey", "e2e-browser-providers",
+        )}
+        expected.update({"build": "", "test": "", "test-main": "", "test-main-isolated": "",
+            "e2e-cloud-logs": " && needs.preflight.outputs.e2e != 'false'",
+            "e2e-first-cloud-project": " && needs.preflight.outputs.e2e != 'false'",
+            "agent-links": " && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false'"})
+        self.assertEqual(len(expected), 18)
+        for name, suffix in expected.items():
+            with self.subTest(job=name):
+                self.assertEqual(re.findall(r"^    if: (.+)$", jobs[name], re.MULTILINE),
+                                 ["${{ !cancelled()" + suffix + " }}"])
+        # Cancelling jobs must not erase the separate failure cleanup policies.
+        self.assertTrue(any(line.startswith("        if:") and "always()" in line
+                            for line in source.splitlines()))
+
+    def test_lane_outside_the_gate_stops_no_deploy_and_moves_no_baseline(self):
+        # Deploy jobs need only deploy-gate, so staying out of it is what keeps a failure from stopping a deploy.
+        # continue-on-error keeps a failure from reddening the run: workflow-baseline.py and nx-set-shas take the last
+        # successful run on main as their base, and pr-verdict.py needs a verified parent. Verdict reuse must not
+        # require the lane either. Move the lane into the gate and drop this together.
+        jobs, _ = self.jobs()
+        for deploy in ("deploy-app", "deploy-querydock"):
+            self.assertRegex(jobs[deploy], r"(?m)^    needs: deploy-gate$")
+        self.assertRegex(jobs["e2e-first-cloud-project"], r"(?m)^    continue-on-error: true$")
+        self.assertNotIn("e2e-first-cloud-project", jobs["deploy-gate"])
+        verdict = (Path(__file__).resolve().parent / "pr-verdict.py").read_text()
+        self.assertNotIn("e2e-first-cloud-project", verdict)
+
+    def test_cancellable_deploy_gate_still_requires_every_original_lane(self):
+        jobs, _ = self.jobs()
+        gate = jobs["deploy-gate"]
+        needs = gate.split("    needs:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertEqual(set(re.findall(r"^      - ([a-z0-9-]+)$", needs, re.MULTILINE)), {
+            "preflight", "build", "test", "test-main", "test-main-isolated", "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock",
+            "e2e-query-mobile", "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "journey",
+            "agent-links", "e2e-cloud-logs", "e2e-browser-providers",
+        })
+        self.assertIn('if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then', gate)
+        self.assertIn('bad=1', gate)
+        self.assertIn('exit "$bad"', gate)
 
 
 if __name__ == "__main__":

@@ -86,6 +86,7 @@ describe('BusinessClockService and chip', () => {
     ref: ReturnType<typeof signal<IProjectRef | undefined>>;
     actor: ReturnType<typeof signal<string>>;
     environment: ReturnType<typeof signal<string | undefined>>;
+    routesOpen: ReturnType<typeof signal<boolean>>;
   };
   let reads: { scope: SourceUiScope; signal: AbortSignal }[];
   let answer: (
@@ -97,6 +98,7 @@ describe('BusinessClockService and chip', () => {
       ref: signal<IProjectRef | undefined>(projectRef),
       actor: signal('u1'),
       environment: signal<string | undefined>('demo'),
+      routesOpen: signal(true),
     };
     const pageScope: BusinessClockPage = {
       ref: () => page.ref(),
@@ -106,6 +108,7 @@ describe('BusinessClockService and chip', () => {
         const id = page.environment();
         return id ? { id } : undefined;
       },
+      detectiveRoutesOpen: () => page.routesOpen(),
     };
     TestBed.configureTestingModule({
       imports: [BusinessClockChipComponent],
@@ -161,6 +164,23 @@ describe('BusinessClockService and chip', () => {
       sourceId: 'copy',
       environment: 'demo',
     });
+  });
+
+  it('reads no clock on a DataTug Cloud project (or one whose kind is not known yet), and reads it once it is a Detective project', async () => {
+    setup([clockSource()]);
+    page.routesOpen.set(false);
+    const fixture = await render();
+    await fixture.whenStable();
+    expect(reads).toHaveLength(0);
+    expect(fixture.nativeElement.querySelector('.clock')).toBeNull();
+    // The summary arrives and says Detective/Shipping project: the clock is read.
+    page.routesOpen.set(true);
+    await vi.waitFor(() =>
+      expect(fixture.nativeElement.textContent).toContain(
+        'Demo clock: 20 May 2018 10:00 UTC',
+      ),
+    );
+    expect(reads).toHaveLength(1);
   });
 
   it('follows a verified receipt of the same source, project and actor without a reload', async () => {

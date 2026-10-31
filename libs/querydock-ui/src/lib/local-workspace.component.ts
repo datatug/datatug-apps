@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
   ChangeDetectionStrategy,
@@ -15,7 +16,6 @@ import {
 } from '@angular/core';
 import { IonApp } from '@ionic/angular/ion-app';
 import { IonButton } from '@ionic/angular/ion-button';
-import { IonButtons } from '@ionic/angular/ion-buttons';
 import { IonCard } from '@ionic/angular/ion-card';
 import { IonCardContent } from '@ionic/angular/ion-card-content';
 import { IonCheckbox } from '@ionic/angular/ion-checkbox';
@@ -36,13 +36,15 @@ import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { ThemeSwitcherComponent } from '@datatug/query-ui/theme';
 import { LocalWorkspaceController } from './local-workspace-controller';
+import { WorkspaceFooterComponent } from './workspace-footer.component';
 @Component({
   selector: 'datatug-local-workspace',
   imports: [
+    NgTemplateOutlet,
+    WorkspaceFooterComponent,
     ThemeSwitcherComponent,
     IonApp,
     IonButton,
-    IonButtons,
     IonCard,
     IonCardContent,
     IonCheckbox,
@@ -98,7 +100,7 @@ export class LocalWorkspaceComponent {
       c.hasParameterError()
     )
       return;
-    this.storageDetailsOpen.set(false);
+    this.footer()?.closeDetailsWithoutFocus();
     const snapshot = c.snapshot();
     const completion = c.run();
     const generation = c.workspace.executionGeneration;
@@ -216,27 +218,33 @@ export class LocalWorkspaceComponent {
     this.collapsed.set(this.focused());
     this.mobileOpen.set(false);
   }
-  readonly focused = signal(false);
-  readonly storageDetailsOpen = signal(false);
-  readonly storageSummary =
-    viewChild<ElementRef<HTMLButtonElement>>('storageSummary');
-  closeStorageDetails(): void {
-    this.storageDetailsOpen.set(false);
-    this.storageSummary()?.nativeElement.focus();
-  }
-  readonly storageLabel = computed(() => {
-    const c = this.controller();
-    if (!c.workspace.ready()) return c.t('loading');
-    if (
-      c.workspace.drafts.status().phase === 'error' ||
-      c.workspace.validationError() ||
-      c.hasParameterError()
-    )
-      return c.locale() === 'ru' ? 'Не сохранено' : 'Not saved';
-    if (c.workspace.drafts.status().phase === 'saving')
-      return c.locale() === 'ru' ? 'Сохранение…' : 'Saving…';
-    return c.locale() === 'ru' ? 'Только в браузере' : 'Local only';
+  readonly queryInTabs = signal(false);
+  readonly inputPane = signal<'schema' | 'seed' | 'query'>('schema');
+  readonly queryLayoutLabel = computed(() => {
+    const russian = this.controller().locale() === 'ru';
+    return this.queryInTabs()
+      ? russian
+        ? 'Переместить запрос в правую колонку'
+        : 'Move Query to right column'
+      : russian
+        ? 'Переместить запрос во вкладки'
+        : 'Move Query into tabs';
   });
+  selectInputPane(value: unknown): void {
+    if (
+      value === 'schema' ||
+      value === 'seed' ||
+      (value === 'query' && this.queryInTabs())
+    ) {
+      this.inputPane.set(value);
+    }
+  }
+  toggleQueryLayout(): void {
+    this.queryInTabs.set(!this.queryInTabs());
+    this.inputPane.set(this.queryInTabs() ? 'query' : 'schema');
+  }
+  readonly focused = signal(false);
+  readonly footer = viewChild(WorkspaceFooterComponent);
   readonly homeRequested = output<void>();
   readonly examplesRequested = output<void>();
   readonly cloneRequested = output<void>();
@@ -249,8 +257,8 @@ export class LocalWorkspaceComponent {
   @HostListener('document:keydown', ['$event']) onKey(
     event: KeyboardEvent,
   ): void {
-    if (event.key === 'Escape' && this.storageDetailsOpen()) {
-      this.closeStorageDetails();
+    if (event.key === 'Escape' && this.footer()?.storageDetailsOpen()) {
+      this.footer()?.closeStorageDetails();
       event.preventDefault();
       return;
     }

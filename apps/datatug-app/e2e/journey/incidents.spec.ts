@@ -77,8 +77,9 @@ async function addNamedOverlay(
     .locator('ion-input[label="Value"] input')
     .fill(options.value);
   await activePage(page)
-    .locator('.investigation-context-page__form ion-button', {
-      hasText: 'Add',
+    .getByRole('button', {
+      name: 'Add context variable',
+      exact: true,
     })
     .click();
   await expect(
@@ -122,8 +123,9 @@ async function addCondition(
   await expect(valueInput).toHaveAttribute('type', 'text');
   await valueInput.fill(entry.value);
   await activePage(page)
-    .locator('.investigation-context-page__form ion-button', {
-      hasText: 'Add',
+    .getByRole('button', {
+      name: 'Add context variable',
+      exact: true,
     })
     .click();
 }
@@ -380,8 +382,9 @@ test.describe('Incidentius Task 4 — real context overlay decisions', () => {
       .locator('ion-input[label="Value"] input')
       .fill('%@example.com');
     await activePage(page)
-      .locator('.investigation-context-page__form ion-button', {
-        hasText: 'Add',
+      .getByRole('button', {
+        name: 'Add context variable',
+        exact: true,
       })
       .click();
     await expect(

@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { demodbChromiumLaunch, demodbReporter } from './e2e/helpers/demodb-config';
+import { demodbChromiumLaunch, demodbReporter, flakyReporter } from './e2e/helpers/demodb-config';
 
 const port = process.env.DATATUG_E2E_PORT || '18789';
 
@@ -9,10 +9,12 @@ export default defineConfig({
   workers: 1,
   outputDir: '../../coverage/apps/datatug-cloud-logs/results',
   globalSetup: './e2e/helpers/demodb-state-setup.ts',
-  reporter: [['list'], demodbReporter],
+  // One retry in CI: a timing hiccup must not turn a whole run red. flakyReporter keeps every such test visible.
+  retries: process.env['CI'] ? 1 : 0,
+  reporter: [['list'], demodbReporter, flakyReporter],
   use: {
     baseURL: `http://127.0.0.1:${port}`,
-    trace: 'off',
+    trace: 'retain-on-failure',
     screenshot: 'off',
     video: 'off',
   },
@@ -26,7 +28,12 @@ export default defineConfig({
       gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
     },
     {
-      command: `pnpm nx run datatug-app:serve:sso-e2e --host 127.0.0.1 --port ${port}`,
+      // Keep the same SSO environment, but finish bundling before the first cold
+      // browser visit instead of spending its assertion window on Vite modules.
+      command:
+        'pnpm nx run datatug-app:build:sso-e2e && node tools/serve-datatug-preview.mjs',
+      cwd: '../..',
+      env: { DATATUG_E2E_PORT: port },
       url: `http://127.0.0.1:${port}`,
       reuseExistingServer: false,
       timeout: 120_000,

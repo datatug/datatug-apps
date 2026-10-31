@@ -102,12 +102,12 @@ test.describe('Session continuity with the native local CLI', () => {
     }));
     await mappedField.click();
     await expect(page.getByRole('radio', { name: 'Invoice ID', exact: true })).toBeVisible();
-    await expect(bag.getByRole('button', { name: 'Done', exact: true, includeHidden: true })).toBeDisabled();
+    await expect(bag.getByRole('button', { name: 'Close', exact: true, includeHidden: true })).toBeDisabled();
     await expect(bag.getByRole('button', { name: 'Add entry', exact: true, includeHidden: true })).toBeDisabled();
     await page.getByRole('radio', { name: 'Invoice ID', exact: true }).click();
     await page.getByRole('button', { name: 'OK', exact: true }).click();
     await fieldPickerDismissed;
-    await expect(bag.getByRole('button', { name: 'Done', exact: true, includeHidden: true })).toBeEnabled();
+    await expect(bag.getByRole('button', { name: 'Close', exact: true, includeHidden: true })).toBeEnabled();
     await bag.locator('ion-textarea[label="Value"] textarea').fill('1');
     await bag.locator('ion-input[label="Label (optional)"] input').fill('Invoice');
     await bag.getByRole('button', { name: 'Add entry', exact: true }).click();
@@ -117,7 +117,7 @@ test.describe('Session continuity with the native local CLI', () => {
     const drawerDismissed = bag.evaluate((modal) => new Promise<void>((resolve) => {
       modal.addEventListener('ionModalDidDismiss', () => resolve(), { once: true });
     }));
-    await bag.getByRole('button', { name: 'Done', exact: true }).click();
+    await bag.getByRole('button', { name: 'Close', exact: true }).click();
     await drawerDismissed;
     await expect(bag).toBeHidden();
     await expect(page.getByRole('button', { name: /context · 1 applied/i })).toBeVisible();
@@ -147,7 +147,7 @@ test.describe('Session continuity with the native local CLI', () => {
     const reopenedBag = page.locator('ion-modal.context-bag-drawer');
     await expect(reopenedBag.getByRole('checkbox', { name: 'Use Invoice', exact: true })).toBeChecked();
     await expect(reopenedBag.locator('ion-item').filter({ hasText: 'invoice → InvoiceId' })).toContainText('1');
-    await reopenedBag.getByRole('button', { name: 'Done', exact: true }).click();
+    await reopenedBag.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Session actions', exact: true }).click();
     await page.getByRole('button', { name: 'Composer', exact: true }).click();
     await expect(page.getByLabel('Question')).toHaveValue(composerDraft);

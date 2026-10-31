@@ -1,3 +1,4 @@
+import { BoardQueryResults } from '../../../core/board-query-results.service';
 import retainedFixture from '../../../../evidence/testdata/backend-v044-retained.json';
 import { readRetainedQueryResponse } from '../../../../evidence/retained-evidence-contract';
 import { DatatugNavContextService } from '../../../../services/nav/datatug-nav-context.service';
@@ -41,6 +42,7 @@ describe('BoardWidgetComponent', () => {
   let router: Router;
   const getQuery = vi.fn();
   const run = vi.fn();
+  const readsBrowserFirestore = vi.fn();
   const availableWorkingCopies = vi.fn(
     async () => [] as { selectionId: string; title: string }[],
   );
@@ -79,6 +81,7 @@ describe('BoardWidgetComponent', () => {
           useValue: {
             execute: run,
             executeHeld: async (...args: Parameters<typeof run>) => ({ result: await run(...args) }),
+            readsBrowserFirestore,
             runtimeRevision: runtimeRevision.asReadonly(),
             availableWorkingCopies,
           },
@@ -1238,6 +1241,81 @@ describe('BoardWidgetComponent', () => {
     expect(fixture.componentInstance.heldSnapshot()?.evidenceIdentity).toBeUndefined();
     authState.next({status:'authenticated',user:{uid:'maya'}});
     expect(fixture.componentInstance.result()).toBeUndefined();expect(fixture.componentInstance.heldSnapshot()).toBeUndefined();
+  });
+
+  // my-data-project#ac:board-card-runs-firestore-query
+  it('runs a TugQL query on the app Firestore connection without a working copy', async () => {
+    configureShowcase();
+    const definition = { id: publicQueryId, title: 'My user record', connectionId: 'datatug',
+      request: { queryType: QueryType.TugQL, text: 'from users' } };
+    getQuery.mockReturnValue(of(definition));
+    readsBrowserFirestore.mockResolvedValue(true);
+    run.mockResolvedValue(countryResult());
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(fixture.componentInstance.runError()).toBeFalsy();
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ target: { kind: 'browser-firestore' } });
+    readsBrowserFirestore.mockReset();
+  });
+
+  it('runs a Firestore card on a browser SQLite board with its own target', async () => {
+    configureShowcase();
+    getQuery.mockReturnValue(of({ id: publicQueryId, title: 'My user record', connectionId: 'datatug',
+      request: { queryType: QueryType.TugQL, text: 'from users' } }));
+    readsBrowserFirestore.mockResolvedValue(true);
+    run.mockResolvedValue(countryResult());
+    fixture.componentRef.setInput('boardContext', { executionTarget: { kind: 'browser-sqlite' } });
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ target: { kind: 'browser-firestore' } });
+    readsBrowserFirestore.mockReset();
+  });
+
+  it('keeps a Firestore card in the board scope, so it never clears the other cards of a shared store', async () => {
+    configureShowcase();
+    getQuery.mockReturnValue(of({ id: publicQueryId, title: 'My user record', connectionId: 'datatug',
+      request: { queryType: QueryType.TugQL, text: 'from users' } }));
+    readsBrowserFirestore.mockResolvedValue(true);
+    run.mockResolvedValue(countryResult());
+    const store = new BoardQueryResults();
+    const read = vi.spyOn(store, 'readExecution');
+    fixture.componentRef.setInput('resultCache', store);
+    fixture.componentRef.setInput('cardMode', true);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(JSON.parse(read.mock.calls[0]?.[0] as string)).toMatchObject({ executionTarget: null });
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ target: { kind: 'browser-firestore' } });
+    readsBrowserFirestore.mockReset();
+  });
+
+  it('still asks for a working copy when the connection is not Firestore, or the check fails', async () => {
+    configureShowcase();
+    getQuery.mockReturnValue(of({ id: publicQueryId, title: 'Other', connectionId: 'other',
+      request: { queryType: QueryType.TugQL, text: 'from users' } }));
+    readsBrowserFirestore.mockResolvedValue(false);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.runError()).toMatch(/open working copy/u));
+    expect(run).not.toHaveBeenCalled();
+    readsBrowserFirestore.mockRejectedValue(new Error('offline'));
+    fixture.componentInstance.runError.set(undefined);
+    await fixture.componentInstance.run();
+    expect(fixture.componentInstance.runError()).toMatch(/open working copy/u);
+    expect(run).not.toHaveBeenCalled();
+    readsBrowserFirestore.mockReset();
+  });
+
+  // dashboards#ac:row-link-passes-parameters, dashboards#ac:row-link-board-from-column
+  it('builds a link for a result row from the row link', () => {
+    configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink: {
+      boardId: '{storage}-project', parameters: [{ id: 'projectId', column: '__key__' }] } } } });
+    const href = fixture.componentInstance.rowHref(
+      [{ value: 'p1' }, { value: 'firestore' }], [{ name: '__key__' }, { name: 'storage' }],
+    );
+    expect(String(href)).toMatch(/\/board\/firestore-project\?projectId=p1$/u);
+    // dashboards#ac:row-without-value-has-no-link
+    expect(fixture.componentInstance.rowHref([{ value: null }, { value: 'firestore' }],
+      [{ name: '__key__' }, { name: 'storage' }])).toBeUndefined();
   });
 
   it('runs a saved server TugQL definition by default without choosing a working copy', async () => {

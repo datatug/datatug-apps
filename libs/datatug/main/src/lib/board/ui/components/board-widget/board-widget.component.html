@@ -384,7 +384,7 @@
         } @else if (unsupportedReason(); as reason) {
           <p role="status">{{ reason }}</p>
         } @else if (definition()) {
-          @if (!result() && !running() && !runError() && !(showcase() && readBoardForRun())) {
+          @if (!result() && !running() && !runError() && !(showcase() && readBoardForRun()) && !(browserFixtureTarget() && readBoardForRun())) {
             <!-- Boards other than the showcase do not run cards by themselves: say how to see the rows. -->
             <p role="status" class="board-run-prompt">
               Not run yet. Press ▶ Run on board to see its rows here.
@@ -445,6 +445,7 @@
           <sneat-datatug-held-result-presentation
             [embedded]="true"
             [result]="answer"
+            [rowHref]="rowHref"
           />
         } @else {
           @if (!answer.recordset.rows.length) {
@@ -470,7 +471,13 @@
                   @for (row of visibleRows(); track $index) {
                     <tr>
                       @for (cell of row; track $index) {
-                        <td>{{ displayCell(cell) }}</td>
+                        <td>
+                          @if ($first && rowHref(row, answer.recordset.columns); as tree) {
+                            <a [routerLink]="tree">{{ displayCell(cell) }}</a>
+                          } @else {
+                            {{ displayCell(cell) }}
+                          }
+                        </td>
                       }
                     </tr>
                   }

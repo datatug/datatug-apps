@@ -27,6 +27,7 @@
       "@datatug/board-models": [
         "./libs/datatug/board-models/src/public_api.ts"
       ],
+      "@datatug/browser-provider": ["./libs/datatug/browser-provider/src/public_api.ts"],
       "@datatug/charts": ["./libs/datatug/charts/src/public_api.ts"],
       "@datatug/project-address": [
         "./libs/datatug/project-address/src/public_api.ts"
@@ -45,7 +46,11 @@
         "./libs/datatug/main/src/lib/postmortem/postmortem-shared.component.ts"
       ],
       "@sneat/datatug-main": ["./libs/datatug/main/src/public_api.ts"],
+      "@sneat/datatug-main/app-runtime": [
+        "./libs/datatug/main/src/app-runtime/public_api.ts"
+      ],
       "@sneat/datatug-semantic": ["./libs/datatug/semantic/src/public_api.ts"],
+      "@sneat/datatug-semantic/worker-contract": ["./libs/datatug/semantic/src/public_worker_api.ts"],
       "@sneat/datatug-semantic/fixtures/client-only-source-rights.json": [
         "./libs/datatug/semantic/src/contract/fixtures/client-only-source-rights.json"
       ],

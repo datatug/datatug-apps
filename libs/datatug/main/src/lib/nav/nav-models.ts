@@ -151,6 +151,12 @@ export interface IProjectContext {
   readonly store?: IDatatugStoreContext;
   readonly brief?: IProjectBrief;
   readonly summary?: IProjectSummary;
+  /**
+   * The project summary could not be read (its watch failed, or ended with no summary after the initial empty
+   * emission). A page that must know the project kind before it reads anything shows a neutral error then, rather
+   * than guessing from a summary that will not come.
+   */
+  readonly summaryFailed?: boolean;
 }
 
 export function newProjectBriefFromSummary(

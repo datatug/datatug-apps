@@ -33,7 +33,7 @@
     <ion-item>
       <ion-input
         label="GitHub repo"
-        label-placement="floating"
+        labelPlacement="stacked"
         placeholder="owner/repo"
         [ngModel]="repoInput()"
         (ngModelChange)="repoInput.set($event)"
@@ -43,7 +43,7 @@
     <ion-item>
       <ion-input
         label="Branch"
-        label-placement="floating"
+        labelPlacement="stacked"
         placeholder="main"
         [ngModel]="branchInput()"
         (ngModelChange)="branchInput.set($event)"
@@ -53,7 +53,7 @@
     <ion-item>
       <ion-input
         label="Token"
-        label-placement="floating"
+        labelPlacement="stacked"
         type="password"
         placeholder="optional — for private repos"
         [ngModel]="tokenInput()"

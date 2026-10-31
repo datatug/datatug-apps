@@ -24,8 +24,8 @@ import { DataType } from '../../../../models/definition/types';
     IonTitle,
     IonList,
     IonItem,
-    IonInput,
     IonLabel,
+    IonInput,
     IonSelect,
     IonSelectOption,
     FormsModule,
@@ -36,15 +36,28 @@ export class EntityFieldDialogComponent {
   private readonly popoverCtrl = inject(PopoverController);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
 
+  /** The IDs of the properties the entity already has (set by the page through `componentProps`). */
+  existingIds: readonly string[] = [];
   protected fieldId = '';
   protected fieldType?: DataType;
   protected regexPattern?: string;
 
+  /** A property needs both a Field ID and a Type. */
+  canAdd(): boolean {
+    return !!this.fieldType && !!this.fieldId.trim() && !this.isDuplicate();
+  }
+
+  /** A property ID is unique within its entity (compared regardless of letter case). */
+  isDuplicate(): boolean {
+    const id = this.fieldId.trim().toLowerCase();
+    return !!id && this.existingIds.some((existing) => existing.toLowerCase() === id);
+  }
+
   complete(): void {
-    if (!this.fieldType) {
+    if (!this.fieldType || !this.canAdd()) {
       return;
     }
-    let data: IEntityFieldDef = { id: this.fieldId, type: this.fieldType };
+    let data: IEntityFieldDef = { id: this.fieldId.trim(), type: this.fieldType };
     if (this.regexPattern) {
       data = { ...data, namePattern: { regexp: this.regexPattern } };
     }

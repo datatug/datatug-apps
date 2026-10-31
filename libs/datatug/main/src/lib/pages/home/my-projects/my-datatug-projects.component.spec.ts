@@ -173,6 +173,92 @@ describe('MyProjectsComponent', () => {
     ).toBeNull();
   });
 
+  it('lists archived projects apart, under a collapsed Archived row', async () => {
+    userState$.next({
+      status: 'authenticated',
+      record: {
+        datatug: {
+          stores: {
+            firestore: {
+              title: 'DataTug cloud',
+              type: 'firestore',
+              projects: {
+                live: { title: 'Live project' },
+                old: { title: 'Old project', archived: true },
+              },
+            },
+          },
+        },
+      },
+    } as never);
+    await fixture.whenStable();
+    const text = () => fixture.nativeElement.textContent as string;
+    expect(text()).toContain('Live project');
+    expect(text()).toContain('Archived (1)');
+    expect(text()).not.toContain('Old project');
+    (
+      fixture.nativeElement.querySelector(
+        '[data-testid="archived-projects-toggle"]',
+      ) as HTMLElement
+    ).click();
+    await fixture.whenStable();
+    expect(text()).toContain('Old project');
+  });
+
+  it('lists Space projects next to personal ones, archived ones under Archived, and opens them at their Space', async () => {
+    userState$.next({
+      status: 'authenticated',
+      record: {
+        datatug: {
+          stores: {
+            firestore: {
+              title: 'DataTug cloud',
+              type: 'firestore',
+              projects: {
+                'space-1_proj-1': { spaceID: 'space-1', projectID: 'proj-1', title: 'My first project', role: 'owner', archived: false },
+                'space-2_proj-2': { spaceID: 'space-2', projectID: 'proj-2', title: 'Old shared', role: 'viewer', archived: true },
+                personal: { title: 'Personal' },
+              },
+            },
+          },
+        },
+      },
+    } as never);
+    await fixture.whenStable();
+    const text = () => fixture.nativeElement.textContent as string;
+    expect(text()).toContain('My first project');
+    expect(text()).toContain('Personal');
+    expect(text()).toContain('Archived (1)');
+    expect(text()).not.toContain('Old shared');
+    const view = component as unknown as { projects?: { ref: unknown; project: { title: string } }[] };
+    const first = view.projects?.find((item) => item.project.title === 'My first project');
+    expect(first?.ref).toEqual({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' });
+    component.goProject(first as never);
+    const nav = TestBed.inject(DatatugNavService) as unknown as { goProject: ReturnType<typeof vi.fn> };
+    expect(nav.goProject.mock.lastCall?.[0]?.ref).toEqual({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' });
+  });
+
+  it('says all projects are archived instead of offering a first project', async () => {
+    userState$.next({
+      status: 'authenticated',
+      record: {
+        datatug: {
+          stores: {
+            firestore: {
+              title: 'DataTug cloud',
+              type: 'firestore',
+              projects: { old: { title: 'Old project', archived: true } },
+            },
+          },
+        },
+      },
+    } as never);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain(
+      'All your projects are archived.',
+    );
+  });
+
   it('uses the existing new-project navigation for authenticated users', () => {
     component.authState = { status: 'authenticated' } as never;
     component.addProject();
@@ -250,7 +336,7 @@ describe('MyProjectsComponent', () => {
     const nav = TestBed.inject(DatatugNavService) as unknown as {
       goProject: ReturnType<typeof vi.fn>;
     };
-    expect(component.demoProjects).toHaveLength(1);
+    expect(component.demoProjects).toHaveLength(2);
     const [demo] = component.demoProjects;
     expect(demo.title).toBe('DataTug public demo');
 
@@ -263,6 +349,34 @@ describe('MyProjectsComponent', () => {
         projectId: 'datatug-demo-project@datatug@demo-project-1',
       },
       brief: { title: 'DataTug public demo', access: 'public' },
+    });
+  });
+  it('lists My DataTug Data, which opens the datatug/my-data project', () => {
+    fixture.detectChanges();
+    const nav = TestBed.inject(DatatugNavService) as unknown as {
+      goProject: ReturnType<typeof vi.fn>;
+    };
+    const entry = fixture.nativeElement.querySelector(
+      '.demo-details[data-demo-slot="Account"]',
+    ) as HTMLElement;
+    expect(entry.querySelector('.demo-copy h3')?.textContent).toContain(
+      'My DataTug Data',
+    );
+    expect(entry.querySelector('.demo-summary')?.textContent).toContain(
+      'View your DataTug data with DataTug',
+    );
+    expect(entry.querySelector('.demo-visual')?.getAttribute('src')).toBe(
+      'assets/home/demo-my-data-pencil.webp',
+    );
+
+    (
+      entry.querySelector('[data-testid="open-demo-account"]') as HTMLElement
+    ).click();
+
+    expect(nav.goProject).toHaveBeenCalledTimes(1);
+    expect(nav.goProject.mock.calls[0][0]).toMatchObject({
+      ref: { storeId: 'github', projectId: 'my-data@datatug' },
+      brief: { title: 'My DataTug Data', access: 'public' },
     });
   });
 });

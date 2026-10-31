@@ -1,5 +1,9 @@
 import { expect, test } from './helpers/demodb-guard';
-import { chatDemoAgentMetadata } from './helpers/chat-demo-agent';
+import {
+  activeChatRoute,
+  chatDemoAgentMetadata,
+  waitForChatRoute,
+} from './helpers/chat-demo-agent';
 
 test.beforeEach(async ({ page }) => chatDemoAgentMetadata(page));
 
@@ -67,7 +71,8 @@ test('Chat workspace restores explicit context, selection, dock and a selected f
   });
 
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
-  await expect(page.getByText('Loading project context…')).toBeHidden({ timeout: 45_000 });
+  await waitForChatRoute(page);
+  await expect(activeChatRoute(page).getByText('Loading project context…')).toBeHidden({ timeout: 45_000 });
   const workspace = page.getByLabel('Chat workspace');
   await workspace.locator('ion-segment-button[value="project"]').click();
   await expect(workspace.getByText('Chinook', { exact: true })).toBeVisible({ timeout: 45_000 });
@@ -144,6 +149,7 @@ test('Chat workspace restores explicit context, selection, dock and a selected f
   await expect(workspace.locator('.dock-item')).toHaveCount(1);
 
   await page.reload();
+  await waitForChatRoute(page);
   await expect(page.getByRole('tab', { name: 'Rows 10' })).toBeVisible();
   await expect(page.getByLabel('Attached context')).toContainText('CustomerId · row 1');
   await expect(workspace.locator('.dock-item')).toHaveCount(1);
@@ -176,15 +182,14 @@ test('Chat workspace restores explicit context, selection, dock and a selected f
   await expect(workspace.locator('h3')).toHaveText('3 × 2 cells');
   await expect(workspace.locator('.workspace-grid')).toHaveCount(1);
 
-  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await page.locator('sneat-datatug-chat-page > .ion-page > ion-header').getByRole('button', { name: 'New chat', exact: true }).click();
   await expect(page.getByLabel('Attached context')).toHaveCount(0);
   await expect(workspace.locator('.dock-item')).toHaveCount(0);
   await page.getByLabel('Ask about project data').fill('Use an old selection');
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(page.locator('.turn')).toHaveCount(1);
   await expect(page.locator('.turn').first()).toContainText('The referenced Selection is not in this chat session.');
-  await page.locator('.chat-header-toolbar ion-select').click();
-  await page.getByRole('radio', { name: 'Show 10 customers' }).click();
+  await page.locator('sneat-datatug-chats-menu ion-item').filter({ hasText: 'Show 10 customers' }).first().click();
   await expect(page.getByLabel('Attached context')).toContainText('CustomerId · row 1');
   await expect(workspace.locator('h3')).toHaveText('3 × 2 cells');
   await workspace.locator('ion-segment-button[value="docked"]').click();

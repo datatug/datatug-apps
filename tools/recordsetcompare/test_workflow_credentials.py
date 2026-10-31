@@ -21,7 +21,7 @@ def builds_or_serves_app(step):
 class PrivateCoreWorkflowTests(unittest.TestCase):
     def test_every_app_build_or_server_command_receives_core_read_token(self):
         count = 0
-        for filename in ("ci.yml", "checkout-provider-test.yml", "e2e-postgres-ovdb.yml"):
+        for filename in ("ci.yml", "checkout-provider-test.yml"):
             workflow = (ROOT / ".github/workflows" / filename).read_text()
             for job in re.split(r"(?m)(?=^  [\w-]+:\n)", workflow):
                 consumer_steps = []
@@ -39,7 +39,8 @@ class PrivateCoreWorkflowTests(unittest.TestCase):
                 for step in re.split(r"(?m)(?=^      - )", job):
                     if "gh release download" in step:
                         self.assertNotIn(TOKEN_ENV, step)
-        self.assertEqual(count, 11)
+        # One per job that builds or serves the app; bundle consumers still serve it through a Playwright config.
+        self.assertEqual(count, 19)
 
     def test_artifact_action_requests_only_core_read_permissions(self):
         action = (ROOT / ".github/actions/private-core-artifact/action.yml").read_text()

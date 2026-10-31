@@ -121,21 +121,21 @@ test('Safari: homepage prose and editor text are selectable', async ({
   );
 });
 
-test('Safari: execution card follows Query and compact footer exposes details and quick Run', async ({
+test('Safari: query-card footer exposes execution and compact page footer exposes details and quick Run', async ({
   page,
 }) => {
   await page.goto('/en/');
-  const run = page.locator('.run-card');
+  const run = page.locator('.query-card .query-card-footer');
   await expect(run.getByRole('button', { name: /^Run/ })).toBeEnabled();
   await expect(
     page.locator('ion-header').getByRole('button', { name: /^Run/ }),
   ).toHaveCount(0);
   const order = await page
-    .locator('.query-card, .run-card, .results-card')
+    .locator('.query-card, .results-card')
     .evaluateAll((nodes) => nodes.map((node) => node.className));
   expect(order[0]).toContain('query-card');
-  expect(order[1]).toContain('run-card');
-  expect(order[2]).toContain('results-card');
+  expect(order[1]).toContain('results-card');
+  await expect(page.locator('.run-card')).toHaveCount(0);
   const footer = page.locator('.save-footer');
   expect(
     await footer.evaluate((node) =>
@@ -304,7 +304,10 @@ test('Safari: query tabs survive reload, numeric links and history without execu
   ).toHaveAttribute('aria-pressed', 'true');
   const selected = page.locator('[data-draft-id][aria-current="true"]');
   const originalId = await selected.getAttribute('data-draft-id');
-  await page.getByRole('button', { name: 'Clone', exact: true }).click();
+  await page
+    .getByTestId('snippet-actions')
+    .getByRole('button', { name: 'Clone', exact: true })
+    .click();
   await expect(selected).not.toHaveAttribute('data-draft-id', originalId ?? '');
   const cloneId = await selected.getAttribute('data-draft-id');
   await page.reload();

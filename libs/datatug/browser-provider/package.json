@@ -1,0 +1,6 @@
+{
+  "name": "@datatug/browser-provider",
+  "version": "0.0.1",
+  "description": "The browser database provider seam: safe failure class, typed factory contract and production registration token. No vendor implementation; the app registers real factories.",
+  "sideEffects": false
+}

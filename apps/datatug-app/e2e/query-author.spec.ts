@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 import { existsSync, readFileSync } from 'node:fs';
@@ -95,8 +96,13 @@ const COMPLETION_INTERACTION_DELAY_MS = 75;
 // iPhone/iPad/iPod UAs as Mac and binds Mod to Meta.
 const generateAuthorPreview = async (author: Locator): Promise<void> => {
   const previewTab = author.getByTestId('author-preview-tab');
-  await previewTab.click();
-  await expect(previewTab).toHaveClass(/segment-button-checked/u);
+  // The page can still be moving when this runs (it follows a fill in the Parameters tab), so a click can land on what
+  // has just moved under its point: on WebKit CI the tab rose 54px and the click hit the Customer ID row. Selecting a
+  // tab is idempotent, so click again until it is selected; a tab that never selects still fails here.
+  await expect(async () => {
+    await previewTab.click();
+    await expect(previewTab).toHaveClass(/segment-button-checked/u, { timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
   const nativeButton = author.getByTestId('author-preview').locator('button');
   await expect(nativeButton).toBeVisible();
   await nativeButton.scrollIntoViewIfNeeded();
@@ -2361,6 +2367,30 @@ test('Format diagnostics navigate the unchanged draft without another run', asyn
     await page.setViewportSize(originalViewport);
 });
 
+test('Look up invoices opens on a mouse click held as long as a person holds it, on a row not yet inspected', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.goto(
+    '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-customer-invoice-join?id=chinook-customer-invoice-join&editor=text&env=local',
+  );
+  const author = page.getByTestId('tugql-author');
+  await expect(author).toBeVisible({ timeout: 20_000 });
+  await generateAuthorPreview(author);
+  await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
+  await (await openCustomerId(author)).fill('1');
+  await author.getByTestId('author-run').click();
+  await expect(page.getByTestId('author-execution-receipt')).toContainText('7 rows');
+  const row = gridRows(page).nth(3);
+  await expect(row).not.toHaveClass(/author-inspected-row/u);
+  // Pressing the button makes its row the inspected one while the mouse is still down. The press has to outlast that
+  // update: a button rebuilt under the mouse gets no click, and Playwright's default click is too short to show it.
+  await row
+    .getByRole('button', { name: 'Look up invoices for Customer ID 1' })
+    .click({ delay: 120 });
+  await expect(page).toHaveURL(/id=chinook-invoice-author/u);
+});
+
 test('Invoice Customer join makes missing ON reviewable and opens an explicit typed lookup', async ({
   page,
 }) => {
@@ -2699,6 +2729,7 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   // → Queries path to the Invoice Author query. Header navigation must not
   // execute either query; the later Preview/Run actions remain explicit.
   await page.goto(PLAYLIST_SQL_URL);
+  await waitForAngularRoot(page);
   await expect(
     activePage(page).locator('sneat-datatug-page-title'),
   ).toContainText('Playlist Composition', {
@@ -3470,6 +3501,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   // Ionic chooses its mode during the first page bootstrap, so use a fresh
   // navigation to exercise the iOS header layout explicitly.
   await page.goto(`${AUTHOR_URL}&ionic:mode=ios`);
+  await waitForAngularRoot(page);
+  await expect(invoiceAuthorPage).toBeVisible();
   const queryToolbar = activePage(page).locator('ion-toolbar:has(.query-mobile-title)');
   const authorPageTitle = activePage(page).locator('sneat-datatug-page-title');
   await expect(queryToolbar).toHaveClass(/\bios\b/u);
@@ -3520,6 +3553,7 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   // Start from the saved unjoined source again, then choose Email explicitly.
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(AUTHOR_URL);
+  await waitForAngularRoot(page);
   const secondAuthor = page.getByTestId('tugql-author');
   await expect(secondAuthor).toBeVisible({ timeout: 20_000 });
   const workersBeforeSecondEmailApply = workersStarted;
@@ -4438,6 +4472,12 @@ test('expanding source metadata grows the author card without scrolling the cont
     const source = author.getByTestId('author-participating-source').first();
     await expect(source).toContainText('Invoice');
     await expect(source).toHaveAttribute('aria-expanded', 'false');
+    await expect(source).toBeVisible();
+    // Compare admitted metadata states: the loading status adds content to the collapsed card.
+    await expect(author.getByTestId('author-sources-refresh')).toBeEnabled();
+    await expect(
+      author.getByTestId('author-participating-sources').getByRole('status'),
+    ).toHaveCount(0);
     const editor = author.locator('.cm-content');
     const originalSource = await copyEditorSource(page, editor);
     const saveState = await saveStateText(page);

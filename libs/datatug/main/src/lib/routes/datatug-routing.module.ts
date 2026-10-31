@@ -7,11 +7,14 @@ import { Router, RouterModule, Routes } from '@angular/router';
 import { SNEAT_AUTH_GUARDS } from '@sneat/auth-core';
 import {
   routingParamIncidentId,
-  routingParamSpaceId,
   routingParamStoreId,
 } from '../core/datatug-routing-params';
 import { githubProjectRoutes } from './github-project-routes';
 import { isSharedProjectRef } from '../core/project-context';
+import {
+  BROWSER_DB_CONNECTION_ID,
+  BROWSER_DB_TABLE_NAME,
+} from '@datatug/project-address';
 import { projectPageHref } from '../nav/project-page-href';
 import { SessionWorkspaceService } from '../session-context/session-workspace.service';
 import { admitSessionWorkspace } from '../session-context/session-route.guard';
@@ -175,21 +178,7 @@ export const datatugRoutes: Routes = [
       ),
   },
   {
-    // Read-only "explore my raw data" transparency viewer, rooted at
-    // `/spaces/{spaceId}` (see space-explorer-page.component.ts). The
-    // spaceId is a route param for this first slice — a "my spaces" list
-    // isn't wired up in datatug-apps yet (see
-    // backstage/docs/roadmaps/datatug-transparency-explorer.md §6).
-    path: 'explore/:' + routingParamSpaceId,
-    ...SNEAT_AUTH_GUARDS,
-    loadComponent: () =>
-      import('../pages/signed-in/space-explorer/space-explorer-page.component').then(
-        (m) => m.SpaceExplorerPageComponent,
-      ),
-  },
-  {
-    // Read-only "explore my GitHub vault" transparency viewer — the
-    // inGitDB/GitHub sibling of the `explore/:spaceId` route above (see
+    // Read-only "explore my GitHub vault" transparency viewer (see
     // vault-explorer-page.component.ts). The repo/branch/token are entered
     // on the page itself, so there are no route params.
     path: 'explore-vault',
@@ -251,6 +240,8 @@ export const datatugRoutes: Routes = [
             segments[6].path === 'walkthrough' &&
             /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path) &&
             /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[8].path)) ||
+          // The owner's Share view of a DataTug Cloud project (first-cloud-project-journey REQ share-with-a-friend).
+          (segments.length === 7 && segments[6].path === 'share') ||
           (segments.length === 8 &&
             segments[6].path === 'meanings' &&
             ['new-entity', 'entity', 'new-field', 'field'].includes(
@@ -281,6 +272,17 @@ export const datatugRoutes: Routes = [
           (segments.length === 8 &&
             segments[6].path === 'query' &&
             /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(segments[7].path)) ||
+          // A DataTug Cloud project's own database and chat (first-cloud-project-journey REQ space-project-routes-and-overview).
+          (segments.length === 7 &&
+            ['chat', 'query'].includes(segments[6].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'browser-db' &&
+            BROWSER_DB_CONNECTION_ID.test(segments[7].path)) ||
+          (segments.length === 10 &&
+            segments[6].path === 'browser-db' &&
+            BROWSER_DB_CONNECTION_ID.test(segments[7].path) &&
+            segments[8].path === 'table' &&
+            BROWSER_DB_TABLE_NAME.test(segments[9].path)) ||
           (segments[6]?.path === 'sessions' &&
             (segments.length === 7 ||
               (/^[A-Za-z0-9_-]{1,128}$/.test(segments[7]?.path ?? '') &&
@@ -368,6 +370,14 @@ export const datatugRoutes: Routes = [
           ),
       },
       {
+        path: 'share',
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../sharing/project-share-page.component').then(
+            (m) => m.ProjectSharePageComponent,
+          ),
+      },
+      {
         path: 'sources/:sourceId',
         loadComponent: () =>
           import('../source-workspace/source-workspace-page.component').then(
@@ -423,6 +433,27 @@ export const datatugRoutes: Routes = [
         loadComponent: () =>
           import('../board/ui/pages/boards/boards-page.component').then(
             (m) => m.BoardsPageComponent,
+          ),
+      },
+      {
+        path: 'browser-db/:connectionId/table/:table',
+        loadComponent: () =>
+          import('../pages/project-browser-db/project-browser-db.component').then(
+            (m) => m.ProjectBrowserDbComponent,
+          ),
+      },
+      {
+        path: 'browser-db/:connectionId',
+        loadComponent: () =>
+          import('../pages/project-browser-db/project-browser-db.component').then(
+            (m) => m.ProjectBrowserDbComponent,
+          ),
+      },
+      {
+        path: 'chat',
+        loadComponent: () =>
+          import('../pages/signed-in/chat/chat-page.component').then(
+            (m) => m.ChatPageComponent,
           ),
       },
       // The ordinary /1 walkthrough keeps the same explicit unavailable state
@@ -663,6 +694,15 @@ export const datatugRoutes: Routes = [
       {
         path: 'query',
         children: [
+          {
+            // An unsaved editor, such as the TugQL draft "Query this table" opens (`?demoDraft=`).
+            path: '',
+            pathMatch: 'full',
+            loadComponent: () =>
+              import('../queries/query/page/query-page.component').then(
+                (m) => m.QueryPageComponent,
+              ),
+          },
           {
             path: ':queryId',
             loadComponent: () =>

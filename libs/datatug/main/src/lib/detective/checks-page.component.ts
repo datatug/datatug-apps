@@ -24,12 +24,15 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   Injector,
+  afterNextRender,
   computed,
   effect,
   inject,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -346,6 +349,17 @@ export class ChecksPageComponent {
   );
   protected readonly search = signal('');
   protected readonly draft = signal<CheckDefinition | undefined>(undefined);
+  /** What still blocks Save Check (shown beside it); '' once the required fields are valid. */
+  protected readonly draftRequiredProblem = computed(() => {
+    const draft = this.draft();
+    if (!draft) return '';
+    if (!detectiveSlug.test(draft.id))
+      return 'Give the Check a slug ID: lowercase letters, digits and hyphens, starting with a letter.';
+    if (!draft.title.trim()) return 'Give the Check a title.';
+    if (!draft.steps.length) return 'Add at least one step.';
+    return '';
+  });
+  private readonly saveErrorRef = viewChild<ElementRef<HTMLElement>>('saveError');
   protected readonly validatorDraft = signal<PublishedValidator | undefined>(
     undefined,
   );
@@ -1277,7 +1291,28 @@ export class ChecksPageComponent {
     }
   }
 
+  /** Brings the error next to Save Check into view after a failed save. */
+  private revealSaveError(): void {
+    if (!this.error()) return;
+    afterNextRender(
+      () =>
+        this.saveErrorRef()?.nativeElement.scrollIntoView?.({
+          block: 'center',
+          behavior: 'smooth',
+        }),
+      { injector: this.evidenceInjector },
+    );
+  }
+
   protected async save(): Promise<void> {
+    try {
+      await this.saveDraft();
+    } finally {
+      this.revealSaveError();
+    }
+  }
+
+  private async saveDraft(): Promise<void> {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const draft = this.draft();

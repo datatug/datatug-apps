@@ -5,7 +5,10 @@ import type {
   IColumn,
   IForeignKey,
 } from '../models/definition/apis/database';
-import type { QueryConnectionDescriptor } from '../queries/query-dispatch';
+import {
+  isBrowserFixtureConnection,
+  type QueryConnectionDescriptor,
+} from '../queries/query-dispatch';
 import { Injectable, inject } from '@angular/core';
 import {
   Observable,
@@ -32,7 +35,12 @@ import {
   DetectiveClientService,
   DetectiveRequestContext,
 } from '../detective/detective-client.service';
-import { isLocalProjectRef, type IProjectRef } from '../core/project-context';
+import {
+  isLocalProjectRef,
+  isSharedProjectRef,
+  type IProjectRef,
+} from '../core/project-context';
+import { detectiveRoutesOpen, projectKindOf } from '../core/project-kind';
 import type { IQueryFolder } from '../models/definition/query-def';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { DataGraph, snapshotDigest } from './data-graph';
@@ -298,6 +306,15 @@ export class ProjectGraphService {
       : undefined;
     const diagnostics: string[] = [],
       assets: GraphAsset[] = [];
+    const cloudCatalog =
+      isSharedProjectRef(ref) &&
+      !ref.projectApi &&
+      !ref.branch &&
+      projectKindOf({ summary }) === 'cloud';
+    const boardEnvironment = cloudCatalog ? 'dev' : undefined;
+    const checksSupported = detectiveRoutesOpen({ ref, summary });
+    if (!checksSupported)
+      diagnostics.push('Check metadata is unsupported for this project.');
     const href = (page: string[]) =>
       new URL(projectPageHref(ref, page), 'https://datatug.app').href;
     const read = async <T>(
@@ -329,7 +346,11 @@ export class ProjectGraphService {
         () => this.read(this.assets.environments(ref), signal),
         [],
       ),
-      read('Board', () => this.read(this.assets.boards(ref), signal), []),
+      read(
+        'Board',
+        () => this.read(this.assets.boards(ref, boardEnvironment), signal),
+        [],
+      ),
       read('Entity', () => this.read(this.assets.entities(ref), signal), []),
       read(
         'Query',
@@ -354,7 +375,9 @@ export class ProjectGraphService {
         () => this.read(this.meanings.catalog(ref), signal),
         undefined,
       ),
-      read('Check', () => this.checks(ref, signal, detectiveContext), []),
+      checksSupported
+        ? read('Check', () => this.checks(ref, signal, detectiveContext), [])
+        : [],
     ]);
     const contexts = await this.context(
       ref,
@@ -395,11 +418,13 @@ export class ProjectGraphService {
         kind: 'source',
         id: connection.id,
         label: connection.title || connection.id,
-        ...(/^https:\/\/ovdb\.demodb\.dev\/v1\/databases\/[a-z0-9-]+$/.test(
-          currentDemoDbOvdbUrl(connection.source ?? ''),
-        )
-          ? { href: href(['graph-source', connection.id]) }
-          : {}),
+        ...(cloudCatalog && isBrowserFixtureConnection(connection)
+          ? { href: href(['browser-db', connection.id]) }
+          : /^https:\/\/ovdb\.demodb\.dev\/v1\/databases\/[a-z0-9-]+$/.test(
+                currentDemoDbOvdbUrl(connection.source ?? ''),
+              )
+            ? { href: href(['graph-source', connection.id]) }
+            : {}),
         uses: environments.map((id) => ({ kind: 'environment', id })),
       });
     }
@@ -428,7 +453,8 @@ export class ProjectGraphService {
     for (const board of boards) {
       const full = await read(
         'Board references',
-        () => this.read(this.assets.board(ref, board.id), signal),
+        () =>
+          this.read(this.assets.board(ref, board.id, boardEnvironment), signal),
         undefined,
       );
       assets.push({

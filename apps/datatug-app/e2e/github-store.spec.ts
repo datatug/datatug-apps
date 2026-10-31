@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 import { execFileSync } from 'node:child_process';
@@ -197,6 +198,9 @@ function watchGithubRequests(page: Page): string[] {
  * nothing of GitHub at all.
  */
 test.describe('GitHub-store project — request budget (G-A2)', () => {
+  // A budget overrun seen once must never pass on retry.
+  test.describe.configure({ retries: 0 });
+
   const SHA_IN_URL =
     /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/([0-9a-f]{40})\//;
 
@@ -1165,6 +1169,7 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
     page,
   }) => {
     await page.goto('/');
+    await waitForAngularRoot(page);
     const openDemo = page.getByTestId('open-demo-github');
     await expect(openDemo).toBeVisible();
     await openDemo.click();

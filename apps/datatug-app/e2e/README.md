@@ -2,8 +2,7 @@
 
 ## Lane matrix: which lanes run when, and which touch live hosts
 
-CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host never runs on pull requests, merge groups
-or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml`). Rule of the repo: no live request from a per-PR path (on 2026-10-16 about 25,500 CI requests for one
+CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host never runs on pull requests or merge groups; the live lanes (`e2e-postgres-ovdb`, `github-live-smoke`) are jobs of `ci.yml` that run on a push to main or by hand. Rule of the repo: no live request from a per-PR path (on 2026-10-16 about 25,500 CI requests for one
 `chinook.demodb.dev` file got the whole demodb.dev zone rate limited with HTTP 429).
 
 | Lane (job) | pull_request / merge_group / push | In `deploy-gate` | Live hosts |
@@ -11,20 +10,38 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 | `build`, `test` | yes | yes | none |
 | `e2e-checkout` | yes, `nx affected` | yes | none |
 | `e2e-cloud-logs` | yes | yes | none |
-| `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts |
+| `e2e-first-cloud-project` (real datatug-cloud at `DATATUG_CLOUD_REF`; also manual) | yes, when `datatug-app` is affected or `ci.yml` changed | no, until proven stable; a failure shows on the job only | none: third parties stubbed or from local fixtures |
+| `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts. `e2e-query-mobile` keeps a trace only from a CI retry, so a local run has none: add `--trace on` when you need one |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
+| `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports, a Supabase-style Kong 3.9.3 gateway in front of a dedicated capped PostgREST instance, and a digest-pinned libSQL server 0.24.33 with ephemeral reader tokens |
 | `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file) |
 | `agent-links` | only when `DATATUG_LINKS_CLI_REF` is set | yes (may be `skipped`) | none |
-| `demo-sqlite-adventureworks.yml` (own workflow, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
-| `e2e-postgres-ovdb.yml` (own workflow: manual or path-filtered push to main, never a PR) | no | no | `cloud.openvaultdb.com` |
+| `e2e-demo-sqlite-adventureworks` (job of `ci.yml`, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
+| `e2e-postgres-ovdb` (job of `ci.yml`: manual `live_lane` or path-filtered push to main, never a PR) | no | no | `cloud.openvaultdb.com` |
 | `demodb-live-smoke.yml` (manual `workflow_dispatch`) | no | no | `*.demodb.dev`, Chromium only |
-| `github-live-smoke.yml` (push to `main` or manual; never a PR, never scheduled) | no | no | `api.github.com` (budget 50/run), `raw.githubusercontent.com`; every other lane answers GitHub from the pins ("GitHub checkouts") |
+| `github-live-smoke` (job of `ci.yml`: push to `main` or manual `live_lane`; never a PR, never scheduled) | no | no | `api.github.com` (budget 50/run), `raw.githubusercontent.com`; every other lane answers GitHub from the pins ("GitHub checkouts") |
 
 `deploy-gate` requires exact `success` for its lanes (only `agent-links` may be `skipped`), so a lane that is
 `skipped` because `nx affected` found nothing still reports `success` (the job runs, its step is a no-op). A job that is
 skipped by an `if:` does not gate anything even if it is a required check; that is why the live-host lanes are kept
 out of `needs`.
+
+The `e2e-browser-providers` job runs `datatug-app:e2e-browser-providers` unconditionally in full mode (not through
+`nx affected`), with Playwright retries 0. It requires Docker with Compose and Java for the Firestore emulator, and it
+owns its CouchDB container, Compose project/volume, loopback ports, delay proxies, emulator ports and app server. The
+same owned Compose project also runs a dedicated PostgREST 16.5 instance capped at 37 rows behind a DB-less
+Kong 3.9.3 gateway: Kong's real key-auth + ACL refuse the exact OpenAPI metadata root to the public fixture key, keep
+the user bearer for PostgREST to verify, and add exact-origin CORS. Kong is an optional Supabase gateway, not a claim
+about every hosted or default deployment. A separate digest-pinned `ghcr.io/tursodatabase/libsql-server` 0.24.33
+container serves native SQLite tables over JSON Hrana v3 on a random loopback port with a per-run Ed25519 key pair:
+only the public key is written (inside the private runtime directory, 0644 for the unprivileged container user), the
+reader token really gets HTTP 403 for a write, and the pinned server's own any-origin CORS is proven, not an
+exact-origin libSQL policy. The four production-UI journeys (CouchDB, PostgREST, configured Supabase and configured
+libSQL) prove the physical cap continuation, cancellation, reopen and cold-reload paths. Its globalTeardown fails the
+run when any owned resource is not verified gone; CI adds no prune or delete of its own. A failed run uploads
+screenshots only: traces and `tmp/browser-providers` are never uploaded because they can carry the run's fixture
+credentials and raw proxy logs.
 
 ### Keeping every lane off DemoDB and the public OpenVaultDB API: five layers
 
@@ -88,7 +105,7 @@ manifest lacks).
 5. **Live.** `GITHUB_E2E_MODE=live` sends GitHub requests to the real hosts: `api.github.com` under a budget
    (`GITHUB_E2E_MAX_LIVE_REQUESTS` per test, 30; `GITHUB_E2E_MAX_RUN_LIVE_REQUESTS` per run, 50, under the anonymous 60
    an hour), each URL once per run, and a 403 with `x-ratelimit-remaining: 0` stops the run. Only
-   `.github/workflows/github-live-smoke.yml` uses it (push to `main` or by hand, never a PR, never a schedule): it checks
+   the `github-live-smoke` job of `ci.yml` uses it (push to `main` or by hand, never a PR, never a schedule): it checks
    every pin against the real GitHub (commit, tree, one raw file byte for byte) and walks the G-A2 request-budget and
    side-menu tests of `github-store.spec.ts` at the demo project's live `main`. The production read configs
    (`playwright.showcase-measurement.config.ts`, `playwright.business-preview.config.ts`) default to live too.
@@ -134,13 +151,22 @@ the websites repo and copying the outputs). The `journey` lane downloads nothing
   app spends budget), Playwright retries 0, `maxFailures` 1.
 * A rate-limit answer (HTTP 429, or a Cloudflare block page: 403/503/52x with `cf-mitigated`, or an error 1015/1020/1027
   page) trips a breaker kept in a file, so every worker of the run, also one started after a failure, refuses every
-  further request. `e2e-postgres-ovdb.yml` (nx target `e2e-demo-postgresql`) has retries 0, `maxFailures` 1 and a per-test budget of 40 requests to
+  further request. The `e2e-postgres-ovdb` job (nx target `e2e-demo-postgresql`) has retries 0, `maxFailures` 1 and a per-test budget of 40 requests to
   `cloud.openvaultdb.com` (`DEMODB_E2E_MAX_OVDB_REQUESTS`), refused once spent. `helpers/demodb-guard-state.unit.ts` and
   `helpers/demodb-guard-logic.unit.ts` test the state and the request logic (run in the `test` job together with
   `scripts/mutate-demodb-guard.mjs`, which breaks the budget, count-before-send, breaker and 52x rules one at a time and
   requires the tests to fail).
 * `scripts/check-demo-sqlite-catalog.mjs --online` and `check-demo-postgresql-catalog.mjs --online` are manual only and are
   in no CI path.
+
+### Navigations wait for Angular to start
+
+Every `page.goto`, `reload`, `goBack` and `goForward` in a test that imports `test` from `helpers/demodb-guard` waits, for
+up to 20 s, until `<sneat-datatug-root>` has `ng-version` and the router outlet holds an `.ion-page`
+(`helpers/angular-ready.ts`). On a 2-vCPU runner with two workers the app's start-up alone took most of a 5 s `expect`, so
+first-render assertions failed on the runner's speed, not the app's. Keep a spec's own content expectations at their usual
+timeouts; do not add a bootstrap wait to a spec. `waitUntil: 'commit'` opts out. To reproduce a slow runner locally, set
+`DATATUG_E2E_CPU_THROTTLE=4` (Chromium, CDP CPU throttling) and pass `--workers=2`.
 
 ## Subscription checkout
 
@@ -200,6 +226,32 @@ its destination, also set `DATATUG_CHECKOUT_TEST_RETURN_SESSION` to that existin
 when the identifier is absent; authentication requires dedicated credentials or designated buyer state plus expected UID. it never creates the
 paid fixture it needs. Provider-form and return checks are manual opt-in gates,
 not part of the simulated CI suite.
+
+## First DataTug Cloud project (real datatug-cloud, opt-in)
+
+`first-cloud-project-journey.spec.ts` walks the first-cloud-project journey (spec
+`spec/features/first-cloud-project-journey`, AC whole-journey-e2e) against the real datatug-cloud HTTP service and
+the Firebase Auth and Firestore emulators: create a Cloud project in its own group Space, add the DemoDB.dev Chinook
+sample, browse it and follow Related, save a TugQL query, add it to a dashboard, ask chat, check the CLI pointer,
+invite a friend, then Archive. Three variants: Free owner + Pro friend, Free owner + Free friend (upgrade prompt,
+nothing written), Pro owner + Free friend (owner quota). Plans are seeded the way checkout reconciliation leaves them
+(paymentus account owner, plan application, `plan/current`); the Managed AI gateway and Sneat's `space/join_info`
+(served by sneat-go in production, not by datatug-cloud) are test doubles. Every assertion is hard; a newly found
+product gap is an `expect.soft` assertion marked `KNOWN GAP` until it is fixed.
+
+```sh
+# A datatug-cloud binary built from datatug/datatug-cloud (against the datatug/backend head under test):
+DATATUG_CLOUD_BIN=/abs/path/datatug-cloud pnpm nx run datatug-app:e2e-first-cloud-project
+```
+
+It owns Auth 9099, Firestore 8180 (`firebase.json`, Java 21), datatug-cloud on 8090 (the emulator build's Sneat and
+DataTug API base for a page on `localhost`) and the `first-cloud-project-e2e` build on `DATATUG_E2E_FCP_PORT` (4390).
+The page is served on `localhost`, because datatug-cloud admits any `http://localhost:<port>` origin. Without
+`DATATUG_CLOUD_BIN` it is skipped and starts nothing: no server, and no DemoDB fixture or GitHub pin fetch. `DATATUG_FCP_SHOTS=<dir>` saves a screenshot of each stage.
+CI runs it in the `e2e-first-cloud-project` job on `DATATUG_CLOUD_REF` (a datatug-cloud commit, set at the top of
+`ci.yml`; bump it deliberately with the app change that needs it). The job fails unless at least seven tests passed and
+none skipped or failed, so losing `DATATUG_CLOUD_BIN` cannot go green. It runs when `datatug-app` is affected or `ci.yml` changed,
+and always on a manual run.
 
 ## Query authoring in mobile WebKit
 
@@ -296,17 +348,26 @@ Two kinds of e2e live here.
   are staying, this suite is the thing that actually proves the web ↔ agent
   contract.
 
-Both projects share the same Angular dev server (the `webServer` block in
+Both projects share the same app server (the `webServer` block in
 `playwright.config.ts`, `http://localhost:4200` — the literal hostname
 matters, see that file's CORS comment) — the journey suite does not
 need its own dev server or any build-time/env-var wiring to "point" it at the
-agent. The DataTug web app resolves which agent to talk to **at runtime**,
-from the `:storeId` route segment (`/store/<storeId>/...`): `getStoreUrl()`
+agent. In the offline modes that block builds
+`datatug-app:build:e2e-optimized` (development environment, generated
+build-info/license, unoptimized scripts so Angular dev metadata such as
+`ng.getComponent` stays available, external hidden source maps, and
+Brotli/gzip delivery from the preview) and then serves it from the owned
+foreground `tools/serve-datatug-preview.mjs`; that preview refuses public OVDB
+routes instead of forwarding them. The manual
+`DEMODB_E2E_MODE=live` and `GITHUB_E2E_MODE=live` lanes keep the developer
+server, because only it has a live OVDB transport. The DataTug web app
+resolves which agent to talk to **at runtime**, from the `:storeId` route
+segment (`/store/<storeId>/...`): `getStoreUrl()`
 in `@sneat/api` turns a `host:port`-shaped storeId into `//host:port`, which
 the browser resolves against the current page's protocol. So a journey test
 can point at any agent instance simply by navigating to
 `/store/127.0.0.1:<port>/...` — no source change, no env var baked into the
-dev server build. (If a future change to that resolution ever breaks this,
+build. (If a future change to that resolution ever breaks this,
 the fallback is a one-line env var read in `environment.ts`'s
 `agents` map — do not add it speculatively.)
 
@@ -383,7 +444,7 @@ what was tried (see `fixtures/agent-server.ts`, `resolveBinary()` /
 
 ### What CI provides: the `journey` job
 
-`.github/workflows/ci.yml`'s `journey` job (needs: `build`) is what actually
+`.github/workflows/ci.yml`'s `journey` job (needs: `app-bundle-e2e-optimized`) is what actually
 runs this suite in CI. It:
 
 1. Checks out this repo, plus `datatug/datatug-demo-project` at `main`
@@ -476,8 +537,8 @@ rediscovering. A journey failure here is
 never explained by "the test navigates into a `signed-in/**` route
 without signing in first". `datatugRoutes`' `store/:storeId/**` subtree
 carries no `SNEAT_AUTH_GUARDS` (verified 2026-09-10 —
-`datatug-routing.module.ts` spreads them onto `my`, `explore/:spaceId`
-and `explore-vault` only, and `datatug-routing-store.ts` adds none),
+`datatug-routing.module.ts` spreads them onto `my` and `explore-vault`
+only, and `datatug-routing-store.ts` adds none),
 `DatatugAppComponent`'s shell has no auth gate, and `ProjectService`
 issues a plain unauthenticated `HttpClient` call. `signed-in/` is only
 this app's directory-naming convention for pages under a store. Do not

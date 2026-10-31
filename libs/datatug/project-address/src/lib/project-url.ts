@@ -6,6 +6,7 @@
 
 import {
   asciiLowerCase,
+  DEFAULT_GITHUB_PROJECT_FOLDER,
   formatGithubProjectId,
   GITHUB_DEFAULT_BRANCH_REF,
   GITHUB_OWNER_PATTERN,
@@ -42,6 +43,19 @@ export const DEMO_PROJECT_REF: IProjectRef = {
   }),
 };
 
+/**
+ * "My DataTug Data": `datatug/my-data`, project in the default `datatug` folder. Its saved TugQL queries read the
+ * signed-in user's own Firestore data through the `SneatUserID` / `SneatUserPersonalSpaceID` context variables.
+ */
+export const MY_DATA_PROJECT_REF: IProjectRef = {
+  storeId: GITHUB_STORE_ID,
+  projectId: formatGithubProjectId({
+    org: 'datatug',
+    repo: 'my-data',
+    folder: DEFAULT_GITHUB_PROJECT_FOLDER,
+  }),
+};
+
 // ---------------------------------------------------------------------------
 // Project addresses (design `demo-as-github-project.md` 3.1, 3.3, 3.4, 3.4a)
 //
@@ -58,6 +72,25 @@ export const DEMO_PROJECT_REF: IProjectRef = {
 // ---------------------------------------------------------------------------
 
 const PROJECT_FILE_NAME = 'datatug-project.json';
+
+/**
+ * A table name of a DataTug Cloud project's database browser, decoded: the one pattern the Space route's matcher and
+ * this address writer both use (`browser-db/<connection>/table/<name>`).
+ */
+export const BROWSER_DB_TABLE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_ $-]{0,127}$/;
+export const BROWSER_DB_CONNECTION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+function sharedBrowserDbPage(rest: string): boolean {
+  const match = /^\/browser-db\/([^/]+)(?:\/table\/([^/]+))?$/.exec(rest);
+  if (!match || !BROWSER_DB_CONNECTION_ID.test(match[1])) return false;
+  if (match[2] === undefined) return true;
+  try {
+    const table = decodeURIComponent(match[2]);
+    return BROWSER_DB_TABLE_NAME.test(table) && encodeURIComponent(table) === match[2];
+  } catch {
+    return false;
+  }
+}
 
 function sharedQueryPage(rest: string): boolean {
   return (
@@ -90,6 +123,12 @@ function sharedQueryPage(rest: string): boolean {
     /^\/(?:checks|detective)\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/detective\/scenario\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*$/.test(rest) ||
+    // A DataTug Cloud project's own database browser, chat and unsaved query editor (first-cloud-project-journey).
+    rest === '/chat' ||
+    rest === '/query' ||
+    sharedBrowserDbPage(rest) ||
+    // first-cloud-project-journey REQ share-with-a-friend: the owner's Share view.
+    rest === '/share' ||
     rest === '/sessions' ||
     /^\/sessions\/[A-Za-z0-9_-]{1,128}(?:\/(?:overview|queries|invoice-overview|invoice-explorer|composer)|\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*)?$/.test(
       rest,

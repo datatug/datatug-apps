@@ -14,7 +14,7 @@ async function importJson(page: Page, value: unknown) {
 async function exported(page: Page) {
   const pending = page.waitForEvent('download');
   await page
-    .getByRole('button', { name: 'Download fiddle JSON', exact: true })
+    .getByRole('button', { name: 'Download snippet JSON', exact: true })
     .click();
   const download = await pending;
   const path = await download.path();
@@ -199,7 +199,7 @@ test('workspace JSON import admission rejects unsupported pins before any draft 
   const choose = async (value: unknown) => {
     const pending = page.waitForEvent('filechooser');
     await page
-      .getByRole('button', { name: 'Import fiddle JSON', exact: true })
+      .getByRole('button', { name: 'Import snippet JSON', exact: true })
       .click();
     await (
       await pending
@@ -233,7 +233,7 @@ test('workspace JSON import admission rejects unsupported pins before any draft 
   };
   await choose(pinned);
   await expect(
-    page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
+    page.getByRole('textbox', { name: 'Snippet title', exact: true }),
   ).toHaveValue(pinned.title);
   await expect(page.locator('ion-footer')).toContainText(
     'Saved only in this browser',

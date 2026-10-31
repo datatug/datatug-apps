@@ -10,6 +10,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { of, Subject } from 'rxjs';
 import { QueryType, type IQueryDef, type ITextQueryRequest } from '../models/definition/query-def';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
+import { CloudProjectApiService } from '../services/project/cloud-project-api.service';
+import type { IProjectRef } from '../core/project-context';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
 import { DetectiveClientService } from '../detective/detective-client.service';
@@ -19,6 +21,9 @@ import type { OvdbConnection } from '../ovdb/ovdb-connection';
 import { QueryRuntimeRegistry } from './query-runtime-registry.service';
 import { FederatedQueryService } from './federated-query.service';
 import { createHostedDemoDbQuery } from './hosted-demo-db-query';
+import { BrowserProviderRuntimeRegistry } from './browser-provider-runtime.service';
+import { normalizeBrowserProviderProfile } from './browser-provider-profile';
+import type { BrowserProviderQueryExecutor } from './browser-provider-contract';
 
 function comparisonDefinition(wire: typeof comparisonFixture.open.savedQuery) {
   if (wire.type !== QueryType.SQL) throw new Error('Expected actual SQL fixture');
@@ -58,6 +63,7 @@ describe('QueryDispatchService transport boundary', () => {
       { provide: GithubProjectReaderService, useValue: { getRawJson: github } },
       { provide: BrowserSqliteQueryService, useValue: { execute: browser } },
       { provide: DetectiveClientService, useValue: { runHostedQuery: hosted } },
+      { provide: CloudProjectApiService, useValue: { connectionsChanged: new Subject<IProjectRef>() } },
     ] });
     service = TestBed.inject(QueryDispatchService);
     http = TestBed.inject(HttpTestingController);
@@ -598,6 +604,292 @@ describe('QueryDispatchService transport boundary', () => {
       run.mockRestore(); getPage.mockRestore(); dispose.mockRestore();
     }
   });
+
+  const providerScope = {
+    principal: 'alice',
+    projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+    environment: 'dev',
+  };
+  const providerProfile = normalizeBrowserProviderProfile({
+    id: 'browser-provider-55555555-5555-5555-5555-555555555555',
+    providerId: 'postgrest',
+    endpoint: 'https://db.example.test/rest/v1',
+    resource: 'public.customers',
+    schema: { tables: [{ name: 'customers', fields: ['id', 'name'] }] },
+  });
+  const providerDefinition = (): IQueryDef => ({
+    ...sqlDefinition(),
+    request: {
+      queryType: QueryType.TugQL,
+      representation: 'yaml',
+      text: 'from: {name: customers}\nlimit: 1000',
+    } as ITextQueryRequest,
+    recordsets: [{
+      name: 'customers',
+      columns: [{ name: 'id', type: 'integer' }, { name: 'name', type: 'string' }],
+    }],
+  });
+  const providerRows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, offset) => ({
+      key: [] as never,
+      exists: true as const,
+      data: { id: from + offset, name: `row-${from + offset}` },
+    }));
+
+  it('runs a saved structured TugQL query through an explicitly selected provider runtime without Go or OVDB transport', async () => {
+    const queryWithSignal = vi.fn(async () => ({
+      records: [{ key: [], exists: true, data: { id: 1, name: 'Ada' } }],
+    }));
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+    });
+    const output = await service.execute({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    expect(queryWithSignal).toHaveBeenCalledTimes(1);
+    expect(output.recordset.rows[0]).toEqual([
+      { type: 'integer', value: '1' },
+      { type: 'string', value: 'Ada' },
+    ]);
+    expect(output.browserExecution).toEqual({
+      runtime: 'browser-provider',
+      providerId: 'postgrest',
+      profileId: providerProfile.id,
+    });
+    expect(output.provenance.queryId).toBe('folder/customers');
+    expect(catalog).not.toHaveBeenCalled();
+    expect(github).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+    expect(hosted).not.toHaveBeenCalled();
+    http.expectNone((call) => call.url.includes('/exec/run_query'));
+    await handle.dispose();
+  });
+
+  it('cancels an in-flight provider call through the dispatch session', async () => {
+    let adapterSignal: AbortSignal | undefined;
+    const queryWithSignal = vi.fn(async (_query: unknown, signal: AbortSignal) => {
+      adapterSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+      });
+    });
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    await vi.waitFor(() => expect(queryWithSignal).toHaveBeenCalledTimes(1));
+    await session.cancel();
+    await expect(session.result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(adapterSignal?.aborted).toBe(true);
+    expect(queryWithSignal).toHaveBeenCalledTimes(1);
+    await handle.dispose();
+  });
+
+  it('refuses a provider runtime opened for a different principal', async () => {
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: {
+        queryWithSignal: async () => ({ records: [] }),
+      } as unknown as BrowserProviderQueryExecutor,
+    });
+    await expect(service.execute({
+      projectRef: providerScope.projectRef,
+      principal: 'bob',
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    })).rejects.toThrow(/closed or no longer matches/u);
+    await handle.dispose();
+  });
+
+  it('aborts a pending continuation when a completed provider session is disposed', async () => {
+    let calls = 0;
+    let continuationSignal: AbortSignal | undefined;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }, signal: AbortSignal) => {
+      calls++;
+      if (!query.startAfter) return { records: providerRows(0, 120), nextCursor: { values: [120] } };
+      continuationSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+      });
+    });
+    const dispose = vi.fn(async () => undefined);
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal, dispose } as unknown as BrowserProviderQueryExecutor,
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    const result = await session.result;
+    expect(result.recordset.rows).toHaveLength(100);
+    expect(result.hasMore).toBe(true);
+    const pending = session.getPage?.(1);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await session.dispose();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(continuationSignal?.aborted).toBe(true);
+    expect(calls).toBe(2);
+    expect(dispose).not.toHaveBeenCalled();
+    await handle.dispose();
+  });
+
+  it('returns atomic page metadata for a late safety row stop through the real dispatcher session', async () => {
+    let calls = 0;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }) => {
+      calls++;
+      if (!query.startAfter) return { records: providerRows(0, 120), nextCursor: { values: [120] } };
+      return { records: providerRows(120, 120), nextCursor: { values: [240] } };
+    });
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+      capabilities: { pagination: 'cursor', maxRows: 150 },
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    const first = await session.result;
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    const page = await session.getPageWithMetadata?.(1);
+    expect(page?.rows).toHaveLength(50);
+    expect(page?.hasMore).toBe(false);
+    expect(page?.truncated).toBe(true);
+    expect(page?.totalRows).toBe(150);
+    expect(page?.limitations[0]?.policy).toMatch(/row budget/u);
+    await expect(session.getPageWithMetadata?.(2)).rejects.toThrow(/budget|truncated page/u);
+    expect(calls).toBe(2);
+    await session.dispose();
+    await handle.dispose();
+  });
+
+  it('returns true semantic completion metadata through the real dispatcher session', async () => {
+    let calls = 0;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }) => {
+      calls++;
+      const after = query.startAfter?.values[0];
+      const from = typeof after === 'number' ? after : 0;
+      return { records: providerRows(from, 30), nextCursor: { values: [from + 30] } };
+    });
+    const limited = {
+      ...providerDefinition(),
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: customers}\nlimit: 101',
+      } as ITextQueryRequest,
+    };
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+      capabilities: { pagination: 'cursor' },
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: limited,
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    await session.result;
+    const page = await session.getPageWithMetadata?.(1);
+    expect(page?.rows).toHaveLength(1);
+    expect(page?.hasMore).toBe(false);
+    expect(page?.truncated).toBe(false);
+    expect(page?.totalRows).toBe(101);
+    expect(page?.limitations).toEqual([]);
+    expect(calls).toBe(4);
+    await session.dispose();
+    await handle.dispose();
+  });
+
+  it('keeps a second query running on a shared adapter and disposes it only on runtime removal', async () => {
+    let calls = 0;
+    const dispose = vi.fn(async () => undefined);
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: {
+        dispose,
+        queryWithSignal: async () => {
+          calls++;
+          return { records: providerRows(calls, 1) };
+        },
+      } as unknown as BrowserProviderQueryExecutor,
+    });
+    const request = {
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' as const },
+      runtimeSelectionId: handle.selectionId,
+    };
+    const first = service.start(request);
+    const second = service.start(request);
+    await Promise.all([first.result, second.result]);
+    await first.cancel();
+    expect(dispose).not.toHaveBeenCalled();
+    expect(await second.getPage?.(0)).toEqual([
+      [{ type: 'integer', value: '2' }, { type: 'string', value: 'row-2' }],
+    ]);
+    await second.dispose();
+    const third = service.start(request);
+    await third.result;
+    await third.dispose();
+    expect(calls).toBe(3);
+    expect(dispose).not.toHaveBeenCalled();
+    await handle.dispose();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    await expect(service.execute(request)).rejects.toThrow(/closed or no longer matches/u);
+  });
 });
 
 describe('bounded board result assembly', () => {
@@ -673,5 +965,106 @@ describe('bounded board result assembly', () => {
       'incomplete',
     );
     expect(dispose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('QueryDispatchService Cloud project catalog memo', () => {
+  let service: QueryDispatchService;
+  const catalog = vi.fn();
+  let connectionsChanged: Subject<IProjectRef>;
+  const spaceRef = { storeId: 'firestore', spaceID: 'space-1', projectId: 'p1' };
+  const chinook = { id: 'chinook-sqlite', storage: 'sqlite' };
+  const needing = (connectionId: string): QueryDispatchRequest => ({
+    projectRef: spaceRef,
+    definition: { ...sqlDefinition(), connectionId },
+  });
+
+  beforeEach(() => {
+    catalog.mockReset();
+    connectionsChanged = new Subject<IProjectRef>();
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: ProjectQueryApiService, useValue: { connectionCatalog: catalog } },
+      { provide: GithubProjectReaderService, useValue: { getRawJson: vi.fn() } },
+      { provide: BrowserSqliteQueryService, useValue: { execute: vi.fn() } },
+      { provide: DetectiveClientService, useValue: { runHostedQuery: vi.fn() } },
+      { provide: CloudProjectApiService, useValue: { connectionsChanged: connectionsChanged } },
+    ] });
+    service = TestBed.inject(QueryDispatchService);
+  });
+
+  it('reads the catalog to find a browser Firestore query on a Space project, whose server owns its other sources', async () => {
+    const request = {
+      projectRef: spaceRef,
+      definition: { id: 'mine', title: 'Mine', connectionId: 'datatug', request: { queryType: QueryType.TugQL, text: 'from: x' } },
+    } as Parameters<QueryDispatchService['readsBrowserFirestore']>[0];
+    catalog.mockReturnValue(of({ connections: [{ id: 'datatug', storage: 'firestore' }] }));
+    await expect(service.readsBrowserFirestore(request)).resolves.toBe(true);
+    await expect(service.readsBrowserFirestore({ ...request, definition: { ...request.definition, connectionId: 'other' } })).resolves.toBe(false);
+    catalog.mockClear();
+    await expect(service.readsBrowserFirestore({ ...request, definition: { ...request.definition, federation: {} } as typeof request.definition })).resolves.toBe(false);
+    expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it('drops a project\'s shared catalog read when the Cloud API announces a saved connection, before later listeners read', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    const reread: unknown[] = [];
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(1);
+    // A list that subscribes after the dispatcher re-reads through it and must see a fresh read.
+    connectionsChanged.subscribe(() => void service.connectionCatalog({ projectRef: spaceRef }).then((value) => reread.push(value)));
+    connectionsChanged.next({ ...spaceRef, projectId: 'other' });
+    await Promise.resolve();
+    expect(catalog).toHaveBeenCalledTimes(1);
+    connectionsChanged.next(spaceRef);
+    expect(catalog).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(reread).toHaveLength(2));
+  });
+
+  it('shares one read, and reads again once the project\'s catalog is invalidated', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(catalog).toHaveBeenCalledTimes(1);
+
+    // Another project's invalidation leaves this project's read shared.
+    service.invalidateConnectionCatalog({ ...spaceRef, projectId: 'other' });
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(1);
+
+    service.invalidateConnectionCatalog({ ...spaceRef });
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('bypasses a shared read that lacks the wanted connection and reads once more', async () => {
+    catalog
+      .mockReturnValueOnce(of({ connections: [] }))
+      .mockReturnValueOnce(of({ connections: [chinook] }));
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([]);
+    // The memo predates the save: the declaration lookup reads again and finds the new connection.
+    await expect(service.availableWorkingCopies(needing('chinook-sqlite'))).resolves.toEqual([]);
+    expect(catalog).toHaveBeenCalledTimes(2);
+    // The fresh read is shared again.
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(catalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads only once more for a connection that is still missing, and never re-reads a fresh read', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+      .rejects.toThrow('missing or ambiguous');
+    // The first lookup made the read itself: a miss on a fresh read is final.
+    expect(catalog).toHaveBeenCalledTimes(1);
+    await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+      .rejects.toThrow('missing or ambiguous');
+    // A memo hit without the connection: exactly one more read.
+    expect(catalog).toHaveBeenCalledTimes(2);
+    // That read is marked: every further widget asking for the missing connection reuses it.
+    for (let widget = 0; widget < 5; widget++) {
+      await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+        .rejects.toThrow('missing or ambiguous');
+    }
+    expect(catalog).toHaveBeenCalledTimes(2);
   });
 });

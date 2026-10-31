@@ -268,7 +268,7 @@ test('publishing: an edited public Clone survives reload as the active complete 
   await page.goto(`/sql/${id}/2`);
   const query = page.getByRole('textbox', { name: 'Query', exact: true });
   await expect(query).toHaveText(snapshot.queries[0].sql);
-  await page.getByRole('button', { name: 'Clone', exact: true }).click();
+  await page.getByTestId('snippet-actions').getByRole('button', { name: 'Clone', exact: true }).click();
   await expect(
     page.getByText('Created a local fork. No online write was performed.', {
       exact: true,
@@ -284,7 +284,7 @@ test('publishing: an edited public Clone survives reload as the active complete 
     await files.locator('summary').click();
   const next = page.waitForEvent('download');
   await page
-    .getByRole('button', { name: 'Download fiddle JSON', exact: true })
+    .getByRole('button', { name: 'Download snippet JSON', exact: true })
     .click();
   const stream = await (await next).createReadStream();
   if (!stream) throw new Error('Missing complete local snapshot download');

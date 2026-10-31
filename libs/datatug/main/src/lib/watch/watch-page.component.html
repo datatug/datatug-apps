@@ -26,7 +26,8 @@
         }}</ion-button
       >
     }
-    @if (error()) {
+    <!-- While the Watch form is open its errors show next to Save Watch. -->
+    @if (error() && !formOpen()) {
       <p role="alert" class="error">{{ error() }}</p>
     }
     @if (client.setupNotice()) {
@@ -243,18 +244,6 @@
                   <ion-item lines="full"
                     ><ion-select
                       interface="popover"
-                      label="Environment"
-                      labelPlacement="stacked"
-                      [value]="form().environment"
-                      (ionChange)="setField('environment', $event.detail.value)"
-                      ><ion-select-option [value]="user.environment">{{
-                        user.environment
-                      }}</ion-select-option></ion-select
-                    ></ion-item
-                  >
-                  <ion-item lines="full"
-                    ><ion-select
-                      interface="popover"
                       label="Notify when"
                       labelPlacement="stacked"
                       [value]="form().trigger"
@@ -265,48 +254,6 @@
                         >The Check fails</ion-select-option
                       ><ion-select-option value="changes"
                         >The result changes</ion-select-option
-                      ></ion-select
-                    ></ion-item
-                  >
-                  <ion-item lines="full"
-                    ><ion-select
-                      interface="popover"
-                      label="Mode"
-                      labelPlacement="stacked"
-                      [value]="form().mode"
-                      (ionChange)="setField('mode', $event.detail.value)"
-                      ><ion-select-option value="one_shot"
-                        >Once</ion-select-option
-                      ><ion-select-option value="continuous"
-                        >Ongoing</ion-select-option
-                      ></ion-select
-                    ></ion-item
-                  >
-                  <ion-item lines="full"
-                    ><ion-input
-                      label="Evaluate every (seconds)"
-                      [errorText]="fieldError('interval')"
-                      [class.ion-invalid]="!!fieldError('interval')"
-                      [class.ion-touched]="true"
-                      (ionBlur)="touch('interval')"
-                      labelPlacement="stacked"
-                      type="number"
-                      [min]="user.limits.minIntervalSeconds || 10"
-                      max="86400"
-                      [value]="form().interval"
-                      (ionInput)="setNumber('interval', $event.detail.value)"
-                  /></ion-item>
-                  <ion-item lines="full"
-                    ><ion-select
-                      interface="popover"
-                      label="First observation"
-                      labelPlacement="stacked"
-                      [value]="form().initial"
-                      (ionChange)="setField('initial', $event.detail.value)"
-                      ><ion-select-option value="baseline"
-                        >Set baseline, wait for a transition</ion-select-option
-                      ><ion-select-option value="notify"
-                        >Notify if already matching</ion-select-option
                       ></ion-select
                     ></ion-item
                   >
@@ -358,9 +305,70 @@
                     <p>This Check has no inputs.</p>
                   }
                 }
-                <details class="advanced">
+                <!-- Scheduling and delivery tuning have working defaults; they
+                     sit here so the required fields and Save stay in view. It
+                     opens by itself when one of its fields has an error. -->
+                <details
+                  class="advanced"
+                  [open]="advancedOpen()"
+                  (toggle)="advancedOpen.set($any($event.target).open)"
+                >
                   <summary>Advanced settings</summary>
                   <div class="form-grid">
+                    <ion-item lines="full"
+                      ><ion-select
+                        interface="popover"
+                        label="Environment"
+                        labelPlacement="stacked"
+                        [value]="form().environment"
+                        (ionChange)="setField('environment', $event.detail.value)"
+                        ><ion-select-option [value]="user.environment">{{
+                          user.environment
+                        }}</ion-select-option></ion-select
+                      ></ion-item
+                    >
+                    <ion-item lines="full"
+                      ><ion-select
+                        interface="popover"
+                        label="Mode"
+                        labelPlacement="stacked"
+                        [value]="form().mode"
+                        (ionChange)="setField('mode', $event.detail.value)"
+                        ><ion-select-option value="one_shot"
+                          >Once</ion-select-option
+                        ><ion-select-option value="continuous"
+                          >Ongoing</ion-select-option
+                        ></ion-select
+                      ></ion-item
+                    >
+                    <ion-item lines="full"
+                      ><ion-input
+                        label="Evaluate every (seconds)"
+                        [errorText]="fieldError('interval')"
+                        [class.ion-invalid]="!!fieldError('interval')"
+                        [class.ion-touched]="true"
+                        (ionBlur)="touch('interval')"
+                        labelPlacement="stacked"
+                        type="number"
+                        [min]="user.limits.minIntervalSeconds || 10"
+                        max="86400"
+                        [value]="form().interval"
+                        (ionInput)="setNumber('interval', $event.detail.value)"
+                    /></ion-item>
+                    <ion-item lines="full"
+                      ><ion-select
+                        interface="popover"
+                        label="First observation"
+                        labelPlacement="stacked"
+                        [value]="form().initial"
+                        (ionChange)="setField('initial', $event.detail.value)"
+                        ><ion-select-option value="baseline"
+                          >Set baseline, wait for a transition</ion-select-option
+                        ><ion-select-option value="notify"
+                          >Notify if already matching</ion-select-option
+                        ></ion-select
+                      ></ion-item
+                    >
                     <ion-item lines="full"
                       ><ion-input
                         label="Notification cooldown (seconds)"
@@ -517,16 +525,25 @@
                   Changing the Check, inputs or environment starts a new
                   observation baseline. Execution errors remain unknown.
                 </p>
-                <div class="actions">
+                <!-- The one solid button, full width under the last field, with
+                     the save error beside it (scrolled into view on failure). -->
+                <div class="form-actions">
+                  @if (error()) {
+                    <p role="alert" class="error" #saveError>{{ error() }}</p>
+                  }
                   <ion-button
                     type="submit"
+                    expand="block"
+                    fill="solid"
+                    color="primary"
                     [disabled]="busy() || !checks().length"
                   >
                     @if (busy()) {
-                      <ion-spinner name="dots" />
+                      <ion-spinner name="dots" slot="start" />
                     }
                     Save Watch</ion-button
                   ><ion-button
+                    expand="block"
                     fill="clear"
                     [routerLink]="
                       isNew ? pageLink('watch') : pageLink(['watch', watchId()])

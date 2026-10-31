@@ -208,6 +208,7 @@ describe('the routes as registered', () => {
       '',
       'overview',
       'environments',
+      'share',
       'sources/:sourceId',
       'shipping',
       'boards/new',
@@ -218,6 +219,9 @@ describe('the routes as registered', () => {
       'card',
       'cards',
       'boards',
+      'browser-db/:connectionId/table/:table',
+      'browser-db/:connectionId',
+      'chat',
       'walkthrough/:walkthroughId',
       'walkthrough/:walkthroughId/:chapterId',
       'sessions',
@@ -253,7 +257,7 @@ describe('the routes as registered', () => {
       shared?.children
         ?.find((route) => route.path === 'query')
         ?.children?.map((r) => r.path),
-    ).toEqual([':queryId']);
+    ).toEqual(['', ':queryId']);
     expect(shared?.loadChildren).toBeUndefined();
     expect(shared?.redirectTo).toBeUndefined();
   });
@@ -281,7 +285,6 @@ describe('the routes as registered', () => {
       'my',
       'my/cloud-logs/recovery',
       'my/cloud-logs',
-      'explore/:spaceId',
       'explore-vault',
       'signed-out',
       'space/:spaceId/store/:storeId/project/:projectId',
@@ -1238,5 +1241,48 @@ describe('navigating to a short address', () => {
       );
       expect(result).toBe(false);
     });
+  });
+});
+
+@Component({ selector: 'sneat-stub-not-found', template: '' })
+class NotFoundStub {}
+
+@Component({ selector: 'sneat-stub-any-page', template: '' })
+class AnyPageStub {}
+
+describe('the retired raw space explorer', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  // my-data-project#ac:raw-explorer-gone
+  it('/explore/abc reaches the not-found route, not a page', async () => {
+    // The registered table with its lazy pages stubbed and its guards dropped (a dropped guard can only make more
+    // addresses match), then the app's last-of-all `**` route (apps/datatug-app notFoundRoute).
+    const strip = (table: Routes): Routes =>
+      table.map((route) => {
+        const stripped: Record<string, unknown> = { ...route };
+        for (const key of ['canActivate', 'canActivateChild', 'canMatch', 'resolve', 'loadComponent', 'loadChildren'])
+          delete stripped[key];
+        return {
+          ...stripped,
+          ...(route.loadComponent ? { component: AnyPageStub } : {}),
+          ...(route.loadChildren ? { children: [] } : {}),
+          ...(route.children ? { children: strip(route.children) } : {}),
+        } as Routes[number];
+      });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: PRODUCT_PROFILE, useValue: PRODUCT_PROFILES['datatug'] },
+        provideRouter([
+          ...strip(datatugRoutes),
+          { path: '**', component: NotFoundStub },
+        ]),
+      ],
+    });
+    const router = TestBed.inject(Router);
+    expect(await router.navigateByUrl('/explore/abc')).toBe(true);
+    let leaf: ActivatedRouteSnapshot = router.routerState.snapshot.root;
+    while (leaf.firstChild) leaf = leaf.firstChild;
+    expect(leaf.component).toBe(NotFoundStub);
+    expect(router.url).toBe('/explore/abc');
   });
 });

@@ -14,7 +14,6 @@ export * from './lib/routes/datatug-routing-proj-env';
 export * from './lib/routes/datatug-routing-proj-env-db';
 export * from './lib/routes/datatug-routing-store';
 export * from './lib/pages/my/page/datatug-my-page.component';
-export * from './lib/pages/signed-in/space-explorer/space-explorer-page.component';
 export * from './lib/pages/home/datatug-home-page.component';
 export * from './lib/pages/home/my-projects/my-datatug-projects.component';
 export { DatatugHomePageComponent } from './lib/pages/home/datatug-home-page.component';
@@ -98,6 +97,49 @@ export type {
   WorkItem,
   WorkLink,
 } from './lib/work/work.models';
+
+// Browser database providers: the typed vendor seam and the device-local
+// connection coordinator. The app registers real factories through
+// BROWSER_PROVIDER_FACTORIES; the library ships no vendor implementation.
+export {
+  BROWSER_PROVIDER_FACTORIES,
+  BrowserProviderCatalog,
+  type BrowserProviderCatalogEntry,
+} from './lib/queries/browser-provider-catalog';
+export {
+  BrowserProviderFailure,
+  type BrowserProviderCandidate,
+  type BrowserProviderConnectRequest,
+  type BrowserProviderConnectionRequest,
+  type BrowserProviderCredentialField,
+  type BrowserProviderCredentials,
+  type BrowserProviderDiscoveredResource,
+  type BrowserProviderFactory,
+  type BrowserProviderFailureKind,
+  type BrowserProviderResourceMetadata,
+} from './lib/queries/browser-provider-factory';
+export {
+  BrowserProviderConnectionCoordinator,
+  type BrowserProviderConnectDraft,
+  type BrowserProviderConnection,
+  type BrowserProviderDiscoveryState,
+  type BrowserProviderWorkStage,
+} from './lib/queries/browser-provider-connection.service';
+export {
+  DeviceBrowserProviderProfiles,
+  type StoredBrowserProviderProfile,
+} from './lib/queries/browser-provider-profiles';
+export type {
+  BrowserProviderProfile,
+  BrowserProviderProfileDefinition,
+  BrowserProviderScope,
+} from './lib/queries/browser-provider-profile';
+export { BrowserProviderRuntimeRegistry } from './lib/queries/browser-provider-runtime.service';
+export type {
+  BrowserProviderCapabilities,
+  BrowserProviderQueryExecutor,
+  BrowserProviderRuntimeBinding,
+} from './lib/queries/browser-provider-contract';
 
 // Ordinary walkthrough /1 declaration contract. Pure and framework-free: the
 // exported module closure has no Angular, DOM, player, worker, network or
@@ -196,3 +238,14 @@ export {
 // owner. Exported so it can be referenced only inside `@defer (on idle)`; it
 // renders no UI and exposes no runtime DTO.
 export { WalkthroughSessionHostComponent } from './lib/walkthroughs/walkthrough-session-host.component';
+
+// first-cloud-project-journey: the app's DataTug join page calls the join endpoints.
+export {
+  JoinRefusedError,
+  ProjectSharingService,
+  joinRefusalOf,
+  type IJoinProjectResponse,
+  type IProjectInvite,
+  type JoinEligibility,
+  type JoinRefusal,
+} from './lib/sharing/project-sharing.service';

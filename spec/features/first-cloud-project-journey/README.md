@@ -151,8 +151,8 @@ Related is also new. On a row, it lists the tables linked by a foreign key in th
 
 **Path taken: TugQL compiled in the client.** TugQL is DataTug's differentiator, and the web app already has every piece needed to compile it, so the first query stays TugQL:
 
-- `@dalgo/core` `parseTugQLYaml` turns a one-table TugQL draft into a DALgo `StructuredQuery`, using a schema built from the entry's `descriptor.schemas.collections`. `queries/query-dispatch.service.ts:410-421` already does exactly this.
-- `@dalgo/sqlite-sql` `compileSqlQuery`, already a dependency (`package.json:44`) and the compiler that `@dalgo/sqlite-wasm` uses, turns that `StructuredQuery` into parameterized SQLite SQL with bound values. It handles filters, orders, a limit and a projection, and refuses nested queries.
+- `@dalgo/core` `parseTugQLYaml` turns a one-table TugQL draft into a DALgo `StructuredQuery`, using a schema of the entry's tables and fields, as `queries/query-dispatch.service.ts:410-421` does for a working copy. The catalog entry's `descriptor` is a URL (`https://demodb.dev/ovdb/db/<dataset>/ovdb-database.json`), not an inline `schemas.collections` object. So the schema, including each table's primary key, comes from the pinned, hash-verified fixture itself: one read of its `sqlite_schema` and `pragma_table_info` in the browser worker, cached per `fixtureSha256`. TugQL text is first converted with `tugqlToYaml`.
+- `@dalgo/sqlite-sql` `compileSqlQuery`, already a dependency (`package.json:44`) and the compiler that `@dalgo/sqlite-wasm` uses, turns that `StructuredQuery` into parameterized SQLite SQL with bound filter values. It handles filters, orders, a limit and a projection, and refuses nested queries. The limit is `min(limit, 1000)`, written as a literal in the SQL, not a bound value. A plain one-table query selects every column except those declared `BLOB`, which browser results cannot carry.
 
 The existing `compilePublicSqliteTugQL` (`queries/public-sqlite-tugql.ts:524`) is a bounded profile for the Chinook Invoice demo only, so it is not the path. The fallback, a SQL draft, is not needed.
 
@@ -224,8 +224,8 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 
 1. The owner (Free or Pro) calls `create_invite` with a role (default `viewer`). The server writes a Space contact with no user linked, a Sneat invite, and a pending `invites[<inviteID>]` record on the project. This consumes no quota and writes no role edge. The project stays `private`.
 2. The friend opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>` on the DataTug app, which shows `join_info`, and signs in at Join.
-3. The page calls `join_eligibility`, which has no side effects.
-4. The friend presses Join, which calls `join_project`. Before any write, the server allows the join if the joiner has their own Pro (no owner quota consumed), or if the owner has Pro with quota left (owner quota consumed). Otherwise it returns `402 plan_required`, writes nothing, and the invite stays pending.
+3. The page calls `join_eligibility`, which changes no project or invite state but counts a PIN attempt.
+4. The friend presses Join, which calls `join_project`. The server checks the plan before any write and again when it finalizes the join: it allows the join if the joiner has their own Pro (no owner quota consumed), or if the owner has Pro with quota left (owner quota consumed). Otherwise it returns `402 plan_required`. A refusal before the claim writes nothing and the invite stays pending; a refusal after the claim spends the invite (backend #130), the server undoes the Space membership and releases the reservation, and the owner re-invites.
 5. If allowed, the server claims the invite (the user becomes a Space member), writes the role edge, removes the pending record, sets `protected` on the first join, and returns the project ref.
 6. The app navigates to `/space/{spaceID}/store/firestore/project/{projectID}/overview`.
 
@@ -240,17 +240,20 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 **Join.** The friend opens the link.
 
 1. DataTug's own join page (`apps/datatug-app`) shows the Space and the inviter from `POST /v0/space/join_info`. That route is `sneat-core-modules` `spaceus/api4spaceus/routes.go:20`, with facade `invitus/facade4invitus/join_info.go`. The page reads it anonymously through `InviteService.getSpaceJoinInfo` from `@sneat/extension-contactus`. `join_info` carries no project, and a non-member cannot read the project summary.
-2. The friend signs in at Join. The sign-in round trip returns to the same join URL with `id`, `project` and the `#pin` fragment intact. The page keeps them in `sessionStorage`, keyed by invite id, across the redirect.
-3. The page calls `GET /v0/datatug/projects/join_eligibility`. This call has no side effects. Given a valid pin, it also returns the project `title`, which the page shows ("Join the DataTug project "<title>""). It returns the upgrade prompt early when needed.
+2. The friend signs in at Join. The sign-in round trip returns to the join URL with `id` and `project`; the pin is not written back to the address. The page keeps the project and pin in `localStorage`, keyed by invite id, across the redirect and for the new tab an email sign-in link opens. A record is cleared on join, is not read more than a day after its first save, and is removed at the next app start after that.
+3. The page calls `POST /v0/datatug/projects/join_eligibility` with `{storage, spaceID, project, inviteID, pin}` in the body; the pin never goes into a URL, a query string or a log. This is `join_eligibility`, which changes no project or invite state but counts a PIN attempt. Given a valid pin, it also returns the project `title`, which the page shows ("Join the DataTug project "<title>""). It returns the upgrade prompt early when needed.
 4. Join calls `POST /v0/datatug/projects/join_project`.
 5. The server checks the plan before any write:
    - **Joiner has their own Pro:** allowed, and consumes no quota.
    - **Owner has Pro with quota left:** allowed, and consumes owner quota.
-   - **Otherwise:** `402 plan_required` with the plan's `upgradeUrl`. Nothing is written, and the invite stays pending.
+   - **Otherwise:** `402 plan_required` with the plan's `upgradeUrl`. Before the claim, nothing is written and the invite stays pending. After the claim (backend #130), the invite is spent, the Space membership is undone and the reservation released: nothing is left but the spent invite, and the owner re-invites. If the undo itself fails, the call returns a server error (not `plan_required`); the invite stays pending and the joiner may still be a Space member, with no project access, until a retry repeats the undo. A retry never completes the join.
 6. When allowed, the server claims the invite through the invitus facade, writes the project role edge from the pending record, and turns the project `protected` on the first join.
+
 7. It returns the project ref. The page navigates to `/space/{spaceID}/store/firestore/project/{projectID}/overview`.
 
 The DataTug join page does not use `JoinSpacePageComponent`. That component calls `accept_personal_invite` directly and then navigates away.
+
+**Invites are product-gated** (founder, 2026-10-29: "Gate the invites"). DataTug's join page is the only way in. `create_cloud_project` gates the project's dedicated Space (`inviteGate: "datatug.project_join"`), so every invite into it, whichever Sneat route mints it, is refused by Sneat's generic accept and decline (`403 invite_gated`, nothing written). Only `join_project` claims it, after its plan check. The DataTug app never calls `accept_personal_invite` for a DataTug invite. If the link is opened in another Sneat app's join page, that page shows the refusal until it maps `invite_gated` to a hint to open the link in DataTug (a Sneat app follow-up). Backend REQ share-and-join and sneat-core-modules feature `invite-product-gate` hold the server rules.
 
 **Owner view.** The Share view lists members and pending invites from `GET /v0/datatug/projects/project_access`. A pending invite shows why it is waiting. The copy comes from one mapping of the backend `wouldJoin` value: `needs_pro` reads "Needs Pro: yours or your friend's", `owner_quota_full` reads "Your Pro quota is full", and `allowed` reads "Not accepted yet". The reason is computed when read; nothing records it.
 
@@ -330,6 +333,8 @@ This feature stays away from the Overview toolbar and those two calls. Delete an
 
 ### REQ: space-project-delete-archive
 
+**Delete is postponed; archive ships** (founder, 2026-10-29: "Let's postpone delete. Archive only"). The Space-project ⋯ menu offers Archive/Unarchive only (commit `cb9c2d1e`; reverting it restores Delete), and datatug-cloud binds an archive-only lifecycle service (branch `fcp-cloud-wiring`, landing with this feature), so a Space `delete_project` answers `503`. Personal cloud projects keep Delete-when-empty (#628). AC space-project-delete is deferred.
+
 **Owner.** The "DataTug project creation error handling" session (task `cloud-project-delete-archive`) builds this as its follow-up after `datatug/datatug-apps#628` (founder, 2026-10-29: "Yes, hand it over"). This feature's builders implement only three parts of it:
 
 - `create_cloud_project` writes `dedicatedSpace: true` on the project record (backend REQ dedicated-space-mark);
@@ -340,9 +345,9 @@ This feature stays away from the Overview toolbar and those two calls. Delete an
 
 - **Client.** Reuse `CloudProjectActionsComponent` from #628. It gates on `isPersonalCloud(ref)` and calls two `ProjectService` methods. Add a branch on `ref.spaceID` that calls the Space-project endpoints. The actions show for the project role `owner` only, and they work even when the owner's paid plan has ended.
 - **Archive.** Archive hides the project from every member's lists, reversibly, by setting the `archived` flag on their briefs. The Space, its members, the role edges and pending invites stay. Restore brings it back. Archive releases no quota.
-- **Delete.** Delete needs a confirmation that names the project. It removes the project and all its DataTug data, removes every member's access and brief, and releases the project's quota. Retained history does not block it.
+- **Delete (postponed, not shipping).** Delete needs a confirmation that names the project. It removes the project and all its DataTug data, removes every member's access and brief, and releases the project's quota. Retained history does not block it.
 - **Invites.** Pending invites of a deleted or archived project are refused by `join_project`. Revoking them in invitus needs a new public revoke facade in `sneat-co/sneat-core-modules`.
-- **The Space on delete.** The Space is deleted only when two things are both true:
+- **The Space on delete (postponed).** The Space is deleted only when two things are both true:
   - the project record carries `dedicatedSpace: true`, which Delete reads before it removes the record. Spaces themselves carry no dedicated marker, since `GroupKind` is only general, friends, event or housemates;
   - the Space holds nothing but this project's own data and its own contactus and invitus records (its members and invites).
 
@@ -378,7 +383,7 @@ Given the Chinook connection on a Space project, with no `demoContinuation` toke
 
 ### AC: query-save-lists
 
-Given `Customer` rows on a Space project, when the user presses Query this table, then the query page holds a TugQL draft `from: {name: "Customer"}, limit: 100`. When the user opens Preview SQL, then it shows the compiled SQLite `SELECT` from `"Customer"` with a bound limit. When the user presses Run and Save as `Customers`, then:
+Given `Customer` rows on a Space project, when the user presses Query this table, then the query page holds a TugQL draft `from: {name: "Customer"}, limit: 100`. When the user opens Preview SQL, then it shows the compiled SQLite `SELECT` from `"Customer"` with the literal limit `LIMIT 100` (`min(limit, 1000)`). When the user presses Run and Save as `Customers`, then:
 
 - Run returns rows from the Chinook entry in `browser-sqlite`;
 - `queries/save_query` is called with `storage=firestore`, the `spaceID` and `queryType: TugQL`;
@@ -433,19 +438,32 @@ Given an owner (Free or Pro) with Chinook, `Customers` and `Sales`, and a Pro fr
 
 ### AC: join-sign-in-keeps-invite
 
-Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`, when they press Join and complete sign-in, then they return to the join page with `id`, `project` and `pin` intact. The page shows the project title from `join_eligibility`, and Join completes without the link being opened again.
+Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`, when they press Join and complete sign-in, then they return to the join page with `id` and `project` in the address and the `pin` restored from this device, never from the address. The page shows the project title from `join_eligibility`, and Join completes without the link being opened again.
+
+### AC: join-attempts-exceeded
+
+Given a friend whom `join_eligibility` or `join_project` answers with `429 invite_attempts_exceeded`, when the join page shows the refusal, then it says "This invite link has failed too many times on your account. Try again tomorrow, or ask the person who invited you for a new link.", offers no Join and no retry, and keeps the invite on the device. A 429 without that code is a generic failure the friend can retry.
 
 ### AC: join-under-owner-quota
 
 Given a Pro owner with quota left and a Free friend, when the friend joins, then the join succeeds and owner quota is consumed once. Given the owner's quota is full, the same Join shows the upgrade prompt.
 
-### AC: join-refused-has-no-side-effects
+### AC: join-refused-grants-nothing
 
-Given a Free owner and a Free friend, when the friend presses Join, then:
+Given a Free owner and a Free friend, when the friend opens the invite, then `join_eligibility` returns `plan_required`, nothing is written, the invite stays pending, and the page shows "Joining needs a Pro plan… Nothing has changed, and your invite stays valid after you upgrade." with no Join button.
 
-- `join_eligibility` and `join_project` return `plan_required`, and the page shows the upgrade prompt;
-- no Space member, role edge, quota or access change is written;
-- the invite stays pending and still works after the friend upgrades.
+Given a friend whom `join_eligibility` admitted, when `join_project` refuses with `plan_required` (for example, the owner's Pro lapsed before it finalized the join), then no Space member, role edge, quota or access change is left. Before the claim the invite stays pending; after the claim it is spent (backend #130) and the owner re-invites. For either `plan_required` case the page cannot tell which, so it shows "Joining needs a Pro plan… You have not joined. Upgrade, then ask for a new invite link if this one no longer works." If the undo itself fails, the call returns a server error (not `plan_required`); the invite stays pending and the joiner may still be a Space member, with no project access, until a retry repeats the undo. A retry never completes the join. The page then shows its generic join error.
+
+Verified by:
+- `apps/datatug-app/src/app/join/datatug-join-page.component.spec.ts` (both copies);
+- the Free owner + Free friend variant of `apps/datatug-app/e2e/first-cloud-project-journey.spec.ts` (the `join_eligibility` refusal, nothing written);
+- datatug/backend `facade4datatug/cloud_project_join_races_test.go`: `TestCloudProjectRefusedFinalizeLeavesNoSpaceMember` (subtest "owner Pro lapsed"), `TestCloudProjectEarlierClaimIsUndoneOnRefusal`, `TestCloudProjectUndoneJoinIsRetryable` and `TestCloudProjectUndoWindowsAdmitNoMember`.
+
+### AC: join-only-through-datatug
+
+Given a DataTug invite link, when the friend joins on DataTug's join page, then the app checks with `POST join_eligibility` (pin in the body, never in a URL) and joins with `join_project`; it never calls Sneat's `accept_personal_invite`. Given the same invite claimed through Sneat's generic `accept_personal_invite`, then the claim is refused with `403 invite_gated`, the friend does not become a Space member, and the invite stays pending for `join_project`.
+
+Verifies: app `libs/datatug/main/src/lib/sharing/project-sharing.service.spec.ts` (POST with the pin in the body, no pin in any URL) and `apps/datatug-app/src/app/join/datatug-join-page.component.spec.ts` (its `InviteService` stub offers only `getSpaceJoinInfo`, so an accept call would throw); the generic refusal is verified on the server by backend AC invite-gated-generic-accept-refused.
 
 ### AC: video-panel-privacy-and-states
 
@@ -465,7 +483,7 @@ This AC is owned by `cloud-project-delete-archive`. Given a Space project with a
 
 ### AC: space-project-delete
 
-This AC is owned by `cloud-project-delete-archive`.
+Deferred: delete is postponed (see REQ space-project-delete-archive). This AC is owned by `cloud-project-delete-archive`.
 
 Given a project created by `create_cloud_project`, with one member and one pending invite, when the owner confirms Delete, then:
 
@@ -487,10 +505,11 @@ It also asserts the mechanism:
 - no `queries/run_query` request during stages 4–6, so a silent fallback to server execution fails the test;
 - no browser write to Firestore, by asserting that the emulator's write and commit endpoints received no request from the page (Playwright request log).
 
-It runs in two variants:
+It runs in three variants:
 
 - **Free owner + Pro friend:** the join succeeds and no owner quota is used.
 - **Free owner + Free friend:** stage 8 ends at the upgrade prompt with the invite still pending, and stages 1–7 pass unchanged.
+- **Pro owner + Free friend:** the join succeeds on the owner's quota ([AC:join-under-owner-quota](#ac-join-under-owner-quota)).
 
 ## Out of Scope
 
@@ -499,7 +518,7 @@ It runs in two variants:
 - GitHub-store and agent-served projects.
 - Recording and publishing the film.
 - Moving existing personal cloud projects into Spaces.
-- Building delete and archive. They are specified here, but the `cloud-project-delete-archive` session builds them ([REQ:space-project-delete-archive](#req-space-project-delete-archive)).
+- Space-project delete: postponed (founder, 2026-10-29). Its rules stay specified there for when it returns.
 
 ## Later
 
@@ -516,7 +535,9 @@ These are cut to keep the film's path lean. Each is a separate follow-up.
 
 ## Open Questions
 
-None at this time.
+- **Lapsed Pro keeps direct read.** A friend who joined on their own Pro keeps Space-level direct read of the project after that Pro ends; DataTug's API refuses them. Accepted for v1 (founder, 2026-10-29, "Gate the invites", option A: Firestore rules unchanged).
+- **Sneat app join page.** A DataTug link opened in another Sneat app's join page shows a bare refusal. Recommendation: Sneat's `JoinSpacePage` maps `invite_gated` to "open this invite in DataTug" (a Sneat app follow-up). The invitee also cannot decline a gated invite there.
+- **Owner-configured SSO.** If a Pro owner turns on paid SSO for a project's Space, SSO users join without `join_project` and skip the owner-quota charge. Out of scope for v1; see backend Open Questions.
 
 ---
 *This document follows the https://specscore.md/feature-specification*

@@ -4,7 +4,8 @@ import { PUBLIC_OVDB_DEV_TRANSPORT } from '@sneat/datatug-semantic';
 import { createPublicOvdbDevFetch } from './public-ovdb-dev-transport';
 import { executeSavedPublicChartQuery, isSavedPublicChartQueryId } from './public-data/public-chart-query';
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { DestroyRef, Injectable, Injector, computed, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { type RunQueryRequest, type RunQueryResponse, decodeSourceRightsEvidence } from '@sneat/datatug-semantic';
 import { isJoinedTugQLQuery, parseTugQLYaml, type TugQLSchema, type StructuredQuery } from '@dalgo/core';
 import { OpenVaultDbDatabase } from '@dalgo/ovdb/client';
@@ -16,11 +17,15 @@ import { QueryDispatchError, type
   QueryExecutionSession,
   QueryConnectionDescriptor,
 } from './query-dispatch';
-import { captureQueryDispatchRequest, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
+import { boundParameterValues } from './query-parameter-binding';
+import { captureQueryDispatchRequest, isBrowserFirestoreConnection, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
+import { equalProjectRef, isSharedProjectRef, type IProjectRef } from '../core/project-context';
 import { githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
-import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
+import { CloudProjectApiService } from '../services/project/cloud-project-api.service';
+import { BrowserSqliteQueryService, type CompiledBrowserTugQL } from './browser-sqlite-query.service';
+import { BrowserFirestoreQueryService } from './browser-firestore-query.service';
 import { buildAgentUrl } from '../services/repo/agent-url';
 import { FederatedQueryService } from './federated-query.service';
 import { DetectiveClientService, type HostedQueryResponse } from '../detective/detective-client.service';
@@ -28,9 +33,29 @@ import { QueryType, type ITextQueryRequest } from '../models/definition/query-de
 import { ovdbStreamCell } from './ovdb-stream-values';
 import { ovdbDatabaseUrl } from '../ovdb/ovdb-connection';
 import { QueryRuntimeRegistry, type QueryRuntimeOption } from './query-runtime-registry.service';
+import { BrowserProviderQueryService, type BrowserProviderExecutionSession } from './browser-provider-query.service';
+import { BrowserProviderRuntimeRegistry } from './browser-provider-runtime.service';
+import type { BrowserProviderScope } from './browser-provider-profile';
 
 const AGENT_STORES = new Set(['github', 'github.com', 'firestore']);
 const OVDB_RESPONSE_BYTES = 2 * 1024 * 1024;
+/** A federated run's definition with the request's parameter values, which the worker binds after parsing. */
+function withBoundParameters(
+  definition: QueryDispatchRequest['definition'],
+  parameters: QueryDispatchRequest['parameters'],
+): QueryDispatchRequest['definition'] {
+  if (!definition.federation || !parameters || !Object.keys(parameters).length) return definition;
+  let boundParameters: ReturnType<typeof boundParameterValues>;
+  try {
+    boundParameters = boundParameterValues(parameters);
+  } catch (error) {
+    throw new QueryDispatchError((error as Error).message);
+  }
+  return { ...definition, federation: { ...definition.federation, boundParameters } };
+}
+
+/** How long one Cloud project's catalog read is shared: a board's widgets, its page and their plans read it at once. */
+const CATALOG_MEMO_MS = 3_000;
 
 function awaitWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(abortError());
@@ -75,18 +100,33 @@ function usesProjectApi(ref: QueryDispatchRequest['projectRef']): boolean {
  * The environment a saved query runs in. A pinned browser SQLite fixture declared for exactly one environment is the
  * query's own runnable target: with no environment chosen, or with one (a tab's remembered choice, a default another
  * query picked) that this connection does not serve, the query runs in the fixture's environment instead of failing.
- * Any other connection keeps the requested environment, so a real choice is never silently replaced.
+ * Any other connection keeps the requested environment, so a real choice is never silently replaced. TugQL gets the
+ * same fallback only when it runs on the fixture itself (`browser-sqlite`): TugQL on a working copy of that entry
+ * still refuses an environment the connection does not serve.
  */
 export function runnableEnvironment(
   requested: string | undefined,
   connection: QueryConnectionDescriptor,
   definition: QueryDispatchRequest['definition'],
+  target?: QueryDispatchRequest['target'],
 ): string | undefined {
+  const type = definition.request.queryType;
   const fixtureEnvironment = connection.storage === 'sqlite' && connection.browserFixture &&
-    definition.request.queryType === QueryType.SQL && connection.environment === undefined &&
+    (type === QueryType.SQL || type === QueryType.TugQL && target?.kind === 'browser-sqlite') &&
+    connection.environment === undefined &&
     connection.environments?.length === 1 ? connection.environments[0] : undefined;
   if (!fixtureEnvironment) return requested;
   return requested && connection.environments?.includes(requested) ? requested : fixtureEnvironment;
+}
+
+/** One Cloud project's shared catalog read (`CATALOG_MEMO_MS`). */
+interface CatalogMemo {
+  readonly key: string;
+  readonly ref: IProjectRef;
+  readonly at: number;
+  readonly catalog: Promise<readonly QueryConnectionDescriptor[]>;
+  /** Read again because an earlier read lacked a wanted connection: a further miss on it is final. */
+  rechecked?: true;
 }
 
 function abortError(): Error {
@@ -102,17 +142,64 @@ export class QueryDispatchService {
   private readonly github = inject(GithubProjectReaderService);
   private readonly http = inject(HttpClient);
   private readonly browserSqlite = inject(BrowserSqliteQueryService);
+  // Resolved on first use: it needs the app's Firebase session, which other runtimes never touch.
+  private readonly injector = inject(Injector);
   private readonly detectiveClient = inject(DetectiveClientService);
   private readonly queryRuntimes = inject(QueryRuntimeRegistry);
-  readonly runtimeRevision = this.queryRuntimes.revision.asReadonly();
+  private readonly browserProviderRuntimes = inject(BrowserProviderRuntimeRegistry);
+  private readonly browserProvider = inject(BrowserProviderQueryService);
+  readonly runtimeRevision = computed(() =>
+    this.queryRuntimes.revision() + this.browserProviderRuntimes.revision());
+
+  constructor() {
+    // A connection saved to a Cloud project drops that project's shared catalog read, so the next read sees it.
+    inject(CloudProjectApiService)
+      .connectionsChanged.pipe(takeUntilDestroyed(inject(DestroyRef)))
+      .subscribe((ref) => this.invalidateConnectionCatalog(ref));
+  }
 
   async availableWorkingCopies(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<readonly QueryRuntimeOption[]> {
     const declaration = await this.connectionDeclaration(request);
     return declaration ? this.queryRuntimes.candidates(declaration).map(({ selectionId, title }) => ({ selectionId, title })) : [];
   }
 
-  /** Every connection the project's catalog declares (the same read a saved query's connection uses). */
+  private catalogMemo?: CatalogMemo;
+
+  /**
+   * Every connection the project's catalog declares (the same read a saved query's connection uses). A DataTug Cloud
+   * (Space) project's read is shared for a few seconds by one project at a time; another project replaces it.
+   */
   async connectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): Promise<readonly QueryConnectionDescriptor[]> {
+    const { catalog } = this.sharedConnectionCatalog(request);
+    return request.signal ? awaitWithAbort(catalog, request.signal) : catalog;
+  }
+
+  /**
+   * Forgets the shared catalog read of this project, so the next read sees a connection just saved to it
+   * (called when `CloudProjectApiService.connectionsChanged` fires after a successful `save_connection`).
+   */
+  invalidateConnectionCatalog(ref: IProjectRef): void {
+    if (equalProjectRef(this.catalogMemo?.ref, ref)) this.catalogMemo = undefined;
+  }
+
+  /** The catalog read, and the memo entry it came from when it was a hit on an earlier read. */
+  private sharedConnectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): {
+    readonly catalog: Promise<readonly QueryConnectionDescriptor[]>;
+    readonly hit?: CatalogMemo;
+    readonly entry?: CatalogMemo;
+  } {
+    if (!isSharedProjectRef(request.projectRef)) return { catalog: this.readConnectionCatalog(request) };
+    const key = JSON.stringify(request.projectRef);
+    const memo = this.catalogMemo;
+    if (memo?.key === key && Date.now() - memo.at < CATALOG_MEMO_MS) return { catalog: memo.catalog, hit: memo };
+    const catalog = this.readConnectionCatalog({ projectRef: request.projectRef });
+    const entry: CatalogMemo = { key, ref: request.projectRef, at: Date.now(), catalog };
+    this.catalogMemo = entry;
+    catalog.catch(() => { if (this.catalogMemo === entry) this.catalogMemo = undefined; });
+    return { catalog, entry };
+  }
+
+  private async readConnectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): Promise<readonly QueryConnectionDescriptor[]> {
     const source = usesProjectApi(request.projectRef)
       ? this.projectApi.connectionCatalog<{ readonly connections?: readonly QueryConnectionDescriptor[] }>(request.projectRef)
       : this.github.getRawJson<{ readonly connections?: readonly QueryConnectionDescriptor[] }>(
@@ -125,13 +212,38 @@ export class QueryDispatchService {
     return catalog?.connections ?? [];
   }
 
-  private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<QueryConnectionDescriptor | undefined> {
+  /**
+   * `true` when the saved query reads the app's own Firestore database in the browser (its connection declares
+   * `storage: "firestore"`): it runs on the visitor's Firebase session, so a signed-out visitor must sign in first.
+   */
+  async readsBrowserFirestore(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'signal'>): Promise<boolean> {
+    const connectionId = request.definition.connectionId;
+    if (!connectionId || request.definition.request.queryType !== QueryType.TugQL) return false;
+    // A Space project's server owns its other sources, but it never runs this one: the catalog decides, as it does for
+    // a pinned browser fixture, and a federation is not looked up there either. A local agent project has no such catalog.
+    if (isSharedProjectRef(request.projectRef) ? request.definition.federation : serverOwnsSourceAdmission(request as QueryDispatchRequest)) return false;
+    const matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
+    return matches.length === 1 && isBrowserFirestoreConnection(matches[0]);
+  }
+
+  private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal' | 'target'>): Promise<QueryConnectionDescriptor | undefined> {
     const connectionId = request.definition.connectionId;
     if (!connectionId) return undefined;
-    const matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
+    const shared = this.sharedConnectionCatalog(request);
+    const read = (catalog: Promise<readonly QueryConnectionDescriptor[]>) =>
+      request.signal ? awaitWithAbort(catalog, request.signal) : catalog;
+    let matches = (await read(shared.catalog)).filter((item) => item.id === connectionId);
+    if (!matches.length && shared.hit && !shared.hit.rechecked) {
+      // A memo hit that lacks the connection may predate its save: bypass the memo and read once more. That read is
+      // marked, so the other widgets of a board asking for a connection that really is missing do not each read again.
+      if (this.catalogMemo === shared.hit) this.catalogMemo = undefined;
+      const again = this.sharedConnectionCatalog(request);
+      if (again.entry) again.entry.rechecked = true;
+      matches = (await read(again.catalog)).filter((item) => item.id === connectionId);
+    }
     if (matches.length !== 1) throw new QueryDispatchError('The saved query connection is missing or ambiguous in this project.');
     const declaration = matches[0];
-    const environment = runnableEnvironment(request.environment, declaration, request.definition);
+    const environment = runnableEnvironment(request.environment, declaration, request.definition, request.target);
     if (!environment && (declaration.environment !== undefined || declaration.environments !== undefined))
       throw new QueryDispatchError('Select an environment for this saved connection before running the query.');
     if (declaration.environment !== undefined && declaration.environment !== environment ||
@@ -145,14 +257,42 @@ export class QueryDispatchService {
     if (captured.signal?.aborted) throw abortError();
     const connection = serverOwnsSourceAdmission(captured) ? undefined : await this.connectionDeclaration(captured);
     if (captured.signal?.aborted) throw abortError();
-    const binding = captured.runtimeSelectionId
-      ? connection && this.queryRuntimes.resolve(captured.runtimeSelectionId, connection)
-      : captured.runtimeBinding;
-    if (captured.runtimeSelectionId && !binding)
-      throw new QueryDispatchError('The selected working copy is closed or no longer matches this project connection.');
-    const environment = connection ? runnableEnvironment(captured.environment, connection, captured.definition) : captured.environment;
-    const boundRequest = { ...captured, ...(environment ? { environment } : {}), ...(binding ? { runtimeBinding: binding } : {}) };
+    const providerScope: BrowserProviderScope = {
+      principal: captured.principal ?? '',
+      projectRef: captured.projectRef,
+      environment: captured.environment ?? '',
+    };
+    const providerSelection = captured.runtimeSelectionId && captured.target?.kind === 'browser-provider'
+      ? this.browserProviderRuntimes.resolve(captured.runtimeSelectionId, providerScope)
+      : undefined;
+    const providerBinding = captured.browserProviderRuntime ?? providerSelection;
+    let ovdbBinding = captured.runtimeBinding;
+    if (!providerBinding && captured.runtimeSelectionId && captured.target?.kind !== 'browser-provider')
+      ovdbBinding = connection ? this.queryRuntimes.resolve(captured.runtimeSelectionId, connection) : undefined;
+    if (captured.runtimeSelectionId && !providerBinding && !ovdbBinding)
+      throw new QueryDispatchError(
+        captured.target?.kind === 'browser-provider'
+          ? 'The selected browser provider runtime is closed or no longer matches this principal, project and environment.'
+          : 'The selected working copy is closed or no longer matches this project connection.',
+      );
+    const environment = connection ? runnableEnvironment(captured.environment, connection, captured.definition, captured.target) : captured.environment;
+    const boundRequest = {
+      ...captured,
+      ...(environment ? { environment } : {}),
+      ...(ovdbBinding ? { runtimeBinding: ovdbBinding } : {}),
+      ...(providerBinding ? { browserProviderRuntime: providerBinding } : {}),
+    };
     return { request: boundRequest, plan: resolveQueryDispatchPlan(boundRequest, connection ? { connections: [connection] } : undefined) };
+  }
+
+  /**
+   * The SQLite SQL a TugQL query compiles to for its connection's pinned browser fixture (Preview SQL). It plans the
+   * `browser-sqlite` target and reads the fixture schema, and never runs the query.
+   */
+  async compileBrowserTugQL(request: Omit<QueryDispatchRequest, 'target'>): Promise<CompiledBrowserTugQL> {
+    const { request: captured, plan } = await this.plan({ ...request, target: { kind: 'browser-sqlite' } });
+    if (captured.signal?.aborted) throw abortError();
+    return this.browserSqlite.compileTugQL(plan, captured);
   }
 
   async execute(request: QueryDispatchRequest, options?: { readonly maxRows: number }): Promise<FederatedQueryResult> {
@@ -189,16 +329,21 @@ export class QueryDispatchService {
   start(request: QueryDispatchRequest): QueryExecutionSession {
     const controller = new AbortController();
     let federation: FederatedQueryService | undefined;
+    let provider: BrowserProviderExecutionSession | undefined;
+    let providerReady: Promise<void> | undefined;
     let terminal = false;
     let completedSuccessfully = false;
     let terminalPromise: Promise<void> | undefined;
     const endSession = (cancel = true): Promise<void> => {
       if (terminalPromise) return terminalPromise;
       terminal = true;
-      // Successful delivery is complete: normal disposal must not cancel its fetch.
+      // Successful delivery is complete: normal disposal must not cancel its
+      // first fetch. A browser provider session still aborts its own in-flight
+      // continuation from `provider.dispose()` below.
       if (cancel || !completedSuccessfully) controller.abort();
       request.signal?.removeEventListener('abort', relayAbort);
       terminalPromise = Promise.resolve().then(async () => {
+        try { await provider?.dispose(); } catch { /* Session teardown is best effort. */ }
         try { await federation?.dispose(); } catch { /* Session teardown is best effort. */ }
       });
       return terminalPromise;
@@ -211,12 +356,22 @@ export class QueryDispatchService {
     let result: Promise<FederatedQueryResult>;
     if (request.target?.kind === 'hosted-cloud' ||
       !request.target && !request.runtimeBinding && !request.runtimeSelectionId &&
+        !request.browserProviderRuntime &&
         request.projectRef.storeId === 'firestore' && !!request.projectRef.spaceID) {
       hostedResponse = this.plan(ownedRequest).then(({ request: captured, plan }) => {
         if (terminal || controller.signal.aborted) throw abortError();
         return this.executeHosted(plan, captured);
       });
       result = hostedResponse.then((response) => response.result);
+    } else if (this.isBrowserProviderRequest(request)) {
+      providerReady = this.plan(ownedRequest).then(({ request: captured, plan }) => {
+        if (terminal || controller.signal.aborted) throw abortError();
+        provider = this.browserProvider.start(captured, plan);
+      });
+      result = providerReady.then(() => {
+        if (!provider) throw new QueryDispatchError('The selected browser provider runtime is unavailable.');
+        return provider.result;
+      });
     } else {
       result = this.runOwned(ownedRequest, (service) => { federation = service; });
     }
@@ -232,19 +387,40 @@ export class QueryDispatchService {
       cancel: () => endSession(),
       dispose: () => endSession(false),
       getPage: async (index, resultSet, localResult) => {
+        if (providerReady) {
+          await providerReady;
+          if (!provider) throw new QueryDispatchError('The selected browser provider runtime is unavailable.');
+          return provider.getPage(index, resultSet);
+        }
         const service = await this.federationForResult(result, () => federation);
         return service.getPage(index, resultSet, localResult);
       },
-      continueSource: async (sourceId, limit, offset) => {
-        const service = await this.federationForResult(result, () => federation);
-        return service.continueSource(sourceId, limit, offset);
-      },
-      associateLocalResult: async (projectRef, queryId, localResult) => {
-        const service = await this.federationForResult(result, () => federation);
-        await service.associateLocalResult(projectRef, queryId, localResult);
-      },
+      ...(providerReady ? {
+        getPageWithMetadata: async (index, resultSet) => {
+          await providerReady;
+          if (!provider) throw new QueryDispatchError('The selected browser provider runtime is unavailable.');
+          return provider.getPageWithMetadata(index, resultSet);
+        },
+        abortPage: () => {
+          provider?.abortPage();
+        },
+      } : {}),
+      ...(providerReady ? {} : {
+        continueSource: async (sourceId, limit, offset) => {
+          const service = await this.federationForResult(result, () => federation);
+          return service.continueSource(sourceId, limit, offset);
+        },
+        associateLocalResult: async (projectRef, queryId, localResult) => {
+          const service = await this.federationForResult(result, () => federation);
+          await service.associateLocalResult(projectRef, queryId, localResult);
+        },
+      }),
     };
     return Object.freeze(session);
+  }
+
+  private isBrowserProviderRequest(request: QueryDispatchRequest): boolean {
+    return request.target?.kind === 'browser-provider' || !!request.browserProviderRuntime;
   }
 
   private async runOwned(
@@ -267,7 +443,7 @@ export class QueryDispatchService {
       if (captured.signal?.aborted) { await service.dispose(); throw abortError(); }
       const options = captured.federationRun;
       const result = service.run(
-        captured.definition,
+        withBoundParameters(captured.definition, captured.parameters),
         options?.onProgress,
         options?.token,
         options?.mode,
@@ -300,6 +476,8 @@ export class QueryDispatchService {
   private async executePlan(plan: QueryDispatchPlan, request: QueryDispatchRequest): Promise<FederatedQueryResult> {
     switch (plan.target.kind) {
       case 'browser-sqlite': return this.browserSqlite.execute(plan, request);
+      case 'browser-firestore': return this.injector.get(BrowserFirestoreQueryService).execute(plan, request);
+      case 'browser-provider': throw new QueryDispatchError('Browser provider execution requires its provider runtime session.');
       case 'local-agent': return this.executeLocalAgent(plan, request);
       case 'hosted-cloud': throw new QueryDispatchError('Hosted execution requires its hosted response session.');
       case 'ovdb-federation': throw new QueryDispatchError('Federated execution requires its per-run session.');

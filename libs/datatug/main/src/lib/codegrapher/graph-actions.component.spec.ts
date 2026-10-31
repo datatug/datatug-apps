@@ -1,3 +1,5 @@
+import type { IProjectRef } from '../core/project-context';
+import type { IProjectContext } from '../nav/nav-models';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { BehaviorSubject, of } from 'rxjs';
@@ -12,14 +14,14 @@ import fixture from './contract.fixture.json';
 const ref = { storeId: 'github.com', projectId: 'data@acme@project' };
 async function harness(
   project: () => Promise<unknown>,
-  projectRef = ref,
+  projectRef: IProjectRef = ref,
   address?: { org: string; repo: string },
 ) {
   const auth = new BehaviorSubject({
       status: 'authenticated',
       user: { uid: 'user' },
     }),
-    navigation = new BehaviorSubject({ ref: projectRef }),
+    navigation = new BehaviorSubject<IProjectContext>({ ref: projectRef }),
     security = signal('agent-scope-one');
   TestBed.configureTestingModule({
     imports: [GraphActionsComponent],
@@ -173,3 +175,30 @@ it('does not admit a delayed public-status response after account access changes
     'Save snapshot to repository',
   );
 });
+
+it.each([true, false])(
+  'passes Detective context only when the project admits its routes (dedicatedSpace=%s)',
+  async (dedicatedSpace) => {
+    const project = vi.fn(async () => parseDataGraph(fixture));
+    const privateRef = {
+      storeId: 'firestore',
+      spaceID: 'space',
+      projectId: 'project',
+    };
+    const { fx, navigation } = await harness(project, privateRef);
+    navigation.next({
+      ref: privateRef,
+      summary: { id: 'project', title: 'Project', access: 'protected', dedicatedSpace },
+    });
+    await fx.whenStable();
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    await fx.componentInstance.open();
+    expect(project).toHaveBeenCalledWith(
+      privateRef,
+      expect.any(AbortSignal),
+      dedicatedSpace
+        ? undefined
+        : expect.objectContaining({ kind: 'cloud', project: 'project' }),
+    );
+  },
+);

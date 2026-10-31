@@ -1,6 +1,6 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ErrorLogger } from '@sneat/core';
+import { ErrorLogger, type ILogErrorOptions } from '@sneat/core';
 import { BehaviorSubject, of, Subject } from 'rxjs';
 
 import { NewProjectService } from '../project/new-project/new-project.service';
@@ -71,6 +71,37 @@ describe('MenuProjectSelectorComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Cloud project');
     expect(fixture.nativeElement.querySelector('ion-select')?.getAttribute('label')).toBe('Project');
     expect(fixture.nativeElement.querySelector('ion-select')?.getAttribute('labelPlacement')).toBe('floating');
+  });
+
+  it('lists the open Space project once, at its brief, and selects that option', async () => {
+    const currentStoreId = new BehaviorSubject<string | undefined>('firestore');
+    const ref = { storeId: 'firestore', spaceID: 'space-1', projectId: 'proj-1' };
+    const currentProject = new BehaviorSubject<IProjectContext | undefined>({ ref, brief: { title: 'My first project', access: 'private' } });
+    await TestBed.configureTestingModule({
+      imports: [MenuProjectSelectorComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        provideMockErrorLogger(),
+        { provide: NewProjectService, useValue: { navigateToNewProjectPage: vi.fn() } },
+        { provide: DatatugNavContextService, useValue: { currentStoreId, currentProject, setCurrentProject: vi.fn() } },
+        { provide: DatatugNavService, useValue: { goProject: vi.fn() } },
+        { provide: DatatugStoreService, useValue: { getProjects: vi.fn(() => of([])) } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MenuProjectSelectorComponent);
+    fixture.componentRef.setInput('datatugUser', {
+      datatug: { stores: { firestore: { type: 'firestore', title: 'Cloud', projects: {
+        'space-1_proj-1': { spaceID: 'space-1', projectID: 'proj-1', title: 'My first project' },
+        personal: { title: 'Personal' },
+      } } } },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const choices = fixture.componentInstance.projects();
+    expect(choices.map(({ id }) => id)).toEqual(['space-1_proj-1', 'personal']);
+    expect(choices[0].ref).toEqual(ref);
+    expect(fixture.componentInstance.selectedChoiceId()).toBe('space-1_proj-1');
+    expect(fixture.componentInstance.selectedProjectTitle()).toBe('My first project');
   });
 
   it('selects the chosen project and navigates with its store context', async () => {
@@ -236,15 +267,23 @@ describe('MenuProjectSelectorComponent', () => {
     expect(fixture.componentInstance.projects()).toEqual([]);
   });
 
-  it('keeps saved project choices and reports an agent project-list error', async () => {
+  it('keeps the selected project and logs an asynchronous list failure inline without requesting a popup', async () => {
     const currentStoreId = new BehaviorSubject<string | undefined>(
       'http-localhost:8989',
     );
-    const currentProject = new BehaviorSubject<IProjectContext | undefined>(
-      undefined,
-    );
+    const currentProject = new BehaviorSubject<IProjectContext | undefined>({
+      ref: { storeId: 'http-localhost:8989', projectId: 'saved' },
+      summary: { id: 'saved', title: 'Saved project', access: 'private' },
+    });
     const projects = new Subject<IProjectBase[]>();
-    const logError = vi.fn();
+    const requestPopup = vi.fn();
+    // Match the ErrorLogger boundary: reporting requests a popup by default,
+    // unless the component explicitly keeps presentation in its own inline UI.
+    const logError = vi.fn(
+      (error: unknown, message?: string, options?: ILogErrorOptions) => {
+        if (options?.show !== false) requestPopup(error, message);
+      },
+    );
     await TestBed.configureTestingModule({
       imports: [MenuProjectSelectorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -269,26 +308,48 @@ describe('MenuProjectSelectorComponent', () => {
           'http-localhost:8989': {
             type: 'agent',
             title: 'Local',
-            projects: { saved: { title: 'Saved project' } },
+            projects: {
+              saved: { title: 'Saved project' },
+              another: { title: 'Another saved project' },
+            },
           },
         },
       },
     });
     fixture.detectChanges();
+    await fixture.whenStable();
+    expect(fixture.componentInstance.projectListState()).toBe('loading');
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Could not load all projects',
+    );
 
-    projects.error(new Error('agent is unavailable'));
-    fixture.detectChanges();
+    const failure = new Error('agent is unavailable');
+    projects.error(failure);
+    // The error arrives after the first rendered view; signals must repaint
+    // without another manual detectChanges pass in this zoneless component.
+    await fixture.whenStable();
 
     expect(fixture.componentInstance.projectListState()).toBe('error');
     expect(fixture.componentInstance.projects().map(({ id }) => id)).toEqual([
       'saved',
+      'another',
     ]);
     expect(fixture.nativeElement.textContent).toContain('Saved project');
+    expect(fixture.nativeElement.textContent).toContain('Another saved project');
     expect(fixture.nativeElement.textContent).toContain('Could not load all projects');
+    const selected = fixture.nativeElement.querySelector('ion-select') as
+      | (HTMLElement & { value?: string; selectedText?: string })
+      | null;
+    expect(selected).not.toBeNull();
+    expect(selected?.value).toBe('saved');
+    expect(selected?.selectedText).toBe('Saved project');
+    expect(logError).toHaveBeenCalledOnce();
     expect(logError).toHaveBeenCalledWith(
-      expect.any(Error),
+      failure,
       'Failed to list projects in the selected store',
+      { show: false },
     );
+    expect(requestPopup).not.toHaveBeenCalled();
   });
 
   it('keeps the current project selectable and exposes an accessible icon-only add action', async () => {

@@ -10,7 +10,10 @@ import {
   OnDestroy,
   inject,
   input,
+  signal,
 } from '@angular/core';
+import { addIcons } from 'ionicons';
+import { archiveOutline, chevronDown, chevronUp } from 'ionicons/icons';
 import {
   IonButton,
   IonButtons,
@@ -26,6 +29,7 @@ import {
   IDatatugProjectBriefWithIdAndStoreRef,
   IProjectAndStore,
 } from '../../../models/interfaces';
+import { uniqueProjectsByRef } from '../../../models/project-list';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import {
   DatatugUserService,
@@ -38,7 +42,10 @@ import { ISneatAuthState, SneatAuthStateService } from '@sneat/auth-core';
 import { STORE_TYPE_GITHUB } from '@sneat/core';
 import { NewProjectService } from '../../../project/new-project/new-project.service';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
-import { DEMO_PROJECT_REF } from '../../../nav/github-project-address';
+import {
+  DEMO_PROJECT_REF,
+  MY_DATA_PROJECT_REF,
+} from '../../../nav/github-project-address';
 import { IProjectContext } from '../../../nav/nav-models';
 import {
   forgetProjectCount,
@@ -53,8 +60,13 @@ const skeletonRowsFor = (count: number): readonly number[] =>
 
 interface DemoProjectOption {
   readonly project: IDatatugProjectBriefWithIdAndStoreRef;
+  /** Stable slot id: `data-demo-slot` and the `open-demo-<provider>` test id. */
   readonly provider: string;
+  /** Small caps line above the title. */
+  readonly label: string;
   readonly summary: string;
+  readonly action: string;
+  readonly visual: string;
 }
 
 @Component({
@@ -104,14 +116,23 @@ export class MyDatatugProjectsComponent implements OnDestroy {
 
   private readonly destroyed = new Subject<void>();
   public projects?: IProjectAndStore[];
-  // The shared demo lives in datatug/datatug-demo-project/demo-project-1.
-  // Its nested project id and address come from DEMO_PROJECT_REF.
+  /** Archived personal cloud projects, listed apart under a collapsed "Archived" row. */
+  protected readonly archivedProjects = signal<IProjectAndStore[]>([]);
+  protected readonly showArchived = signal(false);
+  // The shared demo lives in datatug/datatug-demo-project/demo-project-1 and "My DataTug Data" in datatug/my-data.
+  // Their project ids and addresses come from DEMO_PROJECT_REF and MY_DATA_PROJECT_REF.
   public demoProjects: IDatatugProjectBriefWithIdAndStoreRef[] = [
     {
       id: DEMO_PROJECT_REF.projectId,
       access: 'public',
       store: { ref: { type: STORE_TYPE_GITHUB, id: 'github.com' } },
       title: 'DataTug public demo',
+    },
+    {
+      id: MY_DATA_PROJECT_REF.projectId,
+      access: 'public',
+      store: { ref: { type: STORE_TYPE_GITHUB, id: 'github.com' } },
+      title: 'My DataTug Data',
     },
   ];
 
@@ -121,7 +142,18 @@ export class MyDatatugProjectsComponent implements OnDestroy {
     {
       project: this.demoProjects[0],
       provider: 'GitHub',
+      label: 'Public · GitHub',
       summary: 'Browse the project and three saved Chinook SQL examples.',
+      action: 'Open public demo',
+      visual: 'assets/home/demo-public-pencil.webp',
+    },
+    {
+      project: this.demoProjects[1],
+      provider: 'Account',
+      label: 'Your account',
+      summary: 'View your DataTug data with DataTug',
+      action: 'Open my data',
+      visual: 'assets/home/demo-my-data-pencil.webp',
     },
   ];
 
@@ -133,6 +165,7 @@ export class MyDatatugProjectsComponent implements OnDestroy {
   }
 
   constructor() {
+    addIcons({ archiveOutline, chevronDown, chevronUp });
     ensureImagePlaceholderStyles(inject(DOCUMENT));
     // OnPush + markForCheck: state is driven by an observable, so the component
     // is only re-checked when its own data emits (not when an unrelated change
@@ -147,7 +180,14 @@ export class MyDatatugProjectsComponent implements OnDestroy {
             !!datatugUserState?.record || datatugUserState.record === null;
           const { record } = datatugUserState;
           if (record || record == null) {
-            this.projects = allUserProjectsAsFlatList(record?.datatug?.stores);
+            const all = uniqueProjectsByRef(
+              allUserProjectsAsFlatList(record?.datatug?.stores),
+              (item) => item.ref,
+            );
+            this.projects = all.filter((item) => !item.project.archived);
+            this.archivedProjects.set(
+              all.filter((item) => item.project.archived),
+            );
           }
           if (datatugUserState.status === 'notAuthenticated') {
             forgetProjectCount();

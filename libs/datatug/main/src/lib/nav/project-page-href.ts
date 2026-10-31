@@ -1,6 +1,23 @@
 import { IProjectRef, isSharedProjectRef } from '../core/project-context';
 import { ProjectPage, tryProjectUrl, parseProjectUrl } from './nav-models';
 
+/**
+ * The page a link to a project opens when it names none: a Space project's home is its Overview,
+ * `/space/{spaceID}/store/firestore/project/{projectID}/overview` (first-cloud-project-journey AC projects-listed), so
+ * every link to it lands on that one address. Other projects keep their bare project address.
+ */
+export function projectHomePage(
+  ref: IProjectRef,
+  page: ProjectPage | undefined,
+): ProjectPage | undefined {
+  return page === undefined &&
+    isSharedProjectRef(ref) &&
+    !ref.projectApi &&
+    !ref.branch
+    ? 'overview'
+    : page;
+}
+
 /** Preserve a session only where that project's session routes admit the destination. */
 export function projectPageInCurrentSession(
   ref: IProjectRef,
@@ -70,7 +87,7 @@ export function projectPageHref(
   }
   const url = tryProjectUrl(
     ref,
-    projectPageInCurrentSession(ref, page, currentUrl),
+    projectPageInCurrentSession(ref, projectHomePage(ref, page), currentUrl),
   );
   return typeof url === 'string' ? url : '/';
 }

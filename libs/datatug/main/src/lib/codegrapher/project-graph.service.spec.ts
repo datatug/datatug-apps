@@ -348,3 +348,98 @@ it('omits denied private table metadata rather than retaining cached columns', a
   expect(JSON.stringify(result)).not.toContain('cached-secret');
   expect(result.diagnostics?.join(' ')).toContain('incomplete');
 });
+
+it.each([true, false])(
+  'collects the owning cloud/Detective metadata contract (dedicatedSpace=%s)',
+  async (dedicatedSpace) => {
+    const { service, api, dispatch, signal } = setup();
+    const cloudRef = {
+      storeId: 'firestore',
+      spaceID: 'space',
+      projectId: 'project',
+    };
+    api.summary.mockReturnValue(of({ title: 'Project', dedicatedSpace }));
+    dispatch.connectionCatalog.mockResolvedValue([
+      {
+        id: 'chinook-sqlite',
+        dataset: 'chinook',
+        storage: 'sqlite',
+        environments: ['dev'],
+        browserFixture: {
+          url: '/assets/showcase/chinook.sqlite',
+          bytes: 1007616,
+        },
+        fixtureSha256: 'a'.repeat(64),
+      },
+    ]);
+    const boards = vi.fn(() => of([{ id: 'sales', title: 'Sales' }]));
+    const board = vi.fn(() =>
+      of({ id: 'sales', rows: [{ queryId: 'orders' }] }),
+    );
+    Object.assign(TestBed.inject(ProjectAssetsReadService), {
+      environments: () => of([]),
+      boards,
+      board,
+      entities: () => of([]),
+    });
+    Object.assign(TestBed.inject(QueriesService), {
+      getLoadedQueriesFolder: () =>
+        of({ id: '~', items: [{ id: 'orders', title: 'Orders' }] }),
+    });
+    Object.assign(TestBed.inject(ProjectMeaningsService), {
+      catalog: () => of({ entities: [] }),
+    });
+    const state = vi.fn(() =>
+      of({ checks: [{ id: 'check', title: 'Check' }] }),
+    );
+    Object.assign(TestBed.inject(DetectiveClientService), { state });
+    vi.spyOn(service, 'context').mockResolvedValue({
+      id: 'scope',
+      name: 'Project',
+      href: 'https://datatug.app/space/space/store/firestore/project/project',
+      provider: 'Cloud',
+      generatedAt: new Date().toISOString(),
+    });
+    const detectiveContext = {
+      kind: 'cloud' as const,
+      storage: 'firestore' as const,
+      spaceID: 'space',
+      project: 'project',
+      principal: 'actor',
+    };
+    const graph = await service.project(cloudRef, signal, detectiveContext);
+    expect(boards).toHaveBeenCalledWith(
+      cloudRef,
+      dedicatedSpace ? 'dev' : undefined,
+    );
+    expect(board).toHaveBeenCalledWith(
+      cloudRef,
+      'sales',
+      dedicatedSpace ? 'dev' : undefined,
+    );
+    const source = graph.nodes.find((node) => node.kind === 'source');
+    if (dedicatedSpace) {
+      expect(source?.href).toBe(
+        'https://datatug.app/space/space/store/firestore/project/project/browser-db/chinook-sqlite',
+      );
+      expect(state).not.toHaveBeenCalled();
+      expect(graph.nodes.some((node) => node.kind === 'check')).toBe(false);
+      expect(graph.diagnostics).toContain(
+        'Check metadata is unsupported for this project.',
+      );
+    } else {
+      expect(source?.href).toBeUndefined();
+      expect(state).toHaveBeenCalledWith(detectiveContext);
+      expect(graph.nodes.some((node) => node.kind === 'check')).toBe(true);
+    }
+    const boardNode = graph.nodes.find((node) => node.kind === 'board');
+    const queryNode = graph.nodes.find((node) => node.kind === 'query');
+    expect(graph.edges).toContainEqual(
+      expect.objectContaining({
+        source: boardNode?.id,
+        target: queryNode?.id,
+        kind: 'uses',
+      }),
+    );
+  },
+);

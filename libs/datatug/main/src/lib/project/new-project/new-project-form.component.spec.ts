@@ -8,7 +8,7 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Router } from '@angular/router';
 import { addIcons } from 'ionicons';
-import { closeOutline, saveOutline } from 'ionicons/icons';
+import { addOutline, closeOutline } from 'ionicons/icons';
 import { type SpaceType } from '@sneat/core';
 import { SpaceService } from '@sneat/space-services';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
@@ -16,10 +16,11 @@ import { readGithubProjectId } from '@datatug/project-address';
 import type { IProjectRef } from '../../core/project-context';
 import { isValidProjectRef } from '../../core/project-context';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
-import { NewProjectFormComponent } from './new-project-form.component';
+import { NewProjectFormComponent, isNewProjectFormValid } from './new-project-form.component';
 import { sha256Hex } from './sha256-hex';
 import { DatatugNavService } from '../../services/nav/datatug-nav.service';
 import { ProjectService } from '../../services/project/project.service';
+import { CloudProjectApiService } from '../../services/project/cloud-project-api.service';
 import { ProjectQueryApiService } from '../../services/project/project-query-api.service';
 import { GithubConnectionService } from '../../services/repo/github/github-connection.service';
 import type {
@@ -35,7 +36,7 @@ import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
 
 // The app registers its icon set in main.ts. Mirror the icons this real
 // template uses so happy-dom renders embedded SVGs instead of fetching them.
-addIcons({ closeOutline, saveOutline });
+addIcons({ addOutline, closeOutline });
 
 const repo = {
   id: 12,
@@ -94,7 +95,10 @@ async function harness(
   const branches = vi.fn(() =>
     of({ branches: [{ name: 'main', head: 'main-head' }, { name: 'work', head: 'head' }], defaultBranch: 'main' }),
   );
-  const createCloud = vi.fn(() => of('cloud-id'));
+  const createCloud = vi.fn((request: { commandID: string; title: string }) => {
+    void request;
+    return of({ spaceID: 'space-new', projectID: 'cloud-id', environmentID: 'dev' });
+  });
   const createStatus = vi.fn(() => of({ ...created, status: 'pending_merge' }));
   const pendingGithubProjectSetups = vi.fn(() => of({ setups: [] as PendingGithubProjectSetup[], truncated: false }));
   const githubReauthorizationRequired = new Subject<{
@@ -153,7 +157,8 @@ async function harness(
           githubReauthorizationRequired,
         },
       },
-      { provide: ProjectService, useValue: { createNewProject: createCloud } },
+      { provide: ProjectService, useValue: { createNewProject: vi.fn() } },
+      { provide: CloudProjectApiService, useValue: { createCloudProject: createCloud } },
       { provide: GithubConnectionService, useValue: connection },
       { provide: SneatAuthStateService, useValue: { signInWith, authState } },
       {
@@ -213,6 +218,184 @@ async function harness(
   };
 }
 
+describe('pending GitHub setups belong to the GitHub store', () => {
+  const settle = async (h: { fixture: { detectChanges(): void; whenStable(): Promise<unknown> } }) => {
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+  };
+  const text = (h: { fixture: { nativeElement: HTMLElement } }) => h.fixture.nativeElement.textContent ?? '';
+
+  it('makes no call and shows nothing on the default Cloud store', async () => {
+    const h = await harness();
+    await settle(h);
+    expect(h.component.store()).toBe('cloud');
+    expect(h.pendingGithubProjectSetups).not.toHaveBeenCalled();
+    expect(text(h)).not.toContain('Pending GitHub project setups');
+  });
+
+  it('loads them when the address opens the form on the GitHub store', async () => {
+    const h = await harness(false, { store: 'github' });
+    await settle(h);
+    expect(h.pendingGithubProjectSetups).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads them once, when the user switches to GitHub and back and forth', async () => {
+    const h = await harness();
+    await settle(h);
+    h.component.storeChanged('github');
+    await settle(h);
+    h.component.storeChanged('cloud');
+    await settle(h);
+    h.component.storeChanged('github');
+    await settle(h);
+    expect(h.pendingGithubProjectSetups).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask for a signed-out visitor who picks GitHub', async () => {
+    const h = await harness(false, { store: 'github' }, false);
+    await settle(h);
+    expect(h.pendingGithubProjectSetups).not.toHaveBeenCalled();
+  });
+
+  it('keeps showing a failure on the GitHub store and drops it from the Cloud store', async () => {
+    const h = await harness(false, { store: 'github' });
+    h.pendingGithubProjectSetups.mockReturnValue(throwError(() => ({ status: 503 })));
+    await settle(h);
+    expect(text(h)).toContain('Pending GitHub project setups could not be loaded');
+    h.component.storeChanged('cloud');
+    await settle(h);
+    expect(text(h)).not.toContain('Pending GitHub project setups');
+  });
+
+  it('keeps setups it already found listed after a switch back to Cloud', async () => {
+    const h = await harness(false, { store: 'github' });
+    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
+    await settle(h);
+    h.component.storeChanged('cloud');
+    await settle(h);
+    expect(text(h)).toContain('Pending GitHub project setups');
+  });
+});
+
+describe('the primary submit sits right under the form', () => {
+  const submit = (h: { fixture: { nativeElement: HTMLElement } }) =>
+    h.fixture.nativeElement.querySelector('[data-testid=new-project-submit]') as HTMLElement | null;
+
+  it.each(['cloud', 'github'] as const)('renders a full-width primary button in the content, after the fields, for the %s store', async (store) => {
+    const h = await harness();
+    h.component.store.set(store);
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const button = submit(h);
+    expect(button).not.toBeNull();
+    expect(h.fixture.nativeElement.querySelector('ion-footer')).toBeNull();
+    expect(button?.closest('ion-content')).not.toBeNull();
+    expect(button?.getAttribute('expand')).toBe('block');
+    expect(button?.getAttribute('color')).toBe('primary');
+    const title = h.fixture.nativeElement.querySelector('[data-testid=new-project-title]') as HTMLElement;
+    expect(title.compareDocumentPosition(button as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Hydrated Ionic labels report no textContent under happy-dom; the markup is what renders.
+    expect(button?.querySelector('ion-label')?.innerHTML).toContain('Create new project');
+  });
+
+  it('puts Title first, as a labelled field, with a solid submit', async () => {
+    const h = await harness();
+    h.component.store.set('github');
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const inputs = [...h.fixture.nativeElement.querySelectorAll('ion-input, ion-select')] as HTMLElement[];
+    expect(inputs[0].getAttribute('data-testid')).toBe('new-project-title');
+    expect(inputs[0].getAttribute('label')).toBe('Title');
+    expect(inputs[0].hasAttribute('placeholder')).toBe(false);
+    expect(inputs[0].closest('ion-item')?.querySelector(':scope > ion-label')).toBeNull();
+    const button = submit(h);
+    expect(button?.getAttribute('fill')).toBeNull();
+    expect(button?.querySelector('ion-icon')?.getAttribute('name')).toBe('add-outline');
+  });
+
+  it('shows the title error only once the field was left or Create was pressed', async () => {
+    const h = await harness();
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const error = () => h.fixture.nativeElement.querySelector('[data-testid=new-project-title-error]');
+    expect(error()).toBeNull();
+    h.component.create();
+    await h.fixture.whenStable();
+    expect(error()).not.toBeNull();
+    expect(h.createCloud).not.toHaveBeenCalled();
+    h.component.title.set('Ok title');
+    await h.fixture.whenStable();
+    expect(error()).toBeNull();
+  });
+
+  it('keeps Create disabled until the form is valid', async () => {
+    const h = await harness();
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const disabled = () => (submit(h) as unknown as { disabled?: boolean }).disabled === true;
+    expect(disabled()).toBe(true);
+    h.component.title.set('My first project');
+    await h.fixture.whenStable();
+    expect(disabled()).toBe(false);
+    h.component.store.set('github');
+    await h.fixture.whenStable();
+    expect(disabled()).toBe(true);
+  });
+
+  it('makes Sign in to continue an outline button, so Create stays the one solid action', async () => {
+    const h = await harness(false, {}, false);
+    h.component.title.set('My first project');
+    h.component.create();
+    await h.fixture.whenStable();
+    const signIn = [...h.fixture.nativeElement.querySelectorAll('ion-button')].find((button) => (button as HTMLElement).innerHTML.includes('Sign in to continue')) as HTMLElement;
+    expect(signIn.getAttribute('fill')).toBe('outline');
+    expect(submit(h)?.getAttribute('fill')).toBeNull();
+  });
+
+  it.each([
+    ['github', undefined],
+    ['github', 'copy'],
+  ] as const)('lets a signed-out %s visitor (%s path) click Create and reach sign-in', async (store, path) => {
+    const h = await harness(false, {}, false);
+    h.component.store.set(store);
+    if (path === 'copy')
+      h.component.copySource.set({ kind: 'github-project', repositoryID: 1, owner: 'o', name: 'n', folder: 'f', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) } as never);
+    h.component.title.set('My first project');
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const button = submit(h) as HTMLElement & { disabled?: boolean };
+    expect(button.disabled).not.toBe(true);
+    button.click();
+    await h.fixture.whenStable();
+    expect(h.component['signInMessage']()).toContain('Sign in to create your project');
+    expect(h.fixture.nativeElement.innerHTML).toContain('Sign in to continue');
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it('labels the submit Copy project on the copy path', async () => {
+    const h = await harness();
+    h.component.copySource.set({ kind: 'github-project', repositoryID: 1, owner: 'o', name: 'n', folder: 'f', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) } as never);
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    expect(submit(h)?.querySelector('ion-label')?.innerHTML).toContain('Copy project');
+  });
+
+  it('disables the submit and shows a spinner while creating, repainted without manual change detection', async () => {
+    const h = await harness();
+    const pending = new Subject<{ spaceID: string; projectID: string; environmentID: string }>();
+    h.createCloud.mockReturnValueOnce(pending);
+    h.fixture.detectChanges();
+    h.component.title.set('Spin');
+    h.component.create();
+    await h.fixture.whenStable();
+    expect(submit(h)?.querySelector('ion-spinner')).not.toBeNull();
+    expect(submit(h)?.hasAttribute('disabled') || (submit(h) as unknown as { disabled?: boolean })?.disabled).toBeTruthy();
+    pending.error({ status: 503 });
+    await h.fixture.whenStable();
+    expect(submit(h)?.querySelector('ion-spinner')).toBeNull();
+  });
+});
+
 describe('project created notice', () => {
   it('opens the new cloud project and says it was created, with a Close button', async () => {
     const h = await harness();
@@ -220,8 +403,10 @@ describe('project created notice', () => {
     h.component.title.set('Sales');
     h.component.create();
     expect(h.nav.goProject).toHaveBeenCalledWith(
-      expect.objectContaining({ ref: { projectId: 'cloud-id', storeId: 'firestore' } }),
-      undefined,
+      expect.objectContaining({
+        ref: { projectId: 'cloud-id', storeId: 'firestore', spaceID: 'space-new' },
+      }),
+      'overview',
       { replaceUrl: true },
     );
     expect(h.toasts.create).toHaveBeenCalledWith(
@@ -639,7 +824,7 @@ describe('New project through authenticated common API', () => {
     expect(other.component.spaceID()).toBe('');
   });
 
-  it('keeps a valid checkout Space over a same-actor draft for Cloud creation', async () => {
+  it('restores a same-actor Cloud draft and creates the project in its own new Space', async () => {
     sessionStorage.setItem(
       'datatug:new-project:draft',
       JSON.stringify({
@@ -660,13 +845,10 @@ describe('New project through authenticated common API', () => {
       { A: { title: 'Space A' }, B: { title: 'Space B' } },
     );
     h.fixture.detectChanges();
-    expect(h.component.spaceID()).toBe('A');
     h.component.create();
-    expect(h.createCloud).toHaveBeenCalledWith('firestore', {
+    expect(h.createCloud).toHaveBeenCalledWith({
+      commandID: expect.stringMatching(/^[A-Za-z0-9_-]{1,128}$/),
       title: 'Saved project',
-      userIDs: [],
-      billingIntent: 'space_business',
-      spaceID: 'A',
     });
   });
 
@@ -743,18 +925,16 @@ describe('New project through authenticated common API', () => {
     expect(takeBusinessGithubContinuation('actor')).toBeUndefined();
   });
 
-  it('forwards the Business billing intent and selected Space to shared project creation', async () => {
+  it('creates a Cloud project in its own new Space even from a checkout Space link', async () => {
     const h = await harness(false, {
       spaceID: 'space',
       billingIntent: 'space_business',
     });
     h.component.title.set('Business project');
     h.component.create();
-    expect(h.createCloud).toHaveBeenCalledWith('firestore', {
+    expect(h.createCloud).toHaveBeenCalledWith({
+      commandID: expect.any(String),
       title: 'Business project',
-      userIDs: [],
-      billingIntent: 'space_business',
-      spaceID: 'space',
     });
   });
 
@@ -914,7 +1094,7 @@ describe('New project through authenticated common API', () => {
     expect(h.component.store()).toBe('github');
     expect(h.connection.oauthRepositories).toHaveBeenCalledTimes(1);
     const titleInput = h.fixture.nativeElement.querySelector(
-      'ion-input[placeholder="is required"]',
+      '[data-testid=new-project-title]',
     ) as (HTMLElement & { value?: string }) | null;
     expect(titleInput?.value).toBe('My private draft');
   });
@@ -1058,21 +1238,136 @@ describe('New project through authenticated common API', () => {
     expect(h.component.isCreatingSpace()).toBe(false);
     expect(h.create).not.toHaveBeenCalled();
   });
-  it('preserves the existing personal Cloud create contract', async () => {
+  it('creates a DataTug Cloud project in its own Space and lands on its Space Overview', async () => {
     const h = await harness();
-    h.component.title.set('Cloud');
+    h.component.title.set(' My first project ');
     h.component.create();
-    expect(h.createCloud).toHaveBeenCalledWith('firestore', {
-      title: 'Cloud',
-      userIDs: [],
-      billingIntent: 'personal_pro',
+    expect(h.createCloud).toHaveBeenCalledOnce();
+    expect(h.createCloud.mock.calls[0][0]).toEqual({
+      commandID: expect.stringMatching(/^[A-Za-z0-9_-]{1,128}$/),
+      title: 'My first project',
     });
     expect(h.nav.goProject.mock.calls[0][0].ref).toEqual({
       storeId: 'firestore',
       projectId: 'cloud-id',
+      spaceID: 'space-new',
     });
+    expect(h.nav.goProject.mock.calls[0][1]).toBe('overview');
     expect(h.nav.goProject.mock.calls[0][2]).toEqual({ replaceUrl: true });
     expect(h.create).not.toHaveBeenCalled();
+    expect(h.toasts.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Project "My first project" was successfully created.' }),
+    );
+  });
+
+  it('resends the same command id when a Cloud create is retried after a lost response', async () => {
+    const h = await harness();
+    h.createCloud.mockReturnValueOnce(throwError(() => ({ status: 503 })));
+    h.component.title.set('My first project');
+    h.component.create();
+    await h.fixture.whenStable();
+    expect(h.fixture.nativeElement.textContent).toContain('could not confirm the project was created');
+    // The outcome is unknown: the title locks and Create becomes a retry of the same command.
+    const page = h.component as unknown as { isCreateRetryLocked(): boolean };
+    expect(page.isCreateRetryLocked()).toBe(true);
+    expect(h.fixture.nativeElement.querySelector('[data-testid=new-project-submit] ion-label')?.innerHTML).toContain('Retry same project operation');
+    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}').cloudRetryLocked).toBe(true);
+    h.component.create();
+    expect(h.createCloud).toHaveBeenCalledTimes(2);
+    expect(h.createCloud.mock.calls[1][0].commandID).toBe(h.createCloud.mock.calls[0][0].commandID);
+    expect(h.nav.goProject).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, undefined])('treats a network failure (status %s) as uncertain and locks the retry', async (status) => {
+    const h = await harness();
+    h.createCloud.mockReturnValueOnce(throwError(() => ({ status })));
+    h.component.title.set('My first project');
+    h.component.create();
+    expect((h.component as unknown as { isCreateRetryLocked(): boolean }).isCreateRetryLocked()).toBe(true);
+  });
+
+  it('unlocks after a definitive 4xx refusal: nothing was created', async () => {
+    const h = await harness();
+    h.createCloud.mockReturnValueOnce(throwError(() => ({ status: 400 })));
+    h.component.title.set('My first project');
+    h.component.create();
+    await h.fixture.whenStable();
+    expect((h.component as unknown as { isCreateRetryLocked(): boolean }).isCreateRetryLocked()).toBe(false);
+    expect(h.fixture.nativeElement.textContent).toContain('The project could not be created');
+  });
+
+  it('keeps the Cloud command id in the saved draft across a reload', async () => {
+    const first = await harness(false, {}, false);
+    first.component.title.set('Kept');
+    first.component.create();
+    const saved = JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}');
+    expect(saved.cloudCommandID).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+    const second = await harness(false, {}, true, true);
+    second.fixture.detectChanges();
+    second.component.create();
+    expect(second.createCloud.mock.calls[0][0]).toEqual({ commandID: saved.cloudCommandID, title: 'Kept' });
+  });
+
+  it('mints a new command id after a 409 so the next Create makes a new project', async () => {
+    const h = await harness();
+    h.createCloud.mockReturnValueOnce(throwError(() => ({ status: 409 })));
+    h.component.title.set('Renamed');
+    h.component.create();
+    await h.fixture.whenStable();
+    expect(h.fixture.nativeElement.textContent).toContain('may already have created the project: check My projects');
+    h.component.create();
+    expect(h.createCloud.mock.calls[1][0].commandID).not.toBe(h.createCloud.mock.calls[0][0].commandID);
+  });
+
+  it('forgets the pending Create when sign-in fails, so nothing is created later without a click', async () => {
+    const h = await harness(false, {}, false);
+    h.signInWith.mockReturnValueOnce(Promise.reject(new Error('closed')));
+    h.component.title.set('My first project');
+    h.component.create();
+    await (h.component as unknown as { signInToContinue(): Promise<void> }).signInToContinue();
+    h.userState.next({ status: 'authenticated', user: { uid: 'actor' }, record: { spaces: {} } });
+    await Promise.resolve();
+    expect(h.createCloud).not.toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}').cloudCreateAfterSignInUntil).toBeUndefined();
+  });
+
+  it('forgets the pending Create when the visitor leaves the page', async () => {
+    const h = await harness(false, {}, false);
+    h.component.title.set('My first project');
+    h.component.create();
+    h.component.ionViewWillLeave();
+    h.userState.next({ status: 'authenticated', user: { uid: 'actor' }, record: { spaces: {} } });
+    await Promise.resolve();
+    expect(h.createCloud).not.toHaveBeenCalled();
+  });
+
+  it('does not resume an expired pending Create restored from the draft', async () => {
+    sessionStorage.setItem('datatug:new-project:draft', JSON.stringify({
+      store: 'cloud', title: 'Old', githubFolder: 'datatug', spaceTitle: '',
+      cloudCommandID: 'cmd-1', cloudCreateAfterSignInUntil: Date.now() - 1,
+    }));
+    const h = await harness(false, {}, true, true);
+    h.fixture.detectChanges();
+    await Promise.resolve();
+    expect(h.createCloud).not.toHaveBeenCalled();
+  });
+
+  it('asks a signed-out visitor to sign in at Create and then creates without retyping', async () => {
+    const h = await harness(false, {}, false);
+    h.component.title.set('My first project');
+    h.component.create();
+    expect(h.createCloud).not.toHaveBeenCalled();
+    expect(h.component['signInMessage']()).toContain('Sign in to create your project');
+    h.userState.next({
+      status: 'authenticated',
+      user: { uid: 'actor' },
+      record: { spaces: {} },
+    });
+    // Creation resumes in a microtask; no timer wait, so no real time passes.
+    await Promise.resolve();
+    expect(h.createCloud).toHaveBeenCalledOnce();
+    expect(h.createCloud.mock.calls[0][0].title).toBe('My first project');
+    expect(h.nav.goProject.mock.calls[0][0].ref).toMatchObject({ spaceID: 'space-new', projectId: 'cloud-id' });
   });
   it('creates on the explicitly chosen repository/Space/branch and shows the pending setup pull request', async () => {
     const h = await harness();
@@ -1941,7 +2236,7 @@ describe('New project through authenticated common API', () => {
       'Project creation was denied',
     );
     expect(
-      h.fixture.nativeElement.querySelector('ion-button ion-label').textContent,
+      h.fixture.nativeElement.querySelector('[data-testid=new-project-submit] ion-label').textContent,
     ).toBe('Create new project');
   });
   it('does not let repository refresh invalidate an in-flight successful create', async () => {
@@ -1984,5 +2279,35 @@ describe('New project through authenticated common API', () => {
     expect(
       h.fixture.nativeElement.querySelector('a[href="https://github.com/new"]'),
     ).toBeTruthy();
+  });
+});
+
+describe('isNewProjectFormValid', () => {
+  const complete = { title: 'My project', store: 'github' as const, signedIn: true, hasRepository: true, folderValid: true, hasSpace: true };
+  it.each([
+    ['a complete GitHub form', complete, true],
+    ['a Cloud form with a title', { ...complete, store: 'cloud' as const, hasRepository: false, hasSpace: false }, true],
+    ['a short title', { ...complete, title: ' a ' }, false],
+    ['a title over 30 characters', { ...complete, title: 'x'.repeat(31) }, false],
+    ['no repository', { ...complete, hasRepository: false }, false],
+    ['an invalid folder', { ...complete, folderValid: false }, false],
+    ['no Space', { ...complete, hasSpace: false }, false],
+    ['signed out on GitHub: the title alone, so Create can ask for sign-in', { ...complete, signedIn: false, hasRepository: false, folderValid: false, hasSpace: false }, true],
+    ['signed out with no title', { ...complete, signedIn: false, title: '' }, false],
+  ])('%s → %s', (_name, form, valid) => {
+    expect(isNewProjectFormValid(form)).toBe(valid);
+  });
+});
+
+describe('Cancel after an unconfirmed Cloud create', () => {
+  it('keeps the draft, so reopening retries the same command instead of making a second Space', async () => {
+    const h = await harness();
+    h.createCloud.mockReturnValueOnce(throwError(() => ({ status: 503 })));
+    h.component.title.set('My first project');
+    h.component.create();
+    const commandID = h.createCloud.mock.calls[0][0].commandID;
+    h.component.cancel();
+    const draft = JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}');
+    expect(draft).toMatchObject({ cloudCommandID: commandID, cloudRetryLocked: true, title: 'My first project' });
   });
 });

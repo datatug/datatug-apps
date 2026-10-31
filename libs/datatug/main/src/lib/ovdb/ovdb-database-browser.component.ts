@@ -36,7 +36,7 @@ import {
 import { ResultFooterComponent } from '../components/result-footer/result-footer.component';
 import { OvdbConfirmService } from './ovdb-confirm.service';
 import { displayOvdbValue, ovdbFormFields, type OvdbDisplayValue } from './ovdb-record-form';
-import { getOvdbRecord, ovdbCreateKeyField, OVDB_PAGE_SIZE, describeOvdbError, listOvdbRows, resetOvdbDatabase, type OvdbRow } from './ovdb-records';
+import { getOvdbRecord, ovdbCreateKeyField, OVDB_PAGE_SIZE, describeOvdbError, listOvdbRows, resetOvdbDatabase, type OvdbRow, type OvdbRowFilter } from './ovdb-records';
 import { ovdbCollectionSchema } from './ovdb-connection';
 import type { RelatedLogEvidenceLink } from '../pages/demo-logs/log-source-declarations';
 
@@ -242,6 +242,8 @@ export class OvdbDatabaseBrowserComponent {
   readonly basePath = input.required<readonly ProjectRouterCommand[]>();
   readonly navigationQuery = input<Record<string, unknown>>({});
   readonly table = input<string | undefined>(undefined);
+  /** Only the rows whose field equals the value (Related opens a linked table this way). */
+  readonly filter = input<OvdbRowFilter | undefined>(undefined);
   /** Explicit record → evidence links declared by a project (log-source-declarations.ts), never inferred from the OVDB engine. */
   readonly relatedEvidence = input<readonly RelatedLogEvidenceLink[]>([]);
   protected readonly relatedEvidenceTargets = computed(() => {
@@ -345,6 +347,7 @@ export class OvdbDatabaseBrowserComponent {
       const connection = this.connection();
       const table = this.table();
       const focusRecordId = this.focusRecordId();
+      this.filter();
       untracked(() => {
         this.descriptorOverride.set(undefined);
         this.selectedKey.set(undefined);
@@ -387,7 +390,7 @@ export class OvdbDatabaseBrowserComponent {
       return;
     }
     try {
-      const rows = await listOvdbRows(connection, table);
+      const rows = await listOvdbRows(connection, table, OVDB_PAGE_SIZE, this.filter());
       if (epoch !== this.#loadEpoch) return;
       this.rows.set(rows);
       const selectedFocusedKey = this.focusedRow()?.key === this.selectedKey() ? this.selectedKey() : undefined;

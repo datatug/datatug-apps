@@ -400,20 +400,24 @@ export const routes: Routes = [
     // DataTug profile only: app.incidentius.com serves the same bundle and has no demo.
     canMatch: [checkoutOrRoot],
     loadComponent: () =>
-      import('@sneat/datatug-main').then((m) => m.loadDemoSqlitePage()),
+      import('@sneat/datatug-main/app-runtime').then((m) =>
+        m.loadDemoSqlitePage(),
+      ),
   },
   {
     matcher: demoOvdbMatcher,
     // DataTug profile only, like /demo/sqlite.
     canMatch: [checkoutOrRoot],
     loadComponent: () =>
-      import('@sneat/datatug-main').then((m) => m.loadDemoOvdbPage()),
+      import('@sneat/datatug-main/app-runtime').then((m) =>
+        m.loadDemoOvdbPage(),
+      ),
   },
   {
     path: 'demo/logs',
     canMatch: [checkoutOrRoot],
     loadComponent: () =>
-      import('@sneat/datatug-main').then((m) => m.loadDemoLogsPage()),
+      import('@sneat/datatug-main/app-runtime').then((m) => m.loadDemoLogsPage()),
   },
   {
     matcher: legacyChinookDemoMatcher,
@@ -453,6 +457,31 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./debug-page.component').then((m) => m.DebugPageComponent),
   },
+  // DataTug's own join page for a project invite, `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`
+  // (first-cloud-project-journey REQ share-with-a-friend). Public: it shows the invite anonymously and asks for
+  // sign-in at Join. The page itself provides contactus's InviteService, so the app (the composition root), never
+  // datatug-main, imports `@sneat/extension-contactus`, and only in this lazily loaded chunk.
+  {
+    path: 'join/:spaceType',
+    loadChildren: async () => {
+      const [main, page] = await Promise.all([
+        import('@sneat/datatug-main'),
+        import('./join/datatug-join-page.component'),
+      ]);
+      return [
+        {
+          path: '',
+          providers: [
+            {
+              provide: page.JOIN_PROJECT_API,
+              useFactory: () => inject(main.ProjectSharingService),
+            },
+          ],
+          component: page.DatatugJoinPageComponent,
+        },
+      ];
+    },
+  },
   {
     // The side menu is lazy-loaded into the named "menu" outlet in the app
     // shell, so it is code-split out of the initial bundle and the router (not
@@ -460,12 +489,12 @@ export const routes: Routes = [
     path: '',
     outlet: 'menu',
     loadComponent: () =>
-      import('@sneat/datatug-main').then((m) => m.DatatugMenuComponent),
+      import('@sneat/datatug-main/app-runtime').then((m) => m.loadDatatugMenu()),
   },
   {
     path: '',
     loadChildren: async () => {
-      const main = await import('@sneat/datatug-main');
+      const main = await import('@sneat/datatug-main/app-runtime');
       return [
         {
           path: '',
@@ -480,7 +509,7 @@ export const routes: Routes = [
               }),
             },
           ],
-          loadChildren: () => main.DatatugRoutingModule,
+          loadChildren: () => main.loadDatatugRoutingModule(),
         },
       ];
     },
@@ -505,5 +534,5 @@ export const routes: Routes = [
 export const notFoundRoute: Routes[number] = {
   path: '**',
   loadComponent: () =>
-    import('@sneat/datatug-main').then((m) => m.loadNotFoundPage()),
+    import('@sneat/datatug-main/app-runtime').then((m) => m.loadNotFoundPage()),
 };

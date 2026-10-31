@@ -5,6 +5,8 @@ import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
 import { By } from '@angular/platform-browser';
+import { DOCUMENT } from '@angular/common';
+import { Window as FeedbackBrowserWindow } from 'happy-dom';
 import { ImproveItFeedbackComponent } from '@datatug/product-profiles';
 import { TestBed, DeferBlockBehavior } from '@angular/core/testing';
 import { AlertController } from '@ionic/angular';
@@ -51,6 +53,7 @@ function fileEvent(source: string): Event {
 }
 async function mounted(
   login: () => Promise<PublicationSession | null> = async () => null,
+  feedbackDocument?: Document,
 ) {
   let stored: QueryDockDraftWorkspace | null = null;
   const repository = {
@@ -78,6 +81,9 @@ async function mounted(
     imports: [App],
     deferBlockBehavior: DeferBlockBehavior.Playthrough,
     providers: [
+      ...(feedbackDocument
+        ? [{ provide: DOCUMENT, useValue: feedbackDocument }]
+        : []),
       { provide: QUERYDOCK_WORKSPACE, useValue: controller },
       { provide: QUERYDOCK_LOGIN, useValue: login },
       {
@@ -125,7 +131,166 @@ async function mounted(
     run,
   };
 }
+function feedbackSdkHarness() {
+  const browser = new FeedbackBrowserWindow({
+    url: 'https://querydock.run/sql/?private=QUERY_CANARY#HASH_CANARY',
+    settings: {
+      disableJavaScriptFileLoading: true,
+      disableIframePageLoading: true,
+    },
+  });
+  const doc = browser.document as unknown as Document;
+  const roots: ShadowRoot[] = [];
+  const append = doc.head.append.bind(doc.head);
+  const appendSpy = vi
+    .spyOn(doc.head, 'append')
+    .mockImplementation((...nodes) => {
+      for (const node of nodes)
+        if (node instanceof browser.HTMLScriptElement)
+          node.type = 'application/json';
+      append(...nodes);
+    });
+  const attach = browser.HTMLElement.prototype.attachShadow;
+  const attachSpy = vi
+    .spyOn(browser.HTMLElement.prototype, 'attachShadow')
+    .mockImplementation(function (options) {
+      const root = attach.call(this, options);
+      roots.push(root as unknown as ShadowRoot);
+      return root;
+    });
+  const source = readFileSync(
+    resolve(
+      process.cwd(),
+      'libs/datatug/product-profiles/src/lib/feedback/improveit-widget.production.fixture.txt',
+    ),
+    'utf8',
+  );
+  return {
+    doc,
+    roots,
+    load() {
+      const script = doc.querySelector<HTMLScriptElement>(
+        'script[src="https://improveit.now/widget.js"]',
+      );
+      if (!script)
+        throw new Error('Local feedback activation did not start the SDK');
+      const current = vi
+        .spyOn(doc, 'currentScript', 'get')
+        .mockReturnValue(script);
+      try {
+        new Function('window', 'document', 'location', source)(
+          browser,
+          doc,
+          browser.location,
+        );
+      } finally {
+        current.mockRestore();
+      }
+      script.dispatchEvent(new browser.Event('load') as unknown as Event);
+    },
+    close() {
+      appendSpy.mockRestore();
+      attachSpy.mockRestore();
+      browser.close();
+    },
+  };
+}
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  it('uses root English home with a retained internal alias and locale-safe navigation', async () => {
+    history.replaceState(null, '', '/en/');
+    const { component, fixture } = await mounted();
+    expect(component.homepage()).toBe(true);
+    expect(location.pathname).toBe('/en/');
+    component.navigateLocal(false, 'ru');
+    expect(location.pathname).toBe('/ru/');
+    expect(component.locale()).toBe('ru');
+    expect(
+      document
+        .querySelector('link[hreflang="x-default"]')
+        ?.getAttribute('href'),
+    ).toBe('https://querydock.run/');
+    component.navigateLocal(false, 'en');
+    expect(location.pathname).toBe('/');
+    expect(component.locale()).toBe('en');
+    expect(component.homepage()).toBe(true);
+    expect(document.title).toBe('Free SQL playground — QueryDock');
+    expect(
+      document.querySelector('link[rel="canonical"]')?.getAttribute('href'),
+    ).toBe('https://querydock.run/');
+    expect(
+      document.querySelector('link[hreflang="ru"]')?.getAttribute('href'),
+    ).toBe('https://querydock.run/ru/');
+    component.navigateLocal(true);
+    expect(location.pathname).toBe('/en/examples/');
+    expect(
+      document
+        .querySelector('link[hreflang="x-default"]')
+        ?.getAttribute('href'),
+    ).toBe('https://querydock.run/en/examples/');
+    fixture.destroy();
+  });
+  it('deletes a captured inactive row without selecting it or losing invalid active buffers', async () => {
+    history.replaceState(null, '', '/sql/#keep=context&q=vessels');
+    const { component, controller, fixture } = await mounted();
+    const original = controller.drafts.activeDraft().id;
+    component.duplicateFiddle();
+    const active = controller.drafts.activeDraft().id;
+    const raw = controller.snapshot();
+    component.parameterBuffers.set({ minimum: 'not a number' });
+    component.parameterErrors.set({ minimum: 'Invalid number' });
+    component.mappingBuffer.set('{broken');
+    const confirm = vi.spyOn(component, 'confirm').mockResolvedValue(false);
+    await component.deleteFiddle(original);
+    expect(controller.drafts.workspace().drafts).toHaveLength(2);
+    confirm.mockResolvedValue(true);
+    await component.deleteFiddle(original);
+    expect(controller.drafts.activeDraft().id).toBe(active);
+    expect(controller.snapshot()).toBe(raw);
+    expect(component.parameterBuffers()).toEqual({ minimum: 'not a number' });
+    expect(component.mappingBuffer()).toBe('{broken');
+    expect(location.hash).toBe('#keep=context&q=vessels');
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining('Online copies are unchanged'),
+    );
+    fixture.destroy();
+  });
+  it('locks duplicate deletion and atomically replaces the last confirmed draft', async () => {
+    history.replaceState(null, '', '/sql/#keep=context&q=vessels');
+    const { component, controller, fixture } = await mounted();
+    const original = controller.drafts.activeDraft().id;
+    let answer!: (value: boolean) => void;
+    const confirm = vi.spyOn(component, 'confirm').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const pending = component.deleteFiddle(original);
+    await component.deleteFiddle(original);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    answer(true);
+    await pending;
+    expect(controller.drafts.workspace().drafts).toHaveLength(1);
+    expect(controller.drafts.activeDraft().id).not.toBe(original);
+    expect(controller.snapshot().queries[0].sql).toBe('');
+    expect(component.deletingFiddle()).toBeNull();
+    expect(location.hash).toBe('#keep=context&q=query-1');
+    await controller.drafts.flush();
+    fixture.destroy();
+  });
+  it('keeps the local draft and releases the deletion guard after a confirmation error', async () => {
+    history.replaceState(null, '', '/');
+    const { component, controller, fixture } = await mounted();
+    const before = controller.drafts.workspace();
+    vi.spyOn(component, 'confirm').mockRejectedValue(
+      new Error('Confirmation unavailable'),
+    );
+    await component.deleteFiddle();
+    expect(controller.drafts.workspace()).toBe(before);
+    expect(component.deletingFiddle()).toBeNull();
+    expect(component.actionError()).toBe('Confirmation unavailable');
+    fixture.destroy();
+  });
   it('retains feedback and draft SQL through real local query selection and cold selected-query routes', async () => {
     history.replaceState(null, '', '/sql/#q=count');
     const { component, controller, fixture } = await mounted();
@@ -152,9 +317,70 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     history.replaceState(null, '', '/sql/#s=private&q=vessels');
     component.onQueryHashChange();
     await fixture.whenStable();
-    expect(component.feedbackAllowed()).toBe(false);
-    expect(feedback.disabled()).toBe(true);
+    expect(component.feedbackAllowed()).toBe(true);
+    expect(feedback.disabled()).toBe(false);
     fixture.destroy();
+  });
+  it('cancels delayed feedback through the real auth entry before parent inputs/render effects propagate', async () => {
+    history.replaceState(null, '', '/sql/');
+    const sdk = feedbackSdkHarness();
+    const result = deferred<PublicationSession | null>();
+    const { component, fixture } = await mounted(() => result.promise, sdk.doc);
+    try {
+      const node = fixture.debugElement.query(
+        By.directive(ImproveItFeedbackComponent),
+      );
+      const feedback = node.componentInstance as ImproveItFeedbackComponent;
+      node.nativeElement.querySelector('button').click();
+      const pending = component.signInOnline();
+      expect(component.feedbackAuthActive()).toBe(true);
+      expect(feedback.disabled()).toBe(false); // The parent has deliberately not rendered its new binding.
+      sdk.load();
+      expect(sdk.roots[0].querySelector('dialog')?.open).toBe(false);
+      expect(
+        sdk.roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+      ).toBeNull();
+      expect(sdk.doc.querySelector('[data-improveit-host]')).toBeNull();
+      result.resolve(null);
+      await pending;
+      await fixture.whenStable();
+      expect(sdk.roots[0].querySelector('dialog')?.open).toBe(false);
+    } finally {
+      fixture.destroy();
+      sdk.close();
+    }
+  });
+  it('remembers real auth entry and restoration while parent rendering is detached', async () => {
+    history.replaceState(null, '', '/sql/');
+    const sdk = feedbackSdkHarness();
+    const { component, fixture } = await mounted(async () => null, sdk.doc);
+    try {
+      const node = fixture.debugElement.query(
+        By.directive(ImproveItFeedbackComponent),
+      );
+      const feedback = node.componentInstance as ImproveItFeedbackComponent;
+      node.nativeElement.querySelector('button').click();
+      fixture.changeDetectorRef.detach();
+      const pending = component.signInOnline();
+      expect(component.feedbackAuthActive()).toBe(true);
+      await pending;
+      expect(component.feedbackAuthActive()).toBe(false);
+      expect(feedback.disabled()).toBe(false); // Neither auth transition reached the child input.
+      sdk.load();
+      expect(sdk.roots[0].querySelector('dialog')?.open).toBe(false);
+      expect(
+        sdk.roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+      ).toBeNull();
+      fixture.changeDetectorRef.reattach();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(sdk.roots[0].querySelector('dialog')?.open).toBe(false);
+      node.nativeElement.querySelector('button').click();
+      expect(sdk.roots[0].querySelector('dialog')?.open).toBe(true);
+    } finally {
+      fixture.destroy();
+      sdk.close();
+    }
   });
   it.each([
     'complete',
@@ -954,7 +1180,8 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     const { fixture, component, controller } = await mounted();
     expect(controller.snapshot().engine).toBe('postgres');
     expect(
-      fixture.nativeElement.querySelector('.run-card').textContent,
+      fixture.nativeElement.querySelector('.query-card .query-card-footer')
+        .textContent,
     ).toContain('Run');
     expect(fixture.debugElement.children.length).toBeGreaterThan(0);
     expect(

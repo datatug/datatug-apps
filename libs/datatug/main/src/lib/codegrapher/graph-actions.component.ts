@@ -291,7 +291,11 @@ export class GraphActionsComponent {
             await this.service.context(ref, storage.name, signal),
             storage,
           )
-        : await this.service.project(ref, signal, this.scope.context());
+        : await this.service.project(
+            ref,
+            signal,
+            this.scope.detectiveRoutesOpen() ? this.scope.context() : undefined,
+          );
       if (storage) await this.service.requireReadable(ref, signal);
       const graph = await this.navigation.seal(projected, ref);
       if (

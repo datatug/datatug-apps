@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
+import type { Locator } from '@playwright/test';
 
 const appOrigin = `http://127.0.0.1:${process.env['DATATUG_LOGS_E2E_PORT'] ?? '4342'}`;
 const adapterPort = Number(process.env['DATATUG_LOGS_ADAPTER_PORT'] ?? '6832');
@@ -51,6 +52,18 @@ function waitForAdapterExit(): Promise<void> {
   return new Promise((resolveExit) =>
     adapter?.once('exit', () => resolveExit()),
   );
+}
+
+/** Picks an option of an `ion-select` (popover interface) by its visible label. */
+async function chooseOption(select: Locator, label: string): Promise<void> {
+  const page = select.page();
+  // The previous choice's popover is still leaving the DOM when the next select opens; click only in the open one,
+  // and wait until it has closed so the next choice does not hit a detached radio.
+  const popover = page.locator('ion-popover:not(.overlay-hidden)');
+  await expect(popover).toHaveCount(0);
+  await select.click();
+  await popover.getByRole('radio', { name: label, exact: true }).click();
+  await expect(popover).toHaveCount(0);
 }
 
 async function waitForAdapter(): Promise<void> {
@@ -269,21 +282,21 @@ test.describe('Northwind order log investigation with the real local OVDB adapte
     await expect(selectedRow).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('.entry-details')).toContainText('Shipment update deferred');
     await page.setViewportSize({ width: 1280, height: 720 });
-    const severity = page.getByLabel('Severity');
-    await severity.selectOption('ERROR');
+    const severity = page.locator('ion-select[label="Severity"]');
+    await chooseOption(severity, 'ERROR');
     await page.getByRole('button', { name: 'Find evidence' }).click();
     await expect(page.locator('.log-grid .ag-row')).toHaveCount(1);
     await expect(page.locator('.log-grid')).toContainText('ERROR');
     await expect(page.locator('.log-grid')).not.toContainText('WARN');
 
-    await severity.selectOption('WARN');
+    await chooseOption(severity, 'WARN');
     await page.getByRole('button', { name: 'Find evidence' }).click();
     await expect(page.locator('.log-grid .ag-row')).toHaveCount(1);
     await expect(page.locator('.log-grid')).toContainText('retry_budget=0');
 
-    await severity.selectOption('');
-    const collection = page.getByRole('combobox', { name: 'Collection' });
-    await collection.selectOption('carrier_events');
+    await chooseOption(severity, 'All');
+    const collection = page.locator('ion-select[label="Collection"]');
+    await chooseOption(collection, 'Carrier events');
     await page.getByRole('button', { name: 'Find evidence' }).click();
     await expect(page.locator('.log-grid .ag-row')).toHaveCount(2);
     await page
@@ -294,7 +307,7 @@ test.describe('Northwind order log investigation with the real local OVDB adapte
       'at CarrierClient.createLabel(CarrierClient.java:91)',
     );
 
-    await collection.selectOption('fulfillment_events');
+    await chooseOption(collection, 'Fulfillment events');
     await page.getByLabel('Order ID').fill('11040');
     await page.getByRole('button', { name: 'Find evidence' }).click();
     await expect(page).toHaveURL(/[?&]collection=fulfillment_events&.*order=11040$/);

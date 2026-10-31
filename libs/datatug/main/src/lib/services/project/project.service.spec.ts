@@ -290,6 +290,25 @@ describe('ProjectService', () => {
       expect(sneatApi.post).not.toHaveBeenCalled();
     });
   });
+
+  describe('Space project lifecycle', () => {
+    it('archives and restores a Space project with the Space id', async () => {
+      sneatApi.post.mockReturnValue(of(null));
+      const service = TestBed.inject(ProjectService);
+      await firstValueFrom(service.setSpaceProjectArchived('S1', 'p1', true));
+      await firstValueFrom(service.setSpaceProjectArchived('S1', 'p1', false));
+      expect(sneatApi.post).toHaveBeenNthCalledWith(
+        1,
+        'datatug/projects/archive_project?store=firestore',
+        { spaceID: 'S1', project: 'p1', archived: true },
+      );
+      expect(sneatApi.post).toHaveBeenNthCalledWith(
+        2,
+        'datatug/projects/archive_project?store=firestore',
+        { spaceID: 'S1', project: 'p1', archived: false },
+      );
+    });
+  });
 });
 
 describe('ProjectService local summary HTTP context', () => {

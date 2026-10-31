@@ -7,7 +7,7 @@ import {
 } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ChecksPageComponent } from './checks-page.component';
 import { DetectiveClientService } from './detective-client.service';
@@ -638,5 +638,63 @@ describe('Check authoring expected values', () => {
       value: '7',
     });
     harness.fixture.destroy();
+  });
+
+  describe('Save Check in the rendered editor', () => {
+    function saveButton(root: HTMLElement): HTMLElement & { disabled: boolean } {
+      const button = Array.from(root.querySelectorAll('ion-button')).find(
+        (node) => node.textContent?.trim() === 'Save Check',
+      );
+      if (!button) throw new Error('Save Check is not rendered');
+      return button as HTMLElement & { disabled: boolean };
+    }
+
+    it('stays disabled with the reason beside it until ID, title and a step are valid', async () => {
+      const harness = await mount();
+      const root = harness.fixture.nativeElement as HTMLElement;
+      harness.page.startNew();
+      await harness.fixture.whenStable();
+      expect(saveButton(root).disabled).toBe(true);
+      expect(saveButton(root).previousElementSibling?.textContent).toContain(
+        'slug ID',
+      );
+      harness.page.updateDraft({ id: 'row-count-check', title: 'Row count' });
+      await harness.fixture.whenStable();
+      expect(saveButton(root).disabled).toBe(true);
+      expect(saveButton(root).previousElementSibling?.textContent).toContain(
+        'Add at least one step',
+      );
+      harness.page.addStep('query');
+      await harness.fixture.whenStable();
+      expect(saveButton(root).disabled).toBe(false);
+    });
+
+    it('shows a failed save next to Save Check and scrolls it into view', async () => {
+      const harness = await mount();
+      const root = harness.fixture.nativeElement as HTMLElement;
+      const scroll = vi.fn();
+      const original = HTMLElement.prototype.scrollIntoView;
+      HTMLElement.prototype.scrollIntoView = scroll;
+      try {
+        harness.page.startNew();
+        harness.page.updateDraft({ id: 'row-count-check', title: 'Row count' });
+        harness.page.addStep('query');
+        harness.page.updateStep(0, { queryId: 'orders' });
+        harness.client.action.mockReturnValueOnce(
+          throwError(() => new Error('The store refused this Check.')),
+        );
+        await harness.fixture.whenStable();
+        saveButton(root).click();
+        await vi.waitFor(() => expect(harness.page.error()).not.toBe(''));
+        await harness.fixture.whenStable();
+        const alert = saveButton(root).previousElementSibling as HTMLElement;
+        expect(alert.getAttribute('role')).toBe('alert');
+        expect(alert.textContent?.trim()).toBe(harness.page.error());
+        expect(root.querySelectorAll('[role="alert"]')).toHaveLength(1);
+        await vi.waitFor(() => expect(scroll).toHaveBeenCalled());
+      } finally {
+        HTMLElement.prototype.scrollIntoView = original;
+      }
+    });
   });
 });

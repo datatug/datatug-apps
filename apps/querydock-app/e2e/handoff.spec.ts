@@ -7,7 +7,7 @@ async function exported(page: Page) {
   if (opened) await options.locator('summary').click();
   const pending = page.waitForEvent('download');
   await page
-    .getByRole('button', { name: 'Download fiddle JSON', exact: true })
+    .getByRole('button', { name: 'Download snippet JSON', exact: true })
     .click();
   const stream = await (await pending).createReadStream();
   if (!stream) throw new Error('Missing download');
@@ -46,7 +46,7 @@ async function openHarbour(page: Page) {
   ).toBeEnabled();
   await page.locator('[data-example="harbour"] ion-button').click();
   await expect(
-    page.getByRole('button', { name: 'Open in DataTug', exact: true }),
+    page.getByTestId('snippet-actions').getByRole('button', { name: 'Open in DataTug', exact: true }),
   ).toBeEnabled();
 }
 test('handoff: unsaved complete snapshot crosses origins privately, creates a fresh DataTug draft and runs only explicitly', async ({
@@ -58,6 +58,7 @@ test('handoff: unsaved complete snapshot crosses origins privately, creates a fr
   const original = await exported(page);
   const popupPending = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const popup = await popupPending;
@@ -166,7 +167,7 @@ test('handoff: validated exact saved digest uses only pinned reference; edited s
   await page.goto(`/sql/${id}/3`);
   await expect(page.locator('.title-field input')).toHaveValue(snapshot.title);
   await expect(
-    page.getByRole('button', { name: 'Open in DataTug', exact: true }),
+    page.getByTestId('snippet-actions').getByRole('button', { name: 'Open in DataTug', exact: true }),
   ).toBeEnabled();
   await context.route(
     `https://querydock.run/api/querydock/fiddles/${id}/revisions/3`,
@@ -182,6 +183,7 @@ test('handoff: validated exact saved digest uses only pinned reference; edited s
   );
   const pending = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const target = await pending;
@@ -192,6 +194,7 @@ test('handoff: validated exact saved digest uses only pinned reference; edited s
   await page.locator('.title-field input').fill('Edited local cargo');
   const second = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const local = await second;
@@ -241,6 +244,7 @@ test('handoff: edits and local navigation fence pending compression before targe
   await openHarbour(page);
   const opened = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const popup = await opened;
@@ -254,6 +258,7 @@ test('handoff: edits and local navigation fence pending compression before targe
   );
   const next = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const stale = await next;
@@ -282,6 +287,7 @@ test('handoff: oversized complete snapshot downloads losslessly without upload a
   await expect(page.locator('.title-field input')).toHaveValue(value.title);
   const opened = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const reserved = await opened;

@@ -42,6 +42,9 @@
   .seg-preview {
     display: none;
   }
+  .preview-save {
+    display: none;
+  }
 }
 .block {
   display: grid;
@@ -176,4 +179,10 @@ h3 {
   min-width: 3.5rem;
   font-size: 0.8rem;
   color: var(--ion-color-medium-shade);
+}
+
+.save-row {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
 }
