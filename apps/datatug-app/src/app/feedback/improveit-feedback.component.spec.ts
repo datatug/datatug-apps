@@ -312,3 +312,20 @@ it.each(['disabled', 'config', 'parent-gate'] as const)(
     expect(doc.querySelector('[data-improveit-host]')).toBeNull();
   },
 );
+
+it('never creates a local frame from synthetic launcher activation or input/theme rendering', async () => {
+  const fixture = TestBed.createComponent(ImproveItFeedbackComponent);
+  fixture.componentRef.setInput('config', {
+    ...datatugFeedback(),
+    transport: 'local-frame',
+  });
+  fixture.componentRef.setInput('theme', 'dark');
+  await fixture.whenStable();
+  fixture.nativeElement.querySelector('button').click();
+  await fixture.whenStable();
+  expect(doc.querySelector('script,iframe,[data-improveit-host]')).toBeNull();
+  fixture.componentRef.setInput('disabled', true);
+  fixture.componentRef.setInput('disabled', false);
+  await fixture.whenStable();
+  expect(doc.querySelector('script,iframe,[data-improveit-host]')).toBeNull();
+});

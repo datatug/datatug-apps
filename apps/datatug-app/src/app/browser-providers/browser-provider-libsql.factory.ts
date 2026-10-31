@@ -2,7 +2,7 @@ import {
   LibSQLCursorError,
   LibSQLHttpError,
   LibSQLPipelineError,
-} from '@dal-go/dalgo2libsql';
+} from '@dalgo/dalgo2libsql';
 import { isQueryCancelledError } from '@dalgo/adapter-runtime';
 import { DOCUMENT_ID, type TugQLSchema } from '@dalgo/core';
 import {

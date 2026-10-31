@@ -1,7 +1,7 @@
 import {
   PostgrestHttpError,
   PostgrestRequestError,
-} from '@dal-go/dalgo2postgrest';
+} from '@dalgo/dalgo2postgrest';
 import { isQueryCancelledError } from '@dalgo/adapter-runtime';
 import type { TugQLSchema } from '@dalgo/core';
 import {

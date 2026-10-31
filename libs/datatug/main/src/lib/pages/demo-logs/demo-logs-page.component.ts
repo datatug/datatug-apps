@@ -19,7 +19,7 @@ import {
   IonBackButton, IonButton, IonButtons, IonCheckbox, IonContent, IonHeader, IonInput, IonItem, IonMenuButton,
   IonSelect, IonSelectOption, IonTitle, IonToolbar,
 } from '@ionic/angular';
-import { OpenVaultDbHttpError } from '@dalgo/ovdb/client';
+import { OpenVaultDbHttpError } from '@openvaultdb/client';
 import { fetchOvdbDescriptor, type OvdbConnection } from '../../ovdb/ovdb-connection';
 import { ovdbDatabase, type OvdbRow } from '../../ovdb/ovdb-records';
 import { LogSourceCatalogService } from './log-source-catalog.service';
