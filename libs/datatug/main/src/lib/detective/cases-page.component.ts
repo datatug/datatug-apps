@@ -8,11 +8,15 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   effect,
   inject,
   Injector,
   signal,
+  viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -167,6 +171,7 @@ export class CasesPageComponent {
   });
 
   private readonly route = inject(ActivatedRoute);
+  private readonly injector = inject(Injector);
   private readonly router = inject(Router);
   private readonly client = inject(DetectiveClientService);
   private readonly injector = inject(Injector);
@@ -206,6 +211,16 @@ export class CasesPageComponent {
   protected readonly message = signal('');
   protected readonly search = signal('');
   protected readonly draft = signal<DetectiveCase | undefined>(undefined);
+  /** What still blocks Save Case (shown beside it); '' once the required fields are valid. */
+  protected readonly draftRequiredProblem = computed(() => {
+    const draft = this.draft();
+    if (!draft) return '';
+    if (!detectiveSlug.test(draft.id))
+      return 'Give the Case a slug ID: lowercase letters, digits and hyphens, starting with a letter.';
+    if (!draft.title.trim()) return 'Give the Case a title.';
+    return '';
+  });
+  private readonly saveErrorRef = viewChild<ElementRef<HTMLElement>>('saveError');
   protected readonly scenarioDraft = signal<InvestigationScenario | undefined>(
     undefined,
   );
@@ -216,6 +231,15 @@ export class CasesPageComponent {
   );
   protected readonly contextText = signal('');
   protected readonly contextEnd = signal('');
+  /** A context name or value typed into the Add context row but not added yet. */
+  protected readonly hasUnflushedContext = computed(
+    () =>
+      !!(
+        this.contextName().trim() ||
+        this.contextText().trim() ||
+        this.contextEnd().trim()
+      ),
+  );
   protected readonly pastedText = signal('');
   protected readonly proposals = signal<ContextProposal[]>([]);
   protected readonly noteText = signal('');
@@ -849,7 +873,33 @@ export class CasesPageComponent {
     this.proposals.update((all) => all.filter((_, i) => i !== index));
   }
 
+  /** Brings the error next to Save Case into view after a failed save. */
+  private revealSaveError(): void {
+    if (!this.error()) return;
+    afterNextRender(
+      () =>
+        this.saveErrorRef()?.nativeElement.scrollIntoView?.({
+          block: 'center',
+          behavior: 'smooth',
+        }),
+      { injector: this.injector },
+    );
+  }
+
   protected async save(): Promise<void> {
+    try {
+      // A context value typed but not yet added is flushed, not silently dropped.
+      if (this.draft() && this.hasUnflushedContext()) {
+        this.addContext();
+        if (this.hasUnflushedContext()) return;
+      }
+      await this.saveDraft();
+    } finally {
+      this.revealSaveError();
+    }
+  }
+
+  private async saveDraft(): Promise<void> {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const item = this.draft();

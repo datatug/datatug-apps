@@ -1,13 +1,17 @@
 import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
 import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
+import { formDisclosure } from '../core/disclosure';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   Injector,
+  afterNextRender,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -87,6 +91,18 @@ interface WatchForm {
   cooldown: number;
   inputs: Record<string, { value: string; end: string }>;
   requirements: string;
+}
+/** Whether any Advanced settings field differs from a new Watch's default. */
+function advancedNonDefault(form: WatchForm): boolean {
+  const d = emptyForm();
+  return (
+    form.interval !== d.interval ||
+    form.initial !== d.initial ||
+    form.mode !== d.mode ||
+    form.recovery !== d.recovery ||
+    form.cooldown !== d.cooldown ||
+    !!form.requirements.trim()
+  );
 }
 const emptyForm = (): WatchForm => ({
   title: '',
@@ -271,6 +287,36 @@ export class WatchPageComponent {
       fields.includes(field) ? fields : [...fields, field],
     );
   }
+  private readonly saveErrorRef = viewChild<ElementRef<HTMLElement>>('saveError');
+  /** Whether the create/edit form (and so the error beside its Save) is shown. */
+  protected formOpen(): boolean {
+    return !!this.identity() && (this.isNew || this.editing());
+  }
+  /** Brings the error next to Save Watch into view after a failed save. */
+  private revealSaveError(): void {
+    if (!this.error() || !this.formOpen()) return;
+    afterNextRender(
+      () =>
+        this.saveErrorRef()?.nativeElement.scrollIntoView?.({
+          block: 'center',
+          behavior: 'smooth',
+        }),
+      { injector: this.injector },
+    );
+  }
+  /** Whether an Advanced settings field currently shows an error. */
+  protected advancedHasError(): boolean {
+    return !!(this.fieldError('interval') || this.fieldError('cooldown'));
+  }
+  /**
+   * Advanced settings: open when one of its fields has an error or holds a
+   * non-default value (an existing Watch's schedule); the details' own toggle
+   * writes it, and fixing an error never closes it.
+   */
+  protected readonly advancedOpen = formDisclosure({
+    error: () => this.advancedHasError(),
+    nonDefault: () => advancedNonDefault(this.form()),
+  });
   protected fieldError(field: string): string {
     if (!this.submitted() && !this.touched().includes(field)) return '';
     const form = this.form();
@@ -934,6 +980,14 @@ export class WatchPageComponent {
     }
   }
   protected async save() {
+    try {
+      await this.saveWatch();
+    } finally {
+      this.revealSaveError();
+    }
+  }
+
+  private async saveWatch() {
     const user = this.identity(),
       check = this.selectedCheck(),
       f = this.form(),

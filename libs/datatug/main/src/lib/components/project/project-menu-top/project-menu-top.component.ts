@@ -41,12 +41,19 @@ import {
   type ProjectRouterCommand,
 } from '../../../nav/project-page-href';
 import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalog';
+import { isSharedProjectRef } from '../../../core/project-context';
+import { ProjectIntroPanelStateService } from '../../../pages/signed-in/project/intro-panel/project-intro-panel-state.service';
+import {
+  PROJECT_INTRO_VIDEOS,
+  configuredIntroVideoSet,
+} from '../../../pages/signed-in/project/intro-panel/project-intro-videos';
 import { addIcons } from 'ionicons';
 import {
   briefcaseOutline,
   archiveOutline,
   chatbubblesOutline,
   idCardOutline,
+  playCircleOutline,
   warningOutline,
 } from 'ionicons/icons';
 
@@ -55,6 +62,7 @@ addIcons({
   briefcaseOutline,
   chatbubblesOutline,
   idCardOutline,
+  playCircleOutline,
   warningOutline,
 });
 
@@ -275,6 +283,23 @@ export class ProjectMenuTopComponent implements OnDestroy {
     this.projectState.set(value);
   }
   readonly metadataOnly = signal(false);
+  private readonly introPanel = inject(ProjectIntroPanelStateService);
+  private readonly introFilmConfigured = !!configuredIntroVideoSet(
+    inject(PROJECT_INTRO_VIDEOS).overview,
+  );
+  /** Only once the panel is hidden, only where it applies, and never when no Overview film is configured. */
+  protected readonly showIntroPanelItem = computed(() => {
+    const ref = this.projectState()?.ref;
+    return (
+      this.introFilmConfigured &&
+      !!ref &&
+      isSharedProjectRef(ref) &&
+      this.introPanel.state() === 'hidden'
+    );
+  });
+  protected showIntroPanel(): void {
+    this.introPanel.set('expanded');
+  }
   public currentFolder: Observable<string | undefined>;
 
   private destroyed = new Subject<void>();

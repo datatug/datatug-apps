@@ -19,16 +19,6 @@
           <ion-icon slot="icon-only" name="ellipsis-vertical" />
         </ion-button>
       }
-      @if (ctx.canWrite()) {
-        <ion-button
-          fill="solid"
-          data-action="save"
-          [disabled]="!canSubmit()"
-          (click)="save()"
-        >
-          {{ saving() ? 'Saving…' : 'Save' }}
-        </ion-button>
-      }
     </ion-buttons>
   </ion-toolbar>
 
@@ -312,6 +302,31 @@
             }
           </section>
         }
+
+        @if (ctx.canWrite()) {
+          <!-- Save sits right under the last field (UI bible forms.md § Submit),
+               never in the toolbar, with the reason it is disabled beside it. -->
+          <div class="save-row">
+            @if (saveBlockedReason(); as reason) {
+              <p class="hint" role="status" data-test="save-blocked-reason">
+                {{ reason }}
+              </p>
+            }
+            <ion-button
+              expand="block"
+              fill="solid"
+              color="primary"
+              data-action="save"
+              [disabled]="!canSubmit()"
+              (click)="save()"
+            >
+              @if (saving()) {
+                <ion-spinner name="dots" slot="start" />
+              }
+              {{ saving() ? 'Saving…' : isNew ? 'Create card' : 'Save card' }}
+            </ion-button>
+          </div>
+        }
       </div>
 
       <aside class="preview" [class.active]="tab() === 'preview'" aria-labelledby="preview-h">
@@ -379,6 +394,28 @@
           <p class="hint" role="status">
             Fix the problem shown on the Build tab to see the preview.
           </p>
+        }
+        @if (ctx.canWrite() && tab() === 'preview') {
+          <!-- Phones show one pane at a time: the Preview tab carries Save too
+               (wide screens show the editor's Save beside the preview). -->
+          <div class="save-row preview-save">
+            @if (saveBlockedReason(); as reason) {
+              <p class="hint" role="status">{{ reason }}</p>
+            }
+            <ion-button
+              expand="block"
+              fill="solid"
+              color="primary"
+              data-action="save-from-preview"
+              [disabled]="!canSubmit()"
+              (click)="save()"
+            >
+              @if (saving()) {
+                <ion-spinner name="dots" slot="start" />
+              }
+              {{ saving() ? 'Saving…' : isNew ? 'Create card' : 'Save card' }}
+            </ion-button>
+          </div>
         }
       </aside>
     </div>

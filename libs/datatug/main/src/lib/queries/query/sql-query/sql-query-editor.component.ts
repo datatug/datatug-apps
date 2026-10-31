@@ -39,7 +39,7 @@ import {
 } from '../../query-editor-state-service';
 import { distinctUntilChanged, takeUntil } from 'rxjs/operators';
 import { Subject } from 'rxjs';
-import { ViewDidEnter } from '@ionic/angular';
+import { ToastController, ViewDidEnter } from '@ionic/angular';
 import { QueriesService } from '../../queries.service';
 import { QueryContextSqlService } from '../../query-context-sql.service';
 import { ColumnsComponent } from './query-builder/columns.component';
@@ -130,6 +130,7 @@ export class SqlQueryEditorComponent implements OnDestroy, ViewDidEnter {
   private readonly coordinator = inject(Coordinator);
   private readonly queryEditorStateService = inject(QueryEditorStateService);
   private readonly envService = inject(EnvironmentService);
+  private readonly toasts = inject(ToastController);
 
   readonly currentProject = input<IProjectContext>();
 
@@ -586,9 +587,17 @@ export class SqlQueryEditorComponent implements OnDestroy, ViewDidEnter {
     setTimeout(() => this.executeQuery(), 1);
   }
 
+  /** Feedback without a blocking browser dialog. */
+  private say(message: string): void {
+    void this.toasts
+      .create({ message, duration: 3000, position: 'top' })
+      .then((toast) => toast.present())
+      .catch(() => undefined);
+  }
+
   executeQuery(): void {
     if (!this.activeEnv?.catalogId) {
-      alert('select target catalog 1st');
+      this.say('Select a target catalog first.');
       return;
     }
     const sqlCommandRequest: ISqlCommandRequest = {
@@ -722,7 +731,7 @@ export class SqlQueryEditorComponent implements OnDestroy, ViewDidEnter {
 
   public saveChanges(): void {
     if (!this.isChanged) {
-      alert('Query does not require saving as is not changed yet');
+      this.say('There are no changes to save.');
       return;
     }
     const currentProject = this.currentProject();

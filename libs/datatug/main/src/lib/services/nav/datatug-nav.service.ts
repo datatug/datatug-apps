@@ -17,6 +17,7 @@ import {
 } from '../../nav/nav-models';
 import { IProjectRef, isValidProjectRef } from '../../core/project-context';
 import {
+  projectHomePage,
   projectPageHref,
   projectPageInCurrentSession,
 } from '../../nav/project-page-href';
@@ -107,7 +108,8 @@ export class DatatugNavService {
       return;
     }
     const errMessage = 'Failed to navigate to project page ' + page;
-    const url = this.addressOf({ ...project.ref, storeId }, page, errMessage);
+    const ref = { ...project.ref, storeId };
+    const url = this.addressOf(ref, projectHomePage(ref, page), errMessage);
     if (url === undefined) {
       return;
     }

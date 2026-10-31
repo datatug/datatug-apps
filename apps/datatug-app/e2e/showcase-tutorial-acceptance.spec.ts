@@ -65,7 +65,11 @@ test('every guided stage opens the canonical full board without storing country 
   const source = process.env['DATATUG_E2E_GITHUB_FAKE'];
   test.skip(!source, 'paired candidate required');
   if (!source) return;
-  test.setTimeout(120_000);
+  // One cold board, then every tutorial stage reopened cold and closed back to the full board, each re-running the
+  // in-browser SQLite queries behind the cards. That is about 33 s on a loaded 18-core workstation; on a 2-vCPU CI runner
+  // with two workers the query work is several times slower and 120 s ran out while a card still showed "Running…"
+  // (run on #640's head f9c223de). The budget bounds a slow runner, it is not a performance target.
+  test.setTimeout(240_000);
   const before = readFileSync(
     join(source, 'demo-project-1/boards/showcase/board.json'),
     'utf8',

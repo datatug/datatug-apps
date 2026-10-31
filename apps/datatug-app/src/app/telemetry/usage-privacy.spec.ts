@@ -21,6 +21,13 @@ describe('usage privacy', () => {
       '/demo/logs',
     );
     expect(scrubUsagePath('/')).toBe('/');
+    // first-cloud-project-journey: the join link's invite, project and pin never leave; the page kinds stay.
+    expect(
+      scrubUsagePath('/join/group?id=invite_1&project=project_1#pin=1234'),
+    ).toBe('/join/:id');
+    expect(
+      scrubUsagePath('/space/space_1/store/firestore/project/project_1/share'),
+    ).toBe('/space/:id/store/:id/project/:id/share');
   });
 
   it('scrubs absolute addresses and leaves other text alone', () => {

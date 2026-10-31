@@ -201,6 +201,15 @@ describe('CardPageComponent', () => {
       expect(qn('[data-test="problem"]')?.textContent).toContain('letters, digits');
     });
 
+    it('offers Save on the Preview tab too, so a phone can save from the preview', async () => {
+      await create({ data: { newCard: true } });
+      expect(qn('[data-action="save-from-preview"]')).toBeNull();
+      await openTab('preview');
+      const fromPreview = q('[data-action="save-from-preview"]') as HTMLElement & { disabled: boolean };
+      expect(fromPreview.closest('aside.preview')).not.toBeNull();
+      expect(fromPreview.disabled).toBe((save() as never as { disabled: boolean }).disabled);
+    });
+
     it('refuses an id already used by another card', async () => {
       await create({
         data: { newCard: true },

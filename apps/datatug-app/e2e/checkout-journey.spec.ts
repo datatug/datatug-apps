@@ -1,4 +1,5 @@
 import { type Page } from '@playwright/test';
+import { waitForAngular } from './helpers/angular-ready';
 import { expect, test } from './helpers/demodb-guard';
 import { SIGN_IN_BUTTON, SIGN_IN_BUTTON_TEXT } from './helpers/sign-in-button';
 
@@ -19,11 +20,9 @@ const situations = [
 ];
 
 async function readyCheckout(page: Page, kind: 'authentication' | 'purchase') {
-  // A cold document can load before Angular restores the checkout route/account.
-  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
-    'ng-version',
-    /^\d/,
-  );
+  // The guard's navigation hook already waits for bootstrap after goto/reload; this also covers a checkout page reached by
+  // a full-document redirect (payment return, sign-in hand-off), which no page.goto call awaits.
+  await waitForAngular(page);
   const checkout = page.locator(
     `datatug-checkout-page.ion-page:not(.ion-page-hidden):not(.ion-page-invisible):has([data-checkout-page="${kind}"])`,
   );

@@ -10,6 +10,7 @@ import { ModalController } from '@ionic/angular';
 import { IProjectRef, isSharedProjectRef } from '../../core/project-context';
 import { projectPageHref } from '../../nav/project-page-href';
 import { AddDbServerComponent } from '../../db/modals/add-db-serve/add-db-server.component';
+import { AddDemoDbSheetComponent } from '../../db/modals/add-demodb/add-demodb-sheet.component';
 
 export type NewProjectItem = 'board' | 'meaning' | 'database';
 /** Each action reaches a real editor or offers an explicitly writable destination. */
@@ -17,7 +18,7 @@ export type NewProjectItem = 'board' | 'meaning' | 'database';
 export class ProjectItemCreationService {
   private get router(): Router { return this.injector.get(Router); }
   private readonly injector = inject(Injector);
-  async open(ref: IProjectRef | undefined, kind: NewProjectItem): Promise<void> {
+  async open(ref: IProjectRef | undefined, kind: NewProjectItem, options?: { readonly cloudProject?: boolean }): Promise<void> {
     const origin = this.router.url;
     ref = ref && {...ref};
     if (!ref || !(await this.injector.get(ProjectMutationService).allow(ref, `New ${kind}`))) return;
@@ -32,6 +33,16 @@ export class ProjectItemCreationService {
         canDismiss: async (_data, role) => role === 'created' || !pending,
       });
       if (this.router.url !== origin || !equalProjectRef(ref, context.current)) { await modal.dismiss(); return; }
+      await modal.present(); return;
+    }
+    if (kind === 'database' && options?.cloudProject === true && isSharedProjectRef(ref) && !ref.projectApi && !ref.branch) {
+      // A DataTug Cloud project adds DemoDB.dev samples through save_connection (journey REQ add-demodb-database).
+      const modal = await this.injector.get(ModalController).create({
+        component: AddDemoDbSheetComponent,
+        componentProps: { projectRef: ref },
+        breakpoints: [0, 0.6, 1],
+        initialBreakpoint: 0.6,
+      });
       await modal.present(); return;
     }
     if (kind === 'database') {

@@ -230,6 +230,7 @@ test('analytics: opt-in sends only safe manual pageviews and disables before pri
   await page
     .getByRole('textbox', { name: 'Schema', exact: true })
     .fill('CREATE TABLE private_schema_2947 (value TEXT);');
+  await page.locator('#seed-editor-tab').click();
   await page
     .getByRole('textbox', { name: 'Seed', exact: true })
     .fill("INSERT INTO private_schema_2947 VALUES ('private_seed_2947');");

@@ -165,12 +165,6 @@ const matchEntityFiles = (
         padding: 0;
         margin: 0;
       }
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 0.5rem;
-        margin-top: 1rem;
-      }
       .identity {
         overflow-wrap: anywhere;
       }
@@ -441,6 +435,22 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     }),
   });
 
+  /** A specific message for one field, once it was touched or a save was tried; `undefined` while it is fine. */
+  fieldError(name: 'conceptId' | 'name' | 'description'): string | undefined {
+    const control = this.form.controls[name];
+    if (!control.invalid || !(control.touched || this.submitted())) return undefined;
+    const errors = control.errors ?? {};
+    if (errors['required'])
+      return {
+        conceptId: 'Enter an ID.',
+        name: 'Enter a name.',
+        description: 'Enter a description.',
+      }[name];
+    if (errors['maxlength'])
+      return `The ${name === 'conceptId' ? 'ID' : name} can be at most ${errors['maxlength'].requiredLength} characters.`;
+    return 'Use lowercase letters, numbers and single hyphens, starting with a letter.';
+  }
+
   private readonly formPending = effect(() => {
     if (this.pending()) this.form.disable({ emitEvent: false });
     else this.form.enable({ emitEvent: false });
@@ -485,7 +495,8 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   /** Entity files are read once per project (and on Reload), not on every list/detail switch. */
   private readonly loadEntityFiles = effect((onCleanup) => {
     const ref = this.ref();
-    this.retryVersion();
+    // Reload (and coming back to the page) reads the files again instead of the cached list.
+    const forceReload = this.retryVersion() > 0;
     untracked(() => {
       this.entityFiles.set(undefined);
       this.entityFilesFailed.set(false);
@@ -496,7 +507,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
       return;
     }
     const subscription = untracked(() =>
-      this.entityService.getAllEntities(ref).subscribe({
+      this.entityService.getAllEntities(ref, forceReload).subscribe({
         next: (entities) => this.entityFiles.set(entities),
         error: () => {
           this.entityFiles.set([]);

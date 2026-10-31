@@ -5,7 +5,7 @@ import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AuthPanelComponent } from '@sneat/auth-ui';
 import {
-  IonAlert, IonButton, IonButtons, IonCheckbox, IonContent, IonFooter, IonHeader,
+  IonAlert, IonButton, IonButtons, IonCheckbox, IonContent, IonFooter, IonHeader, IonIcon,
   IonPopover, IonInput, IonItem, IonLabel, IonModal, IonNote, IonSelect, IonSelectOption,
   IonSpinner, IonTabBar, IonTabButton, IonTabs, IonTextarea, IonTitle, IonToolbar, IonIcon,
 } from '@ionic/angular';

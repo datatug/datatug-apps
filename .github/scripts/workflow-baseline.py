@@ -2,7 +2,7 @@
 """Find the latest verified successful CI or actual deploy SHA, or return none."""
 
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 import re
@@ -53,6 +53,16 @@ def pages(path, key):
     raise ValueError("GitHub pagination limit reached")
 
 
+DEPLOY_WORKFLOWS = ("ci.yml", "deploy.yml")
+# The job that publishes: `deploy / ...` in a manual deploy.yml run; `deploy-app / deploy / ...` when called from CI, or
+# plain `deploy-app` when CI skipped the call. Not the `deploy-app / deploy gate` and `deploy-receipt` jobs.
+PUBLISH_JOB = re.compile(r"deploy / .+|deploy-app( / deploy( / .+)?)?")
+
+
+# The jobs that prove a push to main verified its commit: the build, the unit tests and every gating lane.
+VERIFIED_PUSH_JOBS = {"build", "test", "deploy-gate"}
+
+
 def timestamp(value):
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value):
         raise ValueError("missing or malformed completion time")
@@ -66,12 +76,9 @@ def latest(mode):
         # Missing it only widens the classifier range to the full CI path.
         runs = json.loads(api("/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=100&page=1")).get("workflow_runs", [])
         candidates = [run for run in runs if run.get("id") != current and run.get("conclusion") == "success" and run.get("event") == "push"]
-        # Push CI verifies build and unit tests. Browser and real-agent suites
-        # are scheduled separately and must not be used as a push baseline.
-        required = {"build", "test", "deploy-gate"}
         for run in sorted(candidates, key=lambda item: timestamp(item.get("updated_at")), reverse=True):
             jobs = pages(f"/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
-            if not required.issubset({job["name"] for job in jobs if job.get("conclusion") == "success"}):
+            if not VERIFIED_PUSH_JOBS.issubset({job["name"] for job in jobs if job.get("conclusion") == "success"}):
                 return None
             sha = run.get("head_sha", "")
             return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
@@ -94,11 +101,16 @@ def latest(mode):
     if type(run_id) is not int or run_id <= 0 or run_id == current or marker_run.get("head_branch") != "main":
         return None
     run = json.loads(api(f"/actions/runs/{run_id}"))
-    workflow_identity = json.loads(api("/actions/workflows/deploy.yml"))
-    if (type(workflow_identity.get("id")) is not int or workflow_identity["id"] <= 0 or
-        run.get("id") != run_id or run.get("workflow_id") != workflow_identity["id"] or
-        workflow_identity.get("path") != ".github/workflows/deploy.yml" or
-        run.get("event") not in {"workflow_run", "workflow_dispatch"} or
+    # A merge deploys as jobs of ci.yml (event push); deploy.yml remains the manual button and the older receipts.
+    workflow_ids = set()
+    for name in DEPLOY_WORKFLOWS:
+        identity = json.loads(api(f"/actions/workflows/{name}"))
+        if (type(identity.get("id")) is not int or identity["id"] <= 0 or
+            identity.get("path") != f".github/workflows/{name}"):
+            return None
+        workflow_ids.add(identity["id"])
+    if (run.get("id") != run_id or run.get("workflow_id") not in workflow_ids or
+        run.get("event") not in {"push", "workflow_run", "workflow_dispatch"} or
         run.get("head_branch") != "main" or
         (run.get("head_repository") or {}).get("full_name") != os.environ["GITHUB_REPOSITORY"] or
         run.get("conclusion") != "success" or
@@ -106,8 +118,8 @@ def latest(mode):
         type(run.get("run_attempt")) is not int or run["run_attempt"] <= 0):
         return None
     jobs = pages(f"/actions/runs/{run_id}/jobs?filter=latest", "jobs")
-    receipt_jobs = [job for job in jobs if job.get("name") == "deploy-receipt" and job.get("conclusion") == "success"]
-    deploy_jobs = [job for job in jobs if job.get("name", "").startswith("deploy / ")]
+    receipt_jobs = [job for job in jobs if job.get("name") in {"deploy-receipt", "deploy-app / deploy-receipt"} and job.get("conclusion") == "success"]
+    deploy_jobs = [job for job in jobs if PUBLISH_JOB.fullmatch(job.get("name", ""))]
     if (len(receipt_jobs) != 1 or len(deploy_jobs) != 1 or deploy_jobs[0].get("conclusion") != "success" or
         timestamp(receipt_jobs[0].get("completed_at")) < timestamp(marker["created_at"])):
         return None
@@ -128,7 +140,11 @@ def latest(mode):
     # A later deploy may have published but failed before uploading a receipt.
     # Include failed, cancelled and running workflows, and old runs rerun late.
     # Only an explicit skipped reusable deploy job proves such a run harmless.
-    later = pages("/actions/workflows/deploy.yml/runs?branch=main", "workflow_runs")
+    # CI has far more runs than one bounded read, so it is read from a week before the receipt: a re-run older than
+    # that cannot publish anyway, because deploy-gate.sh refuses any commit that is not main's tip.
+    since = (timestamp(marker["created_at"]) - timedelta(days=7)).strftime("%Y-%m-%d")
+    later = (pages("/actions/workflows/deploy.yml/runs?branch=main", "workflow_runs") +
+             pages(f"/actions/workflows/ci.yml/runs?branch=main&event=push&created=%3E%3D{since}", "workflow_runs"))
     inspected = 0
     seen_marker_run = False
     for candidate in later:
@@ -145,7 +161,7 @@ def latest(mode):
         if inspected > 10:
             return None
         candidate_jobs = pages(f"/actions/runs/{candidate['id']}/jobs?filter=all", "jobs")
-        reusable = [job for job in candidate_jobs if job.get("name", "").startswith("deploy / ")]
+        reusable = [job for job in candidate_jobs if PUBLISH_JOB.fullmatch(job.get("name", ""))]
         if not reusable or any(job.get("conclusion") != "skipped" for job in reusable):
             return None
     return sha if seen_marker_run else None
@@ -156,6 +172,6 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 2 and sys.argv[1] in {"ci", "deploy"}:
             result = latest(sys.argv[1])
-    except (OSError, KeyError, ValueError, TypeError, AttributeError, zipfile.BadZipFile):
+    except Exception:  # noqa: BLE001 - no baseline only widens the range or takes the normal deployment path.
         pass
     print(result or "")

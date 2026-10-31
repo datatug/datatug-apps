@@ -662,4 +662,67 @@ describe('Self-hosted project Watch flow', () => {
     await pending;
     expect(instance.current()?.id).toBe(next.id);
   });
+
+  describe('the rendered Watch form', () => {
+    const typeInto = (root: HTMLElement, label: string, value: string, event = 'ionInput') => {
+      // A bound [label] is a property, not an attribute.
+      const field = Array.from(root.querySelectorAll('ion-input')).find(
+        (node) =>
+          node.getAttribute('label') === label ||
+          (node as HTMLElement & { label?: string }).label === label,
+      );
+      if (!field) throw new Error(`Missing ${label}`);
+      field.dispatchEvent(new CustomEvent(event, { detail: { value } }));
+    };
+    const advanced = (root: HTMLElement) =>
+      root.querySelector('form details.advanced') as HTMLDetailsElement;
+    const saveButton = (root: HTMLElement) =>
+      Array.from(root.querySelectorAll('form ion-button')).find(
+        (node) => node.textContent?.trim() === 'Save Watch',
+      ) as HTMLElement & { disabled: boolean };
+
+    it('opens Advanced settings on an interval error and keeps it open once fixed', async () => {
+      const f = await mount('watch/new');
+      const root = f.nativeElement as HTMLElement;
+      expect(advanced(root).open).toBe(false);
+      typeInto(root, 'Evaluate every (seconds)', '1');
+      typeInto(root, 'Evaluate every (seconds)', '', 'ionBlur');
+      await f.whenStable();
+      expect(advanced(root).open).toBe(true);
+      typeInto(root, 'Evaluate every (seconds)', '60');
+      await f.whenStable();
+      expect(advanced(root).open).toBe(true);
+      advanced(root).open = false;
+      advanced(root).dispatchEvent(new Event('toggle'));
+      await f.whenStable();
+      expect(advanced(root).open).toBe(false);
+    });
+
+    it('shows a failed save next to Save Watch and scrolls it into view', async () => {
+      const f = await mount('watch/new');
+      vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      const root = f.nativeElement as HTMLElement;
+      client.save.mockRejectedValueOnce(new Error('connection lost'));
+      const scroll = vi.fn();
+      const original = HTMLElement.prototype.scrollIntoView;
+      HTMLElement.prototype.scrollIntoView = scroll;
+      try {
+        typeInto(root, 'order_id (required)', '11045');
+        await f.whenStable();
+        expect(saveButton(root).disabled).toBe(false);
+        // Save Watch is the form's submit button.
+        root.querySelector('form')?.dispatchEvent(new Event('submit'));
+        await vi.waitFor(() =>
+          expect(root.querySelector('.form-actions [role="alert"]')).not.toBeNull(),
+        );
+        expect(
+          root.querySelector('.form-actions [role="alert"]')?.textContent,
+        ).toContain('connection lost');
+        expect(root.querySelectorAll('[role="alert"].error')).toHaveLength(1);
+        await vi.waitFor(() => expect(scroll).toHaveBeenCalled());
+      } finally {
+        HTMLElement.prototype.scrollIntoView = original;
+      }
+    });
+  });
 });

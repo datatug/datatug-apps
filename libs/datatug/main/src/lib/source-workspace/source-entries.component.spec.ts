@@ -46,6 +46,7 @@ describe('neutral source discovery lifetime', () => {
       identity: actor,
       context: () => ({ principal: actor() }),
       currentEnvironment: () => undefined,
+      detectiveRoutesOpen: () => true,
       scopeChanges$: changes,
     };
     TestBed.configureTestingModule({
@@ -103,6 +104,7 @@ describe('neutral source discovery lifetime', () => {
       identity: () => 'actor-a',
       context: () => ({ principal: 'actor-a' }),
       currentEnvironment: () => undefined,
+      detectiveRoutesOpen: () => true,
       scopeChanges$: changes,
     };
     TestBed.configureTestingModule({
@@ -131,5 +133,49 @@ describe('neutral source discovery lifetime', () => {
     );
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('section')).toBeNull();
+  });
+
+  it('discovers nothing on a DataTug Cloud project, and discovers once the summary says Detective/Shipping project', async () => {
+    const open = signal(false);
+    const discovered: string[] = [];
+    context.page = {
+      ref: () => ({ storeId: 'firestore', spaceID: 'S1', projectId: 'p' }),
+      identity: () => 'actor-a',
+      context: () => ({ principal: 'actor-a' }),
+      currentEnvironment: () => undefined,
+      detectiveRoutesOpen: open,
+      scopeChanges$: new Subject<string | undefined>(),
+    };
+    TestBed.configureTestingModule({
+      imports: [SourceEntriesComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: SOURCE_ADAPTER_REGISTRATIONS,
+          useValue: [
+            {
+              sourceId: 'shipping-working-copy',
+              discover: async (scope: { actor: string }) => {
+                discovered.push(scope.actor);
+                return { title: 'Shipping working copy' };
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(SourceEntriesComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(discovered).toEqual([]);
+    expect(fixture.componentInstance.loading()).toBe(false);
+    expect(fixture.nativeElement.querySelector('section')).toBeNull();
+    open.set(true);
+    await vi.waitFor(() =>
+      expect(fixture.nativeElement.textContent).toContain(
+        'Shipping working copy',
+      ),
+    );
+    expect(discovered).toEqual(['actor-a']);
   });
 });

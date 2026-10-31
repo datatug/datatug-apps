@@ -25,6 +25,12 @@ const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
 export const ENVIRONMENT_DETAILS_UNAVAILABLE = 'Environment connection details are unavailable for this connection or branch. Return to Environments to choose a supported project connection.';
 
+/** A project that lives on DataTug Cloud (Firestore store, a Space or the cloud project API), never behind the local agent. */
+const isHostedProject = (projectRef: IProjectRef): boolean =>
+  projectRef.storeId === 'firestore' ||
+  projectRef.spaceID !== undefined ||
+  projectRef.projectApi === 'cloud';
+
 const getEnvCacheKey = (projectRef: IProjectRef, env: string): string => {
   return JSON.stringify([
     projectRef.storeId,
@@ -81,6 +87,12 @@ export class EnvironmentService {
     }
     if (!env) {
       return throwError(() => '"env" is a required parameter');
+    }
+    // A Space or Cloud project has no local agent behind it: its environments are read through `environments/state`
+    // (the Overview's read), and the agent's `environment-summary` (connections, DB servers) does not exist for it.
+    // Asking localhost would be refused and shown as a DataTug Cloud error, so no request is made.
+    if (isHostedProject(projectRef)) {
+      return of({ id: env, title: env });
     }
     const github = isGithubStoreId(projectRef.storeId);
     if (projectRef.projectApi !== undefined || projectRef.spaceID !== undefined || (!github && (!isLocalProjectRef(projectRef) || projectRef.branch !== undefined)))

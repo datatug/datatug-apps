@@ -27,6 +27,12 @@
           <ion-icon name="create-outline" slot="icon-only" />
         </ion-button>
       }
+      @if (canAddToDashboard()) {
+        <ion-button class="query-action" data-testid="query-add-to-dashboard" fill="clear" color="medium" aria-label="Add to dashboard" title="Add to dashboard"
+          [disabled]="isChanged || queryState.isSaving" (click)="addToDashboardOpen.set(true)">
+          <ion-icon name="grid-outline" slot="icon-only" />
+        </ion-button>
+      }
       @if (queryValidatorsHref; as href) {
         <ion-button class="query-action" [href]="href" fill="clear" color="medium" aria-label="Edit query Validators" title="Validators">
           <ion-icon name="shield-checkmark-outline" slot="icon-only" />
@@ -34,6 +40,7 @@
       }
       <ion-button
         class="query-action query-save-button"
+        [title]="saveDisabledReason() || ''"
         [disabled]="!isChanged || semanticSaving() || queryState.isSaving || queryState.saveSupported === false || !canSaveQuery() || !!httpSaveProblem"
         [fill]="isChanged ? 'solid' : 'clear'"
         [color]="isChanged ? 'primary' : 'medium'"
@@ -60,6 +67,12 @@
 
 <ion-content color="light">
   @if (managementError()) { <p class="ion-padding" role="alert">{{ managementError() }}</p> }
+  @if (saveDisabledReason(); as reason) {
+    <!-- A changed query whose Save is disabled says why, right under Save. -->
+    <p class="ion-padding-horizontal" role="status" data-testid="query-save-blocked-reason">
+      <ion-text color="warning">{{ reason }}</ion-text>
+    </p>
+  }
   @if (publicSqlHandoffLoading()) {
     <p class="ion-padding" role="status" data-testid="public-sql-handoff-loading">Opening the public read-only query source…</p>
   }
@@ -571,7 +584,7 @@
     </ion-card>
   }
 
-  @if(isHostedProject && selectedWorkingCopy() === 'project' && isNativeSqlWorkspace()) {
+  @if(isHostedProject && !usesBrowserFixture() && selectedWorkingCopy() === 'project' && isNativeSqlWorkspace()) {
     <p class="ion-padding-horizontal">Hosted saved SQL query · source {{ queryDef()?.connectionId || 'not specified by this definition' }}. Current server admission controls execution.</p>
   }
   @if (canChoosePublicSqliteSource() && !isTugqlAuthorJourney() && !isQueryReadOnly()) {
@@ -597,30 +610,20 @@
   }
   @if (!isTugqlAuthorJourney() && (queryState.isNew || !queryState.title)) {
     <!-- The page header carries the title; this card is only for naming a new query. -->
+    <!-- A stacked label, not a placeholder-only field (UI bible forms.md § Labels). -->
     <ion-card>
       <ion-item>
         <ion-input
-          placeholder="Title - is required"
+          label="Title"
+          labelPlacement="stacked"
+          placeholder="Name this query"
+          data-testid="query-title-input"
           [readonly]="queryState.saveSupported === false && !project?.ref?.spaceID"
           [value]="queryState.title"
           [disabled]="queryState.isSaving"
           (ionChange)="queryTitleChanged($event)"
         />
-        @if (!isTextQueryWorkspace()) {
-          <ion-select interface="popover" slot="end">
-            <ion-select-option value="q1">Query #1</ion-select-option>
-            <ion-select-option value="q2">Query #2</ion-select-option>
-            <ion-select-option value="q3">Query #3</ion-select-option>
-            <ion-select-option value="q4">Query #4</ion-select-option>
-          </ion-select>
-        }
       </ion-item>
-      @if (!isTextQueryWorkspace()) {
-      <ion-item>
-        <ion-icon name="folder-outline" slot="start" />
-        <ion-input label="Folder" labelPlacement="start" readonly="true" value="/" />
-      </ion-item>
-      }
     </ion-card>
   }
 
@@ -1121,6 +1124,20 @@
             @if (isNativeSqlWorkspace()) {
               <ion-item lines="none"><ion-label class="ion-text-wrap"><p>Current SQL source · Not executed. Run remains explicit.</p></ion-label></ion-item>
               <pre class="ion-padding"><code>{{ queryBodyText() }}</code></pre>
+            } @else if (browserFixtureTugql()) {
+              @if (browserSqlPreview(); as preview) {
+                @if (preview.sql) {
+                  <ion-item lines="none"><ion-label class="ion-text-wrap"><p>SQLite SQL compiled in your browser · Not executed. Run remains explicit.</p></ion-label></ion-item>
+                  <pre class="ion-padding" data-testid="browser-sql-preview"><code>{{ preview.sql }}</code></pre>
+                  @if (preview.bindings) {
+                    <ion-item lines="none" data-testid="browser-sql-preview-bindings"><ion-label class="ion-text-wrap"><p>Bound values: {{ preview.bindings }}</p></ion-label></ion-item>
+                  }
+                } @else {
+                  <ion-item lines="none" data-testid="browser-sql-preview-error"><ion-label class="ion-text-wrap" color="danger"><p>{{ preview.error }}</p></ion-label></ion-item>
+                }
+              } @else {
+                <ion-item lines="none" data-testid="browser-sql-preview-loading"><ion-label class="ion-text-wrap"><p>Compiling the SQLite SQL for this TugQL query…</p></ion-label></ion-item>
+              }
             } @else {
               <ion-item lines="none"><ion-label class="ion-text-wrap"><p>SQL Preview is unavailable for this saved query's execution profile; this tab does not run or change the query.</p></ion-label></ion-item>
             }
@@ -1420,7 +1437,12 @@
           }
         </p>
       }
-      @if (isHostedProject) {
+      @if (isHostedProject && usesBrowserFixture()) {
+        <p class="ion-padding-horizontal" data-testid="browser-fixture-runtime-note">
+          Runs in your browser on the {{ browserFixtureConnection()?.title || browserFixtureConnection()?.id }} snapshot. Nothing is sent to the server, and drafts run without saving.
+        </p>
+      } @else if (isHostedProject && detectiveOpen()) {
+        <!-- Hosted Detective runs: not on a DataTug Cloud project (datatug-cloud has no Detective for it). -->
         <ion-item>
           <ion-label>Hosted environment</ion-label>
           <ion-select
@@ -1438,7 +1460,7 @@
         </ion-item>
         @if (hostedDetectiveError(); as error) {
           <p class="ion-padding-horizontal" role="alert">{{ error }}</p>
-        } @else if (hostedDetectiveState() && !hostedDetectiveState()?.capabilities?.canRun) {
+        } @else if (hostedUnavailableNotice()) {
           <p class="ion-padding-horizontal" role="status">Hosted execution is unavailable for this project.</p>
         }
         <sneat-datatug-evidence-share-panel [environment]="hostedEnvironment()" [disabled]="running() || retainedQueryPending()" (selected)="chooseQueryEvidence($event)" />
@@ -2236,6 +2258,25 @@
   <sneat-work-artifact-links [project]="project?.ref" kind="query" [identifier]="queryId || ''" />
   }
 </ion-content>
+
+<ion-modal
+  data-testid="add-to-dashboard-sheet"
+  [isOpen]="addToDashboardOpen()"
+  aria-label="Add to dashboard"
+  (didDismiss)="addToDashboardOpen.set(false)"
+>
+  <ng-template>
+    @if (project?.ref; as ref) {
+      <sneat-datatug-add-to-dashboard
+        [projectRef]="ref"
+        [environment]="addToDashboardEnvironment()"
+        [query]="{ id: queryId || '', title: queryState.title || queryDef()?.title }"
+        [columns]="addToDashboardColumns()"
+        (dismissed)="addToDashboardOpen.set(false)"
+      />
+    }
+  </ng-template>
+</ion-modal>
 
 <ion-modal
   data-testid="author-row-details-sheet"

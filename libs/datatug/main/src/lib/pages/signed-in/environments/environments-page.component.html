@@ -21,7 +21,7 @@
         !editing() &&
         !unresolved
       ) {
-        <ion-button (click)="add()">New environment</ion-button>
+        <ion-button color="primary" fill="solid" (click)="add()">New environment</ion-button>
       }
     </ion-buttons>
   <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions primary="New environment" /></ion-buttons>
@@ -79,16 +79,23 @@
               [disabled]="busy() || unresolved"
               (keyup.enter)="submit('create')"
             />
-            <ion-buttons slot="end"
-              ><ion-button
-                (click)="submit('create')"
-                [disabled]="busy() || unresolved || !name.trim()"
-                >Add</ion-button
-              ><ion-button (click)="cancel()" [disabled]="busy()"
-                >Cancel</ion-button
-              ></ion-buttons
-            >
           </ion-item>
+          <div class="page-actions">
+            <ion-button
+              expand="block"
+              (click)="submit('create')"
+              [disabled]="busy() || unresolved || !name.trim()"
+              >Add environment</ion-button
+            >
+            <ion-button
+              expand="block"
+              fill="clear"
+              color="medium"
+              (click)="cancel()"
+              [disabled]="busy()"
+              >Cancel</ion-button
+            >
+          </div>
         }
         @if (editing() && sort() !== 'order') {
           <ion-note class="reorder-note" data-testid="reorder-note"
@@ -196,12 +203,21 @@
     </sneat-datatug-list-card>
     @if (editing()) {
       <div class="page-actions">
-        <ion-button (click)="submit('order')" [disabled]="busy() || unresolved">
+        <ion-button
+          expand="block"
+          (click)="submit('order')"
+          [disabled]="busy() || unresolved"
+        >
           @if (busy()) {
             <ion-spinner slot="start" />
           }
           Save order</ion-button
-        ><ion-button fill="clear" (click)="cancel()" [disabled]="busy()"
+        ><ion-button
+          expand="block"
+          fill="clear"
+          color="medium"
+          (click)="cancel()"
+          [disabled]="busy()"
           >Cancel</ion-button
         >
       </div>

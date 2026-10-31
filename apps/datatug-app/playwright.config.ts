@@ -4,6 +4,7 @@ import {
   GITHUB_LIVE_MODE,
   demodbChromiumLaunch,
   demodbReporter,
+  flakyReporter,
   demodbServerEnv,
 } from './e2e/helpers/demodb-config';
 
@@ -58,6 +59,8 @@ export default defineConfig({
     'demo-postgresql*.spec.ts',
     'northwind-logs.spec.ts',
     'hosted-cloud-logs.spec.ts',
+    // Real datatug-cloud + Auth/Firestore emulators: e2e-first-cloud-project.
+    'first-cloud-project-journey.spec.ts',
     'showcase-live-measurement.spec.ts',
     'showcase-routing-ab.spec.ts',
     'query-grid-enterprise.spec.ts',
@@ -80,9 +83,15 @@ export default defineConfig({
   outputDir: '../../coverage/apps/datatug-app-e2e/results',
   fullyParallel: true,
   globalSetup: './e2e/helpers/demodb-fixtures-setup.ts',
+  // One retry in the offline CI lanes: a timing hiccup must not turn a whole run red, and flakyReporter keeps every
+  // such test visible. Never on a live lane, where a retry is another round of real requests.
+  retries: process.env['CI'] && !liveDevServer ? 1 : 0,
+  // A break that fails everything should report quickly, not run every test twice into the job timeout.
+  maxFailures: process.env['CI'] && !liveDevServer ? 10 : 0,
   reporter: [
     ['list'],
     demodbReporter,
+    flakyReporter,
     [
       'html',
       {
@@ -130,7 +139,8 @@ export default defineConfig({
         // so Angular dev metadata stays available, external hidden maps) and serve it through the owned
         // foreground static preview. The preview binds loopback only, answers cold routes from index.html, and
         // refuses public OVDB routes instead of forwarding them.
-        command: `pnpm nx run datatug-app:build:e2e-optimized && node tools/serve-datatug-preview.mjs`,
+        // DATATUG_E2E_PREBUILT: CI's app-bundle jobs already built this exact bundle.
+        command: `${process.env['DATATUG_E2E_PREBUILT'] ? '' : 'pnpm nx run datatug-app:build:e2e-optimized && '}node tools/serve-datatug-preview.mjs`,
         cwd: '../..',
         // Readiness uses the literal loopback address so the probe cannot pick ::1; the browser-side
         // baseURLs stay the required localhost/datatug.localhost hostnames.
@@ -169,6 +179,7 @@ export default defineConfig({
         'demo-postgresql*.spec.ts',
         'northwind-logs.spec.ts',
         'hosted-cloud-logs.spec.ts',
+        'first-cloud-project-journey.spec.ts',
         'showcase-live-measurement.spec.ts',
         'showcase-routing-ab.spec.ts',
         'query-grid-enterprise.spec.ts',

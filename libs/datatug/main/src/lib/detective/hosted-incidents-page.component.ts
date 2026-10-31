@@ -98,7 +98,7 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
         } }
         @if (mode() === 'list' && canWrite() && incidents()?.length && !loading() && !loadError() && !scopeLoading() && !scopeError()) {
           <ion-buttons slot="end">
-            <ion-button [routerLink]="newHref()" [queryParams]="{type: 'incident', environment: environment()}">Create Incident</ion-button>
+            <ion-button fill="solid" color="primary" [routerLink]="newHref()" [queryParams]="{type: 'incident', environment: environment()}">Create Incident</ion-button>
           </ion-buttons>
         }
       </ion-toolbar>
@@ -175,16 +175,18 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
                 <p role="status">You can view Incidents in this project, but cannot create them.</p>
               }
               @if (saveError()) { <p role="alert">{{ saveError() }}</p> }
+              <!-- Same submit shape as the local Report an incident page: one solid
+                   full-width primary right under the last field, Cancel clear. -->
               @if (savedIncident(); as saved) {
                 <p role="status">Incident saved. Open its detail to continue.</p>
-                <ion-button (click)="openSavedIncident()">Open saved Incident</ion-button>
+                <ion-button expand="block" fill="solid" color="primary" (click)="openSavedIncident()">Open saved Incident</ion-button>
               } @else {
-              <ion-button (click)="create()" [disabled]="!canWrite() || busy() || !title().trim() || !environment()">
+              <ion-button expand="block" fill="solid" color="primary" (click)="create()" [disabled]="!canWrite() || busy() || !title().trim() || !environment()">
                 @if (busy()) { <ion-spinner slot="start" name="dots" /> }
                 Create incident
               </ion-button>
               }
-              <ion-button fill="clear" [routerLink]="listHref()" (click)="cancelDraft()"
+              <ion-button expand="block" fill="clear" [routerLink]="listHref()" (click)="cancelDraft()"
                 [disabled]="busy()" [queryParams]="environmentQuery()">Cancel</ion-button>
             } @else {
               @if (loading()) {

@@ -57,6 +57,7 @@ import {
   SQLWidgetDef,
   TabsWidgetDef,
   TextWidgetDef,
+  resolveRowLink,
 } from '@datatug/board-models';
 import { IBoardContext } from '../../../../models/definition/board/board';
 import { IProjectRef } from '../../../../core/project-context';
@@ -69,10 +70,13 @@ import { QueryType } from '../../../../models/definition/query-def';
 import { IQueryDef } from '../../../../models/definition/query-def';
 import { firstValueFrom, fromEvent, takeUntil, timeout } from 'rxjs';
 import { QueriesService } from '../../../../queries/queries.service';
+import { MISSING_QUERY_PARAMETER } from '../../../../queries/query-parameter-binding';
 import { QueryDispatchService } from '../../../../queries/query-dispatch.service';
 import {
   QueryDispatchError,
   hasRuntimeTargetWithoutConnection,
+  isBrowserFixtureConnection,
+  type QueryRuntimeTarget,
 } from '../../../../queries/query-dispatch';
 import type { QueryRuntimeOption } from '../../../../queries/query-runtime-registry.service';
 import {
@@ -480,6 +484,7 @@ export class BoardWidgetComponent {
       sourceBindingId: this.sourceBindingId(),
       tutorial: this.sessionOnly(),
       context: this.boardContext(),
+      browserFixture: this.browserFixtureTarget(),
       actor: this.choices.actor(),
       runtime: this.selectedRuntimeId(),
       revision: this.dispatcher.runtimeRevision(),
@@ -669,6 +674,20 @@ export class BoardWidgetComponent {
   readonly unsupportedReason = signal<string | undefined>(undefined);
   readonly definitionLoading = signal(false);
   readonly definition = signal<IQueryDef | undefined>(undefined);
+  /**
+   * REQ browser-execution-target: on a DataTug Cloud board (hosted-cloud context), a widget whose saved query targets a
+   * connection pinned to a browser SQLite fixture runs in `browser-sqlite`, never on the server and never with hosted
+   * applied context. Other widgets keep the board's target.
+   */
+  readonly browserFixtureTarget = signal(false);
+  /** Set while the per-widget target of the loaded definition is being checked; Run waits for it. */
+  private readonly browserFixtureTargetCheck = signal<Promise<void> | undefined>(undefined);
+  /** The catalog entry could not be read: Run fails closed (never the board's hosted target) and checks again. */
+  readonly browserFixtureTargetFailed = signal(false);
+  /** The target this widget dispatches with: the per-widget browser override, else the board's. */
+  readonly effectiveExecutionTarget = computed<QueryRuntimeTarget | undefined>(() =>
+    this.browserFixtureTarget() ? { kind: 'browser-sqlite' } : this.boardContext()?.executionTarget,
+  );
   readonly workingCopies = signal<readonly QueryRuntimeOption[]>([]);
   readonly selectedRuntimeId = signal('snapshot');
   readonly remembered = computed(
@@ -878,6 +897,8 @@ export class BoardWidgetComponent {
       this.generation++;
       const generation = this.generation;
       this.definition.set(undefined);
+      this.browserFixtureTarget.set(false);
+      this.browserFixtureTargetFailed.set(false);
       this.workingCopies.set([]);
       if (!this.resultSnapshot()) this.ownSnapshot.set(undefined);
       this.runError.set(undefined);
@@ -909,6 +930,9 @@ export class BoardWidgetComponent {
           this.unsupportedReason.set(reason);
           if (!reason) {
             this.definition.set(definition);
+            const targetCheck = new AbortController();
+            onCleanup(() => targetCheck.abort());
+            this.browserFixtureTargetCheck.set(this.resolveBrowserFixtureTarget(ref, definition, generation, targetCheck.signal));
             if (
               definition.request.queryType === QueryType.TugQL
             ) {
@@ -960,7 +984,8 @@ export class BoardWidgetComponent {
       const eligible =
         definition &&
         !this.unsupportedReason() &&
-        ((this.showcase() && this.readBoardForRun()) || this.cardMode());
+        ((this.showcase() && this.readBoardForRun()) || this.cardMode() ||
+          (this.browserFixtureTarget() && !!this.readBoardForRun()));
       if (!eligible) return;
       untracked(() => {
         if (this.result() || this.attemptsStore()().has(identity)) return;
@@ -973,6 +998,58 @@ export class BoardWidgetComponent {
         });
       });
     });
+  }
+
+  /**
+   * Sets {@link browserFixtureTarget} from the project's own catalog entry for the saved query's connection. Returns
+   * the pending check, or `undefined` when the board's target applies without one.
+   */
+  private resolveBrowserFixtureTarget(
+    ref: IProjectRef,
+    definition: IQueryDef,
+    generation: number,
+    signal: AbortSignal,
+  ): Promise<void> | undefined {
+    const connectionId = definition.connectionId;
+    if (
+      this.boardContext()?.executionTarget?.kind !== 'hosted-cloud' ||
+      !isSharedProjectRef(ref) ||
+      !connectionId
+    )
+      return undefined;
+    // Started on the next microtask, so `check` is assigned before its own cleanup reads it.
+    const check: Promise<void> = Promise.resolve().then(async () => {
+      try {
+        const matches = (
+          await this.dispatcher.connectionCatalog({ projectRef: ref, signal })
+        ).filter((connection) => connection.id === connectionId);
+        if (this.generation === generation && !signal.aborted) {
+          this.browserFixtureTargetFailed.set(false);
+          this.browserFixtureTarget.set(
+            matches.length === 1 && isBrowserFixtureConnection(matches[0]),
+          );
+        }
+      } catch {
+        // Fail closed: without the entry the widget must not guess the board's hosted target.
+        if (this.generation === generation && !signal.aborted) this.browserFixtureTargetFailed.set(true);
+      } finally {
+        if (this.browserFixtureTargetCheck() === check) this.browserFixtureTargetCheck.set(undefined);
+      }
+    });
+    return check;
+  }
+
+  /** A query on the app's own Firestore connection runs in the browser, on the visitor's Firebase session. */
+  private async readsBrowserFirestore(
+    projectRef: IProjectRef,
+    definition: IQueryDef | undefined,
+  ): Promise<boolean> {
+    if (!definition) return false;
+    try {
+      return await this.dispatcher.readsBrowserFirestore({ projectRef, definition });
+    } catch {
+      return false;
+    }
   }
 
   private stillCurrent(
@@ -1052,6 +1129,7 @@ export class BoardWidgetComponent {
       this.selectedRuntimeId() === 'snapshot'
     )
       return 'Read-only OVDB server';
+    if (this.browserFixtureTarget()) return 'Browser SQLite (pinned snapshot)';
     switch (this.boardContext()?.executionTarget?.kind) {
       case 'local-agent':
         return 'Local agent';
@@ -1093,6 +1171,18 @@ export class BoardWidgetComponent {
     const path = this.widgetPath();
     const actor = this.choices.actor();
     const standalone = this.cardMode();
+    // A Run started while the per-widget target is still being checked waits for it, so it never goes to the server.
+    const targetCheck = this.browserFixtureTargetCheck();
+    if (targetCheck) await targetCheck;
+    const failedDefinition = this.browserFixtureTargetFailed() ? this.definition() : undefined;
+    if (failedDefinition && ref) {
+      const retry = new AbortController();
+      await this.resolveBrowserFixtureTarget(ref, failedDefinition, this.generation, retry.signal);
+      if (this.browserFixtureTargetFailed()) {
+        this.runError.set('This widget’s database could not be checked. Try Run again.');
+        return;
+      }
+    }
     if (
       !ref ||
       !boardId ||
@@ -1104,14 +1194,20 @@ export class BoardWidgetComponent {
       this.unsupportedReason()
     )
       return;
-    if (
+    const needsRuntime =
+      !this.browserFixtureTarget() &&
       !this.definition()?.federation &&
       !isSavedPublicChartQueryId(queryId) &&
       this.definition()?.request.queryType !== QueryType.SQL &&
       this.selectedRuntimeId() === 'snapshot' &&
       (!this.boardContext()?.executionTarget ||
-        this.boardContext()?.executionTarget?.kind === 'browser-sqlite')
-    ) {
+        this.boardContext()?.executionTarget?.kind === 'browser-sqlite');
+    const startGeneration = this.generation;
+    const browserFirestore =
+      needsRuntime && (await this.readsBrowserFirestore(ref, this.definition()));
+    // The inputs may have changed during the catalog read: this run no longer applies.
+    if (this.generation !== startGeneration || this.running()) return;
+    if (needsRuntime && !browserFirestore) {
       this.runError.set(
         'Choose an open working copy to run this structured query.',
       );
@@ -1140,7 +1236,7 @@ export class BoardWidgetComponent {
     this.runFailure.set(undefined);
     try {
       const originalNative =
-        this.boardContext()?.executionTarget?.kind === 'hosted-cloud' &&
+        this.effectiveExecutionTarget()?.kind === 'hosted-cloud' &&
         isSharedProjectRef(ref)
           ? this.nativeRunLifetime.capture(
               ref,
@@ -1280,9 +1376,13 @@ export class BoardWidgetComponent {
         throw new Error(
           'This saved query changed. Reopen the board before running it.',
         );
-      const selection = context?.evidenceSelection;
+      const executionTarget: QueryRuntimeTarget | undefined = browserFirestore
+        ? { kind: 'browser-firestore' }
+        : this.effectiveExecutionTarget();
+      // Applied evidence belongs to hosted runs; a browser-fixture widget ignores the hosted board's selection.
+      const selection = this.browserFixtureTarget() ? undefined : context?.evidenceSelection;
       const hosted =
-        context?.executionTarget?.kind === 'hosted-cloud' &&
+        executionTarget?.kind === 'hosted-cloud' &&
         isSharedProjectRef(ref);
       const native = hosted
         ? this.nativeRunLifetime.capture(
@@ -1339,8 +1439,8 @@ export class BoardWidgetComponent {
             environment: context?.environment,
             ...(selectedRuntimeId !== 'snapshot'
               ? { runtimeSelectionId: selectedRuntimeId }
-              : context?.executionTarget
-                ? { target: context.executionTarget }
+              : executionTarget
+                ? { target: executionTarget }
                 : {}),
             ...(context?.securityContextId
               ? { securityContextId: context.securityContextId }
@@ -1363,6 +1463,7 @@ export class BoardWidgetComponent {
             project: JSON.stringify(ref),
             environment: context?.environment,
             securityContextId: context?.securityContextId,
+            // Board-level target only: a per-card target would make a board store clear and abort siblings.
             executionTarget: context?.executionTarget,
             runtimeBinding: context?.runtimeBinding,
           })
@@ -1466,6 +1567,7 @@ export class BoardWidgetComponent {
                   'This board card needs a value for ',
                 ) ||
                 error.message.startsWith('This saved query changed.') ||
+                error.message.startsWith(MISSING_QUERY_PARAMETER) ||
                 error.message.startsWith('This chart source')))
               ? error.message
               : 'The saved query could not run. Try again or open the saved query to inspect it.'),
@@ -1778,6 +1880,32 @@ export class BoardWidgetComponent {
         ? JSON.stringify(value)
         : String(value);
   }
+
+  /** Where a result row links to, from the widget's row link. */
+  readonly rowHref = (
+    row: readonly { readonly value?: unknown }[],
+    columns: readonly { readonly name: string }[],
+  ): UrlTree | undefined => {
+    const link = this.sqlWidgetDef()?.sql?.rowLink;
+    const ref = this.projectRef();
+    if (!link || !ref) return undefined;
+    const target = resolveRowLink(
+      link,
+      Object.fromEntries(columns.map((column, i) => [column.name, row[i]?.value])),
+    );
+    if (!target) return undefined;
+    const href = projectPageHref(ref, ['board', target.boardId]);
+    if (href === '/') return undefined;
+    const tree = this.router.parseUrl(href);
+    const environment = this.boardContext()?.environment;
+    // The project's own address parts win over a row link parameter of the same name.
+    tree.queryParams = {
+      ...target.parameters,
+      ...tree.queryParams,
+      ...(environment ? { env: environment } : {}),
+    };
+    return tree;
+  };
 
   displayCell(cell: { readonly value?: unknown }): string {
     return cell.value == null ? 'NULL' : String(cell.value);

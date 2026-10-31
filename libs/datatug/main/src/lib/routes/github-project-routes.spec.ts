@@ -209,6 +209,7 @@ describe('the routes as registered', () => {
       '',
       'overview',
       'environments',
+      'share',
       'sources/:sourceId',
       'shipping',
       'boards/new',
@@ -219,6 +220,9 @@ describe('the routes as registered', () => {
       'card',
       'cards',
       'boards',
+      'browser-db/:connectionId/table/:table',
+      'browser-db/:connectionId',
+      'chat',
       'walkthrough/:walkthroughId',
       'walkthrough/:walkthroughId/:chapterId',
       'sessions',
@@ -254,7 +258,7 @@ describe('the routes as registered', () => {
       shared?.children
         ?.find((route) => route.path === 'query')
         ?.children?.map((r) => r.path),
-    ).toEqual([':queryId']);
+    ).toEqual(['', ':queryId']);
     expect(shared?.loadChildren).toBeUndefined();
     expect(shared?.redirectTo).toBeUndefined();
   });

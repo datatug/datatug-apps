@@ -62,7 +62,7 @@ describe('actual native Space router workspaces', () => {
           new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
       ),
     );
-    const project = new BehaviorSubject({ ref });
+    const project = new BehaviorSubject({ ref, summary: { id: 'same' } });
     TestBed.configureTestingModule({
       imports: [ProjectMenuComponent],
       providers: [

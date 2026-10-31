@@ -392,6 +392,12 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         ),
       ).not.toBeNull();
     });
+    it('keeps New entity for a local-agent project with a read-only catalog, linking the entity-file page', async () => {
+      service.catalog.mockReturnValue(of({ ...catalog, writable: false }));
+      project.next({ ref: { storeId: 'localhost:8989', projectId: 'p1' } });
+      const fixture = await render();
+      expect(fixture.componentInstance.newEntityHref()).toMatch(/\/project\/p1\/new-entity$/);
+    });
   });
   it('loads a cold field URL and returns to its entity; folder query links retain their ID', async () => {
     data.next({ meaningMode: 'field' });
@@ -498,6 +504,47 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
       ),
       { replaceUrl: true },
     );
+  });
+  it('shows a specific message under each field only after it was touched or a save was tried', async () => {
+    data.next({ meaningMode: 'new-entity' });
+    const fixture = await render(),
+      page = fixture.componentInstance;
+    expect(page.fieldError('conceptId')).toBeUndefined();
+    expect(page.fieldError('name')).toBeUndefined();
+    page.form.controls.conceptId.setValue('Bad ID');
+    expect(page.fieldError('conceptId')).toBeUndefined();
+    page.form.controls.conceptId.markAsTouched();
+    expect(page.fieldError('conceptId')).toContain('lowercase letters');
+    page.form.controls.conceptId.setValue('');
+    expect(page.fieldError('conceptId')).toBe('Enter an ID.');
+    expect(page.fieldError('name')).toBeUndefined();
+    page.form.controls.name.setValue('x'.repeat(513));
+    page.form.controls.name.markAsTouched();
+    expect(page.fieldError('name')).toBe('The name can be at most 512 characters.');
+    await page.save();
+    expect(page.fieldError('description')).toBe('Enter a description.');
+    expect(service.change).not.toHaveBeenCalled();
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelectorAll('ion-label[role="alert"]').length,
+    ).toBe(3);
+  });
+  it('disables Create while the form is invalid, and reads the entity files again on Reload', async () => {
+    project.next({ ref: { storeId: 'localhost:8989', projectId: 'p1' } });
+    data.next({ meaningMode: 'new-entity' });
+    const fixture = await render(),
+      page = fixture.componentInstance;
+    const create = () =>
+      fixture.nativeElement.querySelector('ion-button[type="submit"]') as HTMLElement & { disabled: boolean };
+    expect(create().disabled).toBe(true);
+    page.form.setValue({ conceptId: 'customer', name: 'Customer', description: 'A buyer' });
+    fixture.detectChanges();
+    expect(create().disabled).toBe(false);
+    expect(entityService.getAllEntities).toHaveBeenLastCalledWith(expect.anything(), false);
+    page.retry();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(entityService.getAllEntities).toHaveBeenLastCalledWith(expect.anything(), true);
   });
   it('retains form on provider failure and prevents referenced child or incomplete deletion', async () => {
     data.next({ meaningMode: 'new-entity' });

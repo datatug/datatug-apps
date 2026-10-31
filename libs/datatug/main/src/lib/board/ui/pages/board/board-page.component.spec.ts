@@ -159,6 +159,82 @@ describe('BoardPage - currentProject navigation', () => {
   });
 });
 
+describe('BoardPage - parameters from the URL', () => {
+  async function open(query: Record<string, string>) {
+    const board = {
+      id: 'b1',
+      title: 'B',
+      rows: [],
+      parameters: [
+        { id: 'projectId', type: 'string', defaultValue: 'fallback' },
+        { id: 'order', type: 'integer' },
+        { id: 'mode', type: 'string' },
+      ],
+    };
+    await TestBed.configureTestingModule({
+      imports: [BoardPageComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        provideMockErrorLogger(),
+        { provide: ProjectAssetsReadService, useValue: { board: vi.fn(() => of(board)) } },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: of({ get: (key: string) => query[key] ?? null }),
+            paramMap: of({ get: (key: string) => (key === routingParamBoard ? 'b1' : null) }),
+            snapshot: { paramMap: { get: () => 'b1' } },
+          },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: of({ ref: { storeId: 's1', projectId: 'p1' } }),
+            currentEnv: of(undefined),
+            setCurrentEnvironment: vi.fn(),
+          },
+        },
+        { provide: QueryParamsService, useValue: { setQueryParameter: vi.fn() } },
+      ],
+    })
+      .overrideComponent(BoardPageComponent, {
+        set: { imports: [], template: '', schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+      })
+      .compileComponents();
+    return TestBed.createComponent(BoardPageComponent).componentInstance;
+  }
+
+  // dashboards#ac:board-opens-with-url-parameter
+  it('sets a board parameter from the URL, over its default', async () => {
+    const page = await open({ projectId: 'p9' });
+    expect(page.boardContext().parameters?.['projectId']?.value).toBe('p9');
+  });
+
+  it('keeps the default when the URL has no value', async () => {
+    const page = await open({});
+    expect(page.boardContext().parameters?.['projectId']?.value).toBe('fallback');
+  });
+
+  // dashboards#ac:bad-url-parameter-refused
+  it('shows the parameter error for a bad value and sets nothing', async () => {
+    const page = await open({ order: 'abc' });
+    expect(page.parameterErrors()['order']).toBeTruthy();
+    expect(page.boardContext().parameters?.['order']).toBeUndefined();
+  });
+
+  it('applies a URL value once, so a later URL change keeps what the user typed', async () => {
+    const page = await open({ projectId: 'p9' });
+    const parameter = page.parameters()?.find((item) => item.def.id === 'projectId');
+    page.setParameterValue(parameter as never, 'typed');
+    (page as unknown as { applyUrlParameters(): void }).applyUrlParameters();
+    expect(page.boardContext().parameters?.['projectId']?.value).toBe('typed');
+  });
+
+  it('never reads a parameter named mode from the URL', async () => {
+    const page = await open({ mode: 'x' });
+    expect(page.boardContext().parameters?.['mode']).toBeUndefined();
+  });
+});
+
 describe('BoardPage - qualified read errors', () => {
   async function renderLoadError(error: unknown): Promise<string> {
     const project = {

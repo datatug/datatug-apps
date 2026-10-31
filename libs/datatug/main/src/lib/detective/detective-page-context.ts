@@ -9,6 +9,7 @@ import { IProjectContext } from '../nav/nav-models';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { agentBaseUrl } from '../services/repo/agent-url';
 import { DetectiveRequestContext } from './detective-client.service';
+import { detectiveRoutesOpen, projectKindOf } from '../core/project-kind';
 
 /** Project identity is derived from the project route, including cold deep links. */
 export function useDetectivePageContext() {
@@ -61,6 +62,13 @@ export function useDetectivePageContext() {
         }
       : undefined;
   });
+  /** What the project summary says the project is (`dedicatedSpace`): see {@link projectKindOf}. */
+  const projectKind = computed(() => projectKindOf(project()));
+  /**
+   * Detective, Shipping, Work and Watch may be called: false on a DataTug Cloud project (datatug-cloud refuses them)
+   * and while a Space project's summary has not said which kind it is. See {@link detectiveRoutesOpen}.
+   */
+  const routesOpen = computed(() => detectiveRoutesOpen(project()));
   /** Client-side fence only; the server remains the authority for access. */
   const identity = computed(() => {
     const request = context();
@@ -89,5 +97,7 @@ export function useDetectivePageContext() {
     unsupported,
     context,
     identity,
+    projectKind,
+    detectiveRoutesOpen: routesOpen,
   };
 }

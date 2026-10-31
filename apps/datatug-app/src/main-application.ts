@@ -1,10 +1,12 @@
 import { takeAgentLinkCode } from './app/agent-access/agent-link-code';
+import { sweepExpiredJoinInvites } from './app/join/join-invite-storage';
 import { provideCheckoutPurchaseRecovery } from './app/checkout/checkout-purchase-recovery';
 import { provideSubscriptionSettings } from './app/checkout/subscription-settings-provider';
 import { bootstrapApplication } from '@angular/platform-browser';
 import {
   ErrorHandler,
   inject,
+  provideAppInitializer,
   provideZonelessChangeDetection,
 } from '@angular/core';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
@@ -52,9 +54,16 @@ import {
   provideSneatAnalytics,
 } from '@sneat/logging';
 import { RANDOM_ID_OPTIONS, RandomIdService } from '@sneat/random';
-import { DATATUG_AGENT_BASE_URL } from '@sneat/datatug-semantic';
+import {
+  DATATUG_AGENT_BASE_URL,
+  DATATUG_AGENT_PROBE_ALLOWED,
+  provideProjectIntroVideos,
+} from '@sneat/datatug-semantic';
+import { provideCloudApiBases } from './app/errors/cloud-api-bases';
+import { datatugProjectIntroVideos } from './environments/project-intro-videos';
 import {
   agentBaseUrlOfPath,
+  agentProbeAllowedOnPath,
   explicitAgentOriginOfPath,
 } from './app/agent-base-url';
 import {
@@ -153,6 +162,8 @@ configureAgGrid(AG_GRID_LICENSE_KEY);
 
 bootstrapApplication(DatatugAppComponent, {
   providers: [
+    // The Overview films; an environment's own providers below may override them.
+    provideProjectIntroVideos(datatugProjectIntroVideos),
     ...datatugEnvironmentProviders,
     provideZonelessChangeDetection(),
     provideCheckoutAnalyticsPrivacy(),
@@ -191,6 +202,7 @@ bootstrapApplication(DatatugAppComponent, {
       },
     ),
     provideUsageEvents(),
+    provideCloudApiBases(),
     provideIonicAngular(),
     provideAnimationsAsync(),
     { provide: LOGGER_FACTORY, useValue: loggerFactory },
@@ -251,6 +263,11 @@ bootstrapApplication(DatatugAppComponent, {
       // project, at either of its addresses, no agent (it used to get the default local agent on its short address).
       useFactory: (): string => agentBaseUrlOfPath(location.pathname),
     },
+    // The default local agent's agent-info is probed only on a page it can serve: none on a Space or GitHub project.
+    {
+      provide: DATATUG_AGENT_PROBE_ALLOWED,
+      useValue: (): boolean => agentProbeAllowedOnPath(location.pathname),
+    },
     // Before the platform's auth bootstrap: whoever reads Firebase's pending
     // redirect result first gets it, and the platform reads it during start-up.
     // Reading ours later (from the new-project dialog) silently lost the
@@ -267,6 +284,8 @@ bootstrapApplication(DatatugAppComponent, {
       provideSneatAnalytics(datatugAppEnvironmentConfig),
       posthogStarted,
     ),
+    // A friend who never returns to a join page must not keep an invite's pin past its age.
+    provideAppInitializer(sweepExpiredJoinInvites),
     TopMenuService,
     TelegramAuthService,
     {

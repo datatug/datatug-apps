@@ -5,6 +5,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runFederatedQuery, type FederatedQueryResult } from './federated-query-executor';
+import { boundParameterValues } from './query-parameter-binding';
 import { federationReadsOvdb, IngitdbGithubSources, IngitdbSourceError } from './ingitdb-github-source';
 import { browserGitFileCache, freshnessTtlMs, gitFilePolicy, parseCacheControl, type CachedGitFile, type GitFileCache } from './ingitdb-github-cache';
 import { parseYaml } from '@ingitdb/client';
@@ -130,6 +131,50 @@ describe('inGitDB databases read straight from GitHub', () => {
     expect(rows.find((row) => row['iso2'] === 'CA')).toMatchObject({ currency: 'CAD', population: 41651653 });
     expect(requested.some(isOvdbRequest)).toBe(false);
     expect(result.provenance.source).toBe('GitHub (direct, no server)');
+  });
+
+  describe('with a parameter', () => {
+    const query = (boundParameters?: Record<string, string>): IQueryDef => {
+      const base = definition(worldMeta, [
+        'from: {database: geo, name: countries, alias: c}',
+        "where: {left: {field: id, source: c}, op: '==', right: {param: countryId}}",
+        'columns:',
+        '  - {field: id, source: c, as: id}',
+        '  - {field: iso3, source: c, as: iso3}',
+      ].join('\n'));
+      return { ...base, federation: { ...base.federation, boundParameters } } as IQueryDef;
+    };
+
+    // heterogeneous-sources#ac:federated-parameter-filters-rows
+    it('returns only the matching row', async () => {
+      serve();
+      expect(table(await run(query({ countryId: 'ca' })))).toEqual([{ id: 'ca', iso3: 'CAN' }]);
+    });
+
+    it('compares a number column with a number', async () => {
+      serve();
+      const base = definition(worldMeta, [
+        'from: {database: geo, name: countries, alias: c}',
+        "where: {left: {field: geonameid, source: c}, op: '==', right: {param: id}}",
+        'columns:',
+        '  - {field: id, source: c, as: id}',
+      ].join('\n'));
+      const bound = {
+        ...base,
+        federation: {
+          ...base.federation,
+          tables: [{ database: 'geo', name: 'countries', fields: ['id', 'geonameid'] }],
+          boundParameters: boundParameterValues({ id: { type: 'integer', value: '6251999' } }),
+        },
+      } as IQueryDef;
+      expect(table(await run(bound))).toEqual([{ id: 'ca' }]);
+    });
+
+    // heterogeneous-sources#ac:federated-parameter-never-ignored
+    it('refuses to run when the value is missing, naming the parameter', async () => {
+      serve();
+      await expect(run(query())).rejects.toThrow('This query needs a value for countryId.');
+    });
   });
 
   it('says the source is unavailable, without a URL, when GitHub does not answer', async () => {

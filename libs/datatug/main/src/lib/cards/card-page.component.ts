@@ -27,6 +27,7 @@ import {
   IonSegment,
   IonSegmentButton,
   IonSkeletonText,
+  IonSpinner,
   IonTextarea,
   IonToolbar,
 } from '@ionic/angular';
@@ -181,6 +182,7 @@ function move<T>(list: T[], index: number, delta: number): void {
     IonSegment,
     IonSegmentButton,
     IonSkeletonText,
+    IonSpinner,
     IonTextarea,
     IonToolbar,
   ],
@@ -306,6 +308,15 @@ export class CardPageComponent {
       !this.saving() &&
       !this.loading(),
   );
+  /** Why Save is disabled, shown beside it; undefined while it can save. */
+  protected readonly saveBlockedReason = computed<string | undefined>(() => {
+    if (this.saving() || this.loading() || this.canSubmit()) return undefined;
+    if (this.jsonError()) return 'Fix the JSON tab error before saving.';
+    const problem = this.problem();
+    if (problem) return `Not ready to save: ${problem}`;
+    if (!this.isNew && !this.dirty()) return 'No unsaved changes.';
+    return undefined;
+  });
   protected readonly parameters = computed<CardParameterDef[]>(
     () => this.card().parameters ?? [],
   );

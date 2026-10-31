@@ -42,6 +42,8 @@ test('real coordinator: existing Check creates a Watch with consent, observes an
     .getByLabel('Title', { exact: true })
     .fill('Order 11045 · carrier assignment failure');
   await page.getByLabel('order_id (required)').fill('11045');
+  // Scheduling fields live under Advanced settings (forms UX cleanup).
+  await page.getByText('Advanced settings', { exact: true }).click();
   await page.getByLabel('Evaluate every (seconds)').fill('10');
   await page.locator('ion-select[label="First observation"]').click();
   await page.getByRole('radio', { name: 'Notify if already matching' }).click();

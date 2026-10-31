@@ -88,6 +88,8 @@ describe('actual source adapter with neutral production route and owner discover
         principal: actor,
       }),
       currentEnvironment: () => undefined,
+      // A Detective/Shipping project: its summary lacks dedicatedSpace.
+      detectiveRoutesOpen: () => true,
       scopeChanges$: changes,
     };
     api.revision.mockReset().mockReturnValue(of(revision()));

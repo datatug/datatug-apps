@@ -1,4 +1,3 @@
-import { AlertController } from '@ionic/angular';
 import { ProjectLifecycleService } from '../../project/lifecycle/project-lifecycle.service';
 import { equalProjectRef } from '../../core/project-context';
 import { DemoMutationActionsComponent } from '../../project/new-project/demo-mutation-actions.component';
@@ -18,6 +17,7 @@ import {
   model,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -32,6 +32,7 @@ import {
   IonItem,
   IonItemDivider,
   IonLabel,
+  IonSpinner,
   IonText,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -113,6 +114,7 @@ addIcons({ lockClosedOutline, ellipsisVertical });
     IonButtons,
     IonItemDivider,
     IonBadge,
+    IonSpinner,
     IonText,
     TitleCasePipe,
   ],
@@ -247,6 +249,7 @@ export class QueriesTabComponent {
   // already resolves to the same `path: '~'` the field default already had.
   constructor() {
     this.destroyRef.onDestroy(() => this.queriesSub?.unsubscribe());
+    effect(() => { void this.newFolderInput()?.setFocus(); });
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe({
       next: (queryParams) => {
         const id = queryParams.get('folder') || '';
@@ -783,54 +786,48 @@ export class QueriesTabComponent {
   public canCreateFolder(): boolean {
     return this.supportsFolderMutations() && !!this.loadedCurrentFolder() && !this.creatingFolder() && !this.managingFolder() && !this.managingQuery();
   }
-  private readonly alerts = inject(AlertController);
-  async newFolder(): Promise<void> {
+  /** The inline form preserves the loaded authority until the create response is accepted. */
+  protected readonly newFolderOpen = signal(false);
+  protected readonly newFolderName = signal('');
+  protected readonly newFolderBusy = this.creatingFolder;
+  protected readonly newFolderError = signal<string | undefined>(undefined);
+  protected readonly newFolderValid = computed(() => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(this.newFolderName().trim()));
+  private readonly newFolderInput = viewChild<IonInput>('newFolderInput');
+  newFolder(): void {
     if (!this.canCreateFolder()) return;
+    this.newFolderName.set('');
+    this.newFolderError.set(undefined);
+    this.newFolderOpen.set(true);
+  }
+  protected cancelNewFolder(): void {
+    if (!this.creatingFolder()) this.newFolderOpen.set(false);
+  }
+  protected async createFolder(): Promise<void> {
+    if (!this.canCreateFolder() || !this.newFolderValid()) return;
     const project = this.project(), parentFolder = this.currentFolder, loaded = this.loadedFolderTree(), authority = this.folderAuthority();
+    const name = this.newFolderName().trim();
     if (!project || !parentFolder || !this.loadedCurrentFolder()) return;
+    if (parentFolder.folders?.some(folder => folder.id === name)) {
+      this.newFolderError.set('A folder with this name already exists.'); return;
+    }
     const current = () => !this.destroyRef.destroyed && authority === this.folderAuthority() &&
       loaded === this.loadedFolderTree() && parentFolder === this.currentFolder && !!this.loadedCurrentFolder();
     this.creatingFolder.set(true);
-    this.folderError.set('');
+    this.newFolderError.set(undefined);
     try {
-      const validName = (value: string | undefined) => !!value && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(value) &&
-        !parentFolder.folders?.some(folder => folder.id === value);
-      const dialog = await this.alerts.create({
-        header: 'New query folder',
-        message: 'Start with a letter or digit. Use letters, digits, dots, underscores or hyphens (up to 128 characters).',
-        inputs: [{name: 'name', type: 'text', placeholder: 'Folder name', attributes: {maxlength: 128}}],
-        buttons: [{text: 'Cancel', role: 'cancel'}, {text: 'Create folder', role: 'confirm', handler: (values) => {
-          if (!current()) return false;
-          if (!validName(values.name?.trim())) {
-            dialog.message = 'Enter a unique name starting with a letter or digit, using only letters, digits, dots, underscores or hyphens (up to 128 characters).';
-            return false;
-          }
-          return true;
-        }}],
-      });
-      if (!current()) { dialog.remove(); return; }
-      const dismissed = dialog.onDidDismiss();
-      await dialog.present();
-      const lifetime = effect(() => { if (!current()) void dialog.dismiss(undefined, 'scope-changed'); }, {injector: this.injector});
-      try {
-        const result = await dismissed;
-        const name = result.data?.values?.name?.trim();
-        if (result.role !== 'confirm' || !validName(name) || !current()) return;
-        const folder = await firstValueFrom(this.queriesService.createQueryFolder(project.ref, parentFolder.path, name)
-          .pipe(takeUntilDestroyed(this.destroyRef)));
-        if (!current()) return;
-        if (!folder || folder.id !== name) throw new Error('The created folder identity was not confirmed.');
-        // Reload the authoritative tree: an empty folder must survive a fresh
-        // provider read, and its parent must remain the same loaded tree.
-        const path = `${parentFolder.path}/${folder.id}`;
-        this.currentFolder = {id: folder.id, path};
-        this.parentFolders = [];
-        this.updateUrlWithCurrentFolder();
-        this.fetchFolder(project.ref, path, this.rootFolder());
-        this.changeDetectorRef.markForCheck();
-      } finally { lifetime.destroy(); }
+      const folder = await firstValueFrom(this.queriesService.createQueryFolder(project.ref, parentFolder.path, name)
+        .pipe(takeUntilDestroyed(this.destroyRef)));
+      if (!current()) return;
+      if (!folder || folder.id !== name) throw new Error('The created folder identity was not confirmed.');
+      const path = `${parentFolder.path}/${folder.id}`;
+      this.newFolderOpen.set(false);
+      this.currentFolder = {id: folder.id, path};
+      this.parentFolders = [];
+      this.updateUrlWithCurrentFolder();
+      this.fetchFolder(project.ref, path, this.rootFolder());
+      this.changeDetectorRef.markForCheck();
     } catch {
-      if (current()) this.folderError.set('The folder could not be created. Check your connection and try again.');
+      if (current()) this.newFolderError.set('The folder could not be created. Check your connection and try again.');
     } finally { this.creatingFolder.set(false); }
   }
 

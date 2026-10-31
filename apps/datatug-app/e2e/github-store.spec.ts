@@ -198,6 +198,9 @@ function watchGithubRequests(page: Page): string[] {
  * nothing of GitHub at all.
  */
 test.describe('GitHub-store project — request budget (G-A2)', () => {
+  // A budget overrun seen once must never pass on retry.
+  test.describe.configure({ retries: 0 });
+
   const SHA_IN_URL =
     /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/([0-9a-f]{40})\//;
 

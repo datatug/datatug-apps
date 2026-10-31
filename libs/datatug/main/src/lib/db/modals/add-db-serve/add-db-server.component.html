@@ -1,14 +1,12 @@
 <ion-header>
-  <ion-item>
-    <ion-label>
-      <h1 class="ion-margin">New DB server</h1>
-    </ion-label>
+  <ion-toolbar color="light">
+    <ion-title>New DB server</ion-title>
     <ion-buttons slot="end">
-      <ion-button (click)="close()">
-        <ion-icon name="close-outline" />
+      <ion-button aria-label="Close" (click)="close()">
+        <ion-icon slot="icon-only" name="close-outline" />
       </ion-button>
     </ion-buttons>
-  </ion-item>
+  </ion-toolbar>
 </ion-header>
 <ion-content>
   @if (isDemo()) {
@@ -24,8 +22,12 @@
   } @else {
   <ion-list>
     <ion-item>
-      <ion-label>Driver</ion-label>
-      <ion-select [(ngModel)]="dbServer.driver">
+      <ion-select
+        label="Driver"
+        labelPlacement="stacked"
+        interface="popover"
+        [(ngModel)]="dbServer.driver"
+      >
         <ion-select-option value="sqlserver">MS SQL Server</ion-select-option>
         <ion-select-option value="mysql" disabled>MySQL</ion-select-option>
         <ion-select-option value="postgresql" disabled
@@ -35,30 +37,49 @@
       </ion-select>
     </ion-item>
     <ion-item>
-      <ion-label>Host name</ion-label>
-      <ion-input [disabled]="submitting()" [(ngModel)]="dbServer.host" />
+      <ion-input
+        label="Host name"
+        labelPlacement="stacked"
+        [disabled]="submitting()"
+        [(ngModel)]="dbServer.host"
+      />
     </ion-item>
     <ion-item>
-      <ion-label>Port</ion-label>
       <ion-input
+        label="Port (optional)"
+        labelPlacement="stacked"
         type="number"
         [disabled]="submitting()"
         [(ngModel)]="dbServer.port"
-        placeholder="leave empty to use default"
+        placeholder="Leave empty to use the driver's default"
       />
     </ion-item>
-    <!--		<ion-item-divider>-->
-    <!--			<ion-label>Environments</ion-label>-->
-    <!--		</ion-item-divider>-->
-    <!--		<ion-item>-->
-    <!--			<ion-checkbox slot="start"></ion-checkbox>-->
-    <!--			<ion-label>Local</ion-label>-->
-    <!--		</ion-item>-->
   </ion-list>
+  @if (formError()) {
+    <p class="ion-padding-horizontal" role="alert">
+      <ion-text color="danger">{{ formError() }}</ion-text>
+    </p>
   }
-  <div class="ion-margin">
-    @if (!readonlyConnection()) { <ion-button (click)="submit()" [disabled]="submitting() || !dbServer.host.trim()">Add to project</ion-button> }
-    @if (formError()) { <p role="alert">{{ formError() }}</p> }
-    <ion-button color="light" (click)="close()">Cancel</ion-button>
-  </div>
+  }
 </ion-content>
+<!-- Modal submit: footer, solid primary, with a clear Cancel (UI bible modals.md). -->
+<ion-footer>
+  <ion-toolbar>
+    <ion-buttons slot="end">
+      <ion-button (click)="close()">Cancel</ion-button>
+      @if (!readonlyConnection()) {
+        <ion-button
+          color="primary"
+          fill="solid"
+          (click)="submit()"
+          [disabled]="submitting() || !dbServer.host.trim()"
+        >
+          @if (submitting()) {
+            <ion-spinner name="dots" slot="start" />
+          }
+          Add to project</ion-button
+        >
+      }
+    </ion-buttons>
+  </ion-toolbar>
+</ion-footer>
