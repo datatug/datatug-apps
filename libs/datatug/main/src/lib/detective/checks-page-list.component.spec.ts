@@ -116,5 +116,10 @@ describe('Project Checks list card', () => {
     page.search.set('orders');
     fixture.detectChanges();
     expect(titles()).toEqual(['Beta']);
+    const archivedPage = fixture.componentInstance as unknown as { state: { update(fn: (value: import('./models').DetectiveState | undefined) => import('./models').DetectiveState | undefined): void }; checks(): unknown[]; current(): CheckDefinition | undefined };
+    archivedPage.state.update(value => value ? { ...value, checks: value.checks.map(check => ({ ...check, archived: true })) } : value);
+    fixture.detectChanges();
+    expect(titles()).toEqual([]);
+    expect(archivedPage.checks()).toEqual([]);
   });
 });

@@ -49,6 +49,7 @@
             </ion-button>
           </ion-item-divider>
           <ion-card-content>
+            @if (item.archived) { <p role="status">Archived. Existing links and references remain available.</p> }
             @if (item.description) {
               <p>{{ item.description }}</p>
             }

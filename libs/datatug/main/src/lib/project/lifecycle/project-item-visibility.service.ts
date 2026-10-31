@@ -42,6 +42,12 @@ export class ProjectItemVisibilityService {
       }),
     );
   }
+  /** Response annotations affect discovery only; callers retain the complete owning DTO for details and references. */
+  activeItems<T extends { readonly archived?: boolean }>(
+    items: readonly T[] | undefined,
+  ): T[] {
+    return (items ?? []).filter((item) => item.archived !== true);
+  }
   active<T extends { readonly id: string; readonly archived?: boolean }>(
     ref: IProjectRef,
     kind: string,
@@ -53,7 +59,7 @@ export class ProjectItemVisibilityService {
           map((items) =>
             items.filter(
               (item) =>
-                !item.archived &&
+                item.archived !== true &&
                 !archived.has(JSON.stringify([kind, item.id])),
             ),
           ),

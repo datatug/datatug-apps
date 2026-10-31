@@ -311,6 +311,7 @@
               }
             </ion-item-divider>
             <ion-card-content>
+            @if (item.archived) { <p role="status">Archived. Existing links and references remain available.</p> }
               @if (item.workItemId) {
                 <p>
                   Ownership, assignment, deadlines, status and Context Bags are

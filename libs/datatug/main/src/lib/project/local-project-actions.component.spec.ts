@@ -10,14 +10,27 @@ import { LocalProjectActionsComponent } from './local-project-actions.component'
 async function harness(archived = false) {
   const actor = new BehaviorSubject({ user: { uid: 'owner' } });
   const security = signal('session-a');
+  let currentArchived = archived;
   const api = {
     registry: vi.fn(() =>
       of({
         canArchive: true,
-        projects: [{ id: 'local-project', title: 'Local project', archived }],
+        projects: [
+          {
+            id: 'local-project',
+            title: 'Local project',
+            archived: currentArchived,
+          },
+        ],
       }),
     ),
-    archive: vi.fn(() => of({ id: 'local-project', archived: !archived })),
+    archive: vi.fn(
+      (_store: string, _project: string, next: boolean, _operation: string) => {
+        void [_store, _project, _operation];
+        currentArchived = next;
+        return of({ id: 'local-project', archived: next });
+      },
+    ),
   };
   let buttons: { text: string; handler?: () => void }[] = [];
   const present = vi.fn(async () => undefined);
@@ -74,6 +87,18 @@ describe('local project Archive and Restore', () => {
       expect(h.component.archived()).toBe(!archived);
     },
   );
+  it('shows current registry state after replaying an old archive acknowledgement', async () => {
+    const h = await harness(false);
+    // Another tab restored this project after the original archive completed.
+    h.api.archive.mockReturnValueOnce(
+      of({ id: 'local-project', archived: true }),
+    );
+    await h.component.open();
+    h.press();
+    expect(h.api.registry).toHaveBeenCalledTimes(2);
+    expect(h.component.archived()).toBe(false);
+    expect(h.component.busy()).toBe(false);
+  });
   it('retries an uncertain result with the same operation', async () => {
     const h = await harness();
     h.api.archive.mockReturnValueOnce(
@@ -100,6 +125,7 @@ describe('local project Archive and Restore', () => {
     h.press();
     h.actor.next({ user: { uid: 'other' } });
     result.next({ id: 'local-project', archived: true });
+    expect(h.api.registry).toHaveBeenCalledTimes(1);
     expect(h.component.archived()).toBe(false);
   });
 });

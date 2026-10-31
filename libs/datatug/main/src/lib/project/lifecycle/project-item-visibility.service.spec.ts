@@ -38,6 +38,13 @@ function harness() {
   };
 }
 describe('source-backed active list visibility', () => {
+  it('projects annotated discovery rows without mutating the complete detail source', () => {
+    const h = harness();
+    const items = [{ id: 'archived', archived: true }, { id: 'active', archived: false }, { id: 'legacy' }];
+    expect(h.service.activeItems(items)).toEqual([items[1], items[2]]);
+    expect(items.find(item => item.id === 'archived')).toBe(items[0]);
+    expect(items).toHaveLength(3);
+  });
   it('uses fresh archived metadata and preserves source definitions while hiding only the matching kind and ID', async () => {
     const h = harness(),
       items = [{ id: 'kept' }, { id: 'active' }];

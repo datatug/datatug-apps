@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
 import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import { WorkArtifactLinksComponent } from '../work/work-artifact-links.component';
@@ -204,6 +205,7 @@ export class ChecksPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly client = inject(DetectiveClientService);
+  private readonly visibility = inject(ProjectItemVisibilityService);
   private readonly projectService = inject(ProjectService);
   private readonly queriesService = inject(QueriesService);
   private readonly document = inject(DOCUMENT);
@@ -531,9 +533,11 @@ export class ChecksPageComponent {
     } finally { this.managing.set(false); }
   }
   /** The catalog rows: filtered by title, id, description and what each check looks at, then sorted. */
+  protected readonly activeChecks = computed(() => this.visibility.activeItems(this.state()?.checks));
+  protected readonly activePublishedValidators = computed(() => this.visibility.activeItems(this.state()?.validators));
   protected readonly checks = computed(() => {
     const search = this.search();
-    const rows = (this.state()?.checks || [])
+    const rows = this.activeChecks()
       .map((check) => ({
         check,
         summary: summarizeCheck(check),

@@ -481,7 +481,7 @@ describe('QueryDispatchService transport boundary', () => {
     http.expectNone((call) => call.url.includes('/exec/run_query'));
   });
 
-  it('runs an explicitly selected registered working copy and observes its changed rows', async () => {
+  it.each(['github', 'local'] as const)('runs an archived %s connection through its retained explicit working copy and observes edited rows', async provider => {
     const pin = 'd'.repeat(64);
     let currentName = 'before edit';
     const fetch = vi.fn(async () => new Response(JSON.stringify({
@@ -499,9 +499,11 @@ describe('QueryDispatchService transport boundary', () => {
     const definition: IQueryDef = { ...sqlDefinition(), connectionId: 'published-edition-v4', request: {
       queryType: QueryType.TugQL, text: 'from:\n  name: "records"\nlimit: 10\n',
     } as ITextQueryRequest };
-    github.mockReturnValue(of({ connections: [{ id: 'published-edition-v4', fixtureSha256: pin }] }));
+    const completeCatalog = { connections: [{ id: 'published-edition-v4', fixtureSha256: pin, archived: true }] };
+    github.mockReturnValue(of(completeCatalog));
+    catalog.mockReturnValue(of(completeCatalog));
     const request: QueryDispatchRequest = {
-      projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+      projectRef: provider === 'local' ? { storeId: 'http-localhost:8989', projectId: 'local-project', projectApi: 'local', branch: 'main' } : { storeId: 'github.com', projectId: 'repo@owner' },
       definition, queryId: 'folder/report', runtimeSelectionId: registration.selectionId,
     };
     expect((await service.availableWorkingCopies(request)).map((option) => option.selectionId))

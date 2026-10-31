@@ -54,6 +54,7 @@ export const projectLifecycleKinds = [
   'card',
   'check',
   'validator',
+  'query-validator',
   'entity',
   'meaning',
   'environment',

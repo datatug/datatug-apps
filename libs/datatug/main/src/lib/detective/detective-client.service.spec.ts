@@ -177,6 +177,16 @@ describe('DetectiveClientService', () => {
     },
   );
 
+  it('strips discovery annotations from edited definitions while preserving user context and original DTOs', () => {
+    const item = { id: 'case-1', title: 'Case', status: 'active' as const, version: 1, archived: true, context: { archived: { type: 'boolean' as const, value: true } }, incidentRefs: [], scenarioRefs: [], runRefs: [], evidence: [], findings: [], timeline: [] };
+    client.action(context, { type: 'update-case', case: item }).subscribe();
+    const request = http.expectOne(item => item.url.endsWith('/detective/action'));
+    expect(request.request.body.case).not.toHaveProperty('archived');
+    expect(request.request.body.case.context.archived).toEqual({ type: 'boolean', value: true });
+    expect(item.archived).toBe(true);
+    request.flush({ case: item });
+  });
+
   it('sends a versioned query-local Validator action to the same project agent', () => {
     client
       .action(context, {

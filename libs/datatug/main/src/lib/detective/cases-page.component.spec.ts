@@ -113,6 +113,19 @@ describe('CasesPageComponent knowledge draft retry', () => {
       .compileComponents();
   });
 
+  it('hides archived Cases and Scenarios from discovery while retaining selected Case context', async () => {
+    const archived = { ...savedCase, archived: true };
+    const scenario = { id: 'archived-scenario', title: 'Archived scenario', version: 1, inputs: [], steps: [], archived: true };
+    client.state.mockReturnValue(of({ ...state, cases: [archived], scenarios: [scenario] }));
+    const fixture = TestBed.createComponent(CasesPageComponent);
+    fixture.detectChanges(); await fixture.whenStable();
+    const page = fixture.componentInstance as unknown as { current(): DetectiveCase | undefined; cases(): DetectiveCase[]; scenarios(): unknown[]; scenarioRows(): unknown[]; state(): DetectiveState };
+    expect(page.current()).toEqual(archived);
+    expect(page.cases()).toEqual([]);
+    expect(page.scenarios()).toEqual([]);
+    expect(page.scenarioRows()).toEqual([]);
+    expect(page.state().scenarios[0]).toEqual(scenario);
+  });
   it('filters and sorts the Scenarios list card, newest first with undated last', async () => {
     const fixture = TestBed.createComponent(CasesPageComponent);
     fixture.detectChanges();

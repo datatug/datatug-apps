@@ -113,6 +113,18 @@ describe('ScenarioDetailPageComponent', () => {
     }).compileComponents();
   });
 
+  it('opens an archived Scenario by cold URL without losing its saved steps or references', async () => {
+    const fixture = TestBed.createComponent(ScenarioDetailPageComponent);
+    fixture.detectChanges(); await fixture.whenStable();
+    response.next({ ...state, scenarios: state.scenarios.map(item => ({ ...item, archived: true })) });
+    fixture.detectChanges(); await fixture.whenStable();
+    fixture.detectChanges();
+    const page = fixture.componentInstance as unknown as { scenario(): DetectiveState['scenarios'][number] | undefined };
+    expect(page.scenario()?.archived).toBe(true);
+    expect(page.scenario()?.steps).toEqual(state.scenarios[0].steps);
+    expect(page.scenario()?.title).toBe('Review invoice totals');
+    expect(fixture.nativeElement.textContent).toContain('Existing links and references remain available');
+  });
   it('loads a cold URL by Scenario ID and displays the saved manual steps', async () => {
     const fixture = TestBed.createComponent(ScenarioDetailPageComponent);
     fixture.detectChanges();

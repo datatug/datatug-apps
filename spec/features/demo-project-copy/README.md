@@ -39,6 +39,9 @@ The source is datatug/datatug-demo-project/demo-project-1 at a verified immutabl
 - Given an agent with a configured projects root and write access, when I create a valid project, then the returned project ID opens its Overview; the request contains no filesystem path.
 - Given an offline or creation-disabled agent, when I open local creation, then I see startup/reconnection guidance and cannot submit an unsupported create.
 - Given a local project, when I archive and reload the store, then it appears under Archived; restoring it returns it to active lists without removing files or references.
+- Given an archived Check, Case or Scenario, then active lists hide it while its direct detail and existing references remain available from the complete state response.
+- Given an archived connection, then discovery hides it while saved queries and explicitly selected browser working copies can still resolve its retained declaration.
+- Given an old local archive acknowledgement replayed after another tab restored the project, then the menu reads current registry state before displaying its badge and next action.
 - Given storage or database replacement warnings, then they appear before the optional project copy offer.
 - Given a pending GitHub source lookup, when I dismiss, change datasets or navigate away, then its late success or error cannot redirect me or display stale feedback.
 - Given the local choice, then verified git clone and datatug serve commands appear with the browser storage explanation.

@@ -1239,6 +1239,7 @@
               </ion-buttons>
             </ion-item-divider>
             <ion-card-content class="check-detail-card-content">
+            @if (check.archived) { <p role="status">Archived. Existing links and references remain available.</p> }
               <p class="check-detail-lede">{{ check.description }}</p>
               <h2 id="check-definition-title">Steps and validation rules</h2>
               <ion-list class="check-detail-definition-list">
@@ -1734,9 +1735,9 @@
           cardTitle="Checks"
           filterNoun="checks"
           testId="project-checks-list"
-          [count]="state()?.checks?.length"
+          [count]="activeChecks().length"
           [matchCount]="checks().length"
-          [hideSort]="(state()?.checks?.length ?? 0) < 2"
+          [hideSort]="activeChecks().length < 2"
           [sortOptions]="sortOptions"
           [syncUrl]="true"
           [(filter)]="search"
@@ -1790,7 +1791,7 @@
             } @empty {
               <ion-item lines="none"
                 ><ion-label color="medium"
-                  >{{ state()?.checks?.length ? 'No matching Checks.' : 'No Checks yet.' }}</ion-label
+                  >{{ activeChecks().length ? 'No matching Checks.' : 'No Checks yet.' }}</ion-label
                 ></ion-item
               >
             }
@@ -2045,7 +2046,7 @@
           <ion-card-content>
             <ion-list>
               @for (
-                published of state()?.validators || [];
+                published of activePublishedValidators();
                 track published.id
               ) {
                 <ion-item

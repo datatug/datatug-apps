@@ -133,6 +133,18 @@ describe('Ordinary Check retained evidence before a Case', () => {
     await fixture.whenStable();
     return fixture;
   }
+  it('keeps an archived Check available through its cold detail URL while hiding it from the active catalog', async () => {
+    client.state.mockReturnValue(of({ checks: [{ ...check, archived: true }], cases: [], runs: [], validators: [], queryValidators: [], scenarios: [], environments: ['demo'], capabilities: { canRun: true, canWrite: true } }));
+    const fixture = await mount();
+    const page = fixture.componentInstance as unknown as { current(): CheckDefinition | undefined; checks(): unknown[]; activeChecks(): CheckDefinition[] };
+    expect(page.current()?.id).toBe(check.id);
+    expect(page.current()?.archived).toBe(true);
+    expect(page.checks()).toEqual([]);
+    expect(page.activeChecks()).toEqual([]);
+    expect(page.current()?.title).toBe(check.title);
+    expect(fixture.nativeElement.textContent).toContain('Existing links and references remain available');
+    expect(fixture.nativeElement.textContent).not.toContain('was not found');
+  });
   it('opens saved Check management with fresh scope and returns to the list after archive', async () => {
     const fixture = await mount();
     expect(fixture.nativeElement.querySelector('.check-detail-manage-action')).not.toBeNull();

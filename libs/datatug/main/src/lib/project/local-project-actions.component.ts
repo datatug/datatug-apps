@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
-import { of } from 'rxjs';
+import { EMPTY, map, of, switchMap } from 'rxjs';
 import { addIcons } from 'ionicons';
 import { ellipsisVertical } from 'ionicons/icons';
 import { agentBaseUrl } from '../services/repo/agent-url';
@@ -84,11 +84,14 @@ export class LocalProjectActionsComponent {
   });
   private generation = 0;
   private readonly acceptedScope = signal<string | undefined>(undefined);
-  private readonly operation = signal<{
-    readonly id: string;
-    readonly archived: boolean;
-    readonly scope: string;
-  } | undefined>(undefined);
+  private readonly operation = signal<
+    | {
+        readonly id: string;
+        readonly archived: boolean;
+        readonly scope: string;
+      }
+    | undefined
+  >(undefined);
   constructor() {
     addIcons({ ellipsisVertical });
     effect(() => {
@@ -166,7 +169,11 @@ export class LocalProjectActionsComponent {
     )
       return;
     let operation = this.operation();
-    if (!operation || operation.archived !== archived || operation.scope !== scope) {
+    if (
+      !operation ||
+      operation.archived !== archived ||
+      operation.scope !== scope
+    ) {
       operation = { id: crypto.randomUUID(), archived, scope };
       this.operation.set(operation);
     }
@@ -175,10 +182,25 @@ export class LocalProjectActionsComponent {
     this.injector
       .get(LocalProjectApiService)
       .archive(ref.storeId, ref.projectId, archived, operation.id)
-      .pipe(takeUntilDestroyed(this.destroy))
+      .pipe(
+        // A replay acknowledges its historical command. Current registry state
+        // decides the badge if another tab has since restored the project.
+        switchMap(() => generation === this.generation && scope === this.scope()
+          ? this.injector.get(LocalProjectApiService).registry(ref.storeId) : EMPTY),
+        map((registry) => {
+          const project = registry.projects.find(
+            (item) => item.id === ref.projectId,
+          );
+          if (!project)
+            throw new Error('Current project state is unavailable.');
+          return { project, canArchive: registry.canArchive };
+        }),
+        takeUntilDestroyed(this.destroy),
+      )
       .subscribe({
-        next: (project) => {
+        next: ({ project, canArchive }) => {
           if (generation === this.generation && scope === this.scope()) {
+            this.available.set(canArchive);
             this.archived.set(project.archived === true);
             this.busy.set(false);
             this.operation.set(undefined);

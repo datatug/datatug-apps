@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
 import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
@@ -173,6 +174,7 @@ export class CasesPageComponent {
   private readonly injector = inject(Injector);
   private readonly router = inject(Router);
   private readonly client = inject(DetectiveClientService);
+  private readonly visibility = inject(ProjectItemVisibilityService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly basket = inject(InvestigationContextService);
   protected readonly scope = useDetectivePageContext();
@@ -351,7 +353,7 @@ export class CasesPageComponent {
 
   protected readonly cases = computed(() => {
     const search = this.search().trim().toLowerCase();
-    return (this.state()?.cases || []).filter(
+    return this.visibility.activeItems(this.state()?.cases).filter(
       (item) =>
         !search ||
         `${item.id} ${item.title} ${item.status}`
@@ -359,7 +361,7 @@ export class CasesPageComponent {
           .includes(search),
     );
   });
-  protected readonly scenarios = computed(() => this.state()?.scenarios || []);
+  protected readonly scenarios = computed(() => this.visibility.activeItems(this.state()?.scenarios));
   protected readonly scenarioSortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
   protected readonly scenarioFilter = signal('');
   protected readonly scenarioSort = signal<string>(SORT_BY_NAME.id);
@@ -430,13 +432,13 @@ export class CasesPageComponent {
   );
   protected readonly relevantChecks = computed(() => {
     const context = this.draft()?.context || this.current()?.context || {};
-    return (this.state()?.checks || []).filter((check) =>
+    return this.visibility.activeItems(this.state()?.checks).filter((check) =>
       compatibleCaseInputs(check.inputs, context),
     );
   });
   protected readonly relevantScenarios = computed(() => {
     const context = this.draft()?.context || this.current()?.context || {};
-    return (this.state()?.scenarios || []).filter((scenario) =>
+    return this.visibility.activeItems(this.state()?.scenarios).filter((scenario) =>
       compatibleCaseInputs(scenario.inputs || [], context),
     );
   });
