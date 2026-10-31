@@ -892,6 +892,190 @@ jobs:
   # DATATUG_CLOUD_BIN and Playwright then exits 0, so the report check requires at least seven passed and none skipped or
   # failed. Its app build swaps in its own environment file, so the Angular dev server in its Playwright config builds it
   # and it needs no app-bundles output. See apps/datatug-app/e2e/README.md "First DataTug Cloud project".
+  # Required controlled connection baseline. This is deliberately pinned apart
+  # from the generic-agent fixture above: Cloud69/CLI134/Core1331, real browser
+  # consent/default OS store. It does not assert production or exact-object UI.
+  e2e-access:
+    if: ${{ !cancelled() && needs.preflight.outputs.e2e != 'false' }}
+    needs: [preflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DATATUG_ACCESS_CLOUD_REF: c122889a0cf0e32f3cf5c0352b6c62520319e2d8
+      DATATUG_ACCESS_FIREBASE_REF: 7bc14e8d8d8c40eb5198f4b4f6e8a258fda7df65
+      DATATUG_ACCESS_CLI_REF: v0.134.0
+      NX_DAEMON: 'false'
+      NX_PARALLEL: '1'
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    steps:
+      - name: Require successful preflight
+        run: test '${{ needs.preflight.result }}' = success
+      - name: Docs-only or already verified; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Docs-only change or verified identical tree; access checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: actions/checkout@v7
+      - name: Block DemoDB hosts
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: ./.github/actions/block-demodb
+      - name: Authenticate private Core artifact verification
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+      - uses: ./.github/actions/pnpm
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+      - name: Build this checked-out access-e2e bundle
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          set -euo pipefail
+          pnpm nx run datatug-app:build:access-e2e --skip-nx-cache
+          test -f dist/apps/datatug-app/browser/index.html
+          git rev-parse HEAD > dist/apps/datatug-app/access-source-commit.txt
+          git rev-parse HEAD^{tree} > dist/apps/datatug-app/access-source-tree.txt
+          find dist/apps/datatug-app/browser -type f -print0 | sort -z | xargs -0 sha256sum > dist/apps/datatug-app/access-bundle-sha256.txt
+      - name: Upload exact access bundle and source manifest
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: actions/upload-artifact@v7
+        with:
+          name: datatug-app-access-e2e
+          path: dist/apps/datatug-app
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install Playwright Chromium
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium
+      - name: Set up Java for owned Firebase emulators
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Mint read-only DataTug source token
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        id: datatug-read
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23li26w131Kv6u3IdM
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+          owner: datatug
+          repositories: datatug-cloud,backend
+          permission-contents: read
+      - name: Mint read-only Sneat module and full rules token
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        id: sneat-read
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23li26w131Kv6u3IdM
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+          owner: sneat-co
+          repositories: assetus,calendarius,commitius,contactus,listus,paymentus,sneat-bots,sneat-core-modules,sneat-ext-contracts,sneat-go-core,sneat-go-host,sneat-translations,trackus,sneat-firebase
+          permission-contents: read
+      - name: Check out exact Cloud fixture source
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: actions/checkout@v7
+        with:
+          repository: datatug/datatug-cloud
+          ref: ${{ env.DATATUG_ACCESS_CLOUD_REF }}
+          token: ${{ steps.datatug-read.outputs.token }}
+          path: tmp/access-cloud
+          persist-credentials: false
+      - name: Check out exact full Firebase rules
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: actions/checkout@v7
+        with:
+          repository: sneat-co/sneat-firebase
+          ref: ${{ env.DATATUG_ACCESS_FIREBASE_REF }}
+          token: ${{ steps.sneat-read.outputs.token }}
+          path: tmp/access-firebase
+          persist-credentials: false
+      - name: Set up Go for the real fixture
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: tmp/access-cloud/go.mod
+          cache: false
+      - name: Compile the pinned integration fixture using published modules
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        working-directory: tmp/access-cloud
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: 'off'
+          GOFLAGS: -mod=readonly
+          GOMAXPROCS: '2'
+          GOPRIVATE: github.com/sneat-co,github.com/datatug/backend
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.datatug-read.outputs.token }}@github.com/datatug/backend.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/datatug/backend
+          GIT_CONFIG_KEY_1: url.https://x-access-token:${{ steps.sneat-read.outputs.token }}@github.com/sneat-co/.insteadOf
+          GIT_CONFIG_VALUE_1: https://github.com/sneat-co/
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$DATATUG_ACCESS_CLOUD_REF"
+          test "$(git -C ../access-firebase rev-parse HEAD)" = "$DATATUG_ACCESS_FIREBASE_REF"
+          test "$(git -C ../access-firebase hash-object firebase/firestore.rules)" = 1d7680a1e73dfd05fc9f93a00baa93842725d0b5
+          go test -p 2 -tags=integration -c -o "$RUNNER_TEMP/access-fixture" ./internal/datatug
+          go version -m "$RUNNER_TEMP/access-fixture" > "$RUNNER_TEMP/access-fixture-build.txt"
+          sha256sum "$RUNNER_TEMP/access-fixture" >> "$RUNNER_TEMP/access-fixture-build.txt"
+      - name: Download and checksum-verify the released normal CLI
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/access-cli"
+          gh release download "$DATATUG_ACCESS_CLI_REF" --repo datatug/datatug \
+            --pattern 'datatug_*_linux_amd64.tar.gz' --pattern 'datatug_*_checksums.txt' \
+            --dir "$RUNNER_TEMP/access-cli"
+          cd "$RUNNER_TEMP/access-cli"
+          grep 'linux_amd64.tar.gz' datatug_*_checksums.txt | sha256sum --check
+          tar -xzf datatug_*_linux_amd64.tar.gz datatug
+          chmod +x datatug
+          go version -m ./datatug > "$RUNNER_TEMP/access-cli-build.txt"
+          sha256sum ./datatug >> "$RUNNER_TEMP/access-cli-build.txt"
+      - name: Install disposable Linux SecretService
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus
+      - name: Check owner/report contracts without starting services
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        run: python3 -B tools/access-ci.py self-test
+      - name: Run real browser consent and native CLI access journey
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        env:
+          DATATUG_ACCESS_FIXTURE: ${{ runner.temp }}/access-fixture
+          DATATUG_ACCESS_CLI: ${{ runner.temp }}/access-cli/datatug
+          DATATUG_ACCESS_RULES: ${{ github.workspace }}/tmp/access-firebase/firebase/firestore.rules
+        run: dbus-run-session -- python3 -B tools/access-ci.py run
+      - name: Preserve non-secret build provenance
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' && hashFiles('coverage/apps/datatug-access/runtime.json') != '' }}
+        run: |
+          cp "$RUNNER_TEMP/access-fixture-build.txt" coverage/apps/datatug-access/
+          cp "$RUNNER_TEMP/access-cli-build.txt" coverage/apps/datatug-access/
+          cp dist/apps/datatug-app/access-source-commit.txt coverage/apps/datatug-access/
+          cp dist/apps/datatug-app/access-source-tree.txt coverage/apps/datatug-access/
+          dpkg-query -W gnome-keyring dbus > coverage/apps/datatug-access/secret-service-versions.txt
+      - name: Upload sanitized access evidence only
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: datatug-access-connection-evidence
+          # No raw Playwright reports, Firebase debug logs, keyring or CA temp dirs.
+          path: coverage/apps/datatug-access
+          if-no-files-found: error
+          retention-days: 7
+
   e2e-first-cloud-project:
     if: ${{ !cancelled() && needs.preflight.outputs.e2e != 'false' }}
     # Not in deploy-gate yet, so a failure cannot stop deploy-app or deploy-querydock, which need only that gate. This keeps
@@ -2181,6 +2365,7 @@ jobs:
       - journey
       - agent-links
       - e2e-cloud-logs
+      - e2e-access
     steps:
       - name: Require every gating lane
         env:
@@ -2188,7 +2373,7 @@ jobs:
         run: |
           set -euo pipefail
           bad=0
-          for lane in build test test-main test-main-isolated e2e-checkout e2e-app e2e-app-gates e2e-querydock e2e-fiddle-feedback e2e-query-mobile e2e-demo-sqlite e2e-challenges e2e-demo-handoff e2e-browser-providers journey agent-links e2e-cloud-logs; do
+          for lane in build test test-main test-main-isolated e2e-checkout e2e-app e2e-app-gates e2e-querydock e2e-fiddle-feedback e2e-query-mobile e2e-demo-sqlite e2e-challenges e2e-demo-handoff e2e-browser-providers journey agent-links e2e-cloud-logs e2e-access; do
             result="$(jq -r --arg l "$lane" '.[$l].result // "missing"' <<<"$NEEDS_JSON")"
             if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then
               echo "ok      $lane: $result"
