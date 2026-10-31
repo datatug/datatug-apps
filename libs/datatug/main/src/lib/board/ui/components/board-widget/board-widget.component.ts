@@ -70,6 +70,7 @@ import { QueryType } from '../../../../models/definition/query-def';
 import { IQueryDef } from '../../../../models/definition/query-def';
 import { firstValueFrom, fromEvent, takeUntil, timeout } from 'rxjs';
 import { QueriesService } from '../../../../queries/queries.service';
+import { MISSING_QUERY_PARAMETER } from '../../../../queries/query-parameter-binding';
 import { QueryDispatchService } from '../../../../queries/query-dispatch.service';
 import {
   QueryDispatchError,
@@ -1566,6 +1567,7 @@ export class BoardWidgetComponent {
                   'This board card needs a value for ',
                 ) ||
                 error.message.startsWith('This saved query changed.') ||
+                error.message.startsWith(MISSING_QUERY_PARAMETER) ||
                 error.message.startsWith('This chart source')))
               ? error.message
               : 'The saved query could not run. Try again or open the saved query to inspect it.'),

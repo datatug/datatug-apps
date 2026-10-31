@@ -3,6 +3,7 @@ import { isSelfRetryingFetch } from '../ovdb/ovdb-retrying-fetch';
 import { nativeHttpFailure, nativeQueryDiagnostic, nativeQueryFetch, withNativeQueryStage } from './native-query-failure';
 import { currentDemoDbOvdbUrl } from './demodb-ovdb';
 import { IngitdbGithubSources } from './ingitdb-github-source';
+import { bindQueryParameters } from './query-parameter-binding';
 import { preflightSourceRights, type FederatedSourceRights } from './federated-source-rights';
 import {
   executeJoinedTugQLQuery,
@@ -315,6 +316,7 @@ function nativeQueryPlan(definition: IQueryDef): { database?: string; sources: P
   const config = definition.federation;
   // An inGitDB source on GitHub is read by the browser, so the plan cannot run on the OVDB server.
   if (!config || config.lookups?.length || config.bounds || config.ingitdbSources?.length ||
+    Object.keys(config.boundParameters ?? {}).length ||
     !isTugqlYamlRequest(definition.request)) return undefined;
   const parsed = parseTugQLYaml((definition.request as ITextQueryRequest).text, { tables: config.tables });
   const configured = new Set(config.tables.map((table) => table.database).filter((database): database is string => !!database));
@@ -846,9 +848,12 @@ async function runFederatedQueryInternal(
   const authHeaders: Record<string, string> = token
     ? { Authorization: `Bearer ${token}` }
     : {};
-  const parsed = parseTugQLYaml((definition.request as ITextQueryRequest).text, {
-    tables: config.tables,
-  });
+  const parsed = bindQueryParameters(
+    parseTugQLYaml((definition.request as ITextQueryRequest).text, {
+      tables: config.tables,
+    }),
+    config.boundParameters ?? {},
+  );
   if (!isJoinedTugQLQuery(parsed))
     throw new Error('The direct OVDB query must contain a join.');
   const relations: QueryRelation[] = [];

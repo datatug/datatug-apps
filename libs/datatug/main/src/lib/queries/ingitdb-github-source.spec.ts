@@ -132,6 +132,31 @@ describe('inGitDB databases read straight from GitHub', () => {
     expect(result.provenance.source).toBe('GitHub (direct, no server)');
   });
 
+  describe('with a parameter', () => {
+    const query = (boundParameters?: Record<string, string>): IQueryDef => {
+      const base = definition(worldMeta, [
+        'from: {database: geo, name: countries, alias: c}',
+        "where: {left: {field: id, source: c}, op: '==', right: {param: countryId}}",
+        'columns:',
+        '  - {field: id, source: c, as: id}',
+        '  - {field: iso3, source: c, as: iso3}',
+      ].join('\n'));
+      return { ...base, federation: { ...base.federation, boundParameters } } as IQueryDef;
+    };
+
+    // heterogeneous-sources#ac:federated-parameter-filters-rows
+    it('returns only the matching row', async () => {
+      serve();
+      expect(table(await run(query({ countryId: 'CA' })))).toEqual([{ id: 'CA', iso3: 'CAN' }]);
+    });
+
+    // heterogeneous-sources#ac:federated-parameter-never-ignored
+    it('refuses to run when the value is missing, naming the parameter', async () => {
+      serve();
+      await expect(run(query())).rejects.toThrow('This query needs a value for countryId.');
+    });
+  });
+
   it('says the source is unavailable, without a URL, when GitHub does not answer', async () => {
     serve({ [`${raw}/%24ingitdb/population_wb/population_wb.ingr`]: () => new Response('busy', { status: 503 }) });
     const error = await run(definition(chinookMeta, chinookText)).catch((caught: unknown) => caught);

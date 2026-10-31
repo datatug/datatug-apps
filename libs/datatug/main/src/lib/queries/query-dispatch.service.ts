@@ -38,6 +38,18 @@ import type { BrowserProviderScope } from './browser-provider-profile';
 
 const AGENT_STORES = new Set(['github', 'github.com', 'firestore']);
 const OVDB_RESPONSE_BYTES = 2 * 1024 * 1024;
+/** A federated run's definition with the request's parameter values, which the worker binds after parsing. */
+function withBoundParameters(
+  definition: QueryDispatchRequest['definition'],
+  parameters: QueryDispatchRequest['parameters'],
+): QueryDispatchRequest['definition'] {
+  if (!definition.federation || !parameters || !Object.keys(parameters).length) return definition;
+  const boundParameters = Object.fromEntries(
+    Object.entries(parameters).map(([id, parameter]) => [id, parameter.value as string | number | boolean | null]),
+  );
+  return { ...definition, federation: { ...definition.federation, boundParameters } };
+}
+
 /** How long one Cloud project's catalog read is shared: a board's widgets, its page and their plans read it at once. */
 const CATALOG_MEMO_MS = 3_000;
 
@@ -427,7 +439,7 @@ export class QueryDispatchService {
       if (captured.signal?.aborted) { await service.dispose(); throw abortError(); }
       const options = captured.federationRun;
       const result = service.run(
-        captured.definition,
+        withBoundParameters(captured.definition, captured.parameters),
         options?.onProgress,
         options?.token,
         options?.mode,
