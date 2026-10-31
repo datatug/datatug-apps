@@ -16,7 +16,15 @@ export function validLocalProjectId(id: string): boolean {
 
 /** Existing native projects may predate the stricter new-project ID convention. */
 function validExistingLocalProjectId(id: unknown): id is string {
-  return typeof id === 'string' && id.length > 0 && id.length <= 512 && !/[\x00-\x1f\x7f]/.test(id);
+  return (
+    typeof id === 'string' &&
+    id.length > 0 &&
+    id.length <= 512 &&
+    Array.from(id).every((character) => {
+      const code = character.charCodeAt(0);
+      return code >= 32 && code !== 127;
+    })
+  );
 }
 
 /** Accept only an agent origin, never an arbitrary filesystem path or Cloud/GitHub destination. */
