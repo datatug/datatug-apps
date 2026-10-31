@@ -12060,11 +12060,18 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       let reportedTotalRows: number | undefined;
       let resultPublished = false;
       let publishedGeneration: number | undefined;
+      const federatedParameters = (): Record<string, TypedValue> =>
+        Object.fromEntries(
+          this.effectiveBindings().map((binding) => [binding.parameterId, binding.value as TypedValue]),
+        );
+      const parameters = federatedParameters();
+      const executedParameters = JSON.stringify(parameters);
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
         this.historyScope() === runScope &&
         credentialGeneration === this.ovdbCredentialGeneration() &&
-        graphStableIdentity(this.queryDef()) === executedIdentity;
+        graphStableIdentity(this.queryDef()) === executedIdentity &&
+        JSON.stringify(federatedParameters()) === executedParameters;
       this.executedGraphDefinition = executedDefinition;
       this.reportGitHubQueryDispatch(projectRef);
       if (!projectRef) return;
@@ -12072,6 +12079,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         projectRef,
         definition: executedDefinition,
         target: { kind: 'ovdb-federation' },
+        parameters,
         federationRun: {
           token: runtimeToken,
           mode: runMode,
