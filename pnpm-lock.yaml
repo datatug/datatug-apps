@@ -246,8 +246,8 @@ importers:
         specifier: 0.4.2
         version: 0.4.2(@dalgo/core@0.8.1)(firebase@13.1.0)
       '@dalgo/indexeddb':
-        specifier: 0.4.0
-        version: 0.4.0(@dalgo/core@0.8.1)
+        specifier: 0.4.1
+        version: 0.4.1(@dalgo/core@0.8.1)
       '@dalgo/sqlite-sql':
         specifier: 0.1.0
         version: 0.1.0(@dalgo/core@0.8.1)
@@ -2364,8 +2364,8 @@ packages:
       '@dalgo/core': '>=0.8.0 <0.9.0'
       firebase: ^12.19.0 || ^13.1.0
 
-  '@dalgo/indexeddb@0.4.0':
-    resolution: {integrity: sha512-Ow27/hmMGguLAIw81ZWKxbZblV/827bUbCT84e5o79EyCj3+JdOlqBQW0fopY6HixgbgJZ5iDnZFsc5xh3LkeQ==}
+  '@dalgo/indexeddb@0.4.1':
+    resolution: {integrity: sha512-22NhWg3paNEn3JHffJEQlmS53F3rPdoNeSGVIfONYN4rClCgOyPJT7CoiVuWykZtTtXEQXoSgu8dtJADRhgSUQ==}
     engines: {node: '>=20'}
     peerDependencies:
       '@dalgo/core': '>=0.8.0 <0.9.0'
@@ -13824,7 +13824,7 @@ snapshots:
       '@dalgo/core': 0.8.1
       firebase: 13.1.0
 
-  '@dalgo/indexeddb@0.4.0(@dalgo/core@0.8.1)':
+  '@dalgo/indexeddb@0.4.1(@dalgo/core@0.8.1)':
     dependencies:
       '@dalgo/core': 0.8.1
 

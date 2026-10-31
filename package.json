@@ -50,7 +50,7 @@
     "@dalgo/adapter-runtime": "0.1.2",
     "@dalgo/core": "0.8.1",
     "@dalgo/firestore": "0.4.2",
-    "@dalgo/indexeddb": "0.4.0",
+    "@dalgo/indexeddb": "0.4.1",
     "@dalgo/sqlite-sql": "0.1.0",
     "@dalgo/sqlite-wasm": "0.1.0",
     "@duckdb/duckdb-wasm": "1.33.1-dev57.0",
