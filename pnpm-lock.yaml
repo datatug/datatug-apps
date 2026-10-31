@@ -294,8 +294,8 @@ importers:
         specifier: 9.0.10
         version: 9.0.10(8151b849faddff6ad2d09cce1241f706)
       '@ionic/core':
-        specifier: 9.0.9
-        version: 9.0.9
+        specifier: 9.0.10
+        version: 9.0.10
       '@lezer/highlight':
         specifier: 1.2.5
         version: 1.2.5
@@ -3471,10 +3471,6 @@ packages:
 
   '@ionic/core@9.0.10':
     resolution: {integrity: sha512-Pel8zRdgKJq4zhAHmMOBt4TgEg8yd6AtUBbRO3h5ZEKsflfcbFXZrWmeoWGW7DEwkstj54J8/dOrnDl2SCguhw==}
-    engines: {node: '>= 16'}
-
-  '@ionic/core@9.0.9':
-    resolution: {integrity: sha512-+8MlijXbYbnCoRuexWuPIYxigh9ZsU/X5iXA7mzFBKWzRb7t33uibGiPl1VIF2RG3oLLxeSySewH98R3LAd9Vg==}
     engines: {node: '>= 16'}
 
   '@isaacs/cliui@8.0.2':
@@ -14894,12 +14890,6 @@ snapshots:
       tslib: 2.8.1
 
   '@ionic/core@9.0.10':
-    dependencies:
-      '@stencil/core': 4.45.2
-      ionicons: 8.1.0
-      tslib: 2.8.1
-
-  '@ionic/core@9.0.9':
     dependencies:
       '@stencil/core': 4.45.2
       ionicons: 8.1.0
