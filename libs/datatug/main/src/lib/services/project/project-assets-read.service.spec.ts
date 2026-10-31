@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import type { ProjectLifecycleCatalog } from '../../project/lifecycle/project-lifecycle-contract';
 import { Subject, firstValueFrom, of, throwError } from 'rxjs';
 import { ProjectAssetsApiService } from './project-assets-api.service';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
@@ -10,6 +11,7 @@ import { GithubProjectReaderService } from '../repo/github/github-project-reader
 
 describe('ProjectAssetsReadService', () => {
   const api = {
+    lifecycleCatalog: vi.fn(() => of<ProjectLifecycleCatalog>({ revision: 'r1', complete: false, archiveSupported: true, items: [] })),
     boards: vi.fn(() => of([])),
     board: vi.fn(() => of({})),
     entities: vi.fn(() => of([])),
@@ -89,6 +91,27 @@ describe('ProjectAssetsReadService', () => {
     expect(full.getFull).toHaveBeenCalledWith(ref);
     expect(api.boards).not.toHaveBeenCalled();
     expect(api.environments).not.toHaveBeenCalled();
+  });
+
+  it('applies the local archive catalog only to active board discovery', async () => {
+    const ref = { storeId: 'http-127.0.0.1:44082', projectId: 'demo' };
+    const service = TestBed.inject(ProjectAssetsReadService);
+    api.lifecycleCatalog.mockReturnValueOnce(of({
+      revision: 'archived', complete: false, archiveSupported: true,
+      items: [{ ref: { kind: 'board', id: 'working' }, archived: true }],
+    }));
+    expect(await firstValueFrom(service.boards(ref))).toEqual([]);
+    expect(api.lifecycleCatalog).toHaveBeenCalledWith(ref, true);
+    // Opening the archived definition bypasses active-list projection.
+    api.board.mockReturnValueOnce(of({ id: 'working', title: 'Working copy' }));
+    expect(await firstValueFrom(service.board(ref, 'working'))).toMatchObject({
+      id: 'working', title: 'Working copy',
+    });
+    expect(api.board).toHaveBeenCalledWith(ref, 'working');
+    expect(api.lifecycleCatalog).toHaveBeenCalledTimes(1);
+    expect(await firstValueFrom(service.boards(ref))).toEqual([
+      { id: 'working', title: 'Working copy' },
+    ]);
   });
 
   it('keeps explicitly qualified local reads on the branch-aware API without downgrade', async () => {

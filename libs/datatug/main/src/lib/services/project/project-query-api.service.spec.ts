@@ -70,14 +70,17 @@ describe('ProjectQueryApiService', () => {
       ],
     });
   });
-  it('reads fresh native board admission for the exact selected project and branch without a version probe', async () => {
+  it.each([
+    ['localhost:8989', '//localhost:8989/datatug/projects/capabilities'],
+    ['http-localhost:8989', 'http://localhost:8989/datatug/projects/capabilities'],
+  ])('reads fresh native board admission through %s for the selected project and branch without a version probe', async (storeId, expectedUrl) => {
     const service = TestBed.inject(ProjectQueryApiService);
-    const ref = {storeId: 'localhost:8989', projectId: 'mine', branch: 'checked-out'};
+    const ref = {storeId, projectId: 'mine', branch: 'checked-out'};
     await firstValueFrom(service.capabilities(ref));
     await firstValueFrom(service.capabilities(ref));
     expect(http.get).toHaveBeenCalledTimes(2);
     for (const [url, options] of http.get.mock.calls) {
-      expect(url).toBe('http://localhost:8989/datatug/projects/capabilities');
+      expect(url).toBe(expectedUrl);
       expect((options as {params: HttpParams}).params.get('storage')).toBe('local');
       expect((options as {params: HttpParams}).params.get('project')).toBe('mine');
       expect((options as {params: HttpParams}).params.get('branch')).toBe('checked-out');
