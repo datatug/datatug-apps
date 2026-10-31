@@ -158,6 +158,10 @@ export class ImproveItFeedbackComponent {
     if (value !== this.eligibility()) this.cancel();
     this.eligibilityState.set(value);
   }
+  private readonly themeState = signal<'light' | 'dark'>('light');
+  @Input('theme') set themeInput(value: 'light' | 'dark') {
+    if (value === 'light' || value === 'dark') this.themeState.set(value);
+  }
   protected readonly available = signal(false);
   protected readonly loading = signal(false);
   protected readonly failed = signal(false);
@@ -195,6 +199,7 @@ export class ImproveItFeedbackComponent {
           () => this.isEligible(key),
         );
       }
+      this.embed?.setTheme(this.themeState());
       this.embed?.setEnabled(this.isEligible(key));
     });
     inject(DestroyRef).onDestroy(() => this.embed?.destroy());
@@ -220,10 +225,12 @@ export class ImproveItFeedbackComponent {
   }
 
   protected open(event: Event): void {
+    if (this.config()?.transport === 'local-frame' && !event.isTrusted) return;
     if (!this.loading()) this.embed?.open(event.currentTarget as HTMLElement);
   }
 
   protected retry(event: Event): void {
+    if (this.config()?.transport === 'local-frame' && !event.isTrusted) return;
     this.embed?.retry(event.currentTarget as HTMLElement);
   }
 }
