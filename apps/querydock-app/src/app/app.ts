@@ -121,6 +121,13 @@ export const QUERYDOCK_WORKSPACE =
 })
 export class App extends LocalWorkspaceController {
   readonly feedbackConfig = QUERYDOCK_FEEDBACK;
+  readonly feedbackHeight = signal(56);
+  // The launcher sits 72px above the page bottom. A 48px footer allowance
+  // leaves at least 8px clearance with the workspace's minimum 56px footer.
+  readonly feedbackClearance = computed(
+    () =>
+      `calc(${Math.max(56, this.feedbackHeight()) + 24}px + env(safe-area-inset-bottom, 0px))`,
+  );
   private readonly feedbackPageAllowed = signal(
     productFeedbackAllowed(location),
   );
