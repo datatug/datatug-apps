@@ -9,6 +9,12 @@ import {
   ImproveItFeedbackComponent,
 } from '@datatug/product-profiles';
 
+function datatugFeedback() {
+  const feedback = PRODUCT_PROFILES.datatug.feedback;
+  if (!feedback) throw new Error('the DataTug profile has no feedback config');
+  return feedback;
+}
+
 const source = readFileSync(
   resolve(
     process.cwd(),
@@ -242,8 +248,7 @@ it.each(['disabled', 'app', 'origin'] as const)(
     const fixture = create();
     await fixture.whenStable();
     fixture.nativeElement.querySelector('button').click();
-    const original = PRODUCT_PROFILES.datatug.feedback;
-    expect(original).toBeDefined();
+    const original = datatugFeedback();
     if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
     else
       fixture.componentRef.setInput(
@@ -281,7 +286,6 @@ it('remembers a disabled input interruption that is restored before any effect s
 it.each(['disabled', 'config', 'parent-gate'] as const)(
   'rejects a stale ready launcher immediately after %s changes',
   async (change) => {
-    expect(PRODUCT_PROFILES.datatug.feedback).toBeDefined();
     let allowed = true;
     const fixture = create();
     fixture.componentRef.setInput('eligibility', () => allowed);
@@ -294,10 +298,12 @@ it.each(['disabled', 'config', 'parent-gate'] as const)(
     (
       browser as unknown as Window & { ImproveIt: { close(): void } }
     ).ImproveIt.close();
+    const original = PRODUCT_PROFILES.datatug.feedback;
+    if (!original) throw new Error('Product feedback configuration is missing');
     if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
     else if (change === 'config')
       fixture.componentRef.setInput('config', {
-        ...PRODUCT_PROFILES.datatug.feedback,
+        ...datatugFeedback(),
         app: 'changed-app',
       });
     else allowed = false;
@@ -306,3 +312,20 @@ it.each(['disabled', 'config', 'parent-gate'] as const)(
     expect(doc.querySelector('[data-improveit-host]')).toBeNull();
   },
 );
+
+it('never creates a local frame from synthetic launcher activation or input/theme rendering', async () => {
+  const fixture = TestBed.createComponent(ImproveItFeedbackComponent);
+  fixture.componentRef.setInput('config', {
+    ...datatugFeedback(),
+    transport: 'local-frame',
+  });
+  fixture.componentRef.setInput('theme', 'dark');
+  await fixture.whenStable();
+  fixture.nativeElement.querySelector('button').click();
+  await fixture.whenStable();
+  expect(doc.querySelector('script,iframe,[data-improveit-host]')).toBeNull();
+  fixture.componentRef.setInput('disabled', true);
+  fixture.componentRef.setInput('disabled', false);
+  await fixture.whenStable();
+  expect(doc.querySelector('script,iframe,[data-improveit-host]')).toBeNull();
+});
