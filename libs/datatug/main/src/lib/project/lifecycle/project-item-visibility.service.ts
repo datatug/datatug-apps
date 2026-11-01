@@ -5,6 +5,7 @@ import { IProjectRef } from '../../core/project-context';
 import { ProjectQueryApiService } from '../../services/project/project-query-api.service';
 import { validLifecycleCatalog } from './project-lifecycle-contract';
 import { isAgentStoreId } from '../../nav/nav-models';
+import { isReadOnlyDemoProject } from '../../services/project/project-mutation-policy';
 
 /** Applies DataTug archive metadata to lists read directly from GitHub source files. Details and execution never use this projection. */
 @Injectable({ providedIn: 'root' })
@@ -14,6 +15,9 @@ export class ProjectItemVisibilityService {
     ref: IProjectRef,
     options: { required?: boolean } = {},
   ): Observable<ReadonlySet<string>> {
+    // This immutable demo is never a writable DataTug archive scope, including
+    // for signed-in visitors. Its source lists must not call an unrelated API.
+    if (isReadOnlyDemoProject(ref)) return of(new Set<string>());
     if (isAgentStoreId(ref.storeId))
       return this.readArchived(ref, options.required === true);
     const auth = this.injector.get(SneatAuthStateService, null);

@@ -2,7 +2,8 @@ import { ProjectItemVisibilityService } from '../../project/lifecycle/project-it
 import { SneatApiNotAuthenticatedError } from '@sneat/api';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { TestBed } from '@angular/core/testing';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, of, Subject, throwError } from 'rxjs';
+import { IProjectRef } from '../../core/project-context';
 import {
   FIRST_CONTRACT_VERSION,
   isPreContractVersion,
@@ -342,5 +343,168 @@ describe('ProjectEnvironmentStateService scope', () => {
       ),
     ).rejects.toBe(SneatApiNotAuthenticatedError);
     expect(legacy).not.toHaveBeenCalled();
+  });
+});
+
+describe('native environment discovery versus management authority', () => {
+  const selected = {storeId: 'http-localhost:18989', projectId: 'demo'};
+  const native = {
+    ...response,
+    scope: {storeId: 'local', projectId: 'demo', authorityId: 'agent', resolvedBranch: 'main'},
+  };
+  let auth: BehaviorSubject<{status: string; user: {uid: string}}>;
+  let api: {
+    environmentState: ReturnType<typeof vi.fn>;
+    environmentReference: ReturnType<typeof vi.fn>;
+    environments: ReturnType<typeof vi.fn>;
+  };
+  let archived: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    auth = new BehaviorSubject({status: 'authenticated', user: {uid: 'reader'}});
+    api = {
+      environmentState: vi.fn(() => of(native)),
+      environmentReference: vi.fn((ref: IProjectRef) => ({
+        ...ref, storeId: ref.storeId.startsWith('http-') ? 'local' : ref.storeId,
+      })),
+      environments: vi.fn(() => of([{id: 'dev'}])),
+    };
+    // A policy-governed reader may discover definitions, never private history.
+    archived = vi.fn(() => throwError(() => ({status: 403})));
+    TestBed.configureTestingModule({providers: [
+      {provide: ProjectQueryApiService, useValue: api},
+      {provide: ProjectItemVisibilityService, useValue: {archived}},
+      {provide: SneatAuthStateService, useValue: {authState: auth}},
+    ]});
+  });
+  const service = () => TestBed.inject(ProjectEnvironmentStateService);
+  const legacy = () => of([{id: 'must-not-fallback', title: 'Unexpected fallback'}]);
+
+  it('uses the exact attested native branch for a governed reader, keeping complete state and mutation scope', async () => {
+    const original = structuredClone(native);
+    const view = await firstValueFrom(service().view(selected, legacy));
+    expect(api.environmentState).toHaveBeenCalledWith(selected);
+    expect(api.environments).toHaveBeenCalledExactlyOnceWith({...selected, branch: 'main', projectApi: 'local'});
+    expect(archived).not.toHaveBeenCalled();
+    expect(view.items.filter(item => !item.archived).map(item => item.id)).toEqual(['dev']);
+    expect(view.items).toEqual([{id: 'prod', title: 'prod', archived: true}, {id: 'dev', archived: false}]);
+    expect(view.state?.environments.map(item => item.id)).toEqual(['prod', 'dev']);
+    expect(view.state?.savedOrder).toEqual(['prod', 'dev']);
+    expect(view.state?.order).toEqual(['prod', 'dev']);
+    expect(view.state?.environments.every(item => item.archived === undefined)).toBe(true);
+    if (!view.state) throw new Error('Expected complete owning state');
+    const mutation = service().mutation(view.state);
+    expect(mutation.scope).toBe(view.state.scope);
+    expect(mutation.scope).toEqual(native.scope);
+    expect(mutation.ifRevision).toBe('r1');
+    expect(mutation.operationId).toMatch(new RegExp(`^${native.scopeBinding}\\.`));
+    expect(native).toEqual(original);
+  });
+
+  it('accepts an empty active projection without dropping definitions or saved order', async () => {
+    api.environments.mockReturnValue(of([]));
+    const view = await firstValueFrom(service().view(selected, legacy));
+    expect(view.items.every(item => item.archived)).toBe(true);
+    expect(view.state?.environments).toHaveLength(2);
+    expect(view.state?.order).toEqual(['prod', 'dev']);
+  });
+
+  it('preserves explicit selected branch and transport when they match the provider attestation', async () => {
+    const ref = {...selected, branch: 'release/demo', projectApi: 'local' as const};
+    api.environmentState.mockReturnValue(of({...native, scope: {...native.scope, branch: ref.branch, projectApi: 'local', resolvedBranch: ref.branch}}));
+    await firstValueFrom(service().view(ref, legacy));
+    expect(api.environments).toHaveBeenCalledExactlyOnceWith(ref);
+    expect(archived).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    null, {}, {items: []}, [null], [{id: ''}], [{id: ' dev'}], [{id: 'dev '}],
+    [{id: '.'}], [{id: '..'}], [{id: 'a/b'}], [{id: 'a\\b'}], [{id: 'dev\n'}],
+    [{id: 1}], [{id: 'unknown'}], [{id: 'dev'}, {id: 'dev'}],
+  ])('refuses malformed or out-of-snapshot discovery rather than publishing an unfiltered list: %j', async rows => {
+    api.environments.mockReturnValue(of(rows));
+    await expect(firstValueFrom(service().view(selected, legacy))).rejects.toThrow('Active environments');
+    expect(archived).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 409, 500])('preserves native read failure %s, including branch drift', async status => {
+    const failure = {status};
+    api.environments.mockReturnValue(throwError(() => failure));
+    await expect(firstValueFrom(service().view(selected, legacy))).rejects.toBe(failure);
+    expect(archived).not.toHaveBeenCalled();
+  });
+
+  it.each(['', ' main', 'main\n', null, 'x'.repeat(257)])('refuses malformed resolved branch %j without guessing', async resolvedBranch => {
+    api.environmentState.mockReturnValue(of({...native, scope: {...native.scope, resolvedBranch}}));
+    await expect(firstValueFrom(service().view(selected, legacy))).rejects.toThrow('branch');
+    expect(api.environments).not.toHaveBeenCalled();
+    expect(archived).not.toHaveBeenCalled();
+  });
+
+  it('refuses resolved branch drift from an explicit selection', async () => {
+    api.environmentState.mockReturnValue(of({...native, scope: {...native.scope, branch: 'old', projectApi: 'local'}}));
+    await expect(firstValueFrom(service().view({...selected, branch: 'old', projectApi: 'local'}, legacy))).rejects.toThrow('branch');
+    expect(api.environments).not.toHaveBeenCalled();
+  });
+
+  it('preserves a branchless owner through the existing actually-authorized management catalog', async () => {
+    api.environmentState.mockReturnValue(of({...native, scope: {...native.scope, resolvedBranch: undefined}}));
+    archived.mockReturnValue(of(new Set([JSON.stringify(['environment', 'prod'])])));
+    const view = await firstValueFrom(service().view(selected, legacy));
+    expect(archived).toHaveBeenCalledExactlyOnceWith(selected, {required: true});
+    expect(api.environments).not.toHaveBeenCalled();
+    expect(view.items.filter(item => !item.archived).map(item => item.id)).toEqual(['dev']);
+    expect(view.state?.order).toEqual(['prod', 'dev']);
+  });
+
+  it('does not grant a branchless governed reader ownership or call the unsupported unqualified projection', async () => {
+    api.environmentState.mockReturnValue(of({...native, scope: {...native.scope, resolvedBranch: undefined}}));
+    await expect(firstValueFrom(service().view(selected, legacy))).rejects.toEqual({status: 403});
+    expect(archived).toHaveBeenCalledExactlyOnceWith(selected, {required: true});
+    expect(api.environments).not.toHaveBeenCalled();
+  });
+
+  it('refuses missing attestation for an explicitly selected branch', async () => {
+    api.environmentState.mockReturnValue(of({...native, scope: {...native.scope, branch: 'main', resolvedBranch: undefined}}));
+    await expect(firstValueFrom(service().view({...selected, branch: 'main'}, legacy))).rejects.toThrow('branch');
+    expect(api.environments).not.toHaveBeenCalled();
+    expect(archived).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {projectId: 'other'}, {storeId: 'http-localhost:19999'},
+    {branch: 'other'}, {projectApi: 'cloud' as const}, {spaceID: 'other'},
+  ])('discards an in-flight projection after selection changes: %j', async change => {
+    const result = new Subject<unknown>();
+    api.environments.mockReturnValue(result);
+    const mutable = {...selected};
+    const pending = firstValueFrom(service().view(mutable, legacy));
+    Object.assign(mutable, change);
+    result.next([{id: 'dev'}]);
+    await expect(pending).rejects.toThrow('selected project changed');
+  });
+
+  it('cancels an old actor projection and rereads owning state on account change', () => {
+    const stale = new Subject<unknown>(), current = new Subject<unknown>();
+    api.environments.mockReturnValueOnce(stale).mockReturnValueOnce(current);
+    const values: string[][] = [];
+    const subscription = service().watch(selected, legacy).subscribe(view => values.push(view.items.filter(item => !item.archived).map(item => item.id)));
+    auth.next({status: 'authenticated', user: {uid: 'next-reader'}});
+    stale.next([{id: 'prod'}]);
+    expect(values).toEqual([]);
+    expect(api.environmentState).toHaveBeenCalledTimes(2);
+    current.next([{id: 'dev'}]);
+    expect(values).toEqual([['dev']]);
+    subscription.unsubscribe();
+  });
+
+  it.each([
+    {storeId: 'github.com', projectId: 'owner/repo'},
+    {storeId: 'github.com', projectId: 'owner/repo', projectApi: 'cloud' as const},
+    {storeId: 'firestore', projectId: 'demo', spaceID: 'space'},
+  ])('retains strict owning catalog reads for non-native transport %j', async ref => {
+    api.environmentState.mockReturnValue(of({...native, scope: {...ref, authorityId: 'hosted'}}));
+    await expect(firstValueFrom(service().view(ref, legacy))).rejects.toEqual({status: 403});
+    expect(archived).toHaveBeenCalledExactlyOnceWith(ref, {required: true});
+    expect(api.environments).not.toHaveBeenCalled();
   });
 });
