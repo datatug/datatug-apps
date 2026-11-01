@@ -2,6 +2,11 @@ ion-label.current {
   font-weight: bold;
 }
 
+.feedback-entry {
+  min-height: 44px;
+  white-space: normal;
+}
+
 ion-item.no-border {
   --border-width: 0;
 }

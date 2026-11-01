@@ -2,7 +2,7 @@ import { Window as BrowserWindow } from 'happy-dom';
 import { ImproveItFrameShell } from './improveit-frame-shell';
 
 const ORIGIN = 'https://improveit.now';
-const fixtures: ReturnType<typeof setup>[] = [];
+const fixtures: { browser: BrowserWindow; shell: ImproveItFrameShell }[] = [];
 function setup() {
   const browser = new BrowserWindow({
     url: 'https://datatug.app/fiddle/import?private_url_canary#private_fragment_canary',
@@ -20,7 +20,7 @@ function setup() {
   const roots: ShadowRoot[] = [];
   const attach = browser.HTMLElement.prototype.attachShadow;
   vi.spyOn(browser.HTMLElement.prototype, 'attachShadow').mockImplementation(
-    function (options) {
+    function (this: InstanceType<typeof browser.HTMLElement>, options) {
       const root = attach.call(this, options);
       roots.push(root as unknown as ShadowRoot);
       return root;

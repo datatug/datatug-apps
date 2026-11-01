@@ -47,6 +47,20 @@
     />
     <sneat-datatug-graph-actions [projectRef]="project()?.ref" />
     <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
+    @if (feedback.available()) {
+      <ion-button
+        class="feedback-entry"
+        data-testid="project-feedback"
+        type="button"
+        fill="clear"
+        color="medium"
+        aria-haspopup="dialog"
+        [attr.aria-disabled]="feedback.loading() || null"
+        [attr.aria-busy]="feedback.loading()"
+        (click)="feedback.open($event)"
+        >{{ feedback.label() }}</ion-button
+      >
+    }
     <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
     <sneat-datatug-project-quick-search-box
       class="overview-quick-search"

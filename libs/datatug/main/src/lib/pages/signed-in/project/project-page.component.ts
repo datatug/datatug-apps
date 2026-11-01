@@ -3,6 +3,7 @@ import { ProjectForkButtonComponent } from '../../../project/new-project/project
 import { CopyToCloudButtonComponent } from '../../../project/new-project/copy-to-cloud-button.component';
 import { ProjectCloneSourceComponent } from '../../../project/project-clone-source.component';
 import { LocalProjectActionsComponent } from '../../../project/local-project-actions.component';
+import { ImproveItFeedbackTrigger } from '@datatug/product-profiles';
 import {
   ProjectItemCreationService,
   NewProjectItem,
@@ -198,6 +199,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
 export class ProjectPageComponent
   implements OnDestroy, ViewWillEnter, ViewDidLeave
 {
+  protected readonly feedback = inject(ImproveItFeedbackTrigger);
   private readonly creation = inject(ProjectItemCreationService);
   addItem(kind: NewProjectItem): void {
     void this.creation.open(this.project()?.ref, kind, {

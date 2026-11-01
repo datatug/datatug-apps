@@ -5,12 +5,16 @@ import {
   DestroyRef,
   ElementRef,
   effect,
+  computed,
   inject,
+  input,
+  untracked,
   Input,
   signal,
   output,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
+import { ImproveItFeedbackTrigger } from './improveit-feedback-trigger.service';
 import {
   ImproveItEmbed,
   feedbackConfigKey,
@@ -20,8 +24,9 @@ import {
 @Component({
   selector: 'datatug-improveit-feedback',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.launcher-hidden]': '!launcher()' },
   template: `
-    @if (available() && !failed()) {
+    @if (launcher() && available() && !failed()) {
       <button
         type="button"
         aria-haspopup="dialog"
@@ -40,17 +45,9 @@ import {
             stroke-linejoin="round"
           />
         </svg>
-        {{
-          loading()
-            ? russian
-              ? 'Загрузка обратной связи…'
-              : 'Loading feedback…'
-            : russian
-              ? 'Предложить улучшение'
-              : 'Suggest an improvement'
-        }}
+        {{ label() }}
       </button>
-    } @else if (failed()) {
+    } @else if (launcher() && failed()) {
       <button type="button" (click)="retry($event)">
         <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
           <rect width="64" height="64" rx="18" fill="currentColor" />
@@ -63,11 +60,14 @@ import {
             stroke-linejoin="round"
           />
         </svg>
-        {{ russian ? 'Повторить загрузку обратной связи' : 'Retry feedback' }}
+        {{ label() }}
       </button>
     }
   `,
   styles: `
+    :host(.launcher-hidden) {
+      display: none;
+    }
     :host {
       position: absolute;
       right: max(16px, env(safe-area-inset-right, 0px));
@@ -134,6 +134,8 @@ import {
   `,
 })
 export class ImproveItFeedbackComponent {
+  /** Normal app pages use embedded entries; standalone hosts keep their launcher. */
+  readonly launcher = input(true);
   /** Layout only: hosts can keep scrollable content clear of this launcher. */
   readonly launcherHeightChange = output<number>();
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -167,20 +169,37 @@ export class ImproveItFeedbackComponent {
   @Input('theme') set themeInput(value: 'light' | 'dark') {
     if (value === 'light' || value === 'dark') this.themeState.set(value);
   }
-  protected readonly available = signal(false);
-  protected readonly loading = signal(false);
-  protected readonly failed = signal(false);
+  readonly available = signal(false);
+  readonly loading = signal(false);
+  readonly failed = signal(false);
   private readonly doc = inject(DOCUMENT);
   protected readonly russian = [
     this.doc.documentElement.lang,
     this.doc.defaultView?.navigator.language ?? '',
   ].some((language) => /^ru(?:-|$)/i.test(language));
+  readonly label = computed(() =>
+    this.failed()
+      ? this.russian
+        ? 'Повторить загрузку обратной связи'
+        : 'Retry feedback'
+      : this.loading()
+        ? this.russian
+          ? 'Загрузка обратной связи…'
+          : 'Loading feedback…'
+        : this.russian
+          ? 'Предложить улучшение'
+          : 'Suggest an improvement',
+  );
   private readonly rendered = signal(false);
   private embed: ImproveItEmbed | undefined;
   private embedConfigKey: string | undefined;
 
   constructor() {
     const destroyRef = inject(DestroyRef);
+    const trigger = inject(ImproveItFeedbackTrigger);
+    effect((onCleanup) => {
+      if (!this.launcher()) onCleanup(untracked(() => trigger.connect(this)));
+    });
     afterNextRender(() => {
       this.rendered.set(true);
       if (typeof ResizeObserver !== 'function') return;
@@ -245,13 +264,26 @@ export class ImproveItFeedbackComponent {
     this.embed?.cancel();
   }
 
-  protected open(event: Event): void {
-    if (this.config()?.transport === 'local-frame' && !event.isTrusted) return;
-    if (!this.loading()) this.embed?.open(event.currentTarget as HTMLElement);
+  private focusTarget(event: Event): HTMLElement | undefined {
+    const host = event.currentTarget as HTMLElement | null;
+    // Ionic's host is not focusable. The connected native button supplies the
+    // browser dialog's previous-focus target even for touch activation.
+    const native =
+      host?.tagName === 'ION-BUTTON'
+        ? host.shadowRoot?.querySelector<HTMLButtonElement>('button')
+        : undefined;
+    return native?.isConnected && native.ownerDocument === this.doc
+      ? native
+      : (host ?? undefined);
   }
 
-  protected retry(event: Event): void {
+  open(event: Event): void {
     if (this.config()?.transport === 'local-frame' && !event.isTrusted) return;
-    this.embed?.retry(event.currentTarget as HTMLElement);
+    if (!this.loading()) this.embed?.open(this.focusTarget(event));
+  }
+
+  retry(event: Event): void {
+    if (this.config()?.transport === 'local-frame' && !event.isTrusted) return;
+    this.embed?.retry(this.focusTarget(event));
   }
 }
