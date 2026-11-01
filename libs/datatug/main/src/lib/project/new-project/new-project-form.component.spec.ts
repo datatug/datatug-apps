@@ -3203,6 +3203,54 @@ describe('Cloud create acknowledgement ownership', () => {
         expect(h.component['formError']()).toContain('could not be confirmed');
     },
   );
+  it.each([
+    ['github', 'success'],
+    ['github', 'error'],
+    ['local', 'success'],
+    ['local', 'error'],
+  ] as const)(
+    'settles cached Cloud recovery after entering %s (%s)',
+    async (store, outcome) => {
+      const h = await pendingCreate();
+      const request = h.createCloud.mock.calls[0][0];
+      const retry = new Subject<typeof acknowledgement>();
+      h.createCloud.mockReturnValueOnce(retry);
+      h.component.ionViewWillLeave();
+      h.router.url = `/new-project?store=${store}&agentStore=localhost:1234`;
+      h.component.ionViewWillEnter();
+      expect(h.component.store()).toBe('cloud');
+      expect(h.router.navigate).toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({
+          queryParams: { store: 'cloud', agentStore: null },
+          replaceUrl: true,
+        }),
+      );
+      h.component.create();
+      expect(h.createCloud.mock.calls[1][0]).toEqual(request);
+      h.pending.next(acknowledgement);
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.component['isCreating']()).toBe(true);
+      if (outcome === 'success') retry.next(acknowledgement);
+      else retry.error({ status: 503 });
+      await h.fixture.whenStable();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.local.create).not.toHaveBeenCalled();
+      if (outcome === 'success') expect(h.nav.goProject).toHaveBeenCalledOnce();
+      else {
+        expect(h.nav.goProject).not.toHaveBeenCalled();
+        expect(
+          JSON.parse(sessionStorage.getItem('datatug:new-project:draft')!),
+        ).toMatchObject({
+          cloudCommandID: request.commandID,
+          title: request.title,
+          cloudRetryLocked: true,
+        });
+        expect(h.component['formError']()).toContain('could not confirm');
+      }
+    },
+  );
   it.each(['github', 'local'])(
     'recovers an uncertain Cloud command before cold entry to %s',
     async (store) => {
