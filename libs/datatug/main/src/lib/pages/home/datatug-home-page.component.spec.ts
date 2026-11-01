@@ -121,7 +121,7 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
         await observerWindow.happyDOM.close();
       }
     });
-    let feedbackButton: HTMLElement | undefined;
+    const feedbackButton: { current?: HTMLElement } = {};
     let observerDelivered = false;
     const RealMutationObserver = observerWindow.MutationObserver;
     class FeedbackMutationObserver extends RealMutationObserver {
@@ -131,7 +131,7 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
           if (
             records.some(
               (record) =>
-                Object.is(record.target, feedbackButton) &&
+                Object.is(record.target, feedbackButton.current) &&
                 record.attributeName === 'aria-busy',
             )
           ) {
@@ -159,7 +159,7 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
     const button: HTMLElement = fixture.nativeElement.querySelector(
       '[data-testid="home-feedback"]',
     );
-    feedbackButton = button;
+    feedbackButton.current = button;
     expect(button.textContent).toContain('Suggest an improvement');
     // Ionic forwards ARIA attributes to its accessible native shadow button.
     const nativeButton = button.shadowRoot?.querySelector('button');
