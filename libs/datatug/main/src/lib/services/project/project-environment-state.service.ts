@@ -19,6 +19,7 @@ import { IEnvironmentFull } from '../../models/definition/environments';
 import {
   equalProjectRef,
   IProjectRef,
+  isLocalProjectRef,
   isPersonalCloudProjectRef,
 } from '../../core/project-context';
 import {
@@ -28,7 +29,7 @@ import {
   CreateEnvironmentRequest,
   SaveEnvironmentOrderRequest,
 } from '../../models/definition/environment-state';
-import { resolveEnvironmentOrder } from '../../models/definition/environment-order';
+import { assertScalarString, resolveEnvironmentOrder } from '../../models/definition/environment-order';
 import { ProjectQueryApiService } from './project-query-api.service';
 import { isHostedReadRefused, isSignedOut } from './hosted-read-refused';
 
@@ -138,7 +139,8 @@ export class ProjectEnvironmentStateService {
             'Environments are available for projects in a Space. Create the project in a Space to add environments.',
         })),
       );
-    const owning = this.read(ref).pipe(
+    const selected = { ...ref };
+    const owning = this.read(selected).pipe(
       map((state) => ({ state, items: [...state.environments] })),
       catchError((error) => {
         if (isPublicGithubRead(ref, error))
@@ -193,12 +195,59 @@ export class ProjectEnvironmentStateService {
     return owning.pipe(switchMap(view => {
       const state = 'state' in view ? view.state : undefined;
       if (!state) return of(view);
-      return this.injector.get(ProjectItemVisibilityService).archived(ref, {required: true}).pipe(
-        map(archived => ({...view, items: state.environments.map(item => ({
-          ...item, archived: item.archived === true || archived.has(JSON.stringify(['environment', item.id])),
-        }))})),
+      if (!equalProjectRef(ref, selected))
+        return throwError(() => new Error('The selected project changed during environment discovery.'));
+      if (isLocalProjectRef(selected) && state.scope.resolvedBranch !== undefined)
+        return this.nativeActiveEnvironments(selected, state).pipe(
+          map(items => {
+            if (!equalProjectRef(ref, selected))
+              throw new Error('The selected project changed during environment discovery.');
+            return {...view, items};
+          }),
+        );
+      if (isLocalProjectRef(selected) && selected.branch !== undefined)
+        return throwError(() => new Error('The current environment branch could not be verified.'));
+      // Non-Git native owners retain their existing authorized catalog read.
+      // A refusal still fails closed; capabilities never imply ownership.
+      return this.injector.get(ProjectItemVisibilityService).archived(selected, {required: true}).pipe(
+        map(archived => {
+          if (!equalProjectRef(ref, selected))
+            throw new Error('The selected project changed during environment discovery.');
+          return {...view, items: state.environments.map(item => ({
+            ...item, archived: item.archived === true || archived.has(JSON.stringify(['environment', item.id])),
+          }))};
+        }),
       );
     }));
+  }
+
+  /** Normal native discovery must not depend on private management inventory. */
+  private nativeActiveEnvironments(ref: IProjectRef, state: EnvironmentState): Observable<IEnvironmentFull[]> {
+    const branch = state.scope.resolvedBranch;
+    if (typeof branch !== 'string' || !branch || branch.length > 256 ||
+        branch.trim() !== branch || /[\u0000-\u001f\u007f]/.test(branch) ||
+        (ref.branch !== undefined && ref.branch !== branch))
+      return throwError(() => new Error('The current environment branch could not be verified.'));
+    // The native read independently verifies this checked-out branch and HEAD.
+    // Keep the selected agent/project; only add its already attested branch.
+    return this.api.environments<unknown>({...ref, branch, projectApi: 'local'}).pipe(
+      map(rows => {
+        if (!Array.isArray(rows)) throw new Error('Active environments could not be verified.');
+        const known = new Set(state.environments.map(item => item.id));
+        const active = new Set<string>();
+        for (const row of rows) {
+          const id = row?.id;
+          if (typeof id !== 'string' || !id || id.length > 128 || id.trim() !== id ||
+              id === '.' || id === '..' || /[\\/\u0000-\u001f\u007f]/.test(id) ||
+              !known.has(id) || active.has(id))
+            throw new Error('Active environments could not be verified.');
+          assertScalarString(id);
+          active.add(id);
+        }
+        // The full state, shared order and mutation/recovery scope stay intact.
+        return state.environments.map(item => ({...item, archived: item.archived === true || !active.has(item.id)}));
+      }),
+    );
   }
 
   mutation(state: EnvironmentState): EnvironmentMutation {

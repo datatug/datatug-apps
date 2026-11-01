@@ -13,10 +13,11 @@ for (const width of [390, 1440]) {
       const box = await button.boundingBox();
       expect(box?.height).toBeGreaterThanOrEqual(44);
       await button.click();
-      const alert = page.locator('ion-alert');
-      await alert.getByPlaceholder('Folder name').fill(name);
+      const form = activePage(page).getByTestId('new-folder-form');
+      await expect(form).toBeVisible();
+      await form.locator('ion-input[label="Folder name"] input:not(.cloned-input)').fill(name);
       const response = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname.endsWith('/queries/create_folder'));
-      await alert.getByRole('button', {name: 'Create folder', exact: true}).click();
+      await form.getByRole('button', {name: 'Create folder', exact: true}).click();
       expect((await response).status()).toBe(201);
       await expect(page).toHaveURL(new RegExp(`folder=.*${name}`));
       await expect(activePage(page).getByRole('button', {name: 'Manage folder', exact: true})).toBeEnabled();

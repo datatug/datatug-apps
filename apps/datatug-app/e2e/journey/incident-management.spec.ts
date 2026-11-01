@@ -1,3 +1,4 @@
+import type { Request } from '@playwright/test';
 import { expect, test } from './fixtures/agent-server';
 import { activePage } from './helpers/active-page';
 
@@ -38,9 +39,12 @@ for (const width of [390, 1440]) {
     const saved = (await created.json()).incident;
     expect(saved.ref.storeId).toBe(project);
     const lifecycleRequests: string[] = [];
+    const discoveryReads: Request[] = [];
     page.on('request', (request) => {
-      if (/\/projects\/lifecycle\//.test(request.url()))
-        lifecycleRequests.push(request.url());
+      const url = new URL(request.url());
+      if (!/\/projects\/lifecycle\//.test(url.pathname)) return;
+      if (url.pathname === '/datatug/projects/lifecycle/catalog' && request.method() === 'GET') discoveryReads.push(request);
+      else lifecycleRequests.push(`${request.method()} ${request.url()}`);
     });
     await page.goto(`${projectUrl}/incidents?${scope}`);
     const row = activePage(page)
@@ -156,6 +160,16 @@ for (const width of [390, 1440]) {
     ).toBeDisabled();
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog).toBeHidden();
+    // Project discovery may read its owning archive metadata; this unknown
+    // Incident must never authorize a usage review or lifecycle mutation.
+    expect(discoveryReads.length).toBeGreaterThan(0);
+    for (const request of discoveryReads) {
+      const url = new URL(request.url());
+      expect(request.method()).toBe('GET');
+      expect(url.origin).toBe(origin);
+      expect([...url.searchParams.entries()].sort()).toEqual([['storage', 'local'], ['project', project], ['archived', 'true']].sort());
+      expect(request.headers()['authorization']).toBe(`Bearer ${incidentAgentServer.sessionToken()}`);
+    }
     expect(lifecycleRequests).toEqual([]);
     expect(
       await page.evaluate(

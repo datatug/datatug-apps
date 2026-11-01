@@ -76,7 +76,12 @@ test('Quick Search consent, grouped kind navigation, tags and deletion retry', a
     consentVersion: enabled ? 'project-quick-search/1' : undefined,
   });
   await page.route('http://localhost:19881/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
+    const request = route.request(), url = new URL(request.url()), path = url.pathname;
+    if (path === '/datatug/projects/lifecycle/catalog') {
+      expect(request.method()).toBe('GET');
+      expect([...url.searchParams.entries()].sort()).toEqual([['storage', 'local'], ['project', 'search-demo'], ['archived', 'true']].sort());
+      return route.fulfill({ json: { revision: 'search-visibility-1', complete: false, archiveSupported: true, items: [] } });
+    }
     if (path.endsWith('/projects/projects_summary'))
       return route.fulfill({ json: [metadata] });
     if (path.endsWith('/projects/project_summary'))
@@ -138,7 +143,7 @@ test('Quick Search consent, grouped kind navigation, tags and deletion retry', a
         contentType: 'text/plain; charset=utf-8',
         body: '404 page not found\n',
       });
-    return route.fulfill({ json: {} });
+    return route.fulfill({ status: 404, json: { error: 'unsupported_fixture_endpoint' } });
   });
   await page.route('**/v0/datatug/project/quick-search/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
