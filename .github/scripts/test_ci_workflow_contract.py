@@ -8,6 +8,7 @@ by deploy-gate.
 """
 
 import importlib.util
+import json
 import re
 from pathlib import Path
 import unittest
@@ -204,6 +205,41 @@ class PathLanesTest(unittest.TestCase):
             self.lanes.decide("workflow_dispatch", "e2e-postgres-ovdb", []),
             {"adventureworks": False, "postgres_ovdb": True, "incidentius": False},
         )
+
+
+class AccessDiscoveryContractTest(unittest.TestCase):
+    def test_sensitive_access_journey_is_excluded_from_generic_recording_profiles(self):
+        root = WORKFLOW.parents[2]
+        generic = (root / "apps/datatug-app/playwright.config.ts").read_text()
+        ignores = re.findall(r"testIgnore:\s*\[([^]]*)\]", generic)
+        self.assertGreaterEqual(len(ignores), 2)
+        # Chromium overrides the top-level ignore list; both need the entry.
+        for ignored in ignores[:2]:
+            self.assertIn("'access-connection-journey.spec.ts'", ignored)
+        dedicated = (root / "apps/datatug-app/playwright.access.config.ts").read_text()
+        self.assertIn("testMatch: 'access-connection-journey.spec.ts'", dedicated)
+        self.assertNotIn("from './playwright.config'", dedicated)
+        for setting in ("trace: 'off'", "screenshot: 'off'", "video: 'off'", "retries: 0", "workers: 1"):
+            self.assertIn(setting, dedicated)
+
+    def test_access_journey_keeps_its_required_owned_job_and_exact_target(self):
+        root = WORKFLOW.parents[2]
+        workflow = WORKFLOW.read_text()
+        access = job_block(workflow, "e2e-access")
+        self.assertNotIn("continue-on-error", access)
+        self.assertIn("dbus-run-session -- python3 -B tools/access-ci.py run", access)
+        gate = job_block(workflow, "deploy-gate")
+        self.assertRegex(gate, r"(?m)^      - e2e-access$")
+        lanes = re.search(r"for lane in (.+?); do", gate)
+        self.assertIsNotNone(lanes)
+        self.assertIn("e2e-access", lanes.group(1).split())
+        owner = (root / "tools/access-ci.py").read_text()
+        self.assertIn("'datatug-app:e2e-access'", owner)
+        target = json.loads((root / "apps/datatug-app/project.json").read_text())["targets"]["e2e-access"]
+        self.assertFalse(target["cache"])
+        self.assertIn("playwright test -c apps/datatug-app/playwright.access.config.ts --forbid-only", target["options"]["command"])
+        spec = (root / "apps/datatug-app/e2e/access-connection-journey.spec.ts").read_text()
+        self.assertNotRegex(spec, r"\btest\.skip\s*\(")
 
 
 if __name__ == "__main__":

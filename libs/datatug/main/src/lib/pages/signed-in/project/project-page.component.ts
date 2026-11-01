@@ -396,6 +396,7 @@ export class ProjectPageComponent
       boards: ref ? projectPageHref(ref, 'boards') : undefined,
       entities: ref ? projectPageHref(ref, 'meanings') : undefined,
       servers: ref ? projectPageHref(ref, 'servers') : undefined,
+      access: ref?.spaceID ? projectPageHref(ref, 'access') : undefined,
     };
   });
   protected readonly sandboxHref = computed(() => {

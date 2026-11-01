@@ -27,6 +27,10 @@ describe('Space-qualified metadata addresses', () => {
     'walkthrough/tour',
     'walkthrough/tour/chapter-1',
     'work',
+    'access',
+    'access/new',
+    'access/request-1',
+    'access/' + 'x'.repeat(128),
     'watch',
     'watch/new',
     'watch/order-11045-shared',
@@ -56,6 +60,9 @@ describe('Space-qualified metadata addresses', () => {
   });
   it.each([
     'work/a/b',
+    'access/a/b',
+    'access/' + 'x'.repeat(129),
+    'access/a.b',
     'watch/a/b',
     'watch/' + 'x'.repeat(129),
     'work/' + 'x'.repeat(129),
