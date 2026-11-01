@@ -33,6 +33,7 @@ const en = {
   run: 'Run',
   cancel: 'Cancel',
   initializing: 'Loading engine…',
+  preparing: 'Preparing schema and seed data…',
   running: 'Running query…',
   schema: 'Schema',
   seed: 'Seed',
@@ -42,7 +43,7 @@ const en = {
   empty: 'No result rows.',
   active: 'Saved active query',
   readOnly: 'Read-only saved revision',
-};
+} satisfies Record<QueryDockRunPhase, string> & Record<string, string>;
 const ru: typeof en = {
   loading: 'Загрузка публичной ревизии…',
   unavailable: 'Публичная ревизия недоступна.',
@@ -51,6 +52,7 @@ const ru: typeof en = {
   run: 'Выполнить',
   cancel: 'Отмена',
   initializing: 'Загрузка движка…',
+  preparing: 'Подготовка схемы и данных…',
   running: 'Выполнение запроса…',
   schema: 'Схема',
   seed: 'Данные',

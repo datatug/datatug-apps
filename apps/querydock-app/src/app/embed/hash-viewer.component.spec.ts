@@ -22,6 +22,32 @@ afterEach(() => {
   history.replaceState(null, '', '/');
 });
 describe('account-free hash embed viewer', () => {
+  it.each([
+    ['en', 'Preparing schema and seed data…'],
+    ['ru', 'Подготовка схемы и данных…'],
+  ])('renders the preparation phase in %s while Run stays disabled', async (language, expected) => {
+    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
+    const fixture = await mount(WORKED);
+    try {
+      const viewer = fixture.componentInstance;
+      const snapshot = viewer.snapshot();
+      viewer.phase.set('preparing');
+      await fixture.whenStable();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[role=status]')?.textContent).toContain(expected);
+      const buttons = Array.from(root.querySelectorAll('ion-button'));
+      expect(buttons.find((button) => button.textContent?.trim() === viewer.labels.run)?.disabled).toBe(true);
+      expect(buttons.some((button) => button.textContent?.trim() === viewer.labels.cancel)).toBe(true);
+      viewer.cancel();
+      await fixture.whenStable();
+      expect(viewer.phase()).toBeNull();
+      expect(viewer.snapshot()).toBe(snapshot);
+      expect(viewer.result()).toBeNull();
+    } finally {
+      fixture.destroy();
+      locale.mockRestore();
+    }
+  });
   it('renders the fragment as text with typed inputs, never runs on load, applies the theme', async () => {
     const storage = vi.spyOn(Storage.prototype, 'getItem');
     const fetcher = vi.spyOn(globalThis, 'fetch');
