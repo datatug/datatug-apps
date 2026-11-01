@@ -365,9 +365,9 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     expect({ exit: status.exit, bytes: status.stdout.length, missing: status.missing }).toEqual({ exit: 1, bytes: 0, missing: true });
     record('browser-and-cli-logout-credential-missing');
   } finally {
-    record('network-guard-summary', { refused: Object.fromEntries(denials) });
     if (loggedIn) await cli(['auth', 'product', 'logout', ...productArgs]).done;
     for (const child of children) child.kill('SIGKILL');
     await Promise.all(contexts.map((value) => value.close()));
+    record('network-guard-summary', { refused: Object.fromEntries(denials) });
   }
 });
