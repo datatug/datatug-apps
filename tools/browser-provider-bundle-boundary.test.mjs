@@ -66,6 +66,18 @@ test('also checks externals declared in emitted input metadata', () => {
   assert.throws(() => inspectBrowserMetafile(stats), /node:tls/u);
 });
 
+test('distinguishes input bookkeeping from surviving external runtime imports', () => {
+  for (const path of ['<runtime>', './types', './**/*.entry.js', 'erased-types-package']) {
+    const { stats } = fixture();
+    const input = Object.keys(stats.outputs['libsql.js'].inputs)[0];
+    stats.inputs[input].imports.push({ path, kind: 'import-statement', external: true });
+    assert.doesNotThrow(() => inspectBrowserMetafile(stats));
+    // The same path in an output is a real runtime edge, never an exception.
+    stats.outputs['libsql.js'].imports.push({ path, kind: 'import-statement', external: true });
+    assert.throws(() => inspectBrowserMetafile(stats), /Uninspected external runtime/u);
+  }
+});
+
 test('treats the automatic dynamic app bootstrap as eager', () => {
   const { stats } = fixture();
   // main.js only dynamically imports bootstrap.js, but bootstrap runs on home/login.

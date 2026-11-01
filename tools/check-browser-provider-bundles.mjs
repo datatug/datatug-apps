@@ -80,15 +80,17 @@ export function inspectBrowserMetafile(stats) {
   const factories = Object.fromEntries(providerIds.map((id) => [id, new Set()]));
   const httpChunks = new Set();
   const httpPackagesByChunk = new Map();
-  const inspectImport = (dependency, owner) => {
+  const inspectImport = (dependency, owner, emittedOutput = false) => {
     if (!dependency || typeof dependency.path !== 'string' || typeof dependency.kind !== 'string') {
       throw new Error(`Malformed import metadata in ${owner}`);
     }
     if (dependency.path.startsWith('node:') || builtins.has(dependency.path)) {
       problems.push(`Node built-in ${dependency.path} in browser module ${owner}`);
     }
-    // An external runtime module has no inspectable transitive dependency graph.
-    if (dependency.external && moduleKinds.has(dependency.kind)) {
+    // Input imports include compiler helpers, erased TypeScript imports and
+    // expanded glob expressions. Only output imports describe external modules
+    // that survive bundling and require an inspectable runtime dependency graph.
+    if (emittedOutput && dependency.external && moduleKinds.has(dependency.kind)) {
       problems.push(`Uninspected external runtime module ${dependency.path} in ${owner}`);
     }
   };
@@ -97,7 +99,7 @@ export function inspectBrowserMetafile(stats) {
         !Array.isArray(output.imports) || !Number.isFinite(output.bytes) || output.bytes < 0) {
       throw new Error(`Malformed browser output metadata: ${name}`);
     }
-    for (const dependency of output.imports) inspectImport(dependency, name);
+    for (const dependency of output.imports) inspectImport(dependency, name, true);
     for (const [input, contribution] of Object.entries(output.inputs)) {
       if (!contribution || !Number.isFinite(contribution.bytesInOutput) || contribution.bytesInOutput < 0 || !stats.inputs[input]) {
         throw new Error(`Malformed emitted input metadata: ${input}`);
