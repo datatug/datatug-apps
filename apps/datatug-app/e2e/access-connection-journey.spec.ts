@@ -752,7 +752,22 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await select(owner, 'Reading policy', 'Require approved access');
     await select(owner, 'Maximum access duration', '5 minutes');
     await owner.locator('ion-select[label="Roles that can approve read access"]').click();
-    await owner.getByRole('checkbox', { name: 'owner', exact: true }).check();
+    const ownerApprover = owner.getByRole('checkbox', { name: 'owner', exact: true });
+    const roleDeadline = Date.now() + 15_000;
+    const roleRemaining = () => {
+      const milliseconds = roleDeadline - Date.now();
+      if (milliseconds <= 0) throw new Error('Owner approver selection budget exhausted');
+      return milliseconds;
+    };
+    await expect(ownerApprover).toHaveCount(1, { timeout: roleRemaining() });
+    await expect(ownerApprover).toBeVisible({ timeout: roleRemaining() });
+    await expect(ownerApprover).toBeEnabled({ timeout: roleRemaining() });
+    await expect(ownerApprover).toHaveAttribute('aria-checked', /^(true|false)$/, { timeout: roleRemaining() });
+    // Ionic schedules the host aria state render after updating checked.
+    if (await ownerApprover.getAttribute('aria-checked', { timeout: roleRemaining() }) === 'false') {
+      await ownerApprover.click({ timeout: roleRemaining() });
+    }
+    await expect(ownerApprover).toHaveAttribute('aria-checked', 'true', { timeout: roleRemaining() });
     await owner.keyboard.press('Escape');
     const configured = owner.waitForResponse((r) => r.url().endsWith('/datatug/access/protection') && r.request().method() === 'POST');
     await owner.getByRole('button', { name: 'Save access settings', exact: true }).click();
