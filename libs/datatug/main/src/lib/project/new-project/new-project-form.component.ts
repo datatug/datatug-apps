@@ -9,11 +9,15 @@ import {
 import { LOCALHOST_AGENT_STORE_ID } from '../../models/interfaces';
 import { GithubAuthorizationStateService } from '../../services/project/github-authorization-state.service';
 import { TitleCasePipe } from '@angular/common';
-import { DemoProjectContinuationService, validContinuationToken,
+import {
+  DemoProjectContinuationService,
+  validContinuationToken,
 } from './demo-project-continuation.service';
 import { findDemoSqliteDataset } from '../../queries/demo-sqlite-catalog';
 import { projectPageHref } from '../../nav/project-page-href';
-import { readGithubProjectCopySource, type GithubProjectCopySource,
+import {
+  readGithubProjectCopySource,
+  type GithubProjectCopySource,
 } from './github-project-copy-source';
 import {
   Component,
@@ -173,7 +177,6 @@ function newCloudCommandID(): string {
 
 const NEW_PROJECT_DRAFT_KEY = 'datatug:new-project:draft';
 
-
 addIcons({ addOutline });
 
 @Component({
@@ -206,7 +209,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly connection = inject(GithubConnectionService);
   private readonly queryApi = inject(ProjectQueryApiService);
-  private readonly githubAuthorization = inject(GithubAuthorizationStateService,
+  private readonly githubAuthorization = inject(
+    GithubAuthorizationStateService,
   );
   readonly githubRequestFloor = signal(this.githubAuthorization.captureFloor());
   private readonly auth = inject(SneatAuthStateService);
@@ -223,6 +227,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly cloudCommandID = signal(newCloudCommandID());
   private readonly cloudCreateAfterSignIn = signal(false);
   private readonly cloudRetryLocked = signal(false);
+  private cloudVisit = 0;
   /** Create stays disabled until the form is complete (UI bible forms.md § Submit). */
   protected readonly formValid = computed(() =>
     isNewProjectFormValid({
@@ -255,7 +260,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly localRegistryScope = signal<string | undefined>(undefined);
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
-  private readonly requestedCopySource = signal<GithubProjectCopySource | undefined>(undefined);
+  private readonly requestedCopySource = signal<
+    GithubProjectCopySource | undefined
+  >(undefined);
   readonly title = signal('');
   /** The title error shows only after the field was left or Create was pressed. */
   readonly titleTouched = signal(false);
@@ -273,17 +280,32 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   readonly githubRepositoryURL = signal('');
   readonly ciEnabled = signal(true);
   protected readonly setupStatus = signal<
-    | 'initializing' | 'pending_merge' | 'merged_ready' | 'closed_unmerged' | 'failed' | 'needs_review' | undefined>(undefined);
-  protected readonly setupPR = signal<{ url: string; number: number } | undefined>(undefined);
+    | 'initializing'
+    | 'pending_merge'
+    | 'merged_ready'
+    | 'closed_unmerged'
+    | 'failed'
+    | 'needs_review'
+    | undefined
+  >(undefined);
+  protected readonly setupPR = signal<
+    { url: string; number: number } | undefined
+  >(undefined);
   protected readonly isRefreshingSetup = signal(false);
-  protected readonly pendingGithubSetups = signal<readonly PendingGithubProjectSetup[]>([]);
+  protected readonly pendingGithubSetups = signal<
+    readonly PendingGithubProjectSetup[]
+  >([]);
   protected readonly pendingGithubSetupsLoading = signal(false);
-  protected readonly pendingGithubSetupsError = signal<string | undefined>(undefined,
+  protected readonly pendingGithubSetupsError = signal<string | undefined>(
+    undefined,
   );
   protected readonly pendingGithubSetupsTruncated = signal(false);
-  protected readonly pendingGithubSetupRefreshes = signal<ReadonlySet<string>>(new Set(),
+  protected readonly pendingGithubSetupRefreshes = signal<ReadonlySet<string>>(
+    new Set(),
   );
-  protected readonly pendingGithubSetupErrors = signal<Readonly<Record<string, string>>>({});
+  protected readonly pendingGithubSetupErrors = signal<
+    Readonly<Record<string, string>>
+  >({});
   protected readonly isCreating = signal(false);
   protected readonly formError = signal<string | undefined>(undefined);
   protected readonly githubReposError = signal<string | undefined>(undefined);
@@ -305,7 +327,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private selectionGeneration = 0;
   private readonly userID = signal<string | undefined>(undefined);
   private readonly userGeneration = signal(0);
-  private readonly pendingGithubSetupsActor = signal<string | undefined>(undefined,
+  private readonly pendingGithubSetupsActor = signal<string | undefined>(
+    undefined,
   );
   private pendingGithubSetupsRequestGeneration = 0;
   private readonly operationID = signal<string | undefined>(undefined);
@@ -317,7 +340,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly oauthResumePending = signal(false);
   private readonly projectCreateSubmitted = signal(false);
   private readonly oauthStateHash = signal<string | undefined>(undefined);
-  private readonly resolvedCreateRequest = signal<CreateGithubProject | undefined>(undefined);
+  private readonly resolvedCreateRequest = signal<
+    CreateGithubProject | undefined
+  >(undefined);
   private oauthResumeQueued = false;
   private readonly restoredDraft = signal<NewProjectDraft | undefined>(
     undefined,
@@ -346,7 +371,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     if (this.store() === 'cloud')
       return 'A private DataTug Cloud project in its own Space';
     const resolved = this.resolvedCreateRequest()?.github;
-    const repository = resolved ?? this.githubRepos().find((repo) => repo.id === this.selectedRepo()) ?? parseGithubRepositoryURL(this.githubRepositoryURL());
+    const repository =
+      resolved ??
+      this.githubRepos().find((repo) => repo.id === this.selectedRepo()) ??
+      parseGithubRepositoryURL(this.githubRepositoryURL());
     if (!repository) return 'Choose a repository below';
     return `${repository.owner}/${repository.name}/${resolved?.folder ?? this.githubFolder()} · ${resolved?.branch ?? (this.branch() || 'repository default branch')}`;
   }
@@ -403,22 +431,36 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     effect(() => {
       const store = this.store(),
         agent = this.localStore();
-      if (!this.localInitialized() || !this.localViewActive() || this.pendingDraft()) return;
-      if (store === 'local' && this.localRouteReady() === agent && this.localRouteMatches(agent)) {
+      if (
+        !this.localInitialized() ||
+        !this.localViewActive() ||
+        this.pendingDraft()
+      )
+        return;
+      if (
+        store === 'local' &&
+        this.localRouteReady() === agent &&
+        this.localRouteMatches(agent)
+      ) {
         this.localSecurityContext(agent);
         untracked(() => this.loadLocalRegistry(agent));
       } else untracked(() => this.syncLocalRoute(store, agent));
     });
     this.destroyRef.onDestroy(() => this.deactivateLocalView());
-    this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
-      if (!(event instanceof NavigationStart)) return;
-      const target = this.creationRoute(event.url);
-      if (!target || (this.store() === 'local' &&
-        event.url !== this.localOwnNavigation() &&
-        (target.searchParams.get('store') !== 'local' ||
-          target.searchParams.get('agentStore') !== this.localStore())))
-        this.deactivateLocalView();
-    });
+    this.router.events
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((event) => {
+        if (!(event instanceof NavigationStart)) return;
+        const target = this.creationRoute(event.url);
+        if (
+          !target ||
+          (this.store() === 'local' &&
+            event.url !== this.localOwnNavigation() &&
+            (target.searchParams.get('store') !== 'local' ||
+              target.searchParams.get('agentStore') !== this.localStore()))
+        )
+          this.deactivateLocalView();
+      });
     // GitHub setups matter only once GitHub is the chosen store: creating a DataTug Cloud project never depends on
     // GitHub being available, so a server without it cannot put a refused call or an error on that path.
     effect(() => {
@@ -548,7 +590,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         this.localStore.set(
           localProjectStoreId(
             this.route.snapshot.queryParamMap.get('agentStore'),
-          ) ?? this.route.snapshot.queryParamMap.get('agentStore') ?? LOCALHOST_AGENT_STORE_ID,
+          ) ??
+            this.route.snapshot.queryParamMap.get('agentStore') ??
+            LOCALHOST_AGENT_STORE_ID,
         );
     }
     this.restoreDraftForCurrentActor(draft);
@@ -616,7 +660,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   }
   ionViewWillLeave(): void {
     this.deactivateLocalView();
-    if (this.store() === 'local') this.isCreating.set(false);
+    if (this.store() === 'local' || this.store() === 'cloud')
+      this.isCreating.set(false);
     this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
     // Leaving the page cancels a Create that waited for sign-in.
     if (this.cloudCreateAfterSignIn()) {
@@ -626,27 +671,42 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   }
   ionViewWillEnter(): void {
     const target = this.creationRoute()?.searchParams;
-    if (target?.getAll('store').length === 1 && target.getAll('agentStore').length <= 1) {
+    if (
+      target?.getAll('store').length === 1 &&
+      target.getAll('agentStore').length <= 1
+    ) {
       const store = target.get('store');
       const rawAgent = target.get('agentStore');
       const agent = localProjectStoreId(rawAgent);
       if (store !== 'local' && store !== 'cloud' && store !== 'github') {
         this.deactivateLocalView();
-        this.formError.set('The project destination link is invalid. Choose a destination from New project.');
+        this.formError.set(
+          'The project destination link is invalid. Choose a destination from New project.',
+        );
         return;
       }
-      if (this.isCreateRetryLocked() && (store !== this.store() ||
-        (store === 'local' && agent !== this.localStore()))) {
-        this.formError.set('An unconfirmed project request belongs to the saved destination. Return to that destination to retry the original request.');
+      if (
+        this.isCreateRetryLocked() &&
+        (store !== this.store() ||
+          (store === 'local' && agent !== this.localStore()))
+      ) {
+        this.formError.set(
+          'An unconfirmed project request belongs to the saved destination. Return to that destination to retry the original request.',
+        );
         return;
       }
-      if (store === 'local' && rawAgent !== null && (agent ?? rawAgent) !== this.localStore()) {
+      if (
+        store === 'local' &&
+        rawAgent !== null &&
+        (agent ?? rawAgent) !== this.localStore()
+      ) {
         // Preserve invalid explicit input: a cached view must not replace it
         // with an earlier agent and thereby select that agent's credential.
         this.localStore.set(agent ?? rawAgent);
         this.cloudCommandID.set(newCloudCommandID());
       }
-      if (store === 'local' || store === 'cloud' || store === 'github') this.store.set(store);
+      if (store === 'local' || store === 'cloud' || store === 'github')
+        this.store.set(store);
     }
     this.localViewActive.set(true);
     if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER)
@@ -872,13 +932,17 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   }
   create(): void {
     if (this.invalidCopySource()) {
-      this.formError.set('The source project link is invalid. Return to the demo and try again.',
+      this.formError.set(
+        'The source project link is invalid. Return to the demo and try again.',
       );
       return;
     }
     if (this.isCreating() || this.isSetupLocked()) return;
     this.titleTouched.set(true);
-    if (this.createNeedsSameOperationRetry() && this.createConflictNeedsStatusCheck()) {
+    if (
+      this.createNeedsSameOperationRetry() &&
+      this.createConflictNeedsStatusCheck()
+    ) {
       this.refreshSetupStatus();
       return;
     }
@@ -913,7 +977,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const repo = this.githubRepos().find(
       (repo) => repo.id === this.selectedRepo(),
     );
-    const address = repo ?? parseGithubRepositoryURL(this.githubRepositoryURL());
+    const address =
+      repo ?? parseGithubRepositoryURL(this.githubRepositoryURL());
     const folder = readNewProjectFolder(this.githubFolder());
     if (
       !address ||
@@ -929,13 +994,17 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const intent = {
       title: this.title(),
       spaceID: this.spaceID(),
-      billingIntent: (this.billingIntent() === 'space_business' ? 'space_business' : 'personal_pro') as ProjectBillingIntent,
+      billingIntent: (this.billingIntent() === 'space_business'
+        ? 'space_business'
+        : 'personal_pro') as ProjectBillingIntent,
       github: {
         owner: address.owner,
         name: address.name,
         folder: folder.folder,
       },
-      ...(this.copySource() ? { source: this.copySource() } : { template: DATATUG_DEMO_PROJECT_TEMPLATE }),
+      ...(this.copySource()
+        ? { source: this.copySource() }
+        : { template: DATATUG_DEMO_PROJECT_TEMPLATE }),
       ciEnabled: this.ciEnabled(),
     };
     const currentBranch = this.branch();
@@ -944,7 +1013,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const branchMatchesDefaultMaterialization =
       operationBranch === '' &&
       !!(this.recoveryBranch() ?? resolvedRequest?.github.branch) &&
-      currentBranch === (this.recoveryBranch() ?? resolvedRequest?.github.branch);
+      currentBranch ===
+        (this.recoveryBranch() ?? resolvedRequest?.github.branch);
     const branchChanged =
       operationBranch !== undefined &&
       currentBranch !== operationBranch &&
@@ -957,7 +1027,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     }
     const payload = JSON.stringify({
       ...intent,
-      selectedBranch: branchChanged ? currentBranch : (operationBranch ?? currentBranch),
+      selectedBranch: branchChanged
+        ? currentBranch
+        : (operationBranch ?? currentBranch),
     });
     if (
       this.createNeedsSameOperationRetry() &&
@@ -982,7 +1054,11 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.operationID.set(operationID);
     const previousRequest = this.resolvedCreateRequest();
     if (previousRequest) {
-      this.submitGithubProject(previousRequest, address.owner, address.name, operationID,
+      this.submitGithubProject(
+        previousRequest,
+        address.owner,
+        address.name,
+        operationID,
       );
       return;
     }
@@ -990,78 +1066,109 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const generation = this.selectionGeneration;
     const actorID = this.userID();
     this.isCreating.set(true);
-    this.connection.resolveOAuthRepository(address.owner, address.name).subscribe({
-      next: (resolved) => {
-        if (generation !== this.selectionGeneration || this.userID() !== actorID) return;
-        const projectId = formatGithubProjectApiKey({
-          org: resolved.owner,
-          repo: resolved.name,
-          folder: folder.folder,
-        });
-        this.queryApi.branches({ storeId: 'github.com', projectId }).subscribe({
-          next: (result) => {
-            if (generation !== this.selectionGeneration || this.userID() !== actorID) return;
-            const branchName = this.branch() || this.recoveryBranch() || result.defaultBranch || resolved.defaultBranch;
-            const branch = result.branches.find((candidate) => candidate.name === branchName,
+    this.connection
+      .resolveOAuthRepository(address.owner, address.name)
+      .subscribe({
+        next: (resolved) => {
+          if (
+            generation !== this.selectionGeneration ||
+            this.userID() !== actorID
+          )
+            return;
+          const projectId = formatGithubProjectApiKey({
+            org: resolved.owner,
+            repo: resolved.name,
+            folder: folder.folder,
+          });
+          this.queryApi
+            .branches({ storeId: 'github.com', projectId })
+            .subscribe({
+              next: (result) => {
+                if (
+                  generation !== this.selectionGeneration ||
+                  this.userID() !== actorID
+                )
+                  return;
+                const branchName =
+                  this.branch() ||
+                  this.recoveryBranch() ||
+                  result.defaultBranch ||
+                  resolved.defaultBranch;
+                const branch = result.branches.find(
+                  (candidate) => candidate.name === branchName,
                 );
-            if (!branch?.head) {
-              this.isCreating.set(false);
-              this.formError.set('The repository branch could not be verified. Refresh branches and try again.',
+                if (!branch?.head) {
+                  this.isCreating.set(false);
+                  this.formError.set(
+                    'The repository branch could not be verified. Refresh branches and try again.',
                   );
-              return;
-            }
-            const fields = {
-              ...intent,
-              github: {
-                repositoryID: resolved.id,
-                owner: resolved.owner,
-                name: resolved.name,
-                folder: folder.folder,
-                branch: branch.name,
-                expectedBranchHead: branch.head,
-              },
-            };
-            const request = { ...fields, operationID, ciEnabled: this.ciEnabled(),
+                  return;
+                }
+                const fields = {
+                  ...intent,
+                  github: {
+                    repositoryID: resolved.id,
+                    owner: resolved.owner,
+                    name: resolved.name,
+                    folder: folder.folder,
+                    branch: branch.name,
+                    expectedBranchHead: branch.head,
+                  },
                 };
-            this.resolvedCreateRequest.set(request);
-            this.saveDraft();
-            this.submitGithubProject(request, address.owner, address.name, operationID,
+                const request = {
+                  ...fields,
+                  operationID,
+                  ciEnabled: this.ciEnabled(),
+                };
+                this.resolvedCreateRequest.set(request);
+                this.saveDraft();
+                this.submitGithubProject(
+                  request,
+                  address.owner,
+                  address.name,
+                  operationID,
                 );
-          },
-          error: (error: unknown) => {
-            if (generation !== this.selectionGeneration) return;
-            if (githubOAuthNeedsAuthorization(error)) {
-              this.isCreating.set(false);
-              this.oauthResumePending.set(true);
-              this.saveDraft();
-              this.startGithubOAuth(address.owner, address.name, operationID, this.requiredOAuthScopes(),
+              },
+              error: (error: unknown) => {
+                if (generation !== this.selectionGeneration) return;
+                if (githubOAuthNeedsAuthorization(error)) {
+                  this.isCreating.set(false);
+                  this.oauthResumePending.set(true);
+                  this.saveDraft();
+                  this.startGithubOAuth(
+                    address.owner,
+                    address.name,
+                    operationID,
+                    this.requiredOAuthScopes(),
                   );
-              return;
-            }
-            this.isCreating.set(false);
-            this.formError.set('Branches could not be loaded. Check GitHub access and retry.',
+                  return;
+                }
+                this.isCreating.set(false);
+                this.formError.set(
+                  'Branches could not be loaded. Check GitHub access and retry.',
                 );
-          },
-        });
-      },
-      error: (error: unknown) => {
-        if (generation !== this.selectionGeneration) return;
-        if (githubOAuthNeedsAuthorization(error)) {
-          this.oauthResumePending.set(true);
-          this.saveDraft();
-          this.startGithubOAuth(
-            address.owner,
-            address.name,
-            operationID,
-            this.requiredOAuthScopes(),
+              },
+            });
+        },
+        error: (error: unknown) => {
+          if (generation !== this.selectionGeneration) return;
+          if (githubOAuthNeedsAuthorization(error)) {
+            this.oauthResumePending.set(true);
+            this.saveDraft();
+            this.startGithubOAuth(
+              address.owner,
+              address.name,
+              operationID,
+              this.requiredOAuthScopes(),
+            );
+            return;
+          }
+          this.isCreating.set(false);
+          this.formError.set(
+            'This GitHub repository could not be resolved for your account. Check the owner and repository name, then retry.',
           );
-          return;
-        }
-        this.isCreating.set(false);
-        this.formError.set('This GitHub repository could not be resolved for your account. Check the owner and repository name, then retry.',
-          );
-      },
-    });
+        },
+      });
   }
 
   protected refreshSetupStatus(): void {
@@ -1069,7 +1176,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     if (!operationID || this.isRefreshingSetup()) return;
     const resolvedRequest = this.resolvedCreateRequest();
     if (!resolvedRequest) {
-      this.formError.set('The saved repository selection is missing. Re-enter the repository URL and submit again.',
+      this.formError.set(
+        'The saved repository selection is missing. Re-enter the repository URL and submit again.',
       );
       return;
     }
@@ -1081,88 +1189,106 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       this.operationID() === operationID &&
       this.resolvedCreateRequest() === resolvedRequest;
     this.isRefreshingSetup.set(true);
-    this.queryApi.createStatus({
-      operationID,
-      repositoryID: resolvedRequest.github.repositoryID,
-      owner: resolvedRequest.github.owner,
-      name: resolvedRequest.github.name,
-    }).subscribe({
-      next: (status) => {
-        if (!isCurrent()) return;
-        this.isRefreshingSetup.set(false);
-        this.createConflictNeedsStatusCheck.set(false);
-        this.setupStatus.set(status.status);
-        if (status.status === 'pending_merge' || status.status === 'needs_review') {
-          this.createNeedsSameOperationRetry.set(false);
-          this.projectCreateSubmitted.set(true);
-        } else if (status.status === 'closed_unmerged') {
-          this.createNeedsSameOperationRetry.set(false);
-          this.projectCreateSubmitted.set(false);
-        }
-        if (status.status === 'initializing' && this.createNeedsSameOperationRetry() && actorID) {
-          // An earlier request may have won the operation-ID CAS with its
-          // original digest. Rediscover that server-owned request so its
-          // canonical inputs remain available for recovery.
-          this.loadPendingGithubSetups(actorID, true);
-        }
-        if (status.setupPR)
-          this.setupPR.set({ url: status.setupPR.url, number: status.setupPR.number,
+    this.queryApi
+      .createStatus({
+        operationID,
+        repositoryID: resolvedRequest.github.repositoryID,
+        owner: resolvedRequest.github.owner,
+        name: resolvedRequest.github.name,
+      })
+      .subscribe({
+        next: (status) => {
+          if (!isCurrent()) return;
+          this.isRefreshingSetup.set(false);
+          this.createConflictNeedsStatusCheck.set(false);
+          this.setupStatus.set(status.status);
+          if (
+            status.status === 'pending_merge' ||
+            status.status === 'needs_review'
+          ) {
+            this.createNeedsSameOperationRetry.set(false);
+            this.projectCreateSubmitted.set(true);
+          } else if (status.status === 'closed_unmerged') {
+            this.createNeedsSameOperationRetry.set(false);
+            this.projectCreateSubmitted.set(false);
+          }
+          if (
+            status.status === 'initializing' &&
+            this.createNeedsSameOperationRetry() &&
+            actorID
+          ) {
+            // An earlier request may have won the operation-ID CAS with its
+            // original digest. Rediscover that server-owned request so its
+            // canonical inputs remain available for recovery.
+            this.loadPendingGithubSetups(actorID, true);
+          }
+          if (status.setupPR)
+            this.setupPR.set({
+              url: status.setupPR.url,
+              number: status.setupPR.number,
             });
-        this.saveDraft();
-        if (status.status === 'merged_ready') {
-          const projectID = formatGithubProjectApiKey({
-            org: resolvedRequest.github.owner,
-            repo: resolvedRequest.github.name,
-            folder: resolvedRequest.github.folder,
-          });
-          const branch = status.setupPR?.baseBranch ?? resolvedRequest.github.branch;
-          if (!projectID || !branch) {
-            this.formError.set('The setup is ready, but project details need to be reselected before opening it.',
+          this.saveDraft();
+          if (status.status === 'merged_ready') {
+            const projectID = formatGithubProjectApiKey({
+              org: resolvedRequest.github.owner,
+              repo: resolvedRequest.github.name,
+              folder: resolvedRequest.github.folder,
+            });
+            const branch =
+              status.setupPR?.baseBranch ?? resolvedRequest.github.branch;
+            if (!projectID || !branch) {
+              this.formError.set(
+                'The setup is ready, but project details need to be reselected before opening it.',
               );
+              return;
+            }
+            clearNewProjectDraft();
+            this.dismissAndGo(
+              {
+                storeId: 'github.com',
+                projectId: projectID,
+                projectApi: 'cloud',
+                branch,
+              },
+              resolvedRequest.title,
+            );
+          }
+        },
+        error: (error: unknown) => {
+          if (!isCurrent()) return;
+          this.isRefreshingSetup.set(false);
+          if (
+            this.createNeedsSameOperationRetry() &&
+            this.createConflictNeedsStatusCheck() &&
+            isHttpStatus(error, 404) &&
+            githubProjectErrorCode(error) === 'not_found'
+          ) {
+            this.createConflictNeedsStatusCheck.set(false);
+            this.recoveryBranch.set(resolvedRequest.github.branch);
+            this.branch.set(resolvedRequest.github.branch);
+            this.resolvedCreateRequest.set(undefined);
+            this.formError.set(
+              'GitHub has no saved setup visible yet. Retry this same operation; its details stay locked while the request is being recovered.',
+            );
+            this.saveDraft();
             return;
           }
-          clearNewProjectDraft();
-          this.dismissAndGo(
-            {
-              storeId: 'github.com',
-              projectId: projectID,
-              projectApi: 'cloud',
-              branch,
-            },
-            resolvedRequest.title,
-          );
-        }
-      },
-      error: (error: unknown) => {
-        if (!isCurrent()) return;
-        this.isRefreshingSetup.set(false);
-        if (
-          this.createNeedsSameOperationRetry() &&
-          this.createConflictNeedsStatusCheck() &&
-          isHttpStatus(error, 404) &&
-          githubProjectErrorCode(error) === 'not_found'
-        ) {
-          this.createConflictNeedsStatusCheck.set(false);
-          this.recoveryBranch.set(resolvedRequest.github.branch);
-          this.branch.set(resolvedRequest.github.branch);
-          this.resolvedCreateRequest.set(undefined);
-          this.formError.set(
-            'GitHub has no saved setup visible yet. Retry this same operation; its details stay locked while the request is being recovered.',
-          );
-          this.saveDraft();
-          return;
-        }
-        if (githubOAuthNeedsAuthorization(error)) {
-          this.oauthResumePending.set(true);
-          this.saveDraft();
-          this.startGithubOAuth(resolvedRequest.github.owner, resolvedRequest.github.name, operationID, this.requiredOAuthScopes(),
+          if (githubOAuthNeedsAuthorization(error)) {
+            this.oauthResumePending.set(true);
+            this.saveDraft();
+            this.startGithubOAuth(
+              resolvedRequest.github.owner,
+              resolvedRequest.github.name,
+              operationID,
+              this.requiredOAuthScopes(),
             );
-          return;
-        }
-        this.formError.set('Setup status could not be checked. Retry to confirm whether the pull request merged.',
+            return;
+          }
+          this.formError.set(
+            'Setup status could not be checked. Retry to confirm whether the pull request merged.',
           );
-      },
-    });
+        },
+      });
   }
 
   protected pendingSetupProjectRef(setup: PendingGithubProjectSetup) {
@@ -1178,12 +1304,14 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     };
   }
 
-  protected isRefreshingPendingSetup(setup: PendingGithubProjectSetup,
+  protected isRefreshingPendingSetup(
+    setup: PendingGithubProjectSetup,
   ): boolean {
     return this.pendingGithubSetupRefreshes().has(setup.operationID);
   }
 
-  protected pendingSetupMessage(status: PendingGithubProjectSetup['status'],
+  protected pendingSetupMessage(
+    status: PendingGithubProjectSetup['status'],
   ): string {
     switch (status) {
       case 'initializing':
@@ -1216,53 +1344,80 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const actor = this.userID();
     if (!actor || this.isRefreshingPendingSetup(setup)) return;
     const generation = this.userGeneration();
-    const authorizationAttempt = this.queryApi.beginGithubSetupCheck(this.pendingSetupProjectRef(setup), setup.operationID, 'status',
+    const authorizationAttempt = this.queryApi.beginGithubSetupCheck(
+      this.pendingSetupProjectRef(setup),
+      setup.operationID,
+      'status',
     );
-    const current = () => this.userID() === actor && this.userGeneration() === generation &&
-      this.pendingGithubSetups().some((item) => samePendingSetupBinding(item, setup),
+    const current = () =>
+      this.userID() === actor &&
+      this.userGeneration() === generation &&
+      this.pendingGithubSetups().some((item) =>
+        samePendingSetupBinding(item, setup),
       );
-    this.pendingGithubSetupRefreshes.update((set) => new Set([...set, setup.operationID]),
+    this.pendingGithubSetupRefreshes.update(
+      (set) => new Set([...set, setup.operationID]),
     );
     this.pendingGithubSetupErrors.update((errors) => {
       const next = { ...errors };
       delete next[setup.operationID];
       return next;
     });
-    this.queryApi.createStatus({
-      operationID: setup.operationID,
-      repositoryID: setup.repositoryID,
-      owner: setup.owner,
-      name: setup.name,
-    }).subscribe({
-      next: (status) => {
-        if (!current()) return;
-        this.queryApi.resolveGithubSetupCheck(authorizationAttempt);
-        this.finishPendingSetupRefresh(setup.operationID);
-        if (status.status === 'initializing' || status.status === 'pending_merge' || status.status === 'needs_review' || status.status === 'closed_unmerged' || status.status === 'failed')
-          this.pendingGithubSetups.update((items) => items.map((item) => item.operationID === setup.operationID
-            ? { ...item, status: status.status as PendingGithubProjectSetup['status'], setupPR: status.setupPR ?? item.setupPR,
+    this.queryApi
+      .createStatus({
+        operationID: setup.operationID,
+        repositoryID: setup.repositoryID,
+        owner: setup.owner,
+        name: setup.name,
+      })
+      .subscribe({
+        next: (status) => {
+          if (!current()) return;
+          this.queryApi.resolveGithubSetupCheck(authorizationAttempt);
+          this.finishPendingSetupRefresh(setup.operationID);
+          if (
+            status.status === 'initializing' ||
+            status.status === 'pending_merge' ||
+            status.status === 'needs_review' ||
+            status.status === 'closed_unmerged' ||
+            status.status === 'failed'
+          )
+            this.pendingGithubSetups.update((items) =>
+              items.map((item) =>
+                item.operationID === setup.operationID
+                  ? {
+                      ...item,
+                      status:
+                        status.status as PendingGithubProjectSetup['status'],
+                      setupPR: status.setupPR ?? item.setupPR,
                     }
-            : item,
+                  : item,
               ),
             );
-        if (status.status === 'merged_ready') this.openDiscoveredReadySetup(setup, status);
-      },
-      error: (error: unknown) => {
-        if (!current()) return;
-        this.finishPendingSetupRefresh(setup.operationID);
-        if (githubOAuthNeedsAuthorization(error)) {
-          this.queryApi.reportGithubReauthorizationRequired(
-            this.pendingSetupProjectRef(setup),
-            githubProjectErrorCode(error) === 'workflow_scope_required' ? ['repo', 'workflow'] : ['repo'],
-            githubReauthorizationReason(githubProjectErrorCode(error)),
-            authorizationAttempt,
-          );
-          return;
-        }
-        this.pendingGithubSetupErrors.update((errors) => ({ ...errors, [setup.operationID]: 'Setup status could not be checked. Try again.',
+          if (status.status === 'merged_ready')
+            this.openDiscoveredReadySetup(setup, status);
+        },
+        error: (error: unknown) => {
+          if (!current()) return;
+          this.finishPendingSetupRefresh(setup.operationID);
+          if (githubOAuthNeedsAuthorization(error)) {
+            this.queryApi.reportGithubReauthorizationRequired(
+              this.pendingSetupProjectRef(setup),
+              githubProjectErrorCode(error) === 'workflow_scope_required'
+                ? ['repo', 'workflow']
+                : ['repo'],
+              githubReauthorizationReason(githubProjectErrorCode(error)),
+              authorizationAttempt,
+            );
+            return;
+          }
+          this.pendingGithubSetupErrors.update((errors) => ({
+            ...errors,
+            [setup.operationID]:
+              'Setup status could not be checked. Try again.',
           }));
-      },
-    });
+        },
+      });
   }
 
   private finishPendingSetupRefresh(operationID: string): void {
@@ -1276,21 +1431,36 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private replayPendingCreate(setup: PendingGithubProjectSetup): void {
     const actor = this.userID();
     if (!actor || this.isRefreshingPendingSetup(setup)) return;
-    if (!setup.source && (setup.templateID !== DATATUG_DEMO_PROJECT_TEMPLATE.id || setup.templateCommit !== DATATUG_DEMO_PROJECT_TEMPLATE.commit)) {
-      this.pendingGithubSetupErrors.update((errors) => ({ ...errors, [setup.operationID]: 'This setup uses a different project template version. Refresh the pending setup list before retrying.',
+    if (
+      !setup.source &&
+      (setup.templateID !== DATATUG_DEMO_PROJECT_TEMPLATE.id ||
+        setup.templateCommit !== DATATUG_DEMO_PROJECT_TEMPLATE.commit)
+    ) {
+      this.pendingGithubSetupErrors.update((errors) => ({
+        ...errors,
+        [setup.operationID]:
+          'This setup uses a different project template version. Refresh the pending setup list before retrying.',
       }));
       return;
     }
     const generation = this.userGeneration();
-    const authorizationAttempt = this.queryApi.beginGithubSetupCheck(this.pendingSetupProjectRef(setup), setup.operationID, 'create',
+    const authorizationAttempt = this.queryApi.beginGithubSetupCheck(
+      this.pendingSetupProjectRef(setup),
+      setup.operationID,
+      'create',
     );
-    const current = () => this.userID() === actor && this.userGeneration() === generation &&
-      this.pendingGithubSetups().some((item) => samePendingSetupBinding(item, setup),
+    const current = () =>
+      this.userID() === actor &&
+      this.userGeneration() === generation &&
+      this.pendingGithubSetups().some((item) =>
+        samePendingSetupBinding(item, setup),
       );
     const request: CreateGithubProject = {
       title: setup.title,
       spaceID: setup.spaceID,
-      billingIntent: (setup.billingIntent === 'space_business' ? 'space_business' : 'personal_pro') as ProjectBillingIntent,
+      billingIntent: (setup.billingIntent === 'space_business'
+        ? 'space_business'
+        : 'personal_pro') as ProjectBillingIntent,
       operationID: setup.operationID,
       ciEnabled: setup.ciEnabled,
       github: {
@@ -1301,9 +1471,12 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         branch: setup.branch,
         expectedBranchHead: setup.expectedHead,
       },
-      ...(setup.source ? { source: setup.source } : { template: DATATUG_DEMO_PROJECT_TEMPLATE }),
+      ...(setup.source
+        ? { source: setup.source }
+        : { template: DATATUG_DEMO_PROJECT_TEMPLATE }),
     };
-    this.pendingGithubSetupRefreshes.update((set) => new Set([...set, setup.operationID]),
+    this.pendingGithubSetupRefreshes.update(
+      (set) => new Set([...set, setup.operationID]),
     );
     this.pendingGithubSetupErrors.update((errors) => {
       const next = { ...errors };
@@ -1315,9 +1488,11 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         if (!current()) return;
         this.queryApi.resolveGithubSetupCheck(authorizationAttempt);
         this.finishPendingSetupRefresh(setup.operationID);
-        this.pendingGithubSetups.update((items) => items.map((item) => item.operationID === setup.operationID
-          ? { ...item, status: result.status, setupPR: result.setupPR }
-          : item,
+        this.pendingGithubSetups.update((items) =>
+          items.map((item) =>
+            item.operationID === setup.operationID
+              ? { ...item, status: result.status, setupPR: result.setupPR }
+              : item,
           ),
         );
       },
@@ -1327,39 +1502,72 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         if (githubOAuthNeedsAuthorization(error)) {
           this.queryApi.reportGithubReauthorizationRequired(
             this.pendingSetupProjectRef(setup),
-            githubProjectErrorCode(error) === 'workflow_scope_required' ? ['repo', 'workflow'] : ['repo'],
+            githubProjectErrorCode(error) === 'workflow_scope_required'
+              ? ['repo', 'workflow']
+              : ['repo'],
             githubReauthorizationReason(githubProjectErrorCode(error)),
             authorizationAttempt,
           );
           return;
         }
-        this.pendingGithubSetupErrors.update((errors) => ({ ...errors, [setup.operationID]: 'The same project setup could not be resumed. Check repository access, then try again.',
+        this.pendingGithubSetupErrors.update((errors) => ({
+          ...errors,
+          [setup.operationID]:
+            'The same project setup could not be resumed. Check repository access, then try again.',
         }));
       },
     });
   }
 
-  private openDiscoveredReadySetup(setup: PendingGithubProjectSetup, status: GithubProjectCreateStatus,
+  private openDiscoveredReadySetup(
+    setup: PendingGithubProjectSetup,
+    status: GithubProjectCreateStatus,
   ): void {
-    const projectId = formatGithubProjectApiKey({ org: setup.owner, repo: setup.name, folder: setup.folder,
+    const projectId = formatGithubProjectApiKey({
+      org: setup.owner,
+      repo: setup.name,
+      folder: setup.folder,
     });
     const branch = status.setupPR?.baseBranch ?? setup.branch;
     if (!projectId || !branch) {
-      this.pendingGithubSetupErrors.update((errors) => ({ ...errors, [setup.operationID]: 'The setup is ready, but its repository branch could not be restored.',
+      this.pendingGithubSetupErrors.update((errors) => ({
+        ...errors,
+        [setup.operationID]:
+          'The setup is ready, but its repository branch could not be restored.',
       }));
       return;
     }
-    this.demoContinuation = this.userID() ? this.demoContinuations.find(this.userID() as string, setup.operationID, setup.source,
-        ) : undefined;
-    if (setup.source?.owner === 'datatug' && setup.source.name === 'datatug-demo-project' && !this.demoContinuation) {
-      this.pendingGithubSetupErrors.update((errors) => ({ ...errors, [setup.operationID]: 'Project files are ready, but the edited browser continuation is unavailable in this tab. Return to the demo to keep exploring; a lost memory-only database cannot be recovered automatically.',
+    this.demoContinuation = this.userID()
+      ? this.demoContinuations.find(
+          this.userID() as string,
+          setup.operationID,
+          setup.source,
+        )
+      : undefined;
+    if (
+      setup.source?.owner === 'datatug' &&
+      setup.source.name === 'datatug-demo-project' &&
+      !this.demoContinuation
+    ) {
+      this.pendingGithubSetupErrors.update((errors) => ({
+        ...errors,
+        [setup.operationID]:
+          'Project files are ready, but the edited browser continuation is unavailable in this tab. Return to the demo to keep exploring; a lost memory-only database cannot be recovered automatically.',
       }));
       return;
     }
-    this.pendingGithubSetups.update((items) => items.filter((item) => item.operationID !== setup.operationID),
+    this.pendingGithubSetups.update((items) =>
+      items.filter((item) => item.operationID !== setup.operationID),
     );
-    if (this.demoContinuation) { this.copySource.set(setup.source); this.operationID.set(setup.operationID); }
-    this.dismissAndGo({ storeId: 'github.com', projectId, projectApi: 'cloud', branch,
+    if (this.demoContinuation) {
+      this.copySource.set(setup.source);
+      this.operationID.set(setup.operationID);
+    }
+    this.dismissAndGo({
+      storeId: 'github.com',
+      projectId,
+      projectApi: 'cloud',
+      branch,
     });
   }
 
@@ -1372,16 +1580,28 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const requestGeneration = ++this.pendingGithubSetupsRequestGeneration;
     this.queryApi.pendingGithubProjectSetups().subscribe({
       next: (result) => {
-        if (this.userID() !== actor || this.userGeneration() !== generation || this.pendingGithubSetupsRequestGeneration !== requestGeneration) return;
+        if (
+          this.userID() !== actor ||
+          this.userGeneration() !== generation ||
+          this.pendingGithubSetupsRequestGeneration !== requestGeneration
+        )
+          return;
         this.pendingGithubSetupsLoading.set(false);
-        this.pendingGithubSetups.set(result.setups.filter(isPendingGithubProjectSetup),
+        this.pendingGithubSetups.set(
+          result.setups.filter(isPendingGithubProjectSetup),
         );
         this.pendingGithubSetupsTruncated.set(result.truncated);
       },
       error: () => {
-        if (this.userID() !== actor || this.userGeneration() !== generation || this.pendingGithubSetupsRequestGeneration !== requestGeneration) return;
+        if (
+          this.userID() !== actor ||
+          this.userGeneration() !== generation ||
+          this.pendingGithubSetupsRequestGeneration !== requestGeneration
+        )
+          return;
         this.pendingGithubSetupsLoading.set(false);
-        this.pendingGithubSetupsError.set('Pending GitHub project setups could not be loaded. Try refreshing this page.',
+        this.pendingGithubSetupsError.set(
+          'Pending GitHub project setups could not be loaded. Try refreshing this page.',
         );
       },
     });
@@ -1389,7 +1609,11 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
 
   protected retryClosedSetup(): void {
     if (this.setupStatus() !== 'closed_unmerged' || this.isCreating()) return;
-    if (this.demoContinuation && this.userID() && this.operationID()) this.demoContinuations.restart(this.demoContinuation, this.userID() as string, this.operationID() as string,
+    if (this.demoContinuation && this.userID() && this.operationID())
+      this.demoContinuations.restart(
+        this.demoContinuation,
+        this.userID() as string,
+        this.operationID() as string,
       );
     this.operationID.set(undefined);
     this.operationPayload.set(undefined);
@@ -1406,7 +1630,12 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
 
   protected setupStatusMessage(
     status:
-      | 'initializing' | 'pending_merge' | 'merged_ready' | 'closed_unmerged' | 'failed' | 'needs_review',
+      | 'initializing'
+      | 'pending_merge'
+      | 'merged_ready'
+      | 'closed_unmerged'
+      | 'failed'
+      | 'needs_review',
   ): string {
     switch (status) {
       case 'initializing':
@@ -1458,59 +1687,71 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       this.isCreating.set(false);
       this.oauthResumePending.set(false);
       this.saveDraft();
-      this.formError.set('GitHub authorization could not be started. Retry the same project request.',
+      this.formError.set(
+        'GitHub authorization could not be started. Retry the same project request.',
       );
     };
     this.isCreating.set(true);
     if (!this.saveDraft()) {
       this.isCreating.set(false);
       this.oauthResumePending.set(false);
-      this.formError.set('Project details could not be saved for the GitHub redirect. Keep this page open and retry after enabling browser session storage.',
+      this.formError.set(
+        'Project details could not be saved for the GitHub redirect. Keep this page open and retry after enabling browser session storage.',
       );
       return;
     }
-    this.connection.startOAuth({ operationID, owner, repository, requiredScopes }).subscribe({
-      next: ({ authorizationURL }) => {
-        if (!isCurrent()) return;
-        try {
-          const url = new URL(authorizationURL);
-          if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.pathname !== '/login/oauth/authorize' || url.username || url.password) throw new Error();
-          const state = url.searchParams.get('state');
-          if (!state || state.length > 512) throw new Error();
-          sha256Hex(state).then(
-            (stateHash) => {
-              if (!isCurrent()) return;
-              this.oauthStateHash.set(stateHash);
-              if (!this.saveDraft()) {
-                this.oauthStateHash.set(undefined);
-                this.oauthResumePending.set(false);
-                this.isCreating.set(false);
-                this.formError.set('Project details could not be saved for the GitHub redirect. Keep this page open and retry after enabling browser session storage.',
+    this.connection
+      .startOAuth({ operationID, owner, repository, requiredScopes })
+      .subscribe({
+        next: ({ authorizationURL }) => {
+          if (!isCurrent()) return;
+          try {
+            const url = new URL(authorizationURL);
+            if (
+              url.protocol !== 'https:' ||
+              url.hostname !== 'github.com' ||
+              url.pathname !== '/login/oauth/authorize' ||
+              url.username ||
+              url.password
+            )
+              throw new Error();
+            const state = url.searchParams.get('state');
+            if (!state || state.length > 512) throw new Error();
+            sha256Hex(state).then(
+              (stateHash) => {
+                if (!isCurrent()) return;
+                this.oauthStateHash.set(stateHash);
+                if (!this.saveDraft()) {
+                  this.oauthStateHash.set(undefined);
+                  this.oauthResumePending.set(false);
+                  this.isCreating.set(false);
+                  this.formError.set(
+                    'Project details could not be saved for the GitHub redirect. Keep this page open and retry after enabling browser session storage.',
                   );
-                return;
-              }
-              window.location.assign(url.href);
-            },
-            () => {
-              if (isCurrent()) authorizationStartFailed();
-            },
+                  return;
+                }
+                window.location.assign(url.href);
+              },
+              () => {
+                if (isCurrent()) authorizationStartFailed();
+              },
+            );
+          } catch {
+            authorizationStartFailed();
+          }
+        },
+        error: (error: unknown) => {
+          if (!isCurrent()) return;
+          this.isCreating.set(false);
+          this.oauthResumePending.set(false);
+          this.saveDraft();
+          this.formError.set(
+            githubProjectErrorCode(error) === 'unavailable'
+              ? 'GitHub authorization is not configured for this environment yet. Your project details are saved; try again later.'
+              : 'GitHub authorization could not be started. Retry the same project request.',
           );
-        } catch {
-          authorizationStartFailed();
-        }
-      },
-      error: (error: unknown) => {
-        if (!isCurrent()) return;
-        this.isCreating.set(false);
-        this.oauthResumePending.set(false);
-        this.saveDraft();
-        this.formError.set(
-          githubProjectErrorCode(error) === 'unavailable'
-            ? 'GitHub authorization is not configured for this environment yet. Your project details are saved; try again later.'
-            : 'GitHub authorization could not be started. Retry the same project request.',
-        );
-      },
-    });
+        },
+      });
   }
 
   private requiredOAuthScopes(): readonly ('repo' | 'workflow')[] {
@@ -1544,7 +1785,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         this.createNeedsSameOperationRetry.set(false);
         this.createConflictNeedsStatusCheck.set(false);
         this.setupStatus.set(created.status);
-        this.setupPR.set({ url: created.setupPR.url, number: created.setupPR.number,
+        this.setupPR.set({
+          url: created.setupPR.url,
+          number: created.setupPR.number,
         });
         this.projectCreateSubmitted.set(true);
         this.oauthResumePending.set(false);
@@ -1561,11 +1804,14 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
           }
           if (previouslyUncertain)
             this.createConflictNeedsStatusCheck.set(true);
-          else
-            this.createNeedsSameOperationRetry.set(false);
+          else this.createNeedsSameOperationRetry.set(false);
           this.oauthResumePending.set(true);
           this.saveDraft();
-          this.startGithubOAuth(owner, repository, operationID, this.requiredOAuthScopes(),
+          this.startGithubOAuth(
+            owner,
+            repository,
+            operationID,
+            this.requiredOAuthScopes(),
           );
           return;
         }
@@ -1585,21 +1831,37 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const actor = this.userID(),
       generation = this.userGeneration();
     const source = this.copySource();
-    const current = () =>
-      this.store() === 'cloud' &&
-      actor === this.userID() &&
-      generation === this.userGeneration();
+    const commandID = this.cloudCommandID(),
+      visit = this.cloudVisit;
     this.isCreating.set(true);
     this.cloudCreateAfterSignIn.set(false);
-    this.saveDraft();
+    // Persist the actor-bound original command before dispatch, including when its ACK is lost.
+    this.cloudRetryLocked.set(true);
+    if (!this.saveDraft()) {
+      this.isCreating.set(false);
+      return;
+    }
+    const savedDraft = sessionStorage.getItem(NEW_PROJECT_DRAFT_KEY);
+    const current = () =>
+      this.localViewActive() &&
+      !this.destroyRef.destroyed &&
+      visit === this.cloudVisit &&
+      this.store() === 'cloud' &&
+      actor === this.userID() &&
+      generation === this.userGeneration() &&
+      commandID === this.cloudCommandID() &&
+      title === this.title().trim() &&
+      source === this.copySource() &&
+      savedDraft === sessionStorage.getItem(NEW_PROJECT_DRAFT_KEY);
     this.cloudProjects
-      .createCloudProject({ commandID: this.cloudCommandID(), title,
-        ...(source ? { source } : {}),
-      })
+      .createCloudProject({ commandID, title, ...(source ? { source } : {}) })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: ({ spaceID, projectID }) => {
           if (!current()) return;
+          this.isCreating.set(false);
+          this.cloudRetryLocked.set(false);
+          this.cloudCommandID.set(newCloudCommandID());
           clearNewProjectDraft();
           this.dismissAndGo(
             { projectId: projectID, storeId: 'firestore', spaceID },
@@ -1641,17 +1903,25 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     try {
       const route = new URL(url, 'https://datatug.invalid');
       return /^\/new-project\/?$/.test(route.pathname) ? route : undefined;
-    } catch { return undefined; }
+    } catch {
+      return undefined;
+    }
   }
 
   private localRouteMatches(agent: string): boolean {
     const query = this.creationRoute()?.searchParams;
-    return this.localViewActive() && !this.destroyRef.destroyed &&
-      query?.getAll('store').length === 1 && query.get('store') === 'local' &&
-      query.getAll('agentStore').length === 1 && query.get('agentStore') === agent;
+    return (
+      this.localViewActive() &&
+      !this.destroyRef.destroyed &&
+      query?.getAll('store').length === 1 &&
+      query.get('store') === 'local' &&
+      query.getAll('agentStore').length === 1 &&
+      query.get('agentStore') === agent
+    );
   }
 
   private deactivateLocalView(): void {
+    ++this.cloudVisit;
     this.localViewActive.set(false);
     this.localRouteReady.set(undefined);
     ++this.localRouteGeneration;
@@ -1671,37 +1941,56 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       this.localRegistryError.set('Choose a valid DataTug CLI agent address.');
       return;
     }
-    const current = () => generation === this.localRouteGeneration &&
-      this.localViewActive() && !this.destroyRef.destroyed &&
-      this.store() === 'local' && this.localStore() === agent && !!this.creationRoute();
-    this.localRouteQueue = this.localRouteQueue.then(async () => {
-      if (!current()) return;
-      if (!this.localRouteMatches(agent)) {
-        const url = this.creationRoute();
-        if (!url) return;
-        // Refuse ambiguous incoming selections rather than turning them into a credential grant.
-        if (url.searchParams.getAll('store').length > 1 ||
-          url.searchParams.getAll('agentStore').length > 1) {
-          this.localRegistryError.set('The local agent link is ambiguous. Open its access link again.');
-          return;
+    const current = () =>
+      generation === this.localRouteGeneration &&
+      this.localViewActive() &&
+      !this.destroyRef.destroyed &&
+      this.store() === 'local' &&
+      this.localStore() === agent &&
+      !!this.creationRoute();
+    this.localRouteQueue = this.localRouteQueue
+      .then(async () => {
+        if (!current()) return;
+        if (!this.localRouteMatches(agent)) {
+          const url = this.creationRoute();
+          if (!url) return;
+          // Refuse ambiguous incoming selections rather than turning them into a credential grant.
+          if (
+            url.searchParams.getAll('store').length > 1 ||
+            url.searchParams.getAll('agentStore').length > 1
+          ) {
+            this.localRegistryError.set(
+              'The local agent link is ambiguous. Open its access link again.',
+            );
+            return;
+          }
+          const target = this.router.createUrlTree([], {
+            relativeTo: this.route,
+            queryParams: { store: 'local', agentStore: agent },
+            queryParamsHandling: 'merge',
+          });
+          this.localOwnNavigation.set(this.router.serializeUrl(target));
+          try {
+            await this.router.navigateByUrl(target, { replaceUrl: true });
+          } finally {
+            this.localOwnNavigation.set(undefined);
+          }
         }
-        const target = this.router.createUrlTree([], {
-          relativeTo: this.route, queryParams: { store: 'local', agentStore: agent },
-          queryParamsHandling: 'merge',
-        });
-        this.localOwnNavigation.set(this.router.serializeUrl(target));
-        try {
-          await this.router.navigateByUrl(target, { replaceUrl: true });
-        } finally { this.localOwnNavigation.set(undefined); }
-      }
-      if (current() && this.localRouteMatches(agent)) this.localRouteReady.set(agent);
-    }).catch(() => {
-      if (current()) this.localRegistryError.set('The agent selection could not be saved. Choose the agent again.');
-    });
+        if (current() && this.localRouteMatches(agent))
+          this.localRouteReady.set(agent);
+      })
+      .catch(() => {
+        if (current())
+          this.localRegistryError.set(
+            'The agent selection could not be saved. Choose the agent again.',
+          );
+      });
   }
 
   private localSecurityContext(agent: string): string | undefined {
-    return this.localRouteReady() === agent && this.localRouteMatches(agent) && localProjectStoreId(agent)
+    return this.localRouteReady() === agent &&
+      this.localRouteMatches(agent) &&
+      localProjectStoreId(agent)
       ? this.injector
           .get(AgentContextService, null)
           ?.contextFor(agentBaseUrl(agent))
@@ -1713,9 +2002,15 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     if (this.localRouteReady() !== agent || !this.localRouteMatches(agent)) {
       // The existing Retry action also recovers a failed URL update. It may
       // never revive a cached/left view or select a different agent implicitly.
-      if (this.localInitialized() && this.localViewActive() && !this.pendingDraft() &&
-        !this.destroyRef.destroyed && this.store() === 'local' &&
-        agent === this.localStore() && this.creationRoute())
+      if (
+        this.localInitialized() &&
+        this.localViewActive() &&
+        !this.pendingDraft() &&
+        !this.destroyRef.destroyed &&
+        this.store() === 'local' &&
+        agent === this.localStore() &&
+        this.creationRoute()
+      )
         this.syncLocalRoute('local', agent);
       return;
     }
@@ -1767,13 +2062,16 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   protected localAgentChanged(value: string): void {
     if (this.isCreating() || this.isCreateRetryLocked()) return;
     const agent = localProjectStoreId(value) ?? value;
-    if (agent !== this.localStore()) this.cloudCommandID.set(newCloudCommandID());
+    if (agent !== this.localStore())
+      this.cloudCommandID.set(newCloudCommandID());
     this.localStore.set(agent);
   }
 
   protected localCreateValid(): boolean {
     return (
-      !this.pendingDraft() && this.localRouteReady() === this.localStore() && this.localRouteMatches(this.localStore()) &&
+      !this.pendingDraft() &&
+      this.localRouteReady() === this.localStore() &&
+      this.localRouteMatches(this.localStore()) &&
       this.localRegistryScope() ===
         JSON.stringify([
           this.localStore(),
@@ -1801,7 +2099,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.isCreating.set(true);
     // Persist uncertainty before sending: a reload can happen before any acknowledgement.
     this.cloudRetryLocked.set(true);
-    if (!this.saveDraft()) { this.isCreating.set(false); return; }
+    if (!this.saveDraft()) {
+      this.isCreating.set(false);
+      return;
+    }
     this.injector
       .get(LocalProjectApiService)
       .create(agent, { id, title, operationId: this.cloudCommandID() })
@@ -1848,7 +2149,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       });
   }
 
-  private handleCreateFailure(error: unknown, previouslyUncertain = false,
+  private handleCreateFailure(
+    error: unknown,
+    previouslyUncertain = false,
   ): void {
     this.isCreating.set(false);
     const failure = githubProjectCreateFailure(error);
@@ -1863,23 +2166,39 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.formError.set(failure.message);
   }
   /** `createdTitle` is given only by the paths that just created the project, which then confirm it. */
-  private dismissAndGo(ref: IProjectContext['ref'], createdTitle?: string,
+  private dismissAndGo(
+    ref: IProjectContext['ref'],
+    createdTitle?: string,
   ): void {
     const source = this.copySource();
     const actor = this.userID();
     const operation = this.operationID();
-    const token = this.demoContinuation ?? (actor && operation ? this.demoContinuations.find(actor, operation, source) : undefined);
+    const token =
+      this.demoContinuation ??
+      (actor && operation
+        ? this.demoContinuations.find(actor, operation, source)
+        : undefined);
     if (token && source && actor) {
-      const continuation = this.demoContinuations.bind(token, actor, source, operation, ref,
+      const continuation = this.demoContinuations.bind(
+        token,
+        actor,
+        source,
+        operation,
+        ref,
       );
       if (!continuation) {
-        this.formError.set('The project is ready, but its edited database continuation belongs to another setup. Return to the demo to keep exploring.',
+        this.formError.set(
+          'The project is ready, but its edited database continuation belongs to another setup. Return to the demo to keep exploring.',
         );
         return;
       }
-      const destination = this.router.parseUrl(projectPageHref(ref, ['browser-db', 'demo']),
+      const destination = this.router.parseUrl(
+        projectPageHref(ref, ['browser-db', 'demo']),
       );
-      destination.queryParams = { projectApi: ref.projectApi, branch: ref.branch, demoContinuation: token,
+      destination.queryParams = {
+        projectApi: ref.projectApi,
+        branch: ref.branch,
+        demoContinuation: token,
       };
       void this.router.navigateByUrl(destination, { replaceUrl: true });
       return;
@@ -1950,7 +2269,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
 
   billingIntentChanged(value: unknown): void {
     if (value !== 'personal_pro' && value !== 'space_business') return;
-    if (this.isSetupLocked() || this.isCreating() || this.isCreateRetryLocked()) return;
+    if (this.isSetupLocked() || this.isCreating() || this.isCreateRetryLocked())
+      return;
     this.billingIntent.set(value);
     this.saveDraft();
   }
@@ -1958,16 +2278,25 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private saveDraft(): boolean {
     try {
       if (this.demoContinuation && this.userID() && this.copySource()) {
-        if (!this.demoContinuations.bind(this.demoContinuation, this.userID() as string, this.copySource() as GithubProjectCopySource, this.operationID(),
-          )) {
-          this.formError.set('This edited database continuation belongs to another account or setup. Return to the demo to start a new copy.',
+        if (
+          !this.demoContinuations.bind(
+            this.demoContinuation,
+            this.userID() as string,
+            this.copySource() as GithubProjectCopySource,
+            this.operationID(),
+          )
+        ) {
+          this.formError.set(
+            'This edited database continuation belongs to another account or setup. Return to the demo to start a new copy.',
           );
           return false;
         }
       }
       const draft: NewProjectDraft = {
         demoContinuation: this.demoContinuation,
-        billingIntent: (this.billingIntent() === 'space_business' ? 'space_business' : 'personal_pro') as ProjectBillingIntent,
+        billingIntent: (this.billingIntent() === 'space_business'
+          ? 'space_business'
+          : 'personal_pro') as ProjectBillingIntent,
         source: this.copySource(),
         returnUrl: this.returnUrl,
         actorID: this.userID(),
@@ -1996,7 +2325,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         resolvedCreateRequest: this.resolvedCreateRequest(),
         cloudCommandID: this.cloudCommandID(),
         ...(this.cloudCreateAfterSignIn()
-          ? { cloudCreateAfterSignInUntil: Date.now() + CLOUD_CREATE_AFTER_SIGN_IN_MS,
+          ? {
+              cloudCreateAfterSignInUntil:
+                Date.now() + CLOUD_CREATE_AFTER_SIGN_IN_MS,
             }
           : {}),
         cloudRetryLocked: this.cloudRetryLocked(),
@@ -2066,7 +2397,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       !uid ||
       !draft?.oauthResumePending ||
       draft.actorID !== uid
-    ) return;
+    )
+      return;
     this.oauthResumeQueued = true;
     this.oauthResumePending.set(false);
     this.saveDraft();
@@ -2080,19 +2412,27 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const storeParam = this.route.snapshot.queryParamMap.get('store');
     if (storeParam === null) this.store.set(draft.store);
     this.copySource.set(draft.source);
-    const draftAgent = localProjectStoreId(draft.localStore) ?? LOCALHOST_AGENT_STORE_ID;
-    const explicitAgent = storeParam === 'local'
-      ? this.route.snapshot.queryParamMap.get('agentStore') : undefined;
-    const differentTarget = storeParam !== null &&
-      (storeParam !== draft.store || (draft.store === 'local' && !!explicitAgent && explicitAgent !== draftAgent));
+    const draftAgent =
+      localProjectStoreId(draft.localStore) ?? LOCALHOST_AGENT_STORE_ID;
+    const explicitAgent =
+      storeParam === 'local'
+        ? this.route.snapshot.queryParamMap.get('agentStore')
+        : undefined;
+    const differentTarget =
+      storeParam !== null &&
+      (storeParam !== draft.store ||
+        (draft.store === 'local' &&
+          !!explicitAgent &&
+          explicitAgent !== draftAgent));
     if (draft.store === 'local' && draft.cloudRetryLocked) {
       // An accepted request may already exist at this agent. Recover that exact
       // operation even when a new entry link names a different destination.
       this.store.set('local');
       this.localStore.set(draftAgent);
-      if (differentTarget) this.formError.set(
-        'A local project request is still unconfirmed at the saved agent. Retry that original request before changing destinations.',
-      );
+      if (differentTarget)
+        this.formError.set(
+          'A local project request is still unconfirmed at the saved agent. Retry that original request before changing destinations.',
+        );
     } else if (!explicitAgent) this.localStore.set(draftAgent);
     this.localProjectId.set(
       validLocalProjectId(draft.localProjectId ?? '')
@@ -2118,13 +2458,14 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const restoredBranch = draft.operationBranch ?? draft.branch ?? '';
     const restoredPayload =
       legacyOperation && draft.operationPayload
-        ? addSelectedBranchToLegacyIntent(draft.operationPayload, restoredBranch,
+        ? addSelectedBranchToLegacyIntent(
+            draft.operationPayload,
+            restoredBranch,
           )
         : draft.operationPayload;
     this.operationPayload.set(restoredPayload);
     this.operationBranch.set(
-      draft.operationBranch ??
-        (legacyOperation ? restoredBranch : undefined),
+      draft.operationBranch ?? (legacyOperation ? restoredBranch : undefined),
     );
     this.recoveryBranch.set(draft.recoveryBranch);
     this.createNeedsSameOperationRetry.set(
@@ -2159,8 +2500,13 @@ function readNewProjectDraft(): NewProjectDraft | undefined {
     if (!value || typeof value !== 'object') return undefined;
     const draft = value as Partial<NewProjectDraft>;
     return {
-      demoContinuation: validContinuationToken(draft.demoContinuation) ? draft.demoContinuation : undefined,
-      billingIntent: draft.billingIntent === 'space_business' ? 'space_business' : 'personal_pro',
+      demoContinuation: validContinuationToken(draft.demoContinuation)
+        ? draft.demoContinuation
+        : undefined,
+      billingIntent:
+        draft.billingIntent === 'space_business'
+          ? 'space_business'
+          : 'personal_pro',
       source: readGithubProjectCopySource(draft.source),
       returnUrl: safeNewProjectReturnUrl(draft.returnUrl),
       actorID:
@@ -2171,7 +2517,10 @@ function readNewProjectDraft(): NewProjectDraft | undefined {
         typeof draft.githubActorID === 'string'
           ? draft.githubActorID.slice(0, 128)
           : undefined,
-      store: draft.store === 'github' ? 'github' : draft.store === 'local'
+      store:
+        draft.store === 'github'
+          ? 'github'
+          : draft.store === 'local'
             ? 'local'
             : 'cloud',
       localStore: localProjectStoreId(draft.localStore),
@@ -2243,8 +2592,12 @@ function readNewProjectDraft(): NewProjectDraft | undefined {
       oauthResumePending: draft.oauthResumePending === true,
       projectCreateSubmitted: draft.projectCreateSubmitted === true,
       setupPR: isSafeSetupPR(draft.setupPR) ? draft.setupPR : undefined,
-      oauthStateHash: isSha256Hex(draft.oauthStateHash) ? draft.oauthStateHash : undefined,
-      resolvedCreateRequest: isCreateGithubProject(draft.resolvedCreateRequest) ? draft.resolvedCreateRequest : undefined,
+      oauthStateHash: isSha256Hex(draft.oauthStateHash)
+        ? draft.oauthStateHash
+        : undefined,
+      resolvedCreateRequest: isCreateGithubProject(draft.resolvedCreateRequest)
+        ? draft.resolvedCreateRequest
+        : undefined,
     };
   } catch {
     return undefined;
@@ -2267,43 +2620,80 @@ function addSelectedBranchToLegacyIntent(
   }
 }
 
-function isPendingGithubProjectSetup(value: unknown,
+function isPendingGithubProjectSetup(
+  value: unknown,
 ): value is PendingGithubProjectSetup {
   if (!value || typeof value !== 'object') return false;
   const setup = value as Partial<PendingGithubProjectSetup>;
-  const folder = typeof setup.folder === 'string' ? readNewProjectFolder(setup.folder) : undefined;
+  const folder =
+    typeof setup.folder === 'string'
+      ? readNewProjectFolder(setup.folder)
+      : undefined;
   return (
-    typeof setup.operationID === 'string' && /^[0-9a-f-]{36}$/i.test(setup.operationID) &&
-    (setup.status === 'initializing' || setup.status === 'pending_merge' || setup.status === 'needs_review') &&
-    typeof setup.spaceID === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(setup.spaceID) &&
-    typeof setup.projectID === 'string' && setup.projectID.length > 0 && setup.projectID.length <= 128 &&
-    typeof setup.title === 'string' && setup.title.length >= 2 && setup.title.length <= 100 &&
-    typeof setup.repositoryID === 'number' && Number.isSafeInteger(setup.repositoryID) && setup.repositoryID > 0 &&
-    typeof setup.owner === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(setup.owner) &&
-    typeof setup.name === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(setup.name) &&
+    typeof setup.operationID === 'string' &&
+    /^[0-9a-f-]{36}$/i.test(setup.operationID) &&
+    (setup.status === 'initializing' ||
+      setup.status === 'pending_merge' ||
+      setup.status === 'needs_review') &&
+    typeof setup.spaceID === 'string' &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(setup.spaceID) &&
+    typeof setup.projectID === 'string' &&
+    setup.projectID.length > 0 &&
+    setup.projectID.length <= 128 &&
+    typeof setup.title === 'string' &&
+    setup.title.length >= 2 &&
+    setup.title.length <= 100 &&
+    typeof setup.repositoryID === 'number' &&
+    Number.isSafeInteger(setup.repositoryID) &&
+    setup.repositoryID > 0 &&
+    typeof setup.owner === 'string' &&
+    /^[A-Za-z0-9_.-]{1,100}$/.test(setup.owner) &&
+    typeof setup.name === 'string' &&
+    /^[A-Za-z0-9_.-]{1,100}$/.test(setup.name) &&
     !!folder?.ok &&
-    typeof setup.branch === 'string' && setup.branch.length > 0 && setup.branch.length <= 255 && !Array.from(setup.branch).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+    typeof setup.branch === 'string' &&
+    setup.branch.length > 0 &&
+    setup.branch.length <= 255 &&
+    !Array.from(setup.branch).some(
+      (character) =>
+        character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
     ) &&
     typeof setup.ciEnabled === 'boolean' &&
-    typeof setup.expectedHead === 'string' && /^[0-9a-f]{7,64}$/i.test(setup.expectedHead) &&
-    (setup.source !== undefined ? !!readGithubProjectCopySource(setup.source) : typeof setup.templateID === 'string' && setup.templateID.length <= 100 &&
-    typeof setup.templateCommit === 'string' && /^[0-9a-f]{7,64}$/i.test(setup.templateCommit)) &&
-    (setup.billingIntent === 'personal_pro' || setup.billingIntent === 'space_business') &&
+    typeof setup.expectedHead === 'string' &&
+    /^[0-9a-f]{7,64}$/i.test(setup.expectedHead) &&
+    (setup.source !== undefined
+      ? !!readGithubProjectCopySource(setup.source)
+      : typeof setup.templateID === 'string' &&
+        setup.templateID.length <= 100 &&
+        typeof setup.templateCommit === 'string' &&
+        /^[0-9a-f]{7,64}$/i.test(setup.templateCommit)) &&
+    (setup.billingIntent === 'personal_pro' ||
+      setup.billingIntent === 'space_business') &&
     (setup.setupPR === undefined || isSafeFullSetupPR(setup.setupPR))
   );
 }
 
-function isSafeFullSetupPR(value: unknown,
+function isSafeFullSetupPR(
+  value: unknown,
 ): value is NonNullable<PendingGithubProjectSetup['setupPR']> {
   if (!value || typeof value !== 'object') return false;
-  const pr = value as Partial<NonNullable<PendingGithubProjectSetup['setupPR']>>;
+  const pr = value as Partial<
+    NonNullable<PendingGithubProjectSetup['setupPR']>
+  >;
   return (
-    typeof pr.url === 'string' && /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(pr.url) &&
-    Number.isInteger(pr.number) && (pr.number as number) > 0 &&
-    typeof pr.headBranch === 'string' && pr.headBranch.length <= 255 &&
-    typeof pr.baseBranch === 'string' && pr.baseBranch.length <= 255 &&
-    typeof pr.commit === 'string' && /^[0-9a-f]{7,64}$/i.test(pr.commit) &&
-    typeof pr.repositoryID === 'number' && Number.isSafeInteger(pr.repositoryID) && pr.repositoryID > 0
+    typeof pr.url === 'string' &&
+    /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(pr.url) &&
+    Number.isInteger(pr.number) &&
+    (pr.number as number) > 0 &&
+    typeof pr.headBranch === 'string' &&
+    pr.headBranch.length <= 255 &&
+    typeof pr.baseBranch === 'string' &&
+    pr.baseBranch.length <= 255 &&
+    typeof pr.commit === 'string' &&
+    /^[0-9a-f]{7,64}$/i.test(pr.commit) &&
+    typeof pr.repositoryID === 'number' &&
+    Number.isSafeInteger(pr.repositoryID) &&
+    pr.repositoryID > 0
   );
 }
 
@@ -2338,13 +2728,15 @@ function clearNewProjectDraft(): void {
   }
 }
 
-function isSafeSetupPR(value: unknown,
+function isSafeSetupPR(
+  value: unknown,
 ): value is { readonly url: string; readonly number: number } {
   if (!value || typeof value !== 'object') return false;
   const pullRequest = value as { url?: unknown; number?: unknown };
   return (
     typeof pullRequest.url === 'string' &&
-    /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(pullRequest.url,
+    /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(
+      pullRequest.url,
     ) &&
     Number.isInteger(pullRequest.number) &&
     (pullRequest.number as number) > 0
@@ -2355,7 +2747,8 @@ function isCreateGithubProject(value: unknown): value is CreateGithubProject {
   if (!value || typeof value !== 'object') return false;
   const request = value as Partial<CreateGithubProject>;
   return (
-    (request.source === undefined || !!readGithubProjectCopySource(request.source)) &&
+    (request.source === undefined ||
+      !!readGithubProjectCopySource(request.source)) &&
     typeof request.operationID === 'string' &&
     /^[0-9a-f-]{36}$/i.test(request.operationID) &&
     typeof request.title === 'string' &&
@@ -2410,7 +2803,8 @@ function githubProjectCreateFailure(error: unknown): {
       };
     case 'source_too_large':
       return {
-        message: 'This private project is too large to copy through GitHub setup. Clone the repository with Git and use the DataTug CLI.',
+        message:
+          'This private project is too large to copy through GitHub setup. Clone the repository with Git and use the DataTug CLI.',
         retrySameOperation: false,
       };
     case 'workflow_conflict':
@@ -2450,7 +2844,8 @@ function githubProjectErrorCode(error: unknown): string | undefined {
 
 function isHttpStatus(error: unknown, expected: number): boolean {
   return (
-    !!error && typeof error === 'object' &&
+    !!error &&
+    typeof error === 'object' &&
     (error as { status?: unknown }).status === expected
   );
 }
@@ -2472,7 +2867,8 @@ function parseGithubRepositoryURL(
   const input = value.trim();
   if (!input) return undefined;
   try {
-    const url = new URL(input.includes('://') ? input : `https://github.com/${input}`,
+    const url = new URL(
+      input.includes('://') ? input : `https://github.com/${input}`,
     );
     if (
       url.protocol !== 'https:' ||
