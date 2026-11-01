@@ -1718,11 +1718,10 @@ describe('ServersPage ordinary saved identity headers', () => {
   it.each(['firestore', 'github.com'])(
     'renders %s saved active identity text without invented connection data, count or navigation and provides retry on provider refusal',
     async (storeId) => {
-      const target = {
-        storeId,
-        spaceID: 'space',
-        projectId: 'cloud',
-      };
+      const target =
+        storeId === 'firestore'
+          ? { storeId, spaceID: 'space', projectId: 'cloud' }
+          : { storeId, projectId: 'repo@owner@project', branch: 'main' };
       const headers = vi.fn(() => of([{ lifecycleId: 'postgres/warehouse' }]));
       const endpoints = vi.fn();
       const inventory = vi.fn(() =>

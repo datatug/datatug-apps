@@ -161,6 +161,47 @@ describe('DbServerService', () => {
     expect(discovery).toHaveBeenCalledWith(ref);
     expect(archive).not.toHaveBeenCalled();
   });
+  it.each([null, undefined])(
+    'accepts native ordinary wire catalogs %s as a semantically empty Go slice without weakening identity validation',
+    async (catalogs) => {
+      const ref = {
+        storeId: 'http://agent',
+        projectId: 'mine',
+        branch: 'main',
+        projectApi: 'local' as const,
+      };
+      const dto = {
+        id: 'postgres:wire',
+        server: { driver: 'postgres', host: 'wire', port: 0 },
+        ...(catalogs === undefined ? {} : { catalogs }),
+      };
+      discovery.mockReturnValue(of([dto]));
+      expect(await firstValueFrom(service.listActiveDbServers(ref))).toEqual([
+        {
+          lifecycleId: 'postgres/postgres:wire',
+          dbServer: { driver: 'postgres', host: 'wire' },
+          databasesCount: 0,
+        },
+      ]);
+      for (const invalid of [
+        {},
+        'bad',
+        [null],
+        [{ id: 'same' }, { id: 'same' }],
+      ]) {
+        discovery.mockReturnValue(of([{ ...dto, catalogs: invalid }]));
+        await expect(
+          firstValueFrom(service.listActiveDbServers(ref)),
+        ).rejects.toThrow('invalid');
+      }
+      discovery.mockReturnValue(
+        of([{ ...dto, id: 'foreign', catalogs: null }]),
+      );
+      await expect(
+        firstValueFrom(service.listActiveDbServers(ref)),
+      ).rejects.toThrow('invalid');
+    },
+  );
   it('retains the selected branch for ordinary qualified declarations without inventing environment contributions or reading unqualified full state', async () => {
     const ref = {
       storeId: 'http://agent',
@@ -445,6 +486,173 @@ describe('DbServerService', () => {
       ).toEqual([{ envId: 'dev', databasesCount: 1 }]);
       expect(archive).not.toHaveBeenCalled();
     });
+    it('keeps distinct host/port/path tuples from granting an unrelated environment endpoint native ownership', async () => {
+      definitions();
+      const id = 'postgres:a:1';
+      listDirectory.mockImplementation((_project, path) =>
+        of(
+          path === 'dbs'
+            ? [{ type: 'dir', name: 'postgres' }]
+            : [{ type: 'file', name: `${id}.dbserver.json` }],
+        ),
+      );
+      getRawJson.mockReturnValue(
+        of({
+          id,
+          server: { driver: 'postgres', host: 'a:1', path: 'c' },
+          catalogs: [],
+        }),
+      );
+      getEnvironmentSummary.mockReturnValue(
+        of({
+          id: 'dev',
+          dbServers: [
+            {
+              driver: 'postgres',
+              host: 'a',
+              port: 1,
+              path: ':c',
+              catalogs: ['unrelated'],
+            },
+          ],
+        }),
+      );
+      discoveryRefs.mockReturnValue(of([]));
+      const result = await firstValueFrom(
+        service.listActiveServerInventory(ref),
+      );
+      expect(result.rows).toEqual([
+        {
+          dbServer: { driver: 'postgres', host: 'a', port: 1, path: ':c' },
+          databasesCount: 1,
+          environments: [{ envId: 'dev', databasesCount: 1 }],
+        },
+      ]);
+      expect(result.headers).toEqual([]);
+    });
+    it.each(['flat', 'nested'])(
+      'attaches canonical %s zero-port ownership before archive filtering without hiding genuinely env-only references',
+      async (layout) => {
+        definitions();
+        const id = 'postgres:archived';
+        listDirectory.mockImplementation((_project, path) =>
+          of(
+            path === 'dbs'
+              ? [{ type: 'dir', name: 'postgres' }]
+              : [
+                  {
+                    type: layout === 'flat' ? 'file' : 'dir',
+                    name: layout === 'flat' ? `${id}.dbserver.json` : id,
+                  },
+                ],
+          ),
+        );
+        getRawJson.mockReturnValue(
+          of({
+            id,
+            server: { driver: 'postgres', host: 'archived', port: 0 },
+            catalogs: null,
+          }),
+        );
+        getEnvironmentSummary.mockReturnValue(
+          of({
+            id: 'dev',
+            dbServers: [
+              {
+                driver: 'postgres',
+                host: 'archived',
+                port: 0,
+                catalogs: ['saved'],
+              },
+              {
+                driver: 'postgres',
+                host: 'unrelated',
+                port: 0,
+                catalogs: ['visible'],
+              },
+            ],
+          }),
+        );
+        discoveryRefs.mockReturnValue(of([]));
+        const active = await firstValueFrom(
+          service.listActiveServerInventory(ref),
+        );
+        expect(active.headers).toEqual([]);
+        expect(active.rows.map((row) => row.dbServer.host)).toEqual([
+          'unrelated',
+        ]);
+        expect(active.rows[0].lifecycleId).toBeUndefined();
+        const complete = await firstValueFrom(service.getDbServers(ref));
+        expect(
+          complete.find((row) => row.dbServer.host === 'archived'),
+        ).toMatchObject({
+          lifecycleId: `postgres/${id}`,
+          environments: [{ envId: 'dev', databasesCount: 1 }],
+        });
+        expect(getRawJson).toHaveBeenCalledWith(
+          expect.stringContaining('selected'),
+          layout === 'flat'
+            ? `dbs/postgres/${id}.dbserver.json`
+            : `dbs/postgres/${id}/.datatug-dbserver.json`,
+        );
+      },
+    );
+    it.each(['flat', 'nested'])(
+      'normalizes missing stored id and null/absent catalogs for canonical %s files but rejects conflicting IDs and malformed catalogs',
+      async (layout) => {
+        listEnvironmentIds.mockReturnValue(of([]));
+        const id = 'postgres:active';
+        listDirectory.mockImplementation((_project, path) =>
+          of(
+            path === 'dbs'
+              ? [{ type: 'dir', name: 'postgres' }]
+              : [
+                  {
+                    type: layout === 'flat' ? 'file' : 'dir',
+                    name: layout === 'flat' ? `${id}.dbserver.json` : id,
+                  },
+                ],
+          ),
+        );
+        discoveryRefs.mockReturnValue(
+          of([{ kind: 'server', id: `postgres/${id}` }]),
+        );
+        const server = { driver: 'postgres', host: 'active' };
+        for (const body of [
+          { server },
+          { server, catalogs: null },
+          { id, server, catalogs: [] },
+        ]) {
+          getRawJson.mockReturnValue(of(body));
+          const active = await firstValueFrom(
+            service.listActiveServerInventory(ref),
+          );
+          expect(active).toEqual({
+            rows: [
+              {
+                lifecycleId: `postgres/${id}`,
+                dbServer: server,
+                databasesCount: 0,
+              },
+            ],
+            headers: [],
+          });
+        }
+        for (const body of [
+          { id: 'foreign', server },
+          { id: null, server },
+          { server, catalogs: {} },
+          { server, catalogs: 'bad' },
+          { server, catalogs: [null] },
+          { server, catalogs: [{ id: 'dup' }, { id: 'dup' }] },
+        ]) {
+          getRawJson.mockReturnValue(of(body));
+          await expect(
+            firstValueFrom(service.listActiveServerInventory(ref)),
+          ).rejects.toThrow('invalid');
+        }
+      },
+    );
     it('uses bounded authorized identities above the rich256 budget without reading bodies or inventing endpoint metadata', async () => {
       listEnvironmentIds.mockReturnValue(of([]));
       const names = Array.from(

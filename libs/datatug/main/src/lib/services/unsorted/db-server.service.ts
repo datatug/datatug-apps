@@ -613,16 +613,15 @@ export class DbServerService {
                       (!definition['server'] ||
                         typeof definition['server'] !== 'object' ||
                         Array.isArray(definition['server']) ||
-                        definition['id'] !== file.id ||
+                        ('id' in definition && definition['id'] !== file.id) ||
                         (definition['server'] as Record<string, unknown>)[
                           'driver'
-                        ] !== file.driver ||
-                        !Array.isArray(definition['catalogs']))
+                        ] !== file.driver)
                     )
                       throw new Error('A native server definition is invalid.');
                     if (canonical)
                       return nativeDiscoveryRows([
-                        { ...definition, archived: false },
+                        { ...definition, id: file.id, archived: false },
                       ])[0];
                     const value = (canonical ? definition['server'] : raw) as {
                       driver?: unknown;
@@ -689,10 +688,14 @@ export class DbServerService {
   }
 }
 
+// Endpoint ownership uses a tuple, with Go's omitted/zero port equivalence.
 const serverKey = (server: IDbServer): string =>
-  [server.driver, server.host ?? '', server.port ?? '', server.path ?? ''].join(
-    ':',
-  );
+  JSON.stringify([
+    server.driver,
+    server.host ?? '',
+    server.port === 0 ? '' : (server.port ?? ''),
+    server.path ?? '',
+  ]);
 
 const nativeServerLifecycleId = (
   driver: string,
@@ -731,6 +734,8 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
     const server = item['server'];
     if (!server || typeof server !== 'object' || Array.isArray(server))
       return invalid();
+    // Go nil DbCatalogs slices serialize as null; stored definitions may omit them.
+    const catalogs = item['catalogs'] ?? [];
     const fields = server as Record<string, unknown>;
     const driver = fields['driver'],
       host = fields['host'] ?? '',
@@ -745,8 +750,8 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
       Number(port) > 65535 ||
       (path !== undefined &&
         (typeof path !== 'string' || path.length > 4096)) ||
-      !Array.isArray(item['catalogs']) ||
-      item['catalogs'].length > 4096 ||
+      !Array.isArray(catalogs) ||
+      catalogs.length > 4096 ||
       item['archived'] === true
     )
       return invalid();
@@ -757,7 +762,7 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
     if (control(host) || (typeof path === 'string' && control(path)))
       return invalid();
     const catalogIds = new Set<string>();
-    for (const catalog of item['catalogs']) {
+    for (const catalog of catalogs) {
       if (
         !catalog ||
         typeof catalog !== 'object' ||
@@ -784,7 +789,7 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
         ...(Number(port) > 0 ? { port: Number(port) } : {}),
         ...(path === undefined ? {} : { path: path as string }),
       },
-      databasesCount: item['catalogs'].length,
+      databasesCount: catalogs.length,
     };
   });
 }
