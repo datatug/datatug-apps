@@ -1,10 +1,12 @@
 # Project mutation UX audit
 
-Source review updated: 31 October 2026. This report describes the implemented
+Source and qualification review updated: 1 November 2026. This report describes the implemented
 project journeys, control placement and provider limits. Qualification evidence
-is listed separately below. Backend/host/application landing, deployment and
-first Cloud-provider acceptance remain pending; source and fixture checks do not
-establish live availability.
+is listed separately below. The Backend is merged and released, and the Cloud
+host is merged and deployed with health/identity checks passed. The real named
+Cloud-copy journey and full Cloud suite passed locally; application
+main merge and deployment remain pending. Local emulators and fixture tests do not
+establish production user-flow acceptance.
 
 ## Mutation policy
 
@@ -44,6 +46,10 @@ establish live availability.
   `datatug serve --projects-root ./datatug-projects --allow-writes`. The browser
   does not choose a filesystem path. Missing capability produces guidance;
   creation and retry do not imply that every later item type has an editor.
+  Credential selection is bound to the explicit local agent in the current form
+  URL before capability reads or creation. Uncertain creation retains its exact
+  agent, actor/security context and operation for explicit recovery; it does not
+  silently retarget or replay a write.
 - **Project archive/restore:** Cloud owners manage their project's visibility;
   Space-backed project archive hides it from every member's active list while
   retaining access. GitHub archive changes the actor's registered DataTug list
@@ -142,25 +148,106 @@ lifecycle support. Paths retain the exact project context on navigation.
 
 ## Verification and remaining limits
 
-- The combined frontend unit qualification passed **12,145 tests**: 228 isolated
+- The earlier combined frontend baseline qualification passed **12,145 tests**: 228 isolated
   and 9,655 shared main tests, 627 project-address tests and 1,635 app tests.
   Four existing main-suite skips remain. The environment-order follow-up passed
   its 88 focused tests, owning typecheck/lint and production build. These are
   local qualification receipts, not final immutable-candidate CI or live proof.
+- Final owning main qualification passed **9,912 tests**: 228 isolated and
+  9,684 shared main tests, with four existing skips (235 seconds). Together with
+  the prior unchanged app-source run of 1,669 passing tests and no skips
+  (70 seconds), this gives **11,581 qualified tests**. The focused 432-test
+  query-fix run is not added again. The earlier unchanged 627 project-address
+  tests were not repeated, so these receipts remain separate from the
+  12,145-test baseline. Owning main/app lint passed in 14.5/3.5 seconds and final
+  first-Cloud E2E typecheck in 638 milliseconds. Final production and Cloud-test
+  bundles were rebuilt with the current dependency lock, local authentication,
+  phone header and query runtime; all 11 locked RecordsetCompare assets were
+  verified.
 - Four archive browser checks passed on the production bundle in Chromium at
   390px and 1440px, covering menu navigation, unavailable state, card bounds,
   Fork/cancel and fixture-backed Restore. The Restore route fixture proves UI
   contract behavior, not live Cloud/GitHub/local lifecycle acceptance.
-- The first Cloud-provider journey and complete provider acceptance remain
-  pending. A known copy-flow release blocker is being corrected: frontend
-  default-branch resolution can select future demo commits outside the Backend's
-  embedded large-template exceptions. The owning Cloud-only public-source export
-  must be qualified against a future commit and changed content; a passing fixed
-  demo fixture alone does not prove that journey.
-- DataTug CLI `v0.133.0` is published and verified, and both Apps agent pins now
-  select it with release-checksum verification. Backend, Cloud host and Apps
-  integration/deployment receipts remain separate, pending release work. The
-  Cloud-host CI pin must track the verified final host commit before acceptance.
+- The local creation browser journey passed against released DataTug CLI
+  `v0.133.0` (`d5e45da322b1e38af5372ce4666a8cc7697d7352`): real authenticated
+  creation, cold reload, visible Development discovery through the real
+  Environments list and its `/env/dev` link, CLI restart, Archive, active-list
+  hiding, archived-list access, direct reads and Restore. This strengthened
+  journey passed in 7.6 seconds with no guarded-request escapes. A later real
+  native journey with the final local-authentication and phone-header changes
+  passed in 7.1 seconds (7.8 seconds total), also without provider-response
+  fixtures or guarded-request escapes. The final phone screenshot verifies that
+  the New project header fits. The test checks that both project-manifest and
+  initial Development-environment bytes remain unchanged. It uses an
+  operator-owned scratch creation root. The local credential-binding/recovery
+  repair also passed 17 composed tests using the actual Router, HTTP interceptor
+  and typed API; its combined production build passed in 37.3 seconds before
+  the final bundle rebuild above. These remain local qualification, separate
+  from final Apps CI/deployment.
+- The future-demo-commit release blocker is closed in the released Backend. Its
+  Cloud-only source reader verifies the canonical public repository and selected
+  commit's default-branch ancestry, then verifies the immutable project-tree
+  bytes under explicit import limits. Actual API regressions cover a future
+  commit and changed manifest version, durable reload/replay and rejected source
+  proofs without project writes. A live read-only public-source import verified
+  the pinned 810-file project and version `0.1.0`. The five changed Backend
+  packages passed full statement coverage; the owning native Firestore SDK
+  roundtrip passed against a real local emulator, including strict metadata,
+  rollback and restart. These do not substitute for production user-flow
+  acceptance.
+- Backend [PR #138](https://github.com/datatug/backend/pull/138) is merged at
+  `16b3ce97bb9fd58269ed35351cf3b7dc777a092a`, with exact-head CI passed and Backend
+  release `v0.61.1` published. Corrective Backend
+  [PR #139](https://github.com/datatug/backend/pull/139) is merged and released
+  as Backend `v0.61.2` at `0c391dbdc32fdc7d03dda875ded0f8d5a5cafb8d`.
+  It fixes native Firestore scan-ID kind handling and SDK numeric rehydration
+  for `json.Number`/`int64`, preserving the existing typed-error regressions.
+  Its [PR CI](https://github.com/datatug/backend/actions/runs/41257402674)
+  passed all 11 checks and its
+  [main CI](https://github.com/datatug/backend/actions/runs/41258892251)
+  passed. DataTug CLI `v0.133.0` is published, checksum-, signature- and
+  notarization-verified, and its native HTTP creation/restart/archive/direct-read/
+  restore journey passed. Both Apps agent pins select that CLI release with
+  checksum verification.
+- Cloud-host PR #70 is merged at main commit
+  `178bbc396b6a01e026316d429994632e1657fb9d`, and the Apps Cloud-host CI pin now
+  selects that commit. Host
+  [main CI](https://github.com/datatug/datatug-cloud/actions/runs/41262402295)
+  and [deployment](https://github.com/datatug/datatug-cloud/actions/runs/41263082097)
+  passed. Production revision `00052-j2w` and preview revision `00049-swr`
+  receive 100% of their services' traffic for that commit; health/identity checks
+  passed. This verifies deployment identity, not a production user journey.
+- The named real demo-to-Cloud browser journey passed locally in 31.4 seconds
+  against the actual Cloud host artifact whose source tree matches the pinned
+  main commit, with real Auth/Firestore emulators. It verified cold-reloaded
+  commit `28cd85774c2b6823ba4ebaec101666903739bf38`, project tree
+  `d6817c06088cd7bf358585aabd5619f780084a99` and repository version `0.1.0`;
+  copied Chinook browsing/related rows; saving a query and its referencing board;
+  archiving the query while direct reads and its 59-row execution/board output
+  remain available; restoring the query; and project Archive/Restore while the
+  retained board still executes. Cloud/provider responses were not replaced by
+  fixtures; browser GitHub reads and the public sample database used the pinned
+  source/SQLite fixtures. No request escaped their guards.
+- That journey exposed a saved-query URL retaining draft state after Save. The
+  owning correction at `a89ed449d2882b10e9480e4b0939cda470785592` passed 432
+  focused tests, typecheck and lint, then the real journey above. It waits for
+  the saved query's persistent identity and clears draft state; a Saved label
+  alone does not establish a durable permalink. Production and Cloud-test
+  bundles were rebuilt and all 11 locked RecordsetCompare assets verified.
+- The complete Cloud suite passed **14 cases** in 2.3 minutes with no retries
+  or skips: eight real Cloud/Auth/Firestore-emulator journeys and six explicitly
+  fixture-backed provider-contract cases. The latter cover Cloud, GitHub and
+  local query/board visibility, cold reload, retained direct-definition reads
+  and Restore; they do not count as real provider acceptance. Its Cloud-board
+  fixture supplies the private project metadata and exact read-only environment
+  contract required by normal board admission, without weakening that admission.
+  No guarded request escaped. The run used an 8 GiB/two-CPU container and hit its
+  256-task cap 74 times while completing successfully, with no OOM event; this
+  is a functional pass under pressure, not a zero-pressure qualification.
+- Apps main merges are explicitly paused; Apps PR #682 remains a draft for
+  candidate validation until that pause is lifted. No Apps main landing or
+  production deployment is claimed. Full production lifecycle user-flow
+  acceptance remains pending.
 - No universal create/edit support is claimed for every catalog kind or provider.
   Incident ownership gaps, external registry publication, scanned/runtime-only
   resources, unsupported adapters and provider-reported unavailable operations

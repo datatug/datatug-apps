@@ -33,6 +33,8 @@ export interface AgentServer {
    * form of earlier agents no longer authenticates. */
   readonly storeId: string;
   readonly demoDir: string;
+  /** Only the local-creation fixture advertises an operator-owned creation root. */
+  readonly projectsRoot?: string;
   /** Absolute path to the captured stdout+stderr log file (kept as a CI artifact). */
   readonly logFile: string;
   /** In-memory snapshot of everything the agent has printed so far. */
@@ -96,6 +98,7 @@ function seedPersonalQuery(
 
 interface JourneyWorkerFixtures {
   mutationAgentServer: AgentServer;
+  localCreationAgentServer: AgentServer;
   agentServer: AgentServer;
   /** An admin agent whose project repository is a worker-owned temporary
    * copy. Incident journeys may persist and restart it without changing the
@@ -364,6 +367,8 @@ interface StartAgentOptions {
    * The copy excludes source `.git` metadata and any source `incidents/`
    * directory, making persisted incident assertions deterministic. */
   readonly isolateProject?: boolean;
+  /** Opt in only for local-project creation acceptance; all data remains worker-owned. */
+  readonly createProjects?: boolean;
   /** Initialize only the worker-owned copy for branch-aware mutation tests. */
   readonly initializeGit?: boolean;
   /** S174 — when set, `startAgent()` creates a fresh `t.TempDir()`-equivalent
@@ -395,7 +400,10 @@ interface StartedAgent {
 async function startAgent(
   opts: StartAgentOptions,
 ): Promise<Resolved<StartedAgent>> {
-  const demoDirResult = resolveDemoDirCached();
+  // Root-only creation does not require or inherit a policy-bearing demo.
+  const demoDirResult: Resolved<string> = opts.createProjects
+    ? {ok: true, value: ''}
+    : resolveDemoDirCached();
   if (!demoDirResult.ok) {
     return demoDirResult;
   }
@@ -410,18 +418,41 @@ async function startAgent(
     isolatedProjectRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), 'datatug-journey-project-'),
     );
-    demoDir = path.join(isolatedProjectRoot, 'demo-project-1');
-    const sourceIncidentsDir = path.join(demoDirResult.value, 'incidents');
-    fs.cpSync(demoDirResult.value, demoDir, {
-      recursive: true,
-      filter: (source) =>
-        path.basename(source) !== '.git' && source !== sourceIncidentsDir,
-    });
-    if (opts.initializeGit) {
-      // This acceptance repository represents an operator-owned project with
-      // no policy set. The original policy-protected demo stays untouched.
-      fs.rmSync(path.join(demoDir, 'policies'), {recursive: true, force: true});
+    if (opts.createProjects) {
+      demoDir = isolatedProjectRoot;
+    } else {
+      demoDir = path.join(isolatedProjectRoot, 'demo-project-1');
+      const sourceIncidentsDir = path.join(demoDirResult.value, 'incidents');
+      fs.cpSync(demoDirResult.value, demoDir, {
+        recursive: true,
+        filter: (source) =>
+          path.basename(source) !== '.git' && source !== sourceIncidentsDir,
+      });
+      if (opts.initializeGit) {
+        // This acceptance repository represents an operator-owned project with
+        // no policy set. The original policy-protected demo stays untouched.
+        fs.rmSync(path.join(demoDir, 'policies'), {recursive: true, force: true});
+      }
     }
+  }
+
+  let projectsRoot: string | undefined;
+  let evidenceDir: string | undefined;
+  let creationConfig: string | undefined;
+  let creationEnvironment: NodeJS.ProcessEnv | undefined;
+  if (opts.createProjects) {
+    if (!isolatedProjectRoot) throw new Error('Local creation requires a worker-owned scratch parent.');
+    projectsRoot = path.join(isolatedProjectRoot, 'created-projects');
+    evidenceDir = path.join(isolatedProjectRoot, 'private-evidence');
+    fs.mkdirSync(projectsRoot, {recursive: true});
+    fs.mkdirSync(evidenceDir, {recursive: true, mode: 0o700});
+    const policiesDir = path.join(isolatedProjectRoot, 'empty-policies');
+    const stateDir = path.join(isolatedProjectRoot, 'private-agent-state');
+    fs.mkdirSync(policiesDir, {recursive: true, mode: 0o700});
+    fs.mkdirSync(stateDir, {recursive: true, mode: 0o700});
+    creationConfig = path.join(isolatedProjectRoot, 'settings.yaml');
+    fs.writeFileSync(creationConfig, '{}\n', {mode: 0o600});
+    creationEnvironment = {DATATUG_POLICIES_DIR: policiesDir, DATATUG_DAEMON_DIR: stateDir};
   }
 
   if (opts.initializeGit) {
@@ -482,8 +513,7 @@ async function startAgent(
 
   const args = [
     'serve',
-    '--project',
-    demoDir,
+    ...(opts.createProjects ? [] : ['--project', demoDir]),
     '--host',
     host,
     '--port',
@@ -508,6 +538,7 @@ async function startAgent(
     '--role',
     opts.role,
     ...(opts.extraArgs ?? []),
+    ...(projectsRoot && evidenceDir && creationConfig ? ['--projects-root', projectsRoot, '--evidence-dir', evidenceDir, '--config', creationConfig] : []),
   ];
   let exited:
     | { code: number | null; signal: NodeJS.Signals | null }
@@ -571,9 +602,10 @@ async function startAgent(
       // Omitting `env` entirely (the pre-S174 behavior for every other agent)
       // inherits the parent process's full environment, unchanged. Only when
       // `personalDir` was seeded above do we need to layer `DATATUG_PERSONAL_DIR`
-      // on top of that same inherited environment, not replace it.
-      ...(personalDir
-        ? { env: { ...process.env, DATATUG_PERSONAL_DIR: personalDir } }
+      // on top of that same inherited environment, not replace it. The new
+      // root-only creation fixture also owns its policies/config/state paths.
+      ...(personalDir || creationEnvironment
+        ? { env: { ...process.env, ...creationEnvironment, ...(personalDir ? {DATATUG_PERSONAL_DIR: personalDir} : {}) } }
         : {}),
     });
     child = launched;
@@ -681,6 +713,7 @@ async function startAgent(
     port,
     storeId: `http-${host}:${port}`,
     demoDir,
+    projectsRoot,
     logFile,
     readLog: () => logBuffer,
     sessionToken: () => sessionToken,
@@ -792,6 +825,15 @@ export const test = base.extend<{}, JourneyWorkerFixtures>({
       await started.value.stop();
     },
     { scope: 'worker' },
+  ],
+  localCreationAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({as: 'admin', role: 'admin', label: 'local-creation', workerIndex: workerInfo.workerIndex,
+        isolateProject: true, createProjects: true, extraArgs: ['--allow-writes']});
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
   ],
   mutationAgentServer: [
     // eslint-disable-next-line no-empty-pattern
