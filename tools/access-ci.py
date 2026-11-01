@@ -96,7 +96,7 @@ class Owned:
         self.reader = None
         # prlimit execs the child (same PID/group). No thread-unsafe preexec_fn,
         # and the limit is inherited by emulators, Go, Playwright and the CLI.
-        command = ['prlimit', '--nproc=256:256', '--', *args] if group else args
+        command = ['prlimit', '--nproc=512:512', '--', *args] if group else args
         self.process = subprocess.Popen(
             command, cwd=cwd, env=env, start_new_session=group,
             stdin=subprocess.PIPE if password is not None else subprocess.DEVNULL,
@@ -236,7 +236,7 @@ def inside():
             except (OSError, ValueError):
                 return False
         await_condition(ready, 90, 'fixture-readiness-timeout')
-        # Inherit the outer Firebase owner's exclusive group and256process cap.
+        # Inherit the outer Firebase owner's exclusive group and512process cap.
         # xvfb-run cleans its exact Xvfb PID on normal command exit; outer group
         # TERM/KILL remains the authority if this inner owner exits abnormally.
         # Starting a new session here would escape that outer cleanup fence.
@@ -438,6 +438,14 @@ class ContractTests(unittest.TestCase):
         self.assertFalse(spawn.call_args.kwargs['start_new_session'])
         self.assertEqual(spawn.call_args.args[0], command)
         self.assertEqual(spawn.call_args.kwargs['env']['TMPDIR'], '/owned/private')
+
+    def test_linux_ci_group_uses_one_fixed_512_limit(self):
+        with patch('subprocess.Popen') as spawn, patch('threading.Thread'):
+            Owned(['owned-fixture'], env={}, cwd=ROOT, group=True)
+        spawn.assert_called_once()
+        self.assertEqual(spawn.call_args.args[0],
+                         ['prlimit', '--nproc=512:512', '--', 'owned-fixture'])
+        self.assertTrue(spawn.call_args.kwargs['start_new_session'])
 
     def test_cleanup_failure_is_not_success(self):
         failed = Mock()

@@ -4,7 +4,7 @@
  */
 import { expect, test, Page, BrowserContext } from '@playwright/test';
 import { spawn, ChildProcess } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { closeSync, openSync, opendirSync, readSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { projectUrl } from '@datatug/project-address';
 
@@ -122,6 +122,136 @@ function pageCreationRPC(error: unknown) {
   if (!(error instanceof Error)) return 'other';
   const methods = ['Target.createTarget', 'Target.attachToTarget', 'Target.setAutoAttach', 'Page.enable', 'Runtime.enable'] as const;
   return methods.find((method) => error.message.includes(`Protocol error (${method}):`)) ?? 'other';
+}
+
+type UIDThreadSnapshot = {
+  status: 'complete' | 'incomplete' | 'unavailable'; truncated: boolean;
+  softLimit?: number; hardLimit?: number; limitsAvailable?: boolean;
+  uidThreads?: number; matchingProcesses?: number; scannedProcesses?: number;
+  directoryEntries?: number; readFailures?: number; malformed?: number;
+  fileTruncations?: number;
+};
+type ProcText = { text: string; truncated: boolean };
+
+function boundedProcText(read: (buffer: Buffer, offset: number, length: number) => number): ProcText {
+  const buffer = Buffer.alloc(16_384);
+  let length = 0, eof = false;
+  for (let calls = 0; calls < 8 && length < buffer.length; calls++) {
+    const count = read(buffer, length, buffer.length - length);
+    if (count === 0) { eof = true; break; }
+    if (!Number.isInteger(count) || count < 0 || count > buffer.length - length) return { text: '', truncated: true };
+    length += count;
+  }
+  return { text: buffer.subarray(0, length).toString('utf8'), truncated: !eof };
+}
+
+function readProcText(path: string): ProcText {
+  const file = openSync(path, 'r');
+  try { return boundedProcText((buffer, offset, length) => readSync(file, buffer, offset, length, null)); }
+  finally { closeSync(file); }
+}
+
+function processLimits(text: string) {
+  const match = /^Max processes[ \t]+([0-9]+)[ \t]+([0-9]+)[ \t]+processes[ \t]*$/m.exec(text);
+  if (!match) return undefined;
+  const softLimit = Number(match[1]), hardLimit = Number(match[2]);
+  return Number.isSafeInteger(softLimit) && Number.isSafeInteger(hardLimit) && softLimit <= hardLimit
+    ? { softLimit, hardLimit } : undefined;
+}
+
+function matchingThreads(text: string, realUID: number): number | undefined {
+  const uid = /^Uid:[ \t]+([0-9]+)[ \t]+[0-9]+[ \t]+[0-9]+[ \t]+[0-9]+[ \t]*$/m.exec(text);
+  if (!uid || !Number.isSafeInteger(Number(uid[1]))) return undefined;
+  if (Number(uid[1]) !== realUID) return 0;
+  const match = /^Threads:[ \t]+([0-9]+)[ \t]*$/m.exec(text);
+  const count = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(count) && count > 0 ? count : undefined;
+}
+
+function sampleUIDThreads(realUID: number, limitsText: ProcText, entries: Iterable<string>,
+  readStatus: (pid: string) => ProcText, now = () => performance.now()): UIDThreadSnapshot {
+  const limits = processLimits(limitsText.text), deadline = now() + 100;
+  const seen = new Set<string>();
+  let uidThreads = 0, matchingProcesses = 0, directoryEntries = 0, readFailures = 0, malformed = 0, fileTruncations = 0, truncated = limitsText.truncated;
+  for (const entry of entries) {
+    if (directoryEntries === 1024 || now() >= deadline) { truncated = true; break; }
+    directoryEntries++;
+    // Top-level numeric PID directories only; never enumerate task threads.
+    if (!/^[1-9][0-9]{0,9}$/.test(entry) || seen.has(entry)) continue;
+    if (seen.size === 512) { truncated = true; break; }
+    seen.add(entry);
+    let threads: number | undefined;
+    try {
+      const status = readStatus(entry);
+      if (status.truncated) { fileTruncations++; truncated = true; continue; }
+      threads = matchingThreads(status.text, realUID);
+    }
+    catch { readFailures++; continue; }
+    if (threads === undefined || !Number.isSafeInteger(uidThreads + threads)) { malformed++; continue; }
+    if (threads > 0) { matchingProcesses++; uidThreads += threads; }
+  }
+  if (now() >= deadline) truncated = true;
+  return { status: limits && !truncated && !readFailures && !malformed ? 'complete' : 'incomplete',
+    truncated, ...limits, limitsAvailable: !!limits, uidThreads, matchingProcesses,
+    scannedProcesses: seen.size, directoryEntries, readFailures, malformed, fileTruncations };
+}
+
+function collectUIDThreads(): UIDThreadSnapshot {
+  if (process.platform !== 'linux' || !process.getuid) return { status: 'unavailable', truncated: false };
+  const realUID = process.getuid();
+  const limits = readProcText('/proc/self/limits');
+  const directory = opendirSync('/proc');
+  function* names() {
+    for (let entry = directory.readSync(); entry; entry = directory.readSync()) yield entry.name;
+  }
+  try { return sampleUIDThreads(realUID, limits, names(), (pid) => readProcText(`/proc/${pid}/status`)); }
+  finally { directory.closeSync(); }
+}
+
+function uidThreadSnapshot(collect = collectUIDThreads): UIDThreadSnapshot {
+  // Approximate UID-wide samples, not peaks or job-only counts. No identifiers,
+  // paths, raw status, process names or errors leave this read-only boundary.
+  try { return collect(); }
+  catch { return { status: 'unavailable', truncated: false }; }
+}
+
+function assertResourceSnapshotControls() {
+  const limits = 'Max processes             512                  512                  processes';
+  const bounded = (text: string): ProcText => ({ text, truncated: false });
+  expect(processLimits(limits)).toEqual({ softLimit: 512, hardLimit: 512 });
+  for (const text of ['Max processes unlimited unlimited processes', 'Max processes -1 512 processes',
+    'Max processes 513 512 processes', 'Max processes 9007199254740992 9007199254740992 processes', 'private-sentinel']) expect(processLimits(text)).toBeUndefined();
+  const status = 'Name:\tprivate-sentinel\nUid:\t777771\t777771\t777771\t777771\nThreads:\t3\n';
+  expect(matchingThreads(status, 777771)).toBe(3);
+  expect(matchingThreads(status, 999)).toBe(0);
+  expect(matchingThreads(status.replace('Threads:\t3', 'Threads:\t0'), 777771)).toBeUndefined();
+  let reads = 0;
+  const snapshot = sampleUIDThreads(777771, bounded(limits), ['self', '424242', '424242', '424243', '424242/task/99'],
+    (pid) => { reads++; return bounded(pid === '424242' ? status : status.replace(/777771/g, '999')); }, () => 0);
+  expect(snapshot).toMatchObject({ status: 'complete', uidThreads: 3, matchingProcesses: 1, scannedProcesses: 2, readFailures: 0 });
+  expect(reads).toBe(2);
+  for (const secret of ['private', '777771', '424242', '/proc', 'Name:']) expect(JSON.stringify(snapshot)).not.toContain(secret);
+  const many = Array.from({ length: 513 }, (_, index) => String(100000 + index));
+  expect(sampleUIDThreads(777771, bounded(limits), many, () => bounded(status), () => 0)).toMatchObject({ status: 'incomplete', truncated: true, scannedProcesses: 512 });
+  expect(sampleUIDThreads(777771, bounded(limits), Array.from({ length: 1025 }, () => 'self'), () => bounded(status), () => 0)).toMatchObject({ status: 'incomplete', truncated: true, directoryEntries: 1024 });
+  let clock = 0;
+  expect(sampleUIDThreads(777771, bounded(limits), ['424242'], () => bounded(status), () => clock++ * 100)).toMatchObject({ status: 'incomplete', truncated: true, scannedProcesses: 0 });
+  let finalClock = 0;
+  expect(sampleUIDThreads(777771, bounded(limits), ['424242'], () => bounded(status), () => finalClock++ < 2 ? 0 : 101)).toMatchObject({ status: 'incomplete', truncated: true, scannedProcesses: 1 });
+  expect(sampleUIDThreads(777771, bounded(limits), ['424242'], () => { throw new Error('private-sentinel'); }, () => 0)).toMatchObject({ status: 'incomplete', readFailures: 1 });
+  expect(sampleUIDThreads(777771, bounded('unavailable'), ['424242'], () => bounded('private-sentinel'), () => 0)).toMatchObject({ status: 'incomplete', limitsAvailable: false, malformed: 1 });
+  expect(sampleUIDThreads(777771, bounded(limits), ['424242'], () => ({ text: status, truncated: true }), () => 0)).toMatchObject({ status: 'incomplete', truncated: true, fileTruncations: 1 });
+  let byteReads = 0;
+  const oversized = boundedProcText((buffer, offset, length) => { byteReads++; buffer.fill(120, offset, offset + length); return length; });
+  expect({ bytes: Buffer.byteLength(oversized.text), truncated: oversized.truncated, byteReads }).toEqual({ bytes: 16_384, truncated: true, byteReads: 1 });
+  let partialReads = 0;
+  expect(boundedProcText((buffer, offset) => { partialReads++; buffer[offset] = 120; return 1; }).truncated).toBe(true);
+  expect(partialReads).toBe(8);
+  let completeReads = 0;
+  const complete = boundedProcText((buffer, offset) => { if (completeReads++ === 0) { buffer.write('abc', offset); return 3; } return 0; });
+  expect({ bytes: Buffer.byteLength(complete.text), truncated: complete.truncated }).toEqual({ bytes: 3, truncated: false });
+  expect(sampleUIDThreads(777771, { text: limits, truncated: true }, [], () => bounded(status), () => 0)).toMatchObject({ status: 'incomplete', truncated: true });
+  expect(uidThreadSnapshot(() => { throw new Error('private-sentinel'); })).toEqual({ status: 'unavailable', truncated: false });
 }
 
 // Transport synchronization only: the emulator can buffer an earlier click.
@@ -536,6 +666,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     firstPageAttempted: false, firstPageCreated: false,
     firstPageFailure: undefined as PageCreationFailure | undefined,
     firstPageRPC: undefined as ReturnType<typeof pageCreationRPC> | undefined,
+    resourcesBefore: undefined as UIDThreadSnapshot | undefined, resourcesAfter: undefined as UIDThreadSnapshot | undefined,
     connectedAtFailure: undefined as boolean | undefined, contextClosedAtFailure: undefined as boolean | undefined,
   };
   const countLifecycle = (field: 'disconnected' | 'contexts' | 'contextCloses' | 'pages' | 'pageCloses' | 'pageCrashes') => {
@@ -588,6 +719,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     record('start');
     assertStaticBootstrapControls();
     assertDiagnosticControls();
+    assertResourceSnapshotControls();
     await assertHelperWaitControls();
     const response = await request.get('/access-fixture-info');
     expect(response.ok()).toBe(true);
@@ -598,10 +730,13 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const ownerContext = await context();
     let owner: Page | undefined;
     pageLifecycle.firstPageAttempted = true;
+    pageLifecycle.resourcesBefore = uidThreadSnapshot();
     try {
       owner = await ownerContext.newPage();
+      pageLifecycle.resourcesAfter = uidThreadSnapshot();
       pageLifecycle.firstPageCreated = true;
     } catch (error) {
+      pageLifecycle.resourcesAfter = uidThreadSnapshot();
       pageLifecycle.firstPageFailure = pageCreationFailure(error);
       if (pageLifecycle.firstPageFailure === 'protocol') pageLifecycle.firstPageRPC = pageCreationRPC(error);
       pageLifecycle.connectedAtFailure = browser.isConnected();
