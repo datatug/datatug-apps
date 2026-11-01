@@ -907,17 +907,18 @@ jobs:
   # failed. Its app build swaps in its own environment file, so the Angular dev server in its Playwright config builds it
   # and it needs no app-bundles output. See apps/datatug-app/e2e/README.md "First DataTug Cloud project".
   # Required controlled connection baseline. This is deliberately pinned apart
-  # from the generic-agent fixture above: Cloud #71, CLI v0.135.0/Core v0.134.1; real browser
-  # consent/default OS store. It does not assert production or exact-object UI.
+  # from the generic-agent fixture above: Cloud #73, CLI v0.135.1/Core v0.134.1; real browser
+  # consent/default OS store, exact-object requests and real expiry on owned fixtures.
+  # It does not assert production access or new-authority enrollment.
   e2e-access:
     if: ${{ !cancelled() && needs.preflight.outputs.e2e != 'false' }}
     needs: [preflight]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      DATATUG_ACCESS_CLOUD_REF: b25206072fd1740af59cba05b49424a7eb8dadf5
+      DATATUG_ACCESS_CLOUD_REF: 2e3e2b2b002e39168ab5fd496fe39ae9b644d722
       DATATUG_ACCESS_FIREBASE_REF: 7bc14e8d8d8c40eb5198f4b4f6e8a258fda7df65
-      DATATUG_ACCESS_CLI_REF: v0.135.0
+      DATATUG_ACCESS_CLI_REF: v0.135.1
       NX_DAEMON: 'false'
       NX_PARALLEL: '1'
     permissions:

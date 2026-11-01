@@ -22,12 +22,18 @@ export interface AccessSubject {
   readonly kind: 'user' | 'service' | 'agent';
   readonly id: string;
 }
+export interface AccessObject {
+  readonly namespace: string;
+  readonly name: string;
+}
+export interface AccessScope {
+  readonly connection: string;
+  readonly requires: readonly string[];
+  readonly objects?: readonly AccessObject[];
+}
 export interface AccessRequest {
   readonly permissions: readonly ['data.read'];
-  readonly scope: {
-    readonly connection: string;
-    readonly requires: readonly [];
-  };
+  readonly scope: AccessScope;
   readonly reason: string;
   readonly expiresAt: string;
   readonly priorGrant?: string;
@@ -37,10 +43,7 @@ export interface AccessGrant {
   readonly subject: AccessSubject;
   readonly requestedBy: AccessSubject;
   readonly permissions: readonly string[];
-  readonly scope: {
-    readonly connection: string;
-    readonly requires: readonly string[];
-  };
+  readonly scope: AccessScope;
   readonly reason: string;
   readonly expiresAt: string;
   readonly state: Exclude<AccessState, 'expired'>;
@@ -79,6 +82,7 @@ export interface AccessProtectionView {
   readonly roleChoices: readonly string[];
   readonly delegations: readonly AccessDelegation[];
   readonly allowSelfApproval: boolean;
+  readonly objectScopes?: readonly AccessScope[];
 }
 export interface AccessDelegation {
   readonly roleId: string;
