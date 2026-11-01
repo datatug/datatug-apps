@@ -22,6 +22,8 @@ import type { BrowserContext, Page, Route } from '@playwright/test';
 export interface IFakeGithubRepo {
   /** `owner/repo`, as in the address, any letter case. */
   readonly fullName: string;
+  /** Actual provider identity when an owning API validates a canonical public repository. */
+  readonly repositoryID?: number;
   /** A git checkout of the repository (a shallow one is enough). */
   readonly dir: string;
   /** The commit to serve; default the checkout's `HEAD`. */
@@ -124,6 +126,7 @@ function commitOf(dir: string, sha: string): Commit {
 const headOf = (dir: string): string => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
 interface Served {
+  readonly repositoryID?: number;
   readonly fullName: string;
   readonly owner: string;
   readonly name: string;
@@ -151,7 +154,7 @@ export class GithubCheckouts {
   constructor(repos: readonly IFakeGithubRepo[]) {
     this.served = repos.map((repo) => {
       const [owner, name] = repo.fullName.split('/');
-      return { fullName: repo.fullName, owner, name, commit: commitOf(repo.dir, repo.sha ?? headOf(repo.dir)), refs: repo.refs ?? ['HEAD', 'main'] };
+      return { repositoryID: repo.repositoryID, fullName: repo.fullName, owner, name, commit: commitOf(repo.dir, repo.sha ?? headOf(repo.dir)), refs: repo.refs ?? ['HEAD', 'main'] };
     });
   }
 
@@ -228,7 +231,7 @@ export class GithubCheckouts {
     const repoUrl = `https://api.github.com/repos/${of[0].owner}/${of[0].name}`;
     if (rest === '') {
       return json({
-        id: parseInt(createHash('sha1').update(of[0].fullName.toLowerCase()).digest('hex').slice(0, 8), 16),
+        id: of[0].repositoryID ?? parseInt(createHash('sha1').update(of[0].fullName.toLowerCase()).digest('hex').slice(0, 8), 16),
         name: of[0].name,
         full_name: of[0].fullName,
         owner: { login: of[0].owner, type: 'Organization' },

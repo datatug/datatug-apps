@@ -43,7 +43,7 @@ env:
   # The datatug-cloud commit e2e-first-cloud-project builds and runs: a full SHA, because that service is not versioned
   # (no tags, no releases) and its main must not be able to turn this repository's CI red. Bump it deliberately, with the
   # app change that needs it; a bump touches this file, so the lane runs on that pull request.
-  DATATUG_CLOUD_REF: ae26fc2ae5bc3d64da624cf272612d04bb780e86
+  DATATUG_CLOUD_REF: 178bbc396b6a01e026316d429994632e1657fb9d
   # Offline lanes serve the bundle an `app-bundle-*` job built instead of rebuilding it; see the Playwright configs. Lanes that
   # need a development or emulator build (browser providers, checkout, cards, showcase, first cloud project) do not read this.
   DATATUG_E2E_PREBUILT: '1'
@@ -1074,7 +1074,7 @@ jobs:
 
       - name: Require the journey tests to have passed, none skipped
         if: steps.scope.outputs.run == 'true'
-        run: node tools/assert-playwright-report.mjs coverage/apps/datatug-first-cloud-project/report.json 7
+        run: node tools/assert-playwright-report.mjs coverage/apps/datatug-first-cloud-project/report.json 8
 
       - name: Save DemoDB fixtures
         if: ${{ always() && steps.scope.outputs.run == 'true' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
