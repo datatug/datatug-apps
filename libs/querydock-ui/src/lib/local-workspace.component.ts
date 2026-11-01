@@ -230,20 +230,40 @@ export class LocalWorkspaceComponent {
       snapshot = c.snapshot(),
       generation = c.workspace.executionGeneration;
     let abandoned = false;
-    const onIntent = () => { abandoned = true; };
+    const onIntent = () => {
+      abandoned = true;
+    };
     const intents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
     const stop = () => {
-      for (const event of intents) document.removeEventListener(event, onIntent, true);
+      for (const event of intents)
+        document.removeEventListener(event, onIntent, true);
       unregister();
     };
-    for (const event of intents) document.addEventListener(event, onIntent, { capture: true, passive: true });
+    for (const event of intents)
+      document.addEventListener(event, onIntent, {
+        capture: true,
+        passive: true,
+      });
     const unregister = this.destroyRef.onDestroy(stop);
-    afterNextRender(() => {
-      try {
-        if (!abandoned && !this.destroyRef.destroyed && this.mobile() && this.workspacePane() === 'results' && this.controller() === c && c.snapshot() === snapshot && c.workspace.executionGeneration === generation)
-          this.revealResults();
-      } finally { stop(); }
-    }, { injector: this.injector });
+    afterNextRender(
+      () => {
+        try {
+          if (
+            !abandoned &&
+            !this.destroyRef.destroyed &&
+            this.mobile() &&
+            this.workspacePane() === 'results' &&
+            this.controller() === c &&
+            c.snapshot() === snapshot &&
+            c.workspace.executionGeneration === generation
+          )
+            this.revealResults();
+        } finally {
+          stop();
+        }
+      },
+      { injector: this.injector },
+    );
   }
   @HostListener('window:resize') updateViewport(): void {
     this.mobile.set(matchMedia('(max-width: 720px)').matches);
