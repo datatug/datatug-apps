@@ -4351,6 +4351,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private authorRowDetailsShowEditorAfterDismiss = false;
   private authorRowDetailsFocusGeneration = 0;
   private authorViewActive = true;
+  private savedQueryNavigationVisit = 0;
+  private savedQueryAddressNavigation?: {
+    queryId: string;
+    projectRef: IProjectRef;
+    visit: number;
+    actor: string;
+    status: string | undefined;
+    securityContext: string | undefined;
+  };
   private authorRowDetailsSnapshot?: unknown;
   private authorRowDetailsCaller?: HTMLElement;
   private authorResultGridApi?: GridApi<QueryResultGridRow>;
@@ -4785,6 +4794,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public ionViewWillLeave(): void {
+    ++this.savedQueryNavigationVisit;
     ++this.activityVisit;
     this.routeLoadedVisible = false;
     this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
@@ -8472,6 +8482,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   };
 
   ngOnDestroy(): void {
+    ++this.savedQueryNavigationVisit;
     ++this.activityVisit;
     this.routeLoadedVisible = false;
     if (this.challengeOwnsHost()) this.challengeCoordinator?.destroy();
@@ -9236,13 +9247,22 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             })
           : undefined;
         const entryChanged = routeKey !== this.entryRouteKey;
-        const newSelection =
+        const savedNavigation = this.savedQueryAddressNavigation;
+        const ownSavedAddress = !!savedNavigation &&
+          this.router.currentNavigation?.()?.extras.info === savedNavigation &&
+          savedNavigation.queryId === addressQueryId && this.queryId === addressQueryId &&
+          savedNavigation.visit === this.savedQueryNavigationVisit && this.authorViewActive &&
+          equalProjectRef(savedNavigation.projectRef, this.project?.ref) &&
+          savedNavigation.actor === this.authUserId() && savedNavigation.status === this.authStatus() &&
+          savedNavigation.securityContext === this.agentContext.securityContextId() &&
+          this.queryState.isNew === false && this.queryState.def?.id === addressQueryId;
+        const newSelection = !ownSavedAddress && (
           !previousRoute ||
           previousRoute.queryId !== addressQueryId ||
           previousRoute.resultId !== resultId ||
           previousRoute.demoDraft !== demoDraft ||
           (previousRoute.runtime !== runtime &&
-            runtime !== this.selectedWorkingCopy());
+            runtime !== this.selectedWorkingCopy()));
         if (entryChanged) {
           if (previousRoute && previousRoute.resultId !== resultId) {
             // A and B can share a query and runtime while having distinct
@@ -9599,7 +9619,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.queryEditorStateService.updateQueryState(this.queryState);
   }
 
-  updateUrl(): void {
+  private ownsConsumedTableDraft(): boolean {
+    const entry = this.demoDraftEntry;
+    return !!entry && entry.queryId === this.queryId &&
+      entry.token === this.route.snapshot.queryParamMap.get('demoDraft') &&
+      this.demoDraftAttempt === entry.token &&
+      !this.demoDraftLoading() && !this.demoDraftRecovery();
+  }
+
+  updateUrl(confirmedSave = false): void {
     if (this.challengeActive()) return;
     if (!this.authorViewActive || !this.isCurrentRoute()) return;
     // Ionic can enter before asynchronous catalog admission has created the draft.
@@ -9618,13 +9646,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       fromResult &&
       this.resultMode === 'draft' &&
       this.queryState.isNew !== true;
-    const unsavedTableDraft =
-      this.queryState.isNew === true &&
+    const ownedTableDraft =
       this.demoDraftEntry?.queryId === this.queryId &&
       this.demoDraftEntry?.token ===
-        this.route.snapshot.queryParamMap.get('demoDraft') &&
+        this.route.snapshot.queryParamMap.get('demoDraft');
+    const unsavedTableDraft =
+      this.queryState.isNew === true && ownedTableDraft &&
       !this.route.snapshot.queryParamMap.get('id') &&
       !this.route.snapshot.paramMap.get('queryId');
+    const savedTableDraft = this.queryState.isNew === false && this.ownsConsumedTableDraft();
     // Keep an imported unsaved draft in query parameters; never disguise its random
     // editor ID as a saved-query address. A reload reopens the original link.
     const unsavedPublicSqlDraft = this.queryState.isNew === true && this.publicSqlEntry?.id === this.queryId;
@@ -9634,14 +9664,24 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       draft: this.queryState.isNew ? '1' : undefined,
       env: this.queryState.activeEnv?.id,
       ...(savedResultDraft ? { [RESULT_QUERY_PARAM]: undefined } : {}),
+      // The table token was consumed on entry. A confirmed saved query must
+      // reopen through its owning definition, never through that expired token.
+      ...(savedTableDraft ? { demoDraft: undefined } : {}),
       ...(unsavedPublicSqlDraft && this.publicSqlEntry ? {
         q: this.publicSqlEntry.payload.sql, queryType: 'sql',
         connection: this.publicSqlEntry.payload.connectionId,
         run: this.publicSqlEntry.payload.autoRun ? '1' : '0',
       } : {}),
     };
+    const savedNavigation = confirmedSave && this.queryId && this.project ? {
+      queryId: this.queryId, projectRef: { ...this.project.ref },
+      visit: this.savedQueryNavigationVisit, actor: this.authUserId(), status: this.authStatus(),
+      securityContext: this.agentContext.securityContextId(),
+    } : undefined;
+    if (savedNavigation) this.savedQueryAddressNavigation = savedNavigation;
     this.router
       .navigate([], {
+        ...(savedNavigation ? { info: savedNavigation } : {}),
         ...(unsavedPublicSqlDraft ? { fragment: undefined } : {}),
         replaceUrl: true,
         relativeTo: this.route,
@@ -9650,7 +9690,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       })
       .catch(
         this.errorLogger.logErrorHandler('Failed to change query parameter'),
-      );
+      ).finally(() => {
+        if (savedNavigation && this.savedQueryAddressNavigation === savedNavigation)
+          this.savedQueryAddressNavigation = undefined;
+      });
   }
 
   /** Ionic gives routed pages a proxy, so ownership follows its active snapshot. */
@@ -9804,9 +9847,27 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       return;
     }
     if (this.project) {
+      const ref = { ...this.project.ref }, id = this.queryState.id;
+      const wasNew = this.queryState.isNew === true;
+      const actor = this.authUserId(), status = this.authStatus();
+      const securityContext = this.agentContext.securityContextId();
+      const visit = this.savedQueryNavigationVisit;
       this.queryEditorStateService
         .saveQuery(this.queryState, this.project.ref)
         .subscribe({
+          next: () => {
+            // Save publishes its receipt-backed definition before emitting.
+            // A late acknowledgement cannot rewrite a different visible visit.
+            if (!wasNew || !id || visit !== this.savedQueryNavigationVisit ||
+              !this.authorViewActive || !this.isCurrentRoute() ||
+              !equalProjectRef(ref, this.project?.ref) || actor !== this.authUserId() ||
+              status !== this.authStatus() || securityContext !== this.agentContext.securityContextId() ||
+              this.queryId !== id || this.queryState.def?.id !== id ||
+              this.queryState.isNew !== false || this.queryState.isSaving || this.queryState.saveError ||
+              (this.route.snapshot.queryParamMap.get('demoDraft') && !this.ownsConsumedTableDraft()))
+              return;
+            this.updateUrl(true);
+          },
           error: () => {
             /* The common API publishes a safe inline error; legacy failures keep the logger. */ if (
               !this.project?.ref.projectApi
