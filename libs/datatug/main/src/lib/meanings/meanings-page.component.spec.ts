@@ -101,7 +101,8 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     }).compileComponents();
   });
   async function render() {
-    const read = service.catalog.getMockImplementation()!;
+    const read = service.catalog.getMockImplementation();
+    if (!read) throw new Error('Expected a catalog mock implementation.');
     service.catalog.mockImplementation((...args: unknown[]) =>
       read(...args).pipe(
         tap((value: ProjectMeaningsCatalog) => (latestCatalog = value)),

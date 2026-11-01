@@ -1,3 +1,4 @@
+import { GitHubReauthorizationBannerComponent } from './github-reauthorization-banner.component';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { LocalProjectApiService } from '../../services/project/local-project-api.service';
 import type { GithubProjectCopySource } from './github-project-copy-source';
@@ -9,7 +10,12 @@ import { demoSqliteCatalog } from '../../queries/demo-sqlite-catalog';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ActivatedRoute, DefaultUrlSerializer, NavigationStart, Router } from '@angular/router';
+import {
+  ActivatedRoute,
+  DefaultUrlSerializer,
+  NavigationStart,
+  Router,
+} from '@angular/router';
 import { addIcons } from 'ionicons';
 import { addOutline, closeOutline } from 'ionicons/icons';
 import { type SpaceType } from '@sneat/core';
@@ -19,7 +25,9 @@ import { readGithubProjectId } from '@datatug/project-address';
 import type { IProjectRef } from '../../core/project-context';
 import { isValidProjectRef } from '../../core/project-context';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
-import { NewProjectFormComponent, isNewProjectFormValid,
+import {
+  NewProjectFormComponent,
+  isNewProjectFormValid,
 } from './new-project-form.component';
 import { sha256Hex } from './sha256-hex';
 import { DatatugNavService } from '../../services/nav/datatug-nav.service';
@@ -36,7 +44,6 @@ import {
   takeBusinessGithubContinuation,
 } from './business-github-continuation';
 import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
-
 
 // The app registers its icon set in main.ts. Mirror the icons this real
 // template uses so happy-dom renders embedded SVGs instead of fetching them.
@@ -97,8 +104,12 @@ async function harness(
     return of(created);
   });
   const branches = vi.fn(() =>
-    of({ branches: [{ name: 'main', head: 'main-head' }, { name: 'work', head: 'head' },
-      ], defaultBranch: 'main',
+    of({
+      branches: [
+        { name: 'main', head: 'main-head' },
+        { name: 'work', head: 'head' },
+      ],
+      defaultBranch: 'main',
     }),
   );
   const local = {
@@ -114,16 +125,23 @@ async function harness(
       }),
     ),
   };
-  const createCloud = vi.fn((request: { commandID: string; title: string;
+  const createCloud = vi.fn(
+    (request: {
+      commandID: string;
+      title: string;
       source?: GithubProjectCopySource;
     }) => {
-    void request;
-    return of({ spaceID: 'space-new', projectID: 'cloud-id', environmentID: 'dev',
+      void request;
+      return of({
+        spaceID: 'space-new',
+        projectID: 'cloud-id',
+        environmentID: 'dev',
       });
-  },
+    },
   );
   const createStatus = vi.fn(() => of({ ...created, status: 'pending_merge' }));
-  const pendingGithubProjectSetups = vi.fn(() => of({ setups: [] as PendingGithubProjectSetup[], truncated: false }),
+  const pendingGithubProjectSetups = vi.fn(() =>
+    of({ setups: [] as PendingGithubProjectSetup[], truncated: false }),
   );
   const githubReauthorizationRequired = new Subject<{
     ref: IProjectRef;
@@ -131,9 +149,11 @@ async function harness(
     reason: GithubReauthorizationReason;
   }>();
   const reportGithubReauthorizationRequired = vi.fn(
-    (ref: IProjectRef, requiredScopes: readonly ('repo' | 'workflow')[], reason: GithubReauthorizationReason,
-    ) =>
-      githubReauthorizationRequired.next({ ref, requiredScopes, reason }),
+    (
+      ref: IProjectRef,
+      requiredScopes: readonly ('repo' | 'workflow')[],
+      reason: GithubReauthorizationReason,
+    ) => githubReauthorizationRequired.next({ ref, requiredScopes, reason }),
   );
   const spaceResult = new Subject<{ id: string; dbo: { title: string } }>();
   const startResult = new Subject<{ authorizationURL: string }>();
@@ -162,19 +182,31 @@ async function harness(
     navigate: vi.fn(() => Promise.resolve(true)),
     navigateByUrl: vi.fn((target: unknown) => {
       if (target && typeof target === 'object' && 'root' in target) {
-        router.url = serializer.serialize(target as ReturnType<typeof serializer.parse>);
+        router.url = serializer.serialize(
+          target as ReturnType<typeof serializer.parse>,
+        );
         routerEvents.next(new NavigationStart(1, router.url));
       }
       return Promise.resolve(true);
     }),
-    createUrlTree: vi.fn((_commands: unknown[], options: {queryParams: Record<string, string>}) => {
-      const url = new URL(router.url, 'https://datatug.invalid');
-      for (const [key, value] of Object.entries(options.queryParams)) url.searchParams.set(key, value);
-      return serializer.parse(url.pathname + url.search);
-    }),
-    parseUrl: vi.fn((path: string) => ({ path, queryParams: {} as Record<string, unknown>,
+    createUrlTree: vi.fn(
+      (
+        _commands: unknown[],
+        options: { queryParams: Record<string, string> },
+      ) => {
+        const url = new URL(router.url, 'https://datatug.invalid');
+        for (const [key, value] of Object.entries(options.queryParams))
+          url.searchParams.set(key, value);
+        return serializer.parse(url.pathname + url.search);
+      },
+    ),
+    parseUrl: vi.fn((path: string) => ({
+      path,
+      queryParams: {} as Record<string, unknown>,
     })),
-    serializeUrl: vi.fn((tree: ReturnType<typeof serializer.parse>) => serializer.serialize(tree)),
+    serializeUrl: vi.fn((tree: ReturnType<typeof serializer.parse>) =>
+      serializer.serialize(tree),
+    ),
   };
   const connection = {
     start: vi.fn(() => startResult),
@@ -196,8 +228,13 @@ async function harness(
           createStatus,
           pendingGithubProjectSetups,
           reportGithubReauthorizationRequired,
-          beginGithubSetupCheck: (ref: IProjectRef, operationID: string, kind: string,
-          ) => ({ ref, operation: `setup:${kind}:${operationID}`,
+          beginGithubSetupCheck: (
+            ref: IProjectRef,
+            operationID: string,
+            kind: string,
+          ) => ({
+            ref,
+            operation: `setup:${kind}:${operationID}`,
             requestID: 1,
             authGeneration: 1,
           }),
@@ -207,7 +244,12 @@ async function harness(
       },
       { provide: ProjectService, useValue: { createNewProject: vi.fn() } },
       { provide: LocalProjectApiService, useValue: local },
-      { provide: AgentContextService, useValue: { contextFor: () => ({ securityContextId: () => undefined }) } },
+      {
+        provide: AgentContextService,
+        useValue: {
+          contextFor: () => ({ securityContextId: () => undefined }),
+        },
+      },
       {
         provide: CloudProjectApiService,
         useValue: { createCloudProject: createCloud },
@@ -3077,6 +3119,371 @@ describe('isNewProjectFormValid', () => {
   ])('%s → %s', (_name, form, valid) => {
     expect(isNewProjectFormValid(form)).toBe(valid);
   });
+});
+
+describe('Cloud create acknowledgement ownership', () => {
+  const acknowledgement = {
+    spaceID: 'space-new',
+    projectID: 'cloud-id',
+    environmentID: 'dev',
+  };
+  async function pendingCreate() {
+    const h = await harness();
+    const pending = new Subject<typeof acknowledgement>();
+    h.createCloud.mockReturnValueOnce(pending);
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    h.component.title.set('Original project');
+    h.component.create();
+    return { ...h, pending };
+  }
+  it('does not dispatch when the uncertain command cannot be persisted', async () => {
+    const h = await harness();
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    h.component.title.set('Original project');
+    const save = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+    try {
+      h.component.create();
+      expect(h.createCloud).not.toHaveBeenCalled();
+      expect(h.component['isCreating']()).toBe(false);
+    } finally {
+      save.mockRestore();
+    }
+  });
+  it('does not dispatch when the saved uncertain command cannot be read', async () => {
+    const h = await harness();
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    h.component.title.set('Original project');
+    const read = vi.spyOn(sessionStorage, 'getItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+    try {
+      expect(() => h.component.create()).not.toThrow();
+      expect(h.createCloud).not.toHaveBeenCalled();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(h.component['formError']()).toContain('could not be read');
+    } finally {
+      read.mockRestore();
+    }
+    const persistedDraft = sessionStorage.getItem('datatug:new-project:draft');
+    if (persistedDraft === null)
+      throw new Error('Expected the persisted project draft.');
+    expect(JSON.parse(persistedDraft)).toMatchObject({
+      actorID: 'actor',
+      cloudRetryLocked: false,
+      title: 'Original project',
+    });
+  });
+  it.each([false, true])(
+    'fails closed if saved command reads fail after dispatch (left=%s)',
+    async (left) => {
+      const h = await pendingCreate();
+      const saved = sessionStorage.getItem('datatug:new-project:draft');
+      if (left) {
+        h.component.ionViewWillLeave();
+        h.component.ionViewWillEnter();
+      }
+      const read = vi
+        .spyOn(sessionStorage, 'getItem')
+        .mockImplementation(() => {
+          throw new Error('storage unavailable');
+        });
+      try {
+        expect(() => h.pending.next(acknowledgement)).not.toThrow();
+      } finally {
+        read.mockRestore();
+      }
+      await h.fixture.whenStable();
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(saved);
+      if (!left)
+        expect(h.component['formError']()).toContain('could not be confirmed');
+    },
+  );
+  it('accepts fresh GitHub authorization notices after a cached Cloud retry is refused', async () => {
+    const h = await pendingCreate();
+    const authorization = TestBed.inject(GithubAuthorizationStateService);
+    const retry = new Subject<typeof acknowledgement>();
+    h.createCloud.mockReturnValueOnce(retry);
+    h.component.ionViewWillLeave();
+    expect(h.component.githubRequestFloor()).toBe(Number.MAX_SAFE_INTEGER);
+    authorization.beginRequest();
+    h.router.url = '/new-project?store=github';
+    h.component.ionViewWillEnter();
+    expect(h.component.githubRequestFloor()).toBe(authorization.captureFloor());
+    h.component.create();
+    retry.error({ status: 400 });
+    expect(h.component['isCreateRetryLocked']()).toBe(false);
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pendingSetup], truncated: false }),
+    );
+    h.component.storeChanged('github');
+    await h.fixture.whenStable();
+    const banner = h.fixture.debugElement.query(
+      By.directive(GitHubReauthorizationBannerComponent),
+    ).componentInstance as GitHubReauthorizationBannerComponent;
+    expect(banner.required()).toBe(false);
+    const notice = {
+      ref: h.component['pendingSetupProjectRef'](pendingSetup),
+      requiredScopes: ['repo'] as const,
+      reason: 'access_denied' as const,
+      operation: `setup:status:${pendingSetup.operationID}`,
+      requestID: authorization.beginRequest(),
+    };
+    h.githubReauthorizationRequired.next(notice);
+    await h.fixture.whenStable();
+    expect(banner.required()).toBe(true);
+    expect(h.component['isCreating']()).toBe(false);
+    expect(h.nav.goProject).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['github', 'success'],
+    ['github', 'error'],
+    ['local', 'success'],
+    ['local', 'error'],
+    ['bogus', 'success'],
+    ['bogus', 'error'],
+  ] as const)(
+    'settles cached Cloud recovery after entering %s (%s)',
+    async (store, outcome) => {
+      const h = await pendingCreate();
+      const request = h.createCloud.mock.calls[0][0];
+      const retry = new Subject<typeof acknowledgement>();
+      h.createCloud.mockReturnValueOnce(retry);
+      h.component.ionViewWillLeave();
+      h.router.url = `/new-project?store=${store}&agentStore=localhost:1234`;
+      h.component.ionViewWillEnter();
+      expect(h.component.store()).toBe('cloud');
+      expect(h.router.navigate).toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({
+          queryParams: { store: 'cloud', agentStore: null },
+          replaceUrl: true,
+        }),
+      );
+      h.component.create();
+      expect(h.createCloud.mock.calls[1][0]).toEqual(request);
+      h.pending.next(acknowledgement);
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.component['isCreating']()).toBe(true);
+      if (outcome === 'success') retry.next(acknowledgement);
+      else retry.error({ status: 503 });
+      await h.fixture.whenStable();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.local.create).not.toHaveBeenCalled();
+      if (outcome === 'success') expect(h.nav.goProject).toHaveBeenCalledOnce();
+      else {
+        expect(h.nav.goProject).not.toHaveBeenCalled();
+        const persistedDraft = sessionStorage.getItem(
+          'datatug:new-project:draft',
+        );
+        if (persistedDraft === null)
+          throw new Error('Expected the persisted project draft.');
+        expect(JSON.parse(persistedDraft)).toMatchObject({
+          cloudCommandID: request.commandID,
+          title: request.title,
+          cloudRetryLocked: true,
+        });
+        expect(h.component['formError']()).toContain('could not confirm');
+      }
+    },
+  );
+  it.each(['github', 'local'])(
+    'recovers an uncertain Cloud command before cold entry to %s',
+    async (store) => {
+      const original = await pendingCreate();
+      const request = original.createCloud.mock.calls[0][0];
+      const saved = sessionStorage.getItem('datatug:new-project:draft');
+      original.fixture.destroy();
+      const h = await harness(false, { store }, true, true);
+      h.fixture.detectChanges();
+      await h.fixture.whenStable();
+      h.component.ionViewWillEnter();
+      expect(h.component.store()).toBe('cloud');
+      expect(h.component.title()).toBe('Original project');
+      expect(h.component['formError']()).toContain('unconfirmed');
+      expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(saved);
+      h.component.create();
+      expect(h.createCloud).toHaveBeenCalledWith(request);
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.local.create).not.toHaveBeenCalled();
+    },
+  );
+  it.each([false, true])(
+    'restores the prior retry lock after a pre-dispatch save failure (locked=%s)',
+    async (locked) => {
+      const h = await harness();
+      h.fixture.detectChanges();
+      await h.fixture.whenStable();
+      h.component.title.set('Original project');
+      h.component['cloudRetryLocked'].set(locked);
+      const command = h.component['cloudCommandID']();
+      const save = vi
+        .spyOn(sessionStorage, 'setItem')
+        .mockImplementation(() => {
+          throw new Error('storage unavailable');
+        });
+      try {
+        h.component.create();
+        expect(h.createCloud).not.toHaveBeenCalled();
+        expect(h.component['cloudRetryLocked']()).toBe(locked);
+        expect(h.component['cloudCommandID']()).toBe(command);
+        expect(h.component['isCreating']()).toBe(false);
+      } finally {
+        save.mockRestore();
+      }
+    },
+  );
+  it.each([false, true])(
+    'restores the prior persisted retry lock after a pre-dispatch read failure (locked=%s)',
+    async (locked) => {
+      const h = await harness();
+      h.fixture.detectChanges();
+      await h.fixture.whenStable();
+      h.component.title.set('Original project');
+      h.component['cloudRetryLocked'].set(locked);
+      const command = h.component['cloudCommandID']();
+      const read = vi
+        .spyOn(sessionStorage, 'getItem')
+        .mockImplementation(() => {
+          throw new Error('storage unavailable');
+        });
+      try {
+        h.component.create();
+        expect(h.createCloud).not.toHaveBeenCalled();
+        expect(h.component['cloudRetryLocked']()).toBe(locked);
+        expect(h.component['isCreating']()).toBe(false);
+      } finally {
+        read.mockRestore();
+      }
+      const persistedDraft = sessionStorage.getItem(
+        'datatug:new-project:draft',
+      );
+      if (persistedDraft === null)
+        throw new Error('Expected the persisted project draft.');
+      expect(JSON.parse(persistedDraft)).toMatchObject({
+        cloudCommandID: command,
+        cloudRetryLocked: locked,
+      });
+    },
+  );
+  it.each(['success', 'error'] as const)(
+    'releases only its visible busy state after the saved draft changes (%s)',
+    async (outcome) => {
+      const h = await pendingCreate();
+      const command = h.component['cloudCommandID']();
+      const replacement = JSON.stringify({
+        actorID: 'actor',
+        store: 'cloud',
+        title: 'Newer draft',
+        cloudCommandID: 'replacement-command',
+      });
+      sessionStorage.setItem('datatug:new-project:draft', replacement);
+      if (outcome === 'success') h.pending.next(acknowledgement);
+      else h.pending.error({ status: 400 });
+      await h.fixture.whenStable();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(h.component['formError']()).toContain(
+        'Saved project details changed',
+      );
+      expect(h.component['cloudCommandID']()).toBe(command);
+      expect(h.component['cloudRetryLocked']()).toBe(true);
+      expect(h.component.title()).toBe('Original project');
+      expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(
+        replacement,
+      );
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.createCloud).toHaveBeenCalledOnce();
+    },
+  );
+  it('explains the session boundary after an uncertain Cloud result', async () => {
+    const h = await pendingCreate();
+    h.pending.error({ status: 503 });
+    await h.fixture.whenStable();
+    expect(h.component['formError']()).toContain(
+      'while this session continues',
+    );
+    expect(h.component['formError']()).toContain(
+      'sign out or switch accounts, check My projects',
+    );
+    expect(h.component['cloudRetryLocked']()).toBe(true);
+  });
+  it('persists the actor-bound uncertain command before a delayed same-visit success', async () => {
+    const h = await pendingCreate();
+    const persistedDraft = sessionStorage.getItem('datatug:new-project:draft');
+    if (persistedDraft === null)
+      throw new Error('Expected the persisted project draft.');
+    const saved = JSON.parse(persistedDraft);
+    expect(saved).toMatchObject({
+      actorID: 'actor',
+      title: 'Original project',
+      cloudRetryLocked: true,
+      cloudCommandID: h.createCloud.mock.calls[0][0].commandID,
+    });
+    h.pending.next(acknowledgement);
+    await h.fixture.whenStable();
+    expect(h.nav.goProject).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem('datatug:new-project:draft')).toBeNull();
+    expect(h.component['isCreating']()).toBe(false);
+    expect(h.component['isCreateRetryLocked']()).toBe(false);
+    h.component.create();
+    expect(h.createCloud.mock.calls[1][0].commandID).not.toBe(
+      saved.cloudCommandID,
+    );
+  });
+  it.each(['success', 'error'] as const)(
+    'retains recovery without publishing a late %s into a cached reentry',
+    async (outcome) => {
+      const h = await pendingCreate();
+      const saved = sessionStorage.getItem('datatug:new-project:draft');
+      h.component.ionViewWillLeave();
+      h.router.url = '/elsewhere';
+      h.router.url = '/new-project?store=cloud';
+      h.component.ionViewWillEnter();
+      h.component['formError'].set('Current visit feedback');
+      if (outcome === 'success') h.pending.next(acknowledgement);
+      else h.pending.error({ status: 400 });
+      await h.fixture.whenStable();
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.component['formError']()).toBe('Current visit feedback');
+      expect(h.component['isCreating']()).toBe(false);
+      expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(saved);
+      h.component.create();
+      expect(h.createCloud.mock.calls[1][0]).toEqual(
+        h.createCloud.mock.calls[0][0],
+      );
+    },
+  );
+  it.each(['store', 'draft', 'actor'] as const)(
+    'does not acknowledge after the owning %s changes',
+    async (change) => {
+      const h = await pendingCreate();
+      if (change === 'store') h.component.store.set('github');
+      if (change === 'draft')
+        sessionStorage.setItem(
+          'datatug:new-project:draft',
+          JSON.stringify({ title: 'New draft' }),
+        );
+      if (change === 'actor') {
+        h.userState.next({
+          ...h.userState.value,
+          user: { uid: 'replacement' },
+        });
+        await h.fixture.whenStable();
+      }
+      const saved = sessionStorage.getItem('datatug:new-project:draft');
+      h.pending.next(acknowledgement);
+      await h.fixture.whenStable();
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(saved);
+    },
+  );
 });
 
 describe('Cancel after an unconfirmed Cloud create', () => {
