@@ -7,12 +7,27 @@ import { spawn, ChildProcess } from 'node:child_process';
 import { closeSync, openSync, opendirSync, readSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { projectUrl } from '@datatug/project-address';
-import type { AccessGrantList, AccessProtectionView } from '../../../libs/datatug/main/src/lib/data-access/data-access.models';
 
 const issuer = 'https://localhost:19443/product-delegation/v1';
 const realm = 'demo-datatug-access';
 const children = new Set<ChildProcess>();
 const productArgs = ['--auth-host', issuer, '--realm', realm];
+
+// Only the normal provider wire fields consumed by this acceptance test.
+// Keep application internals out of the Node E2E dependency graph.
+type AccessProtectionRead = {
+  connection: {space: string; id: string}; catalogConnectionId: string;
+  protection: {id: string; readPosture: string}; maxReadSeconds: number;
+  allowSelfApproval: boolean;
+  delegations: readonly {roleId: string; permissions: readonly string[]; maxReadSeconds: number; allowSelfApproval: boolean}[];
+};
+type AccessGrantRead = {
+  id: string; state: string; subject: {id: string}; requestedBy: {id: string};
+  permissions: readonly string[]; scope: {connection: string; requires: readonly string[]};
+  reason: string; expiresAt: string;
+  decision?: {by: {id: string}; at: string; note?: string};
+};
+type AccessGrantListRead = {grants: readonly {grant: AccessGrantRead; effectiveState: string}[]};
 
 type BootstrapDenial = 'budget' | 'body' | 'method' | 'resource' | 'origin' | 'credentials' | 'url' | 'query' | 'path';
 type SignInPhase = 'login-opened' | 'popup-opened' | 'popup-ready' | 'helper-ready' | 'account-selected' | 'expected-identity-ready' | 'popup-cleanup-done';
@@ -722,10 +737,11 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     } catch (error) {
       // Redact transport/JSON diagnostics; this fails the test, with no fallback.
       requestJSONFailure = {stage, ...requestJSONDiagnostic(error, status, contentType)};
-      throw new Error('Normal scoped Access provider read could not be verified');
     }
+    // Preserve the classified cause without retaining the raw auth-bearing error.
+    throw new Error('Normal scoped Access provider read could not be verified', {cause: requestJSONFailure});
   };
-  const grantFromList = (list: AccessGrantList, id: string) => {
+  const grantFromList = (list: AccessGrantListRead, id: string) => {
     const matches = list.grants.filter(view => view.grant.id === id);
     expect(matches.length).toBe(1);
     const match = matches[0];
@@ -845,7 +861,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const configuredResponse = await configured;
     expect(configuredResponse.ok()).toBe(true);
     await expect(owner.getByText('Reading requires approved access.', { exact: true })).toBeVisible();
-    const configuredBody = await providerRead<AccessProtectionView>('protection', owner, configuredResponse, 'protection', 'protection', scope);
+    const configuredBody = await providerRead<AccessProtectionRead>('protection', owner, configuredResponse, 'protection', 'protection', scope);
     expect(configuredBody).toMatchObject({
       connection: {space: scope.spaceID}, catalogConnectionId: scope.connectionId,
       protection: { readPosture: 'none' }, maxReadSeconds: 300,
@@ -894,7 +910,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
       permissions: ['data.read'], scope: {connection: protectionId, requires: []},
       reason: 'Investigate the controlled onboarding sample', expiresAt: expect.any(String),
     }});
-    const requested = grantFromList(await providerRead<AccessGrantList>('request', member, createdResponse, 'requests', 'requests', scope), grantId);
+    const requested = grantFromList(await providerRead<AccessGrantListRead>('request', member, createdResponse, 'requests', 'requests', scope), grantId);
     expect(requested).toMatchObject({effectiveState: 'requested', grant: {
       id: grantId, state: 'requested', requestedBy: {id: 'protected_project_member'}, subject: {id: 'protected_project_member'},
       permissions: submitted.request.permissions, scope: submitted.request.scope, reason: submitted.request.reason,
@@ -923,7 +939,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     expect(approvedResponse.ok()).toBe(true);
     await expect(reviewer.getByTestId('access-request-state')).toHaveText('approved');
     await expect(reviewer).toHaveURL(`${appOrigin}${durable}`);
-    const approvedBody = grantFromList(await providerRead<AccessGrantList>('approve', reviewer, approvedResponse, approvePath, 'requests', scope), grantId);
+    const approvedBody = grantFromList(await providerRead<AccessGrantListRead>('approve', reviewer, approvedResponse, approvePath, 'requests', scope), grantId);
     expect(approvedBody).toMatchObject({effectiveState: 'approved', grant: {
       ...originalGrant, state: 'approved', decision: { by: { id: 'protected_project_owner' }, note: 'Reviewed controlled onboarding request' },
     }});
@@ -941,7 +957,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     expect(revokedResponse.ok()).toBe(true);
     await expect(reviewer.getByTestId('access-request-state')).toHaveText('revoked');
     await expect(reviewer).toHaveURL(`${appOrigin}${durable}`);
-    const revokedBody = grantFromList(await providerRead<AccessGrantList>('revoke', reviewer, revokedResponse, revokePath, 'requests', scope), grantId);
+    const revokedBody = grantFromList(await providerRead<AccessGrantListRead>('revoke', reviewer, revokedResponse, revokePath, 'requests', scope), grantId);
     expect(revokedBody).toMatchObject({effectiveState: 'revoked', grant: {
       ...originalGrant, state: 'revoked', decision: { by: { id: 'protected_project_owner' } },
     }});
