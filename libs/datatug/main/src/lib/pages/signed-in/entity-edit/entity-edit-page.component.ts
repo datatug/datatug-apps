@@ -1,6 +1,8 @@
 import { DatatugServicesNavModule } from '../../../services/nav/datatug-services-nav.module';
 import { ProjectMutationService } from '../../../services/project/project-mutation.service';
+import { projectItemScope } from '../../../project/lifecycle/project-item-scope';
 import { JsonPipe } from '@angular/common';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import {
   Component,
   OnDestroy,
@@ -93,6 +95,7 @@ addIcons({ add, closeOutline });
 })
 export class EntityEditPageComponent implements OnDestroy {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
+  private readonly auth = inject(SneatAuthStateService, { optional: true });
   private readonly route = inject(ActivatedRoute);
   private readonly navContextService = inject(DatatugNavContextService);
   private readonly mutations = inject(ProjectMutationService);
@@ -122,6 +125,12 @@ export class EntityEditPageComponent implements OnDestroy {
   readonly createError = signal<string | undefined>(undefined);
   private readonly visible = signal(true);
   private visit = 0;
+  private readonly accountEpoch = signal(0);
+  private readonly accountKey = signal<string | undefined>(undefined);
+  private readonly intentScope = projectItemScope(
+    () => this.project()?.ref,
+    () => undefined,
+  );
   /** The legacy body has no Space, branch, API or revision condition. */
   readonly unavailableReason = computed(() => {
     const ref = this.project()?.ref;
@@ -198,6 +207,13 @@ export class EntityEditPageComponent implements OnDestroy {
   private readonly destroyed = new Subject<void>();
 
   constructor() {
+    this.auth?.authState.pipe(takeUntil(this.destroyed)).subscribe((state) => {
+      const key = JSON.stringify([state.status, state.user?.uid]);
+      if (key !== this.accountKey()) {
+        this.accountKey.set(key);
+        this.accountEpoch.update((epoch) => epoch + 1);
+      }
+    });
     const route = this.route;
     const navContextService = this.navContextService;
 
@@ -267,6 +283,7 @@ export class EntityEditPageComponent implements OnDestroy {
     forceReload: boolean,
     then?: (ids: readonly string[]) => void,
     failed?: () => void,
+    intent = this.intentIdentity(),
   ): void {
     const visit = this.visit;
     this.entityService
@@ -275,10 +292,12 @@ export class EntityEditPageComponent implements OnDestroy {
       .subscribe({
         next: (records) => {
           if (
-            this.project() !== project ||
-            this.unavailableReason() ||
-            !this.visible() ||
-            this.visit !== visit
+            !this.intentCurrent(
+              project,
+              visit,
+              intent,
+              forceReload ? 'create-read' : 'background-read',
+            )
           )
             return;
           const ids = records
@@ -289,10 +308,12 @@ export class EntityEditPageComponent implements OnDestroy {
         },
         error: (e) => {
           if (
-            this.project() !== project ||
-            this.unavailableReason() ||
-            !this.visible() ||
-            this.visit !== visit
+            !this.intentCurrent(
+              project,
+              visit,
+              intent,
+              forceReload ? 'create-read' : 'background-read',
+            )
           )
             return;
           this.errorLogger.logError(e, 'Failed to read the existing entities');
@@ -315,6 +336,7 @@ export class EntityEditPageComponent implements OnDestroy {
     const title = (this.entity().title as string).trim();
     // The agent keys an entity file by its ID: the name without spaces or punctuation (`Customer orders` → `CustomerOrders`).
     const id = this.entityId();
+    const intent = this.intentIdentity();
     this.creating.set(true);
     this.createError.set(undefined);
     // The agent writes the file without checking it exists, so read the current IDs first and refuse a collision.
@@ -326,7 +348,7 @@ export class EntityEditPageComponent implements OnDestroy {
           this.creating.set(false);
           return;
         }
-        this.save(project, id, title);
+        this.save(project, id, title, intent);
       },
       () => {
         this.creating.set(false);
@@ -334,62 +356,78 @@ export class EntityEditPageComponent implements OnDestroy {
           'Could not check which entities exist, so nothing was created. Check the connection and try again.',
         );
       },
+      intent,
     );
   }
 
-  private save(project: IProjectContext, id: string, title: string): void {
+  private save(
+    project: IProjectContext,
+    id: string,
+    title: string,
+    intent: string,
+  ): void {
     if (this.draftMetadataError()) {
       this.creating.set(false);
       return;
     }
-    if (
-      this.project() !== project ||
-      this.unavailableReason() ||
-      !this.visible()
-    ) {
-      this.creating.set(false);
-      this.createError.set(
-        'The selected project changed. Nothing was sent. Reopen this form in the intended project.',
-      );
-      return;
-    }
     const visit = this.visit;
+    if (!this.intentCurrent(project, visit, intent, 'create-read')) return;
     try {
       this.entityService
         .createEntity(project.ref, { ...this.entity(), id, title })
         .pipe(takeUntil(this.destroyed))
         .subscribe({
           next: (value) => {
-            if (
-              this.project() !== project ||
-              this.unavailableReason() ||
-              !this.visible() ||
-              this.visit !== visit
-            )
-              return;
+            if (!this.intentCurrent(project, visit, intent, 'write')) return;
             this.datatugNavService.goEntity(project, {
               id: value.id,
               title: value.dbo?.title,
             });
           },
           error: (e) => {
-            if (
-              this.project() !== project ||
-              this.unavailableReason() ||
-              !this.visible() ||
-              this.visit !== visit
-            )
-              return;
+            if (!this.intentCurrent(project, visit, intent, 'write')) return;
             this.creating.set(false);
             this.createError.set(createFailureMessage(e));
             this.errorLogger.logError(e, 'Failed to create entity');
           },
         });
     } catch (e) {
+      if (!this.intentCurrent(project, visit, intent, 'write')) return;
       this.creating.set(false);
       this.createError.set('The entity could not be created.');
       this.errorLogger.logError(e, 'Failed to create entity');
     }
+  }
+
+  private intentIdentity(): string {
+    // Status/UID transitions invalidate an accepted intent synchronously, even
+    // if logout/login or A -> B -> A restores the same current identity tuple.
+    return JSON.stringify([this.intentScope(), this.accountEpoch()]);
+  }
+
+  private intentCurrent(
+    project: IProjectContext,
+    visit: number,
+    intent: string,
+    phase: 'background-read' | 'create-read' | 'write',
+  ): boolean {
+    if (
+      this.project() !== project ||
+      this.visit !== visit ||
+      !this.visible() ||
+      this.unavailableReason()
+    )
+      return false;
+    if (intent === this.intentIdentity()) return true;
+    if (phase !== 'background-read') {
+      this.creating.set(false);
+      this.createError.set(
+        phase === 'write'
+          ? 'Your account or agent access changed while creating the entity. Its result was not applied to this page. Your draft is retained. Check the original project before submitting again.'
+          : 'Your account or agent access changed. Nothing was sent. Your draft is retained. Review the current connection before trying again.',
+      );
+    }
+    return false;
   }
 
   async addProperty(event: Event) {
