@@ -310,7 +310,7 @@ class WorkflowCancellationTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"^      - ([a-z0-9-]+)$", needs, re.MULTILINE)), {
             "preflight", "build", "test", "test-main", "test-main-isolated", "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-fiddle-feedback",
             "e2e-query-mobile", "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "journey",
-            "agent-links", "e2e-cloud-logs", "e2e-browser-providers",
+            "agent-links", "e2e-cloud-logs", "e2e-browser-providers", "e2e-access",
         })
         self.assertIn('if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then', gate)
         self.assertIn('bad=1', gate)
