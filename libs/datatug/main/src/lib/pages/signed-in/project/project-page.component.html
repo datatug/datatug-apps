@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light" class="project-toolbar">
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button
@@ -11,11 +11,16 @@
       />
     </ion-buttons>
     <ion-title
-      ><h1 class="project-title">{{ projectTitle() }}</h1>
+      ><h1 class="project-title" [title]="projectTitle()">
+        {{ projectTitle() }}
+      </h1>
       <sneat-datatug-business-clock
     /></ion-title>
     <ion-buttons slot="end">
-      <sneat-datatug-project-fork-button [projectRef]="project()?.ref" />
+      <sneat-datatug-project-fork-button
+        [projectRef]="project()?.ref"
+        [compactOnMobile]="true"
+      />
       <sneat-datatug-local-project-actions
         [projectRef]="project()?.ref"
         [projectTitle]="actionsProjectTitle()"
@@ -35,11 +40,16 @@
       <sneat-datatug-copy-to-cloud-button />
     }
     @if (project()?.summary?.archiveDiscoveryStatus === 'pending') {
-      <p role="status" class="ion-padding-horizontal">Checking active project items…</p>
+      <p role="status" class="ion-padding-horizontal">
+        Checking active project items…
+      </p>
     } @else if (project()?.summary?.archiveDiscoveryStatus === 'unavailable') {
       <p role="alert" class="ion-padding-horizontal">
-        Active project items could not be verified. Saved item links remain available.
-        <ion-button fill="clear" (click)="retryMetadata()">Retry active items</ion-button>
+        Active project items could not be verified. Saved item links remain
+        available.
+        <ion-button fill="clear" (click)="retryMetadata()"
+          >Retry active items</ion-button
+        >
       </p>
     }
     <sneat-datatug-project-clone-source
