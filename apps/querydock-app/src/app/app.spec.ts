@@ -659,15 +659,18 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
       sdk.close();
     }
   });
+  for (const initiallyVisible of [false, true]) {
   it.each([
     'complete',
     'cancel',
     'replace',
     'edit',
+    'query',
+    'editors',
     'wheel',
     'destroy',
   ] as const)(
-    'reconciles completed Results growth only for the owned footer action (%s)',
+    `reconciles completed Results growth only for the owned footer action (initiallyVisible=${initiallyVisible}, %s)`,
     async (action) => {
       const { fixture, controller, run } = await mounted();
       const pending = deferred<QueryDockRunResult>();
@@ -683,7 +686,7 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
       vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(
         new DOMRect(0, 56, 600, 544),
       );
-      let bounds = new DOMRect(0, 900, 600, 180);
+      let bounds = new DOMRect(0, initiallyVisible ? 350 : 900, 600, 180);
       vi.spyOn(results, 'getBoundingClientRect').mockImplementation(
         () => bounds,
       );
@@ -696,7 +699,8 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
       ).componentInstance as LocalWorkspaceComponent;
       const actionDone = view.quickRun();
       await fixture.whenStable();
-      expect(reveal).toHaveBeenCalledOnce();
+      const initialReveals = initiallyVisible ? 0 : 1;
+      expect(reveal).toHaveBeenCalledTimes(initialReveals);
       bounds = new DOMRect(0, 350, 600, 500);
       if (action === 'cancel') controller.cancel();
       else if (action === 'replace') {
@@ -704,6 +708,9 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
         await controller.run();
       } else if (action === 'edit')
         controller.update((value) => ({ ...value, title: 'Another snapshot' }));
+      else if (action === 'query')
+        controller.mutate((drafts) => drafts.selectQuery('count'));
+      else if (action === 'editors') view.selectWorkspacePane('editors');
       else if (action === 'wheel')
         content.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
       else if (action === 'destroy') fixture.destroy();
@@ -713,8 +720,37 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
         await Promise.resolve();
         await Promise.resolve();
       } else await fixture.whenStable();
-      expect(reveal).toHaveBeenCalledTimes(action === 'complete' ? 2 : 1);
+      expect(reveal).toHaveBeenCalledTimes(initialReveals + (action === 'complete' ? 1 : 0));
       expect(run).toHaveBeenCalledTimes(action === 'replace' ? 2 : 1);
+      if (action !== 'destroy') fixture.destroy();
+    },
+  );
+  }
+  it.each(['reveal', 'editors', 'wheel', 'edit', 'query', 'destroy'] as const)(
+    'manual mobile Results reveal preserves the retained result and respects later intent (%s)',
+    async (action) => {
+      const { fixture, controller } = await mounted();
+      await controller.run();
+      await fixture.whenStable();
+      const result = controller.result();
+      const view = fixture.debugElement.query(By.directive(LocalWorkspaceComponent)).componentInstance as LocalWorkspaceComponent;
+      view.mobile.set(true);
+      const content = fixture.nativeElement.querySelector('ion-content') as HTMLElement;
+      const results = fixture.nativeElement.querySelector('.results-card') as HTMLElement;
+      vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 56, 390, 470));
+      vi.spyOn(results, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 340, 390, 600));
+      const reveal = vi.fn();
+      Object.defineProperty(results, 'scrollIntoView', { value: reveal });
+      view.selectWorkspacePane('results');
+      if (action === 'editors') view.selectWorkspacePane('editors');
+      else if (action === 'wheel') content.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      else if (action === 'edit') controller.update((snapshot) => ({ ...snapshot, title: 'Later edit' }));
+      else if (action === 'query') controller.mutate((drafts) => drafts.selectQuery('count'));
+      else if (action === 'destroy') fixture.destroy();
+      if (action === 'destroy') await Promise.resolve();
+      else await fixture.whenStable();
+      expect(reveal).toHaveBeenCalledTimes(action === 'reveal' ? 1 : 0);
+      if (action === 'reveal') expect(controller.result()).toBe(result);
       if (action !== 'destroy') fixture.destroy();
     },
   );

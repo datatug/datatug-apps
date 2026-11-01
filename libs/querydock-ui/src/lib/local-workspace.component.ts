@@ -113,7 +113,7 @@ export class LocalWorkspaceComponent {
     )
       return;
     this.footer()?.closeDetailsWithoutFocus();
-    this.selectWorkspacePane('results');
+    this.workspacePane.set('results');
     const snapshot = c.snapshot();
     const completion = c.run();
     const generation = c.workspace.executionGeneration;
@@ -152,13 +152,15 @@ export class LocalWorkspaceComponent {
     const current = () =>
       !abandoned &&
       !stopped &&
+      this.workspacePane() === 'results' &&
       this.controller() === c &&
       c.snapshot() === snapshot &&
       c.workspace.executionGeneration === generation;
     afterNextRender(
       () => {
         if (!current()) return stop();
-        reconcileCompletion = this.revealResults() && !!c.workspace.running();
+        this.revealResults();
+        reconcileCompletion = !!c.workspace.running();
         if (!reconcileCompletion) stop();
       },
       { injector: this.injector },
@@ -221,7 +223,27 @@ export class LocalWorkspaceComponent {
   readonly workspacePane = signal<'editors' | 'results'>('editors');
   selectWorkspacePane(value: unknown): void {
     if (value !== 'editors' && value !== 'results') return;
+    if (value === this.workspacePane()) return;
     this.workspacePane.set(value);
+    if (value !== 'results' || !this.mobile()) return;
+    const c = this.controller(),
+      snapshot = c.snapshot(),
+      generation = c.workspace.executionGeneration;
+    let abandoned = false;
+    const onIntent = () => { abandoned = true; };
+    const intents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const stop = () => {
+      for (const event of intents) document.removeEventListener(event, onIntent, true);
+      unregister();
+    };
+    for (const event of intents) document.addEventListener(event, onIntent, { capture: true, passive: true });
+    const unregister = this.destroyRef.onDestroy(stop);
+    afterNextRender(() => {
+      try {
+        if (!abandoned && !this.destroyRef.destroyed && this.mobile() && this.workspacePane() === 'results' && this.controller() === c && c.snapshot() === snapshot && c.workspace.executionGeneration === generation)
+          this.revealResults();
+      } finally { stop(); }
+    }, { injector: this.injector });
   }
   @HostListener('window:resize') updateViewport(): void {
     this.mobile.set(matchMedia('(max-width: 720px)').matches);
