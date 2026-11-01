@@ -140,6 +140,30 @@
               ><ion-label>Request read access</ion-label></ion-item-divider
             >
             <form [formGroup]="form" (ngSubmit)="submit()">
+              @if (
+                settings.objectScopes?.length ||
+                form.controls.scope.value !== 'connection'
+              ) {
+                <ion-item>
+                  <ion-select
+                    label="Access scope"
+                    interface="popover"
+                    formControlName="scope"
+                  >
+                    <ion-select-option value="connection"
+                      >Entire connection</ion-select-option
+                    >
+                    @for (
+                      scope of settings.objectScopes ?? [];
+                      track scopeKey(scope)
+                    ) {
+                      <ion-select-option [value]="scopeKey(scope)">{{
+                        scopeLabel(scope)
+                      }}</ion-select-option>
+                    }
+                  </ion-select>
+                </ion-item>
+              }
               <ion-item
                 ><ion-textarea
                   label="Why do you need access?"
@@ -173,8 +197,8 @@
               </ion-item>
               <ion-card-content>
                 <p>
-                  This request allows reading this connection. It does not allow
-                  changing data.
+                  This request is for read access. It does not allow changing
+                  data.
                 </p>
                 @if (priorGrantId()) {
                   <p>This is a new request linked to the earlier decision.</p>
@@ -207,6 +231,9 @@
                   }}</strong>
                 </p>
                 <p>{{ view.grant.reason }}</p>
+                <p data-testid="access-request-scope">
+                  {{ scopeLabel(view.grant.scope) }}
+                </p>
                 <p>Requested by {{ view.grant.requestedBy.id }}</p>
                 <p>
                   Read access · expires
@@ -310,6 +337,7 @@
                   >
                     <ion-label class="ion-text-wrap"
                       ><h2>{{ view.grant.reason }}</h2>
+                      <p>{{ scopeLabel(view.grant.scope) }}</p>
                       <p>
                         {{ view.effectiveState }} ·
                         {{ view.grant.expiresAt | date: 'medium' }}

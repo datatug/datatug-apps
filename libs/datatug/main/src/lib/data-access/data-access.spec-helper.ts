@@ -1,9 +1,20 @@
-import { AccessGrantView, AccessProtectionView } from './data-access.models';
+import {
+  AccessGrantView,
+  AccessProtectionView,
+  AccessScope,
+} from './data-access.models';
 
 export const accessProjectFixture = {
   spaceID: 'space1',
   projectId: 'project1',
 };
+export function accessObjectScopeFixture(): AccessScope {
+  return {
+    connection: 'protection1',
+    objects: [{ namespace: 'main', name: 'Customers' }],
+    requires: ['objects.exact'],
+  };
+}
 export function accessProtectionFixture(): AccessProtectionView {
   return {
     connection: {
