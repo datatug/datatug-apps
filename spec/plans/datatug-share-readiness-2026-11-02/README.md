@@ -13,6 +13,8 @@ status: Draft
 
 ## Summary
 
+Execution checkpoint: [1 November 20:00 release register](release-register-2026-11-01.md). This records frozen scope and outstanding gates, not release approval.
+
 Share the best qualified DataTug.app release by **2 November 2026, 18:00 Europe/Dublin (UTC)**, with a hard end-of-day deadline of 23:59. The user authorized deployment after gates and explicit postponement where necessary. This is a share-readiness cut, not a claim that the original universal project/item create, edit, Archive and Restore requirement is complete. Audit continues independently while two implementation workers fix the selected release issues.
 
 ### Progress snapshot — 1 November 2026, 18:30 UTC
