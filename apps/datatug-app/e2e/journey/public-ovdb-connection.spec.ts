@@ -71,20 +71,26 @@ for (const width of [390, 1440]) {
       page.on('request', request => {
         if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/connections/create_public_ovdb')) replayedWrites++;
       });
-      const fresh = page.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith('/connections/public_ovdb_state') && new URL(response.url()).searchParams.get('database') === databaseId);
-      await activePage(page).getByRole('button', {name: 'Add connection', exact: true}).click();
-      expect((await (await fresh).json()).canAdd).toBe(false);
+      // Consume the response as it arrives rather than after the click, which
+      // can finish after the response's document has already changed.
+      const fresh = page.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith('/connections/public_ovdb_state') && new URL(response.url()).searchParams.get('database') === databaseId)
+        .then(response => response.json());
+      const [freshBody] = await Promise.all([
+        fresh,
+        activePage(page).getByRole('button', {name: 'Add connection', exact: true}).click(),
+      ]);
+      expect(freshBody.canAdd).toBe(false);
       await expect(modal.getByRole('button', {name: 'Retry operation', exact: true})).toBeDisabled();
       const check = modal.getByRole('button', {name: 'Check status', exact: true}); await expect(check).toBeEnabled();
       await modal.getByText('Your account or agent session changed.', {exact: false}).scrollIntoViewIfNeeded();
       await expect(modal.getByText('Your account or agent session changed.', {exact: false})).toBeInViewport();
       await expect(check).toBeInViewport();
       await page.screenshot({path: screenshotPath(`connection-recovery-${width}.png`), fullPage: true});
-      const status = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/environments/operation_status'));
-      await check.click();
-      const receipt = await status; expect(receipt.status()).toBe(200);
+      const status = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/environments/operation_status'))
+        .then(async response => ({response, body: await response.json()}));
+      const [{response: receipt, body}] = await Promise.all([status, check.click()]); expect(receipt.status()).toBe(200);
       expect(receipt.request().postDataJSON()).toEqual({scope: retained.request.scope, operationId: retained.request.operationId});
-      expect((await receipt.json()).status).toBe('committed');
+      expect(body.status).toBe('committed');
       await expect(modal).toBeHidden(); expect(replayedWrites).toBe(0);
       expect(await page.evaluate(async key => new Promise<boolean>((resolve, reject) => {
         const open = indexedDB.open('datatug-public-ovdb-connection-operations', 1);

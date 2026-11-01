@@ -26,10 +26,15 @@ test('create a local project, cold reload, archive and restore without losing it
   await expect(page.locator('ion-input[label="CLI agent address"] input:not(.cloned-input)')).toHaveValue(origin);
   await page.getByTestId('new-project-title').locator('input:not(.cloned-input)').fill(title);
   await page.locator('ion-input[label="Project ID"] input:not(.cloned-input)').fill(id);
-  const created = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/projects/create_project'));
-  await page.getByTestId('new-project-submit').click();
-  const response = await created;
-  expect(response.status(), await response.text()).toBe(200);
+  // Start the body read on response arrival, before the click finishes and the
+  // successful create navigates away from this document.
+  const created = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/projects/create_project'))
+    .then(async response => ({response, body: await response.text()}));
+  const [{response, body}] = await Promise.all([
+    created,
+    page.getByTestId('new-project-submit').click(),
+  ]);
+  expect(response.status(), body).toBe(200);
   expect(response.request().postDataJSON()).toMatchObject({ store: 'local', id, title, operationId: expect.any(String) });
   expect(response.request().postDataJSON()).not.toHaveProperty('path');
   await expect(page).toHaveURL(new RegExp(`/store/${agent.storeId}/project/${id}(?:/overview)?$`));
@@ -59,10 +64,13 @@ test('create a local project, cold reload, archive and restore without losing it
 
   const archive = async (action: 'Archive' | 'Restore') => {
     await activePage(page).getByRole('button', { name: 'Local project actions', exact: true }).click();
-    const result = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/projects/archive_project'));
-    await page.locator('ion-action-sheet:visible').getByRole('button', { name: `${action} project`, exact: true }).click();
-    const response = await result;
-    expect(response.ok(), await response.text()).toBe(true);
+    const result = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/projects/archive_project'))
+      .then(async response => ({response, body: await response.text()}));
+    const [{response, body}] = await Promise.all([
+      result,
+      page.locator('ion-action-sheet:visible').getByRole('button', { name: `${action} project`, exact: true }).click(),
+    ]);
+    expect(response.ok(), body).toBe(true);
     expect(response.request().postDataJSON()).toMatchObject({ storage: 'local', project: id, archived: action === 'Archive', operationId: expect.any(String) });
   };
   await archive('Archive');
