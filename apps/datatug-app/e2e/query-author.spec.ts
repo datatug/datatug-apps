@@ -2752,9 +2752,11 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   // The Queries page opens on the flat "All" list; the folder tree is under "By folder".
   await queriesPage.locator('ion-segment-button[value="folders"]').click();
   await queriesPage.locator('ion-item', { hasText: 'demodb' }).click();
+  // The primary row opens the saved definition for exploration. Explicit
+  // Edit correctly offers Fork for this read-only public demo project.
   const invoiceQuery = queriesPage
     .locator('ion-item', { hasText: LONG_HEADER_QUERY_TITLE })
-    .getByTitle('Edit');
+    .locator('.query-row-main');
   await invoiceQuery.click();
   const invoiceAuthorPage = page.locator(
     'ion-router-outlet > sneat-datatug-sql-editor.ion-page:not(.ion-page-hidden)',
@@ -2762,6 +2764,9 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expect
     .poll(() => new URL(page.url()).searchParams.get('id'))
     .toBe('demodb/chinook-invoice-author');
+  await expect(page.getByRole('dialog').filter({
+    has: page.getByRole('heading', { name: 'Edit query', exact: true }),
+  })).toHaveCount(0);
   await expect(invoiceAuthorPage).toHaveCount(1, { timeout: 20_000 });
   await expect(activePage(page)).toHaveCount(1);
   const initialHeader = invoiceAuthorPage.locator(
