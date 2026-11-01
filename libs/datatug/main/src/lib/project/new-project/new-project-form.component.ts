@@ -1841,8 +1841,22 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       this.isCreating.set(false);
       return;
     }
-    const savedDraft = sessionStorage.getItem(NEW_PROJECT_DRAFT_KEY);
-    const current = () =>
+    const readSavedDraft = (): string | undefined => {
+      try {
+        return sessionStorage.getItem(NEW_PROJECT_DRAFT_KEY) ?? undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const savedDraft = readSavedDraft();
+    if (savedDraft === undefined) {
+      this.isCreating.set(false);
+      this.formError.set(
+        'Project details could not be read in this browser. Restore session storage access, then retry the saved request.',
+      );
+      return;
+    }
+    const ownsVisit = () =>
       this.localViewActive() &&
       !this.destroyRef.destroyed &&
       visit === this.cloudVisit &&
@@ -1851,8 +1865,19 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       generation === this.userGeneration() &&
       commandID === this.cloudCommandID() &&
       title === this.title().trim() &&
-      source === this.copySource() &&
-      savedDraft === sessionStorage.getItem(NEW_PROJECT_DRAFT_KEY);
+      source === this.copySource();
+    const current = () => {
+      if (!ownsVisit()) return false;
+      const draft = readSavedDraft();
+      if (draft === undefined) {
+        this.isCreating.set(false);
+        this.formError.set(
+          'The creation result could not be confirmed because browser session storage is unavailable. Restore access, then retry the saved request.',
+        );
+        return false;
+      }
+      return savedDraft === draft;
+    };
     this.cloudProjects
       .createCloudProject({ commandID, title, ...(source ? { source } : {}) })
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -2424,7 +2449,13 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         (draft.store === 'local' &&
           !!explicitAgent &&
           explicitAgent !== draftAgent));
-    if (draft.store === 'local' && draft.cloudRetryLocked) {
+    if (draft.store === 'cloud' && draft.cloudRetryLocked) {
+      this.store.set('cloud');
+      if (differentTarget)
+        this.formError.set(
+          'A Cloud project request is still unconfirmed. Retry that original request before changing destinations.',
+        );
+    } else if (draft.store === 'local' && draft.cloudRetryLocked) {
       // An accepted request may already exist at this agent. Recover that exact
       // operation even when a new entry link names a different destination.
       this.store.set('local');

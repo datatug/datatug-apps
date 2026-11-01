@@ -3152,6 +3152,78 @@ describe('Cloud create acknowledgement ownership', () => {
       save.mockRestore();
     }
   });
+  it('does not dispatch when the saved uncertain command cannot be read', async () => {
+    const h = await harness();
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    h.component.title.set('Original project');
+    const read = vi.spyOn(sessionStorage, 'getItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+    try {
+      expect(() => h.component.create()).not.toThrow();
+      expect(h.createCloud).not.toHaveBeenCalled();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(h.component['formError']()).toContain('could not be read');
+    } finally {
+      read.mockRestore();
+    }
+    expect(
+      JSON.parse(sessionStorage.getItem('datatug:new-project:draft')!),
+    ).toMatchObject({
+      actorID: 'actor',
+      cloudRetryLocked: true,
+      title: 'Original project',
+    });
+  });
+  it.each([false, true])(
+    'fails closed if saved command reads fail after dispatch (left=%s)',
+    async (left) => {
+      const h = await pendingCreate();
+      const saved = sessionStorage.getItem('datatug:new-project:draft');
+      if (left) {
+        h.component.ionViewWillLeave();
+        h.component.ionViewWillEnter();
+      }
+      const read = vi
+        .spyOn(sessionStorage, 'getItem')
+        .mockImplementation(() => {
+          throw new Error('storage unavailable');
+        });
+      try {
+        expect(() => h.pending.next(acknowledgement)).not.toThrow();
+      } finally {
+        read.mockRestore();
+      }
+      await h.fixture.whenStable();
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(saved);
+      if (!left)
+        expect(h.component['formError']()).toContain('could not be confirmed');
+    },
+  );
+  it.each(['github', 'local'])(
+    'recovers an uncertain Cloud command before cold entry to %s',
+    async (store) => {
+      const original = await pendingCreate();
+      const request = original.createCloud.mock.calls[0][0];
+      const saved = sessionStorage.getItem('datatug:new-project:draft');
+      original.fixture.destroy();
+      const h = await harness(false, { store }, true, true);
+      h.fixture.detectChanges();
+      await h.fixture.whenStable();
+      h.component.ionViewWillEnter();
+      expect(h.component.store()).toBe('cloud');
+      expect(h.component.title()).toBe('Original project');
+      expect(h.component['formError']()).toContain('unconfirmed');
+      expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(saved);
+      h.component.create();
+      expect(h.createCloud).toHaveBeenCalledWith(request);
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.local.create).not.toHaveBeenCalled();
+    },
+  );
   it('persists the actor-bound uncertain command before a delayed same-visit success', async () => {
     const h = await pendingCreate();
     const saved = JSON.parse(
