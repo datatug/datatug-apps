@@ -400,6 +400,44 @@ describe('DbServerService', () => {
       ).rejects.toBe(failure);
     }
   });
+  const hostedRefs = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      kind: 'server',
+      id: `postgres/postgres:server-${index}.example`,
+    }));
+
+  it('accepts 257 bounded Cloud identities as headers without inventing connection details', async () => {
+    const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'cloud' };
+    const refs = hostedRefs(257);
+    discoveryRefs.mockReturnValue(of(refs));
+    getFull.mockClear();
+    const rows = await firstValueFrom(
+      service.listActiveDeclaredServerHeaders(ref),
+    );
+    expect(rows).toEqual(refs.map(({ id }) => ({ lifecycleId: id })));
+    expect(
+      rows.every((row) => Object.keys(row).join(',') === 'lifecycleId'),
+    ).toBe(true);
+    expect(discoveryRefs).toHaveBeenCalledWith(ref);
+    expect(getFull).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+  });
+
+  it('keeps Cloud identities fail-closed above the producer bound or with invalid identities', async () => {
+    const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'cloud' };
+    for (const refs of [
+      hostedRefs(4097),
+      [hostedRefs(1)[0], hostedRefs(1)[0]],
+      [{ kind: 'server', id: 'postgres/../foreign' }],
+      [{ kind: 'server', id: 'postgres/known', endpoint: 'unexpected' }],
+    ]) {
+      discoveryRefs.mockReturnValue(of(refs));
+      await expect(
+        firstValueFrom(service.listActiveDeclaredServerHeaders(ref)),
+      ).rejects.toThrow('invalid');
+    }
+    expect(archive).not.toHaveBeenCalled();
+  });
   it.each([
     { storeId: 'github', projectId: 'repo@owner@project', branch: 'selected' },
     {
