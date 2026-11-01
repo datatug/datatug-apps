@@ -14,7 +14,7 @@ const children = new Set<ChildProcess>();
 const productArgs = ['--auth-host', issuer, '--realm', realm];
 
 type BootstrapDenial = 'budget' | 'body' | 'method' | 'resource' | 'origin' | 'credentials' | 'url' | 'query' | 'path';
-type SignInPhase = 'login-opened' | 'popup-opened' | 'popup-ready' | 'account-selected' | 'expected-identity-ready' | 'popup-cleanup-done';
+type SignInPhase = 'login-opened' | 'popup-opened' | 'popup-ready' | 'helper-ready' | 'account-selected' | 'expected-identity-ready' | 'popup-cleanup-done';
 type LocalEndpoint = 'auth-idp' | 'auth-lookup' | 'firestore-listen' | 'user-init' | 'other-local';
 type ExternalDependency = 'gapi-bootstrap' | 'gapi-module' | 'widget-style' | 'widget-script' | 'google-fonts' | 'other-external';
 type DiagnosticResource = 'script' | 'stylesheet' | 'document' | 'xhr' | 'fetch' | 'image' | 'font' | 'other';
@@ -97,6 +97,48 @@ function networkDiagnostics() {
       responses: Object.fromEntries(responses), externalResponses: Object.fromEntries(externalResponses),
       externalTransportFailures: Object.fromEntries(externalTransportFailures), external: Object.fromEntries(external), observed, omitted }),
   };
+}
+
+type HelperReadiness = 'ready' | 'deadline' | 'probe-timeout' | 'probe-failed';
+
+// Transport synchronization only: the emulator can buffer an earlier click.
+// Never start a second read while a prior probe remains unresolved. A timed-out
+// RPC is not cancelled here; the caller proceeds directly to owned teardown.
+async function waitForHelper(probe: () => Promise<boolean>, budget = 30_000): Promise<HelperReadiness> {
+  const deadline = performance.now() + budget;
+  for (;;) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let ready: boolean | 'probe-timeout';
+    try {
+      const pending = probe();
+      ready = await Promise.race([
+        pending,
+        new Promise<'probe-timeout'>((resolve) => { timer = setTimeout(() => resolve('probe-timeout'), Math.max(0, deadline - performance.now())); }),
+      ]);
+    } catch { return 'probe-failed'; }
+    finally { if (timer) clearTimeout(timer); }
+    if (ready === 'probe-timeout') return ready;
+    if (performance.now() >= deadline) return 'deadline';
+    if (ready) return 'ready';
+    await new Promise((resolve) => setTimeout(resolve, Math.min(100, Math.max(0, deadline - performance.now()))));
+    if (performance.now() >= deadline) return 'deadline';
+  }
+}
+
+function ownedHelperReady(): boolean {
+  if (location.origin !== 'http://127.0.0.1:19199' || !window.opener) return false;
+  const own = new URLSearchParams(location.search);
+  const apiKey = own.get('apiKey'), appName = own.get('appName');
+  if (!apiKey || !appName) return false;
+  for (let i = 0; i < Math.min(32, window.opener.frames.length); i++) {
+    try {
+      const frame = window.opener.frames[i] as Window & { parentContainer?: unknown };
+      if (frame.location.origin !== 'http://127.0.0.1:19199' || frame.location.pathname !== '/emulator/auth/iframe') continue;
+      const query = new URLSearchParams(frame.location.search);
+      if (query.get('apiKey') === apiKey && query.get('appName') === appName && frame.parentContainer != null) return true;
+    } catch { /* Only matching SOP-readable owned helper frames qualify. */ }
+  }
+  return false;
 }
 
 async function signInDiagnostics(page: Page, popup: Page | undefined) {
@@ -184,6 +226,23 @@ function assertDiagnosticControls() {
   expect(JSON.stringify(counters.summary())).not.toContain('private');
   for (let i = 0; i < 4096; i++) counters.response(idp, 200);
   expect(counters.summary()).toMatchObject({ responses: { 'auth-idp:200': 2043 }, observed: 2048, omitted: 2048 });
+}
+
+async function assertHelperWaitControls() {
+  let active = 0, maximum = 0, calls = 0;
+  expect(await waitForHelper(async () => {
+    active++;
+    maximum = Math.max(maximum, active);
+    await Promise.resolve();
+    active--;
+    return ++calls === 2;
+  })).toBe('ready');
+  expect({ calls, maximum }).toEqual({ calls: 2, maximum: 1 });
+  let stalledCalls = 0;
+  expect(await waitForHelper(() => { stalledCalls++; return new Promise<boolean>(() => undefined); }, 0)).toBe('probe-timeout');
+  expect(stalledCalls).toBe(1);
+  expect(await waitForHelper(async () => false, 0)).toBe('deadline');
+  expect(await waitForHelper(async () => { throw new Error('private-sentinel'); })).toBe('probe-failed');
 }
 
 function staticBootstrapBudget(onDeny?: (reason: BootstrapDenial) => void) {
@@ -333,6 +392,7 @@ function cli(args: string[], login = false) {
 async function googleSignIn(page: Page, email: string, uid: string, progress: (phase: SignInPhase) => void,
   diagnose: (snapshot: Awaited<ReturnType<typeof signInDiagnostics>> | { unavailable: true }) => void) {
   let google: Page | undefined;
+  let helperProbeTimedOut = false;
   try {
     await page.goto('/login');
     progress('login-opened');
@@ -344,6 +404,13 @@ async function googleSignIn(page: Page, email: string, uid: string, progress: (p
     // their real click listeners. Popup availability alone does not mean ready.
     await google.waitForLoadState('domcontentloaded', { timeout: 15_000 });
     progress('popup-ready');
+    // Adds at most30s before the real account click; this is not an auth/ACK
+    // assertion. Avoid the emulator's early-click buffering path explicitly.
+    const helperPopup = google;
+    const helper = await waitForHelper(() => helperPopup.evaluate(ownedHelperReady));
+    helperProbeTimedOut = helper === 'probe-timeout';
+    if (helper !== 'ready') throw new Error('Owned emulator helper was not ready before account selection');
+    progress('helper-ready');
     // Actual Firebase Auth Emulator account chooser, using its seeded Google
     // accounts. No password substitution or Firebase/session-storage injection.
     await google.locator('.js-reuse-account').filter({ hasText: email }).click();
@@ -371,7 +438,7 @@ async function googleSignIn(page: Page, email: string, uid: string, progress: (p
     // existing budget. A stalled read is abandoned before context teardown.
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      diagnose(await Promise.race([
+      diagnose(helperProbeTimedOut ? { unavailable: true } : await Promise.race([
         signInDiagnostics(page, google),
         new Promise<{ unavailable: true }>((resolve) => { timer = setTimeout(() => resolve({ unavailable: true }), 1000); }),
       ]));
@@ -459,6 +526,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     record('start');
     assertStaticBootstrapControls();
     assertDiagnosticControls();
+    await assertHelperWaitControls();
     const response = await request.get('/access-fixture-info');
     expect(response.ok()).toBe(true);
     const scope: { spaceID: string; projectId: string; connectionId: string } = await response.json();
