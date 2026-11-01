@@ -23,8 +23,9 @@ import {
   type PostgrestCredentials,
   type PostgrestSession,
 } from './browser-provider-postgrest-auth';
+import { postgrestBrowserProviderDefinition } from './browser-provider-definitions';
 
-const PROVIDER_ID = 'postgrest';
+const PROVIDER_ID = postgrestBrowserProviderDefinition.id;
 /** This batch supports only the explicitly shown default id column. */
 const ID_COLUMN = 'id';
 const MAX_QUERY_LIMIT = 1000;
@@ -338,38 +339,7 @@ async function connectPostgrest(
  * are used unchanged; this batch does not pretend to offer a schema selector.
  */
 export const postgrestBrowserProviderFactory: BrowserProviderFactory = Object.freeze({
-  id: PROVIDER_ID,
-  title: 'PostgREST (OpenAPI metadata)',
-  summary:
-    'Read exposed PostgREST tables. PostgREST-only: it uses the role’s OpenAPI metadata and offers relations with a readable field list and one declared id. Use the separate Supabase provider for a known table whose metadata the gateway hides. Use a publishable key and user token, never service keys.',
-  credentials: Object.freeze([
-    Object.freeze({
-      id: 'apiKey',
-      label: 'Publishable (anon) API key',
-      secret: false,
-      required: true,
-      placeholder: 'sb_publishable_… or the anon JWT',
-    }),
-    Object.freeze({
-      id: 'bearer',
-      label: 'User access token (bearer)',
-      secret: true,
-      required: true,
-      placeholder: 'The signed-in user’s token',
-    }),
-  ]),
-  resource: Object.freeze({
-    resourceLabel: 'Table',
-    tableLabel: 'Table',
-    fieldLabel: 'Column',
-    resourcePlaceholder: 'The relation name, for example orders',
-  }),
-  discovery: 'resources',
-  capabilities: Object.freeze({
-    structuredTugQL: true,
-    pagination: 'cursor',
-    maxLimit: MAX_QUERY_LIMIT,
-  }),
+  ...postgrestBrowserProviderDefinition,
   testConnection: testPostgrestConnection,
   discover: discoverPostgrest,
   connect: connectPostgrest,
