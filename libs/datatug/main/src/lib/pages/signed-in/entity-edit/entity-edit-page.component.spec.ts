@@ -1,4 +1,6 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute } from '@angular/router';
 import { PopoverController } from '@ionic/angular';
@@ -26,11 +28,27 @@ describe('EntityEditPage create form (real template)', () => {
   let popover: { create: ReturnType<typeof vi.fn> };
   let dismissal: { role?: string; data?: unknown };
   let projects: BehaviorSubject<IProjectContext | undefined>;
+  let security: ReturnType<typeof signal<string>>;
+  let account: BehaviorSubject<{ status: string; user?: { uid: string } }>;
+
+  function replaceIntent(kind: 'agent' | 'account' | 'status'): void {
+    if (kind === 'agent') security.set('agent-b');
+    else
+      account.next({
+        status: kind === 'status' ? 'pending' : 'authenticated',
+        user: { uid: kind === 'account' ? 'bob' : 'alice' },
+      });
+  }
 
   async function mount(
     entityId: string | null = null,
     selected: IProjectContext | undefined = project,
   ) {
+    security = signal('agent-a');
+    account = new BehaviorSubject<{ status: string; user?: { uid: string } }>({
+      status: 'authenticated',
+      user: { uid: 'alice' },
+    });
     createEntity = vi.fn();
     getAllEntities = vi.fn(() => of([]));
     goEntity = vi.fn();
@@ -54,6 +72,11 @@ describe('EntityEditPage create form (real template)', () => {
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         provideMockErrorLogger(),
+        { provide: SneatAuthStateService, useValue: { authState: account } },
+        {
+          provide: AgentContextService,
+          useValue: { contextFor: () => ({ securityContextId: security }) },
+        },
         {
           provide: ActivatedRoute,
           useValue: { snapshot: { paramMap: { get: () => entityId } } },
@@ -136,6 +159,160 @@ describe('EntityEditPage create form (real template)', () => {
       id: 'CustomerOrders',
       title: 'Customer orders',
     });
+  });
+
+  it.each(['agent', 'account', 'status'] as const)(
+    'does not send a prior %s intent when its forced discovery arrives after replacement',
+    async (kind) => {
+      const f = await mount();
+      const discovery = new Subject<{ id: string }[]>();
+      getAllEntities.mockReturnValue(discovery);
+      await typeName(f, 'Preserved draft');
+      const draft = f.componentInstance.entity();
+      createButton(f).click();
+      expect(getAllEntities).toHaveBeenLastCalledWith(project.ref, true);
+      expect(f.componentInstance.creating()).toBe(true);
+
+      replaceIntent(kind);
+      discovery.next([]);
+      await f.whenStable();
+
+      expect(createEntity).not.toHaveBeenCalled();
+      expect(goEntity).not.toHaveBeenCalled();
+      expect(f.componentInstance.entity()).toBe(draft);
+      expect(f.componentInstance.creating()).toBe(false);
+      expect(
+        el(f).querySelector('[data-testid="create-error"]')?.textContent,
+      ).toContain('access changed');
+      expect(
+        el(f).querySelector('[data-testid="create-error"]')?.textContent,
+      ).toContain('Nothing was sent');
+      expect(getAllEntities).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['agent', 'success'],
+    ['account', 'success'],
+    ['status', 'success'],
+    ['agent', 'error'],
+    ['account', 'error'],
+  ] as const)(
+    'does not apply or replay a stale %s %s acknowledgement',
+    async (kind, outcome) => {
+      const f = await mount();
+      const response = new Subject<{ id: string; dbo: { title: string } }>();
+      createEntity.mockReturnValue(response);
+      await typeName(f, 'Preserved draft');
+      const draft = f.componentInstance.entity();
+      createButton(f).click();
+      expect(createEntity).toHaveBeenCalledOnce();
+
+      replaceIntent(kind);
+      if (outcome === 'success')
+        response.next({
+          id: 'PreservedDraft',
+          dbo: { title: 'Earlier actor response' },
+        });
+      else response.error(new Error('Earlier actor response'));
+      await f.whenStable();
+
+      expect(goEntity).not.toHaveBeenCalled();
+      expect(createEntity).toHaveBeenCalledOnce();
+      expect(f.componentInstance.entity()).toBe(draft);
+      expect(f.componentInstance.creating()).toBe(false);
+      const error = el(f).querySelector(
+        '[data-testid="create-error"]',
+      )?.textContent;
+      expect(error).toContain('access changed while creating');
+      expect(error).toContain('Check the original project');
+      expect(error).not.toContain('Nothing was sent');
+      expect(el(f).textContent).not.toContain('Earlier actor response');
+    },
+  );
+
+  it.each(['logout-login', 'actor-roundtrip'] as const)(
+    'rejects the pending read intent after a synchronous %s ABA transition',
+    async (kind) => {
+      const f = await mount();
+      const discovery = new Subject<{ id: string }[]>();
+      getAllEntities.mockReturnValue(discovery);
+      await typeName(f, 'Preserved draft');
+      const draft = f.componentInstance.entity();
+      createButton(f).click();
+
+      account.next(
+        kind === 'logout-login'
+          ? { status: 'notAuthenticated' }
+          : { status: 'authenticated', user: { uid: 'bob' } },
+      );
+      account.next({ status: 'authenticated', user: { uid: 'alice' } });
+      discovery.next([]);
+      await f.whenStable();
+
+      expect(createEntity).not.toHaveBeenCalled();
+      expect(goEntity).not.toHaveBeenCalled();
+      expect(f.componentInstance.entity()).toBe(draft);
+      expect(f.componentInstance.creating()).toBe(false);
+      expect(
+        el(f).querySelector('[data-testid="create-error"]')?.textContent,
+      ).toContain('Nothing was sent');
+    },
+  );
+
+  it.each(['logout-login', 'actor-roundtrip'] as const)(
+    'rejects a stale acknowledgement after a synchronous %s ABA transition',
+    async (kind) => {
+      const f = await mount();
+      const response = new Subject<{ id: string; dbo: { title: string } }>();
+      createEntity.mockReturnValue(response);
+      await typeName(f, 'Preserved draft');
+      const draft = f.componentInstance.entity();
+      createButton(f).click();
+
+      account.next(
+        kind === 'logout-login'
+          ? { status: 'notAuthenticated' }
+          : { status: 'authenticated', user: { uid: 'bob' } },
+      );
+      account.next({ status: 'authenticated', user: { uid: 'alice' } });
+      response.next({
+        id: 'PreservedDraft',
+        dbo: { title: 'Earlier actor response' },
+      });
+      await f.whenStable();
+
+      expect(createEntity).toHaveBeenCalledOnce();
+      expect(goEntity).not.toHaveBeenCalled();
+      expect(f.componentInstance.entity()).toBe(draft);
+      expect(f.componentInstance.creating()).toBe(false);
+      expect(
+        el(f).querySelector('[data-testid="create-error"]')?.textContent,
+      ).toContain('Check the original project');
+    },
+  );
+
+  it('keeps a current explicit intent across repeated auth emissions with unchanged status and UID', async () => {
+    const f = await mount();
+    const discovery = new Subject<{ id: string }[]>();
+    const response = new Subject<{ id: string; dbo: { title: string } }>();
+    getAllEntities.mockReturnValue(discovery);
+    createEntity.mockReturnValue(response);
+    await typeName(f, 'Current draft');
+    createButton(f).click();
+
+    account.next({ status: 'authenticated', user: { uid: 'alice' } });
+    discovery.next([]);
+    expect(createEntity).toHaveBeenCalledOnce();
+    account.next({ status: 'authenticated', user: { uid: 'alice' } });
+    response.next({ id: 'CurrentDraft', dbo: { title: 'Current draft' } });
+    await f.whenStable();
+
+    expect(goEntity).toHaveBeenCalledWith(project, {
+      id: 'CurrentDraft',
+      title: 'Current draft',
+    });
+    expect(f.componentInstance.createError()).toBeUndefined();
   });
 
   it('shows a failed create next to the button and lets the user try again', async () => {
@@ -388,12 +565,10 @@ describe('EntityEditPage create form (real template)', () => {
       const owned = {
         present: vi.fn().mockResolvedValue(undefined),
         remove: vi.fn(),
-        onDidDismiss: vi
-          .fn()
-          .mockResolvedValue({
-            role: 'save',
-            data: { id: 'OldField', type: 'string' },
-          }),
+        onDidDismiss: vi.fn().mockResolvedValue({
+          role: 'save',
+          data: { id: 'OldField', type: 'string' },
+        }),
       };
       let resolveFactory: (value: typeof owned) => void = () => undefined;
       popover.create.mockReturnValue(
