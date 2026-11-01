@@ -73,9 +73,9 @@ bundled bytes only in focused browser journeys. Bump a pin deliberately, togethe
 Run `DATATUG_BIN=/absolute/path/to/current/datatug wb run -- pnpm nx run datatug-app:e2e-meanings` with a CLI that supports the Meanings catalog/change endpoints and canonical query references. The app build may require `GH_TOKEN` for its verified release dependency; keep the token in the environment. This focused lane owns an isolated browser, app server, temporary Git project, agent port and foreground CLI child, and removes them on teardown. Its dedicated configuration and fixture own the temporary Git project, agent and teardown; CI supplies the same verified CLI pin as the general real-agent journey.
 
 The required `journey` CI job runs this owning target with its checksum-verified
-`DATATUG_CLI_REF` (`v0.133.0`) alongside the native query-folder, public OVDB
+`DATATUG_CLI_REF` (`v0.135.3`) alongside the native query-folder, public OVDB
 connection and Incident management journeys. Session continuity retains its
-separate pin and fixture, also on `v0.133.0`. This wiring is separate from an
+separate pin and fixture on `v0.133.0`. This wiring is separate from an
 actual passing exact-head browser receipt.
 
 The journey creates an entity and field through the UI, cold-reloads both, checks the list-to-field deep link, saves an exact canonical reference through the real query API, and checks the disabled Delete action and provider rejection. After removing that query reference, Delete stays unavailable because this native provider cannot verify all retained history. The journey asserts the server refuses deletion and leaves the saved field unchanged. It records screenshots of the list, persisted field, reference-protected field and history-unverified field. The reference setup exercises the real persistence API; the semantic picker is covered separately by focused unit tests.
