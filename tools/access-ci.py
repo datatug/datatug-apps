@@ -5,6 +5,7 @@
 Only the CI job runs services. `self-test` uses no ports, daemons or Node.
 """
 import argparse
+import errno
 import hashlib
 import io
 import json
@@ -60,10 +61,15 @@ def report_passes(report):
 
 def ports_free():
     for port in PORTS:
-        with socket.socket() as connection:
-            connection.settimeout(0.1)
-            if connection.connect_ex(('127.0.0.1', port)) == 0:
-                return False
+        try:
+            with socket.socket() as connection:
+                connection.settimeout(0.1)
+                # Only a definite refusal proves this listener absent.
+                if connection.connect_ex(('127.0.0.1', port)) != errno.ECONNREFUSED:
+                    return False
+        except OSError:
+            # Permission, timeout and unknown failures cannot prove cleanup.
+            return False
     return True
 
 
@@ -86,6 +92,7 @@ class Owned:
         self.group = group
         self.flags = {'go_pass': False, 'go_fail': False, 'go_skip': False,
                       'script_pass': False, 'shutdown': False}
+        self.reader = None
         # prlimit execs the child (same PID/group). No thread-unsafe preexec_fn,
         # and the limit is inherited by emulators, Go, Playwright and the CLI.
         command = ['prlimit', '--nproc=256:256', '--', *args] if group else args
@@ -93,11 +100,20 @@ class Owned:
             command, cwd=cwd, env=env, start_new_session=group,
             stdin=subprocess.PIPE if password is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        self.reader = threading.Thread(target=self.drain, daemon=True)
-        self.reader.start()
-        if password is not None:
-            self.process.stdin.write(password)
-            self.process.stdin.close()
+        try:
+            self.reader = threading.Thread(target=self.drain, daemon=True)
+            self.reader.start()
+            if password is not None:
+                self.process.stdin.write(password)
+                self.process.stdin.close()
+        except BaseException:
+            # The caller has not received this owner yet. Discharge custody
+            # here even if reader creation/start or password write/close fails.
+            try:
+                self.stop()
+            except BaseException:
+                raise StageError('owned-child-setup-and-cleanup-failed') from None
+            raise StageError('owned-child-setup-failed') from None
 
     def drain(self):
         tail = b''
@@ -116,9 +132,26 @@ class Owned:
 
     def wait(self, seconds):
         result = self.process.wait(timeout=seconds)
-        self.reader.join(timeout=5)
-        require(not self.reader.is_alive(), 'owned-output-pipe-not-closed')
+        self.join_reader('owned-output-pipe-not-closed')
         return result
+
+    def join_reader(self, stage):
+        # ident stays None for a Thread.start failure. Joining that unstarted
+        # thread raises and must never prevent terminating/reaping the child.
+        if self.reader is not None and self.reader.ident is not None:
+            self.reader.join(timeout=5)
+            require(not self.reader.is_alive(), stage)
+
+    def close_pipes(self):
+        for name in ('stdin', 'stdout', 'stderr'):
+            stream = getattr(self.process, name, None)
+            if stream is not None:
+                try:
+                    stream.close()
+                except (OSError, ValueError):
+                    # A failed stdin write/flush can fail again on close; the
+                    # other descriptors still have to be closed.
+                    pass
 
     def stop(self):
         # A successfully exited group leader can still have descendants. Keep
@@ -138,8 +171,8 @@ class Owned:
             pass
         send(signal.SIGKILL)
         self.process.wait(timeout=5)
-        self.reader.join(timeout=5)
-        require(not self.reader.is_alive(), 'owned-cleanup-pipe-not-closed')
+        self.join_reader('owned-cleanup-pipe-not-closed')
+        self.close_pipes()
         if self.group:
             def gone():
                 try:
@@ -383,6 +416,66 @@ class ContractTests(unittest.TestCase):
         clean = Mock()
         self.assertTrue(stop_owned(clean))
         clean.stop.assert_called_once_with()
+
+    def test_partial_construction_keeps_custody_until_reaped(self):
+        for group in (True, False):
+            for fault in ('thread-create', 'thread-start', 'stdin-write', 'stdin-close'):
+                with self.subTest(group=group, fault=fault):
+                    process = Mock(pid=123456, stderr=None)
+                    process.poll.return_value = None
+                    process.wait.return_value = 0
+                    reader = Mock(ident=None if fault == 'thread-start' else 42)
+                    reader.is_alive.return_value = False
+                    if fault == 'thread-start':
+                        reader.start.side_effect = RuntimeError('private thread detail')
+                    if fault == 'stdin-write':
+                        process.stdin.write.side_effect = BrokenPipeError('private password detail')
+                    if fault == 'stdin-close':
+                        process.stdin.close.side_effect = BrokenPipeError('private flush detail')
+                    def killpg(pid, sig):
+                        self.assertEqual(pid, process.pid)
+                        if sig == 0:
+                            raise ProcessLookupError()
+                    with patch('subprocess.Popen', return_value=process) as spawn, \
+                            patch('threading.Thread', return_value=reader) as thread, \
+                            patch('os.killpg', side_effect=killpg) as send_group:
+                        if fault == 'thread-create':
+                            thread.side_effect = RuntimeError('private creation detail')
+                        with self.assertRaisesRegex(StageError, '^owned-child-setup-failed$'):
+                            Owned(['fixture'], env={}, cwd='/owned', group=group,
+                                  password=b'private-unlock-password\n')
+                    spawn.assert_called_once()
+                    self.assertEqual(process.wait.call_count, 2)
+                    process.stdin.close.assert_called()
+                    process.stdout.close.assert_called_once_with()
+                    if fault in ('thread-create', 'thread-start'):
+                        reader.join.assert_not_called()
+                    else:
+                        reader.join.assert_called_once_with(timeout=5)
+                    if group:
+                        self.assertEqual([call.args for call in send_group.call_args_list], [
+                            (123456, signal.SIGTERM), (123456, signal.SIGKILL), (123456, 0)])
+                        process.send_signal.assert_not_called()
+                    else:
+                        send_group.assert_not_called()
+                        self.assertEqual([call.args for call in process.send_signal.call_args_list], [
+                            (signal.SIGTERM,), (signal.SIGKILL,)])
+
+    def test_only_definite_refusal_proves_all_eight_ports_free(self):
+        with patch('socket.socket') as factory:
+            connection = factory.return_value.__enter__.return_value
+            connection.connect_ex.return_value = errno.ECONNREFUSED
+            self.assertTrue(ports_free())
+            self.assertEqual([call.args for call in connection.connect_ex.call_args_list],
+                             [(('127.0.0.1', port),) for port in PORTS])
+        for error in (0, errno.EACCES, errno.EPERM, errno.ETIMEDOUT,
+                      errno.ENETUNREACH, errno.EHOSTUNREACH, 999999):
+            with self.subTest(error=error), patch('socket.socket') as factory:
+                factory.return_value.__enter__.return_value.connect_ex.return_value = error
+                self.assertFalse(ports_free())
+        for error in (PermissionError(), TimeoutError(), OSError()):
+            with self.subTest(error=type(error).__name__), patch('socket.socket', side_effect=error):
+                self.assertFalse(ports_free())
 
 
 if __name__ == '__main__':

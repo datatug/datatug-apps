@@ -87,7 +87,7 @@ function cli(args: string[], login = false) {
   return { code, done };
 }
 
-async function googleSignIn(page: Page, email: string) {
+async function googleSignIn(page: Page, email: string, uid: string) {
   await page.goto('/login');
   const popup = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Login with Google', exact: true }).click();
@@ -96,12 +96,22 @@ async function googleSignIn(page: Page, email: string) {
   // accounts. No password substitution or Firebase/session-storage injection.
   await google.locator('.js-reuse-account').filter({ hasText: email }).click();
   await expect.poll(() => google.isClosed()).toBe(true);
-  await expect(page.getByTitle('Sign-out')).toBeVisible();
+  const account = page.getByTestId('header-user-menu');
+  await expect(account).toBeVisible();
+  // The exact c122 fixture imports DisplayName(uid), so the visible header is
+  // an authenticated identity check, independent of the unopened logout menu.
+  await expect(account).toHaveAttribute('aria-label', `Open user menu for ${uid}`);
 }
 
 async function signOut(page: Page) {
-  await page.getByTitle('Sign-out').click();
-  await expect(page.getByTitle('Sign-out')).toHaveCount(0);
+  const visibleLogout = page.locator('[title="Sign-out"]:visible');
+  if (!(await visibleLogout.count())) {
+    await page.getByTestId('header-user-menu').click();
+  }
+  await expect(visibleLogout).toHaveCount(1);
+  await visibleLogout.click();
+  await expect(page.getByTestId('header-user-menu')).toHaveCount(0);
+  await expect(page.getByTestId('home-sign-in')).toBeVisible();
 }
 
 async function select(page: Page, label: string, value: string) {
@@ -119,7 +129,7 @@ async function consent(page: Page) {
     code = '';
     await page.getByRole('button', { name: 'Review request', exact: true }).click();
     await page.getByRole('button', { name: 'Approve sign-in', exact: true }).click();
-    await expect(page.getByRole('status')).toContainText('Approved');
+    await expect(page.getByRole('status')).toHaveText('Sign-in approved. Return to your terminal.');
     const result = await login.done;
     if (result.exit !== 0 || !result.keyring || !result.member) throw new Error('login failed');
   } catch {
@@ -161,7 +171,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const access = `${projectUrl(ref, 'access')}?connectionId=${scope.connectionId}`;
     const ownerContext = await context();
     const owner = await ownerContext.newPage();
-    await googleSignIn(owner, 'access-owner@example.test');
+    await googleSignIn(owner, 'access-owner@example.test', 'protected_project_owner');
     record('owner-signed-in');
     await owner.goto(access);
     await expect(owner.getByRole('button', { name: 'Save access settings', exact: true })).toBeEnabled();
@@ -185,7 +195,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await ownerContext.close();
 
     const member = await (await context()).newPage();
-    await googleSignIn(member, 'access-member@example.test');
+    await googleSignIn(member, 'access-member@example.test', 'protected_project_member');
     record('member-signed-in');
     await consent(member);
     loggedIn = true;
@@ -217,7 +227,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
 
     // A new browser context and real Google login supply fresh owner step-up.
     const reviewer = await (await context()).newPage();
-    await googleSignIn(reviewer, 'access-owner@example.test');
+    await googleSignIn(reviewer, 'access-owner@example.test', 'protected_project_owner');
     record('fresh-owner-step-up');
     await reviewer.goto(durable);
     await reviewer.locator('ion-textarea[label="Decision note (one line)"] textarea').fill('Reviewed controlled onboarding request');
