@@ -4,7 +4,7 @@
       <ion-menu-button />
       <ion-back-button [defaultHref]="backUrl()" />
     </ion-buttons>
-    @if (mode === "new") {
+    @if (mode === 'new') {
       <ion-title>
         New entity
         @if (project()?.brief) {
@@ -19,6 +19,15 @@
 </ion-header>
 
 <ion-content>
+  @if (unavailableReason(); as message) {
+    <p
+      class="ion-padding-horizontal"
+      role="status"
+      data-testid="entity-create-unavailable"
+    >
+      {{ message }}
+    </p>
+  }
   <ion-card>
     <ion-item-divider color="light">
       <ion-label>Entity</ion-label>
@@ -30,6 +39,7 @@
         labelPlacement="stacked"
         autofocus="autofocus"
         maxlength="128"
+        [disabled]="inputsDisabled()"
         [ngModel]="entity().title"
         (ngModelChange)="updateEntityTitle($event)"
         (ionBlur)="nameTouched.set(true)"
@@ -37,7 +47,9 @@
     </ion-item>
     @if (nameError(); as message) {
       <ion-item lines="none">
-        <ion-label color="danger" role="alert" data-testid="name-error">{{ message }}</ion-label>
+        <ion-label color="danger" role="alert" data-testid="name-error">{{
+          message
+        }}</ion-label>
       </ion-item>
     } @else if (entityId()) {
       <ion-item lines="none">
@@ -49,7 +61,13 @@
   <ion-card>
     <ion-item-divider color="light">
       <ion-label>Properties</ion-label>
-      <ion-button slot="end" fill="clear" size="small" (click)="addProperty($event)">
+      <ion-button
+        slot="end"
+        fill="clear"
+        size="small"
+        [disabled]="inputsDisabled()"
+        (click)="addProperty($event)"
+      >
         <ion-icon name="add" slot="start" />
         Add
       </ion-button>
@@ -76,6 +94,7 @@
               <ion-button
                 [attr.aria-label]="'Remove property ' + field.id"
                 (click)="deleteField(field.id)"
+                [disabled]="inputsDisabled()"
               >
                 <ion-icon name="close-outline" color="medium" />
               </ion-button>
@@ -86,8 +105,17 @@
     </ion-list>
   </ion-card>
 
+  @if (!unavailableReason() && draftMetadataError(); as message) {
+    <p
+      class="ion-padding-horizontal"
+      role="alert"
+      data-testid="entity-metadata-unavailable"
+    >
+      {{ message }}
+    </p>
+  }
   <!-- Only creating is implemented: there is no route that edits an existing entity, so no edit-mode Save is shown. -->
-  @if (mode === "new") {
+  @if (mode === 'new') {
     <div class="ion-padding-horizontal">
       <ion-button
         expand="block"
@@ -103,7 +131,9 @@
         }
       </ion-button>
       @if (createError(); as message) {
-        <ion-label color="danger" role="alert" data-testid="create-error">{{ message }}</ion-label>
+        <ion-label color="danger" role="alert" data-testid="create-error">{{
+          message
+        }}</ion-label>
       }
     </div>
   }

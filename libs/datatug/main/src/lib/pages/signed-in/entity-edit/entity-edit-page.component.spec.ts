@@ -2,7 +2,7 @@ import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute } from '@angular/router';
 import { PopoverController } from '@ionic/angular';
-import { of, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -17,18 +17,25 @@ import { IProjectContext } from '../../../nav/nav-models';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
 describe('EntityEditPage create form (real template)', () => {
-  const project: IProjectContext = { ref: { projectId: 'p1', storeId: 'localhost:8989' } };
+  const project: IProjectContext = {
+    ref: { projectId: 'p1', storeId: 'localhost:8989' },
+  };
   let createEntity: ReturnType<typeof vi.fn>;
   let getAllEntities: ReturnType<typeof vi.fn>;
   let goEntity: ReturnType<typeof vi.fn>;
   let popover: { create: ReturnType<typeof vi.fn> };
   let dismissal: { role?: string; data?: unknown };
+  let projects: BehaviorSubject<IProjectContext | undefined>;
 
-  async function mount(entityId: string | null = null) {
+  async function mount(
+    entityId: string | null = null,
+    selected: IProjectContext | undefined = project,
+  ) {
     createEntity = vi.fn();
     getAllEntities = vi.fn(() => of([]));
     goEntity = vi.fn();
     dismissal = { role: 'cancel' };
+    projects = new BehaviorSubject<IProjectContext | undefined>(selected);
     popover = {
       create: vi.fn(() =>
         Promise.resolve({
@@ -38,15 +45,23 @@ describe('EntityEditPage create form (real template)', () => {
       ),
     };
     TestBed.overrideComponent(EntityEditPageComponent, {
-      remove: { imports: [DatatugServicesStoreModule, DatatugServicesUnsortedModule] },
+      remove: {
+        imports: [DatatugServicesStoreModule, DatatugServicesUnsortedModule],
+      },
     });
     await TestBed.configureTestingModule({
       imports: [EntityEditPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         provideMockErrorLogger(),
-        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: { get: () => entityId } } } },
-        { provide: DatatugNavContextService, useValue: { currentProject: of(project) } },
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { paramMap: { get: () => entityId } } },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: { currentProject: projects },
+        },
         { provide: EntityService, useValue: { createEntity, getAllEntities } },
         { provide: DatatugNavService, useValue: { goEntity } },
         { provide: PopoverController, useValue: popover },
@@ -59,9 +74,13 @@ describe('EntityEditPage create form (real template)', () => {
   }
   const el = (f: ComponentFixture<unknown>) => f.nativeElement as HTMLElement;
   const createButton = (f: ComponentFixture<unknown>) =>
-    el(f).querySelector('[data-testid="create-entity"]') as HTMLElement & { disabled: boolean };
+    el(f).querySelector('[data-testid="create-entity"]') as HTMLElement & {
+      disabled: boolean;
+    };
   async function typeName(f: ComponentFixture<unknown>, value: string) {
-    const input = el(f).querySelector('ion-input[label="Name"]') as HTMLInputElement;
+    const input = el(f).querySelector(
+      'ion-input[label="Name"]',
+    ) as HTMLInputElement;
     input.value = value;
     input.dispatchEvent(new CustomEvent('ionInput'));
     await f.whenStable();
@@ -72,7 +91,9 @@ describe('EntityEditPage create form (real template)', () => {
     const f = await mount();
     expect(createButton(f).disabled).toBe(true);
     expect(el(f).querySelector('[role="alert"]')).toBeNull();
-    el(f).querySelector('ion-input[label="Name"]')?.dispatchEvent(new CustomEvent('ionBlur'));
+    el(f)
+      .querySelector('ion-input[label="Name"]')
+      ?.dispatchEvent(new CustomEvent('ionBlur'));
     f.detectChanges();
     expect(el(f).innerHTML).toContain('Enter a name.');
     createButton(f).click();
@@ -89,7 +110,8 @@ describe('EntityEditPage create form (real template)', () => {
     expect(button.getAttribute('fill')).toBeNull();
     const cards = Array.from(el(f).querySelectorAll('ion-card'));
     expect(cards).toHaveLength(2);
-    for (const card of cards) expect(card.firstElementChild?.tagName).toBe('ION-ITEM-DIVIDER');
+    for (const card of cards)
+      expect(card.firstElementChild?.tagName).toBe('ION-ITEM-DIVIDER');
     expect(cards[1].nextElementSibling?.contains(button)).toBe(true);
   });
 
@@ -102,11 +124,18 @@ describe('EntityEditPage create form (real template)', () => {
     createButton(f).click();
     f.detectChanges();
     expect(createEntity).toHaveBeenCalledOnce();
-    expect(createEntity).toHaveBeenCalledWith(project.ref, { fields: [], id: 'CustomerOrders', title: 'Customer orders' });
+    expect(createEntity).toHaveBeenCalledWith(project.ref, {
+      fields: [],
+      id: 'CustomerOrders',
+      title: 'Customer orders',
+    });
     expect(createButton(f).disabled).toBe(true);
     expect(createButton(f).querySelector('ion-spinner')).not.toBeNull();
     response.next({ id: 'CustomerOrders', dbo: { title: 'Customer orders' } });
-    expect(goEntity).toHaveBeenCalledWith(project, { id: 'CustomerOrders', title: 'Customer orders' });
+    expect(goEntity).toHaveBeenCalledWith(project, {
+      id: 'CustomerOrders',
+      title: 'Customer orders',
+    });
   });
 
   it('shows a failed create next to the button and lets the user try again', async () => {
@@ -116,7 +145,9 @@ describe('EntityEditPage create form (real template)', () => {
     createButton(f).click();
     await f.whenStable();
     f.detectChanges();
-    expect(el(f).querySelector('[data-testid="create-error"]')?.outerHTML).toContain('could not be created');
+    expect(
+      el(f).querySelector('[data-testid="create-error"]')?.outerHTML,
+    ).toContain('could not be created');
     expect(createButton(f).disabled).toBe(false);
     expect(goEntity).not.toHaveBeenCalled();
   });
@@ -125,30 +156,35 @@ describe('EntityEditPage create form (real template)', () => {
     const f = await mount();
     expect(el(f).querySelector('[data-testid="entity-id"]')).toBeNull();
     await typeName(f, 'Customer orders');
-    expect(el(f).querySelector('[data-testid="entity-id"]')?.outerHTML).toContain('ID: CustomerOrders');
+    expect(
+      el(f).querySelector('[data-testid="entity-id"]')?.outerHTML,
+    ).toContain('ID: CustomerOrders');
   });
 
   it.each([
     ['Order', 'order'],
     ['CustomerOrders', 'Customer orders'],
     ['CustomerOrders', 'customer-orders'],
-  ])('refuses to overwrite the existing entity %s by creating "%s"', async (existingId, typed) => {
-    const f = await mount();
-    getAllEntities.mockReturnValue(of([{ id: existingId, dbo: {} }]));
-    await typeName(f, typed);
-    createButton(f).click();
-    await f.whenStable();
-    f.detectChanges();
-    expect(getAllEntities).toHaveBeenLastCalledWith(project.ref, true);
-    expect(createEntity).not.toHaveBeenCalled();
-    expect(el(f).querySelector('[data-testid="name-error"]')?.outerHTML).toContain(
-      `An entity with ID ${existingId} already exists`,
-    );
-    expect(createButton(f).disabled).toBe(true);
-    // another name is fine again
-    await typeName(f, 'Invoice');
-    expect(createButton(f).disabled).toBe(false);
-  });
+  ])(
+    'refuses to overwrite the existing entity %s by creating "%s"',
+    async (existingId, typed) => {
+      const f = await mount();
+      getAllEntities.mockReturnValue(of([{ id: existingId, dbo: {} }]));
+      await typeName(f, typed);
+      createButton(f).click();
+      await f.whenStable();
+      f.detectChanges();
+      expect(getAllEntities).toHaveBeenLastCalledWith(project.ref, true);
+      expect(createEntity).not.toHaveBeenCalled();
+      expect(
+        el(f).querySelector('[data-testid="name-error"]')?.outerHTML,
+      ).toContain(`An entity with ID ${existingId} already exists`);
+      expect(createButton(f).disabled).toBe(true);
+      // another name is fine again
+      await typeName(f, 'Invoice');
+      expect(createButton(f).disabled).toBe(false);
+    },
+  );
 
   it('reads the entity IDs again at create time, so an entity added since the page opened is found', async () => {
     const f = await mount();
@@ -158,7 +194,9 @@ describe('EntityEditPage create form (real template)', () => {
     await f.whenStable();
     f.detectChanges();
     expect(createEntity).not.toHaveBeenCalled();
-    expect(el(f).querySelector('[data-testid="name-error"]')?.outerHTML).toContain('ID ORDER already exists');
+    expect(
+      el(f).querySelector('[data-testid="name-error"]')?.outerHTML,
+    ).toContain('ID ORDER already exists');
   });
 
   it('creates nothing when the existing entities cannot be read', async () => {
@@ -169,18 +207,26 @@ describe('EntityEditPage create form (real template)', () => {
     await f.whenStable();
     f.detectChanges();
     expect(createEntity).not.toHaveBeenCalled();
-    expect(el(f).querySelector('[data-testid="create-error"]')?.outerHTML).toContain('nothing was created');
+    expect(
+      el(f).querySelector('[data-testid="create-error"]')?.outerHTML,
+    ).toContain('nothing was created');
     expect(createButton(f).disabled).toBe(false);
   });
 
   it('caps the name at 128 characters and rejects a name whose ID would be longer', async () => {
     const f = await mount();
-    expect(el(f).querySelector('ion-input[label="Name"]')?.getAttribute('maxlength')).toBe('128');
+    expect(
+      el(f).querySelector('ion-input[label="Name"]')?.getAttribute('maxlength'),
+    ).toBe('128');
     await typeName(f, 'a'.repeat(129));
-    el(f).querySelector('ion-input[label="Name"]')?.dispatchEvent(new CustomEvent('ionBlur'));
+    el(f)
+      .querySelector('ion-input[label="Name"]')
+      ?.dispatchEvent(new CustomEvent('ionBlur'));
     f.detectChanges();
     expect(f.componentInstance.entityId().length).toBeGreaterThan(128);
-    expect(el(f).querySelector('[data-testid="name-error"]')?.outerHTML).toContain('too long');
+    expect(
+      el(f).querySelector('[data-testid="name-error"]')?.outerHTML,
+    ).toContain('too long');
     expect(createButton(f).disabled).toBe(true);
   });
 
@@ -195,13 +241,21 @@ describe('EntityEditPage create form (real template)', () => {
 
   it('tells a 400 from the agent apart from a connection failure', async () => {
     const f = await mount();
-    createEntity.mockReturnValue(throwError(() => ({ status: 400, error: { message: 'entity ID is not valid' } })));
+    createEntity.mockReturnValue(
+      throwError(() => ({
+        status: 400,
+        error: { message: 'entity ID is not valid' },
+      })),
+    );
     await typeName(f, 'Customer');
     createButton(f).click();
     await f.whenStable();
     f.detectChanges();
-    const message = el(f).querySelector('[data-testid="create-error"]')?.outerHTML ?? '';
-    expect(message).toContain('did not accept this entity: entity ID is not valid');
+    const message =
+      el(f).querySelector('[data-testid="create-error"]')?.outerHTML ?? '';
+    expect(message).toContain(
+      'did not accept this entity: entity ID is not valid',
+    );
     expect(message).not.toContain('connection');
   });
 
@@ -209,13 +263,316 @@ describe('EntityEditPage create form (real template)', () => {
     const f = await mount('Customer');
     expect(el(f).innerHTML).not.toContain('Save');
     expect(createButton(f)).toBeNull();
-    expect(Array.from(el(f).querySelectorAll('ion-button')).map((b) => b.innerHTML.trim())).not.toContain('Save changes');
+    expect(
+      Array.from(el(f).querySelectorAll('ion-button')).map((b) =>
+        b.innerHTML.trim(),
+      ),
+    ).not.toContain('Save changes');
+    expect(
+      el(f).querySelector('[data-testid="entity-create-unavailable"]')
+        ?.textContent,
+    ).toContain('Editing entity files is not available');
+    f.componentInstance.createEntity();
+    expect(getAllEntities).not.toHaveBeenCalled();
+    expect(createEntity).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { storeId: 'firestore', projectId: 'p' },
+    { storeId: 'firestore', projectId: 'p', spaceID: 'space' },
+    { storeId: 'localhost:8989', projectId: 'p', branch: 'main' },
+    {
+      storeId: 'localhost:8989',
+      projectId: 'p',
+      branch: 'main',
+      projectApi: 'local' as const,
+    },
+    { storeId: 'github.com', projectId: 'repo@owner@folder' },
+    {
+      storeId: 'github.com',
+      projectId: 'repo@owner@folder',
+      branch: 'main',
+      projectApi: 'cloud' as const,
+    },
+    { storeId: 'unknown', projectId: 'p' },
+  ])(
+    'refuses an unsupported creation connection before discovery or write: %o',
+    async (ref) => {
+      const f = await mount(null, { ref });
+      expect(
+        el(f).querySelector('[data-testid="entity-create-unavailable"]')
+          ?.textContent,
+      ).toContain('not available');
+      expect(
+        (
+          el(f).querySelector('ion-input') as HTMLElement & {
+            disabled: boolean;
+          }
+        ).disabled,
+      ).toBe(true);
+      expect(createButton(f).disabled).toBe(true);
+      // A stale event or a caller invoking the method directly cannot bypass the template.
+      f.componentInstance.entity.set({
+        id: 'Customer',
+        title: 'Customers',
+        fields: [],
+      });
+      f.componentInstance.createEntity();
+      await f.componentInstance.addProperty(new Event('click'));
+      expect(getAllEntities).not.toHaveBeenCalled();
+      expect(createEntity).not.toHaveBeenCalled();
+      expect(goEntity).not.toHaveBeenCalled();
+      expect(popover.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not dispatch a pending legacy create after selection changes to a branch-qualified project', async () => {
+    const f = await mount();
+    const discovery = new Subject<
+      { id: string; dbo: Record<string, never> }[]
+    >();
+    getAllEntities.mockReturnValue(discovery);
+    await typeName(f, 'Customer');
+    f.componentInstance.createEntity();
+    expect(createEntity).not.toHaveBeenCalled();
+    projects.next({
+      ref: { ...project.ref, branch: 'main', projectApi: 'local' },
+    });
+    discovery.next([]);
+    await f.whenStable();
+    expect(createEntity).not.toHaveBeenCalled();
+    expect(goEntity).not.toHaveBeenCalled();
+    expect(f.componentInstance.creating()).toBe(false);
+    expect(
+      el(f).querySelector('[data-testid="entity-create-unavailable"]')
+        ?.textContent,
+    ).toContain('not available');
+  });
+  it.each(['leave', 'destroy'])(
+    'does not dispatch a pending local discovery after %s, including a later cached return',
+    async (action) => {
+      const f = await mount();
+      const discovery = new Subject<
+        { id: string; dbo: Record<string, never> }[]
+      >();
+      getAllEntities.mockReturnValue(discovery);
+      await typeName(f, 'Customer');
+      f.componentInstance.createEntity();
+      if (action === 'destroy') f.destroy();
+      else {
+        f.componentInstance.ionViewWillLeave();
+        f.componentInstance.ionViewWillEnter();
+      }
+      discovery.next([]);
+      expect(createEntity).not.toHaveBeenCalled();
+      expect(goEntity).not.toHaveBeenCalled();
+    },
+  );
+  it('does not navigate from an old local receipt after a cached leave and return', async () => {
+    const f = await mount();
+    const receipt = new Subject<{ id: string; dbo: { title: string } }>();
+    createEntity.mockReturnValue(receipt);
+    await typeName(f, 'Customer');
+    f.componentInstance.createEntity();
+    expect(createEntity).toHaveBeenCalledOnce();
+    f.componentInstance.ionViewWillLeave();
+    f.componentInstance.ionViewWillEnter();
+    receipt.next({ id: 'Customer', dbo: { title: 'Customers' } });
+    expect(goEntity).not.toHaveBeenCalled();
+    expect(f.componentInstance.entity().title).toBe('Customer');
+  });
+  it.each(['leave', 'destroy', 'foreign-project'])(
+    'removes only its unpresented popover when the factory resolves after %s',
+    async (transition) => {
+      const f = await mount();
+      const owned = {
+        present: vi.fn().mockResolvedValue(undefined),
+        remove: vi.fn(),
+        onDidDismiss: vi
+          .fn()
+          .mockResolvedValue({
+            role: 'save',
+            data: { id: 'OldField', type: 'string' },
+          }),
+      };
+      let resolveFactory: (value: typeof owned) => void = () => undefined;
+      popover.create.mockReturnValue(
+        new Promise<typeof owned>((resolve) => {
+          resolveFactory = resolve;
+        }),
+      );
+      const draft = f.componentInstance.entity();
+      const opening = f.componentInstance.addProperty(new Event('click'));
+      if (transition === 'destroy') f.destroy();
+      else if (transition === 'leave') {
+        f.componentInstance.ionViewWillLeave();
+        f.componentInstance.ionViewWillEnter();
+      } else projects.next({ ref: { ...project.ref, projectId: 'other' } });
+      resolveFactory(owned);
+      await opening;
+      expect(owned.present).not.toHaveBeenCalled();
+      expect(owned.onDidDismiss).not.toHaveBeenCalled();
+      expect(owned.remove).toHaveBeenCalledOnce();
+      expect(f.componentInstance.entity()).toBe(draft);
+      expect(createEntity).not.toHaveBeenCalled();
+      expect(goEntity).not.toHaveBeenCalled();
+    },
+  );
+  it('presents a deferred popover for the same current visit and retains its ordinary saved field', async () => {
+    const f = await mount();
+    const field = { id: 'Code', type: 'string' as const };
+    const owned = {
+      present: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn(),
+      onDidDismiss: vi.fn().mockResolvedValue({ role: 'save', data: field }),
+    };
+    let resolveFactory: (value: typeof owned) => void = () => undefined;
+    popover.create.mockReturnValue(
+      new Promise<typeof owned>((resolve) => {
+        resolveFactory = resolve;
+      }),
+    );
+    const opening = f.componentInstance.addProperty(new Event('click'));
+    resolveFactory(owned);
+    await opening;
+    expect(owned.present).toHaveBeenCalledOnce();
+    expect(owned.remove).not.toHaveBeenCalled();
+    expect(f.componentInstance.entity().fields).toEqual([field]);
+  });
+  it('keeps an actual property-dialog pattern in the draft and refuses it before discovery or write', async () => {
+    const f = await mount();
+    await typeName(f, 'Customer');
+    dismissal = {
+      role: 'save',
+      data: { id: 'Name', type: 'string', namePattern: { regexp: '^name$' } },
+    };
+    await f.componentInstance.addProperty(new Event('click'));
+    await f.whenStable();
+    const draft = f.componentInstance.entity();
+    getAllEntities.mockClear();
+    expect(
+      el(f).querySelector('[data-testid="entity-metadata-unavailable"]')
+        ?.textContent,
+    ).toContain('draft is retained');
+    expect(createButton(f).disabled).toBe(true);
+    f.componentInstance.createEntity();
+    expect(getAllEntities).not.toHaveBeenCalled();
+    expect(createEntity).not.toHaveBeenCalled();
+    expect(f.componentInstance.entity()).toBe(draft);
+    expect(draft.fields[0].namePattern).toEqual({ regexp: '^name$' });
+    f.componentInstance.deleteField('Name');
+    await f.whenStable();
+    expect(f.componentInstance.draftMetadataError()).toBeUndefined();
+    expect(createButton(f).disabled).toBe(false);
+  });
+  it.each([
+    { extends: { def: 'https://example.test/entity' } },
+    {
+      options: {
+        sources: [
+          {
+            url: 'https://example.test/data',
+            source: 'original',
+            contentType: 'json' as const,
+            mapping: {},
+          },
+        ],
+      },
+    },
+    { customDeclaration: false },
+    {
+      fields: [
+        {
+          id: 'Name',
+          type: 'string' as const,
+          checks: [{ type: 'regexp' as const, value: '^name$' }],
+        },
+      ],
+    },
+    {
+      fields: [
+        {
+          id: 'Name',
+          type: 'string' as const,
+          mappings: [
+            {
+              source: 'db',
+              collection: 'Customer',
+              column: 'Name',
+              customMeaning: 'retained',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      fields: [
+        {
+          id: 'Name',
+          type: 'string' as const,
+          namePatterns: [
+            { type: 'exact', value: 'Name', customMeaning: 'retained' },
+          ],
+        },
+      ],
+    },
+  ])(
+    'does not silently discard unknown nondefault metadata from a local draft: %o',
+    async (metadata) => {
+      const f = await mount();
+      await typeName(f, 'Customer');
+      const draft = { ...f.componentInstance.entity(), ...metadata };
+      f.componentInstance.entity.set(draft);
+      getAllEntities.mockClear();
+      f.componentInstance.createEntity();
+      await f.whenStable();
+      expect(createEntity).not.toHaveBeenCalled();
+      expect(getAllEntities).not.toHaveBeenCalled();
+      expect(f.componentInstance.entity()).toBe(draft);
+      expect(
+        el(f).querySelector('[data-testid="entity-metadata-unavailable"]')
+          ?.textContent,
+      ).toContain('Nothing was sent');
+    },
+  );
+  it('keeps representable canonical patterns and physical mappings unchanged in the existing local create body', async () => {
+    const f = await mount();
+    const draft = {
+      title: 'Customer',
+      fields: [
+        {
+          id: 'Name',
+          type: 'string' as const,
+          isKeyField: true,
+          namePatterns: [
+            { type: 'exact', value: 'Name', caseSensitive: false },
+          ],
+          mappings: [{ source: 'db', collection: 'Customer', column: 'Name' }],
+        },
+      ],
+    };
+    f.componentInstance.entity.set(draft);
+    createEntity.mockReturnValue(
+      of({ id: 'Customer', dbo: { title: 'Customer' } }),
+    );
+    expect(f.componentInstance.draftMetadataError()).toBeUndefined();
+    f.componentInstance.createEntity();
+    expect(createEntity).toHaveBeenCalledWith(project.ref, {
+      ...draft,
+      id: 'Customer',
+    });
+    expect(f.componentInstance.entity()).toBe(draft);
   });
 
   describe('adding a property', () => {
     const addButton = (f: ComponentFixture<unknown>) =>
-      Array.from(el(f).querySelectorAll('ion-item-divider ion-button')).find((b) => b.innerHTML.includes('Add')) as HTMLElement;
-    const properties = (f: ComponentFixture<unknown>) => Array.from(el(f).querySelectorAll('ion-list ion-item')).map((i) => i.innerHTML);
+      Array.from(el(f).querySelectorAll('ion-item-divider ion-button')).find(
+        (b) => b.innerHTML.includes('Add'),
+      ) as HTMLElement;
+    const properties = (f: ComponentFixture<unknown>) =>
+      Array.from(el(f).querySelectorAll('ion-list ion-item')).map(
+        (i) => i.innerHTML,
+      );
 
     it('adds nothing when the dialog is cancelled or dismissed', async () => {
       const f = await mount();
@@ -237,9 +594,13 @@ describe('EntityEditPage create form (real template)', () => {
       addButton(f).click();
       await f.whenStable();
       f.detectChanges();
-      expect(f.componentInstance.entity().fields).toEqual([{ id: 'Name', type: 'string' }]);
+      expect(f.componentInstance.entity().fields).toEqual([
+        { id: 'Name', type: 'string' },
+      ]);
       expect(properties(f)[0]).toContain('Name');
-      (el(f).querySelector('ion-list ion-buttons ion-button') as HTMLElement).click();
+      (
+        el(f).querySelector('ion-list ion-buttons ion-button') as HTMLElement
+      ).click();
       f.detectChanges();
       expect(f.componentInstance.entity().fields).toEqual([]);
     });
@@ -257,15 +618,23 @@ describe('EntityEditPage provides its own services', () => {
         provideHttpClientTesting(),
         // The app supplies auth and Firestore; the page itself must supply EntityService and what it needs.
         { provide: ProjectAssetsReadService, useValue: {} },
-        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: { get: () => null } } } },
-        { provide: DatatugNavContextService, useValue: { currentProject: of(undefined) } },
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { paramMap: { get: () => null } } },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: { currentProject: of(undefined) },
+        },
         { provide: DatatugNavService, useValue: { goEntity: vi.fn() } },
         { provide: PopoverController, useValue: { create: vi.fn() } },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(EntityEditPageComponent);
     expect(() => fixture.detectChanges()).not.toThrow();
-    expect(fixture.debugElement.injector.get(EntityService)).toBeInstanceOf(EntityService);
+    expect(fixture.debugElement.injector.get(EntityService)).toBeInstanceOf(
+      EntityService,
+    );
   });
 });
 
@@ -294,7 +663,9 @@ describe('EntityEditPage re-targets the back button once the project arrives (zo
     currentProject$ = new Subject<IProjectContext | undefined>();
 
     TestBed.overrideComponent(EntityEditPageComponent, {
-      remove: { imports: [DatatugServicesStoreModule, DatatugServicesUnsortedModule] },
+      remove: {
+        imports: [DatatugServicesStoreModule, DatatugServicesUnsortedModule],
+      },
     });
     await TestBed.configureTestingModule({
       imports: [EntityEditPageComponent],
@@ -316,14 +687,20 @@ describe('EntityEditPage re-targets the back button once the project arrives (zo
             currentEnv: of(undefined),
           },
         },
-        { provide: EntityService, useValue: { createEntity: vi.fn(), getAllEntities: vi.fn(() => of([])) } },
+        {
+          provide: EntityService,
+          useValue: {
+            createEntity: vi.fn(),
+            getAllEntities: vi.fn(() => of([])),
+          },
+        },
         { provide: DatatugNavService, useValue: { goEntity: vi.fn() } },
         { provide: PopoverController, useValue: { create: vi.fn() } },
       ],
     })
       // The component imports a module that provides EntityService locally.
       // Override that provider too; keep the real Ionic template for this repaint regression.
-      .overrideProvider(EntityService, {useValue: {createEntity: vi.fn()}})
+      .overrideProvider(EntityService, { useValue: { createEntity: vi.fn() } })
       .compileComponents();
 
     fixture = TestBed.createComponent(EntityEditPageComponent);
