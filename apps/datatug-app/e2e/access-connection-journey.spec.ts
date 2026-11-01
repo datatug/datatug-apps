@@ -100,6 +100,29 @@ function networkDiagnostics() {
 }
 
 type HelperReadiness = 'ready' | 'deadline' | 'probe-timeout' | 'probe-failed';
+type PageCreationFailure = 'timeout' | 'target-closed' | 'page-closed' | 'target-crashed' | 'protocol' | 'other';
+
+function pageCreationFailure(error: unknown): PageCreationFailure {
+  // Classify only pinned Playwright names/fixed fragments in memory. Never
+  // return or retain its raw error, cause, stack, browser logs or message.
+  if (!(error instanceof Error)) return 'other';
+  if (error.name === 'TimeoutError') return 'timeout';
+  if (error.message.includes('Target page, context or browser has been closed')) return 'target-closed';
+  if (error.message.includes('Page has been closed.')) return 'page-closed';
+  if (error.message.includes('Target crashed') || error.message.includes('Page crashed')) return 'target-crashed';
+  if (error.message.includes('Protocol error (')) return 'protocol';
+  return 'other';
+}
+
+function numericBrowserVersion(value: string): string | undefined {
+  return /^[0-9]{1,3}(?:\.[0-9]{1,5}){1,3}$/.test(value) ? value : undefined;
+}
+
+function pageCreationRPC(error: unknown) {
+  if (!(error instanceof Error)) return 'other';
+  const methods = ['Target.createTarget', 'Target.attachToTarget', 'Target.setAutoAttach', 'Page.enable', 'Runtime.enable'] as const;
+  return methods.find((method) => error.message.includes(`Protocol error (${method}):`)) ?? 'other';
+}
 
 // Transport synchronization only: the emulator can buffer an earlier click.
 // Never start a second read while a prior probe remains unresolved. A timed-out
@@ -226,6 +249,25 @@ function assertDiagnosticControls() {
   expect(JSON.stringify(counters.summary())).not.toContain('private');
   for (let i = 0; i < 4096; i++) counters.response(idp, 200);
   expect(counters.summary()).toMatchObject({ responses: { 'auth-idp:200': 2043 }, observed: 2048, omitted: 2048 });
+  const timeout = new Error('private-sentinel');
+  timeout.name = 'TimeoutError';
+  expect(pageCreationFailure(timeout)).toBe('timeout');
+  for (const [message, expected] of [
+    ['Target page, context or browser has been closed\nprivate-sentinel', 'target-closed'],
+    ['Page has been closed. private-sentinel', 'page-closed'],
+    ['Target crashed private-sentinel', 'target-crashed'],
+    ['Page crashed private-sentinel', 'target-crashed'],
+    ['Protocol error (Target.createTarget): private-sentinel', 'protocol'],
+    ['private-sentinel', 'other'],
+  ]) expect(pageCreationFailure(new Error(message))).toBe(expected);
+  expect(pageCreationFailure({ message: 'private-sentinel' })).toBe('other');
+  for (const method of ['Target.createTarget', 'Target.attachToTarget', 'Target.setAutoAttach', 'Page.enable', 'Runtime.enable']) {
+    expect(pageCreationRPC(new Error(`Protocol error (${method}): private-sentinel`))).toBe(method);
+  }
+  expect(pageCreationRPC(new Error('Protocol error (private-sentinel): private-sentinel'))).toBe('other');
+  expect(pageCreationRPC('private-sentinel')).toBe('other');
+  expect(numericBrowserVersion('156.0.8078.4')).toBe('156.0.8078.4');
+  for (const value of ['Chrome/156.0.8078.4', 'private-sentinel', '1.2 private-sentinel', '1.2.3.4.5', '1234.1']) expect(numericBrowserVersion(value)).toBeUndefined();
 }
 
 async function assertHelperWaitControls() {
@@ -488,6 +530,19 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
   const denials = new Map<BootstrapDenial, number>();
   const network = networkDiagnostics();
   const signIns: object[] = [];
+  const pageLifecycle = {
+    version: numericBrowserVersion(browser.version()), initiallyConnected: browser.isConnected(),
+    disconnected: 0, contexts: 0, contextCloses: 0, pages: 0, pageCloses: 0, pageCrashes: 0,
+    firstPageAttempted: false, firstPageCreated: false,
+    firstPageFailure: undefined as PageCreationFailure | undefined,
+    firstPageRPC: undefined as ReturnType<typeof pageCreationRPC> | undefined,
+    connectedAtFailure: undefined as boolean | undefined, contextClosedAtFailure: undefined as boolean | undefined,
+  };
+  const countLifecycle = (field: 'disconnected' | 'contexts' | 'contextCloses' | 'pages' | 'pageCloses' | 'pageCrashes') => {
+    pageLifecycle[field] = Math.min(8, pageLifecycle[field] + 1);
+  };
+  const disconnected = () => countLifecycle('disconnected');
+  browser.on('disconnected', disconnected);
   // Fixed milestone labels and explicitly selected non-secret evidence permit
   // diagnosis without retaining raw browser/CLI/auth diagnostics.
   const milestones: object[] = [];
@@ -500,6 +555,13 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
   const context = async () => {
     const value = await browser.newContext();
     contexts.push(value);
+    countLifecycle('contexts');
+    value.on('close', () => countLifecycle('contextCloses'));
+    value.on('page', (page) => {
+      countLifecycle('pages');
+      page.on('close', () => countLifecycle('pageCloses'));
+      page.on('crash', () => countLifecycle('pageCrashes'));
+    });
     const bootstrap = staticBootstrapBudget((reason) => denials.set(reason, (denials.get(reason) ?? 0) + 1));
     // Passive metadata only. No response bodies, console values or handlers
     // for auth state, relay messages or dialogs are installed.
@@ -534,7 +596,18 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const ref = { storeId: 'firestore', ...scope };
     const access = `${projectUrl(ref, 'access')}?connectionId=${scope.connectionId}`;
     const ownerContext = await context();
-    const owner = await ownerContext.newPage();
+    let owner: Page;
+    pageLifecycle.firstPageAttempted = true;
+    try {
+      owner = await ownerContext.newPage();
+      pageLifecycle.firstPageCreated = true;
+    } catch (error) {
+      pageLifecycle.firstPageFailure = pageCreationFailure(error);
+      if (pageLifecycle.firstPageFailure === 'protocol') pageLifecycle.firstPageRPC = pageCreationRPC(error);
+      pageLifecycle.connectedAtFailure = browser.isConnected();
+      pageLifecycle.contextClosedAtFailure = ownerContext.isClosed();
+      throw new Error('Owned browser page creation failed');
+    }
     await googleSignIn(owner, 'access-owner@example.test', 'protected_project_owner', (phase) => record(`owner-${phase}`),
       (snapshot) => signIns.push({ attempt: 'owner', ...snapshot }));
     record('owner-signed-in');
@@ -639,9 +712,13 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     expect({ exit: status.exit, bytes: status.stdout.length, missing: status.missing }).toEqual({ exit: 1, bytes: 0, missing: true });
     record('browser-and-cli-logout-credential-missing');
   } finally {
+    // Snapshot before expected teardown events; persist only after cleanup.
+    const failureFacts = { ...pageLifecycle, connectedBeforeCleanup: browser.isConnected(),
+      openContextsBeforeCleanup: contexts.filter((value) => !value.isClosed()).length };
+    browser.off('disconnected', disconnected);
     if (loggedIn) await cli(['auth', 'product', 'logout', ...productArgs]).done;
     for (const child of children) child.kill('SIGKILL');
     await Promise.all(contexts.map((value) => value.close()));
-    record('network-guard-summary', { refused: Object.fromEntries(denials), signIns, network: network.summary() });
+    record('network-guard-summary', { refused: Object.fromEntries(denials), signIns, network: network.summary(), pageLifecycle: failureFacts });
   }
 });

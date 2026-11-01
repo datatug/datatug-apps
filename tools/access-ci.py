@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import secrets
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -201,6 +202,13 @@ def stop_owned(owner):
         return False
 
 
+def headed_playwright_command():
+    require(all(shutil.which(name) for name in ('xvfb-run', 'Xvfb', 'xauth')),
+            'headed-browser-prerequisite-missing')
+    return ['xvfb-run', '-a', '--server-args=-screen 0 1280x1024x24 -nolisten tcp',
+            'pnpm', 'nx', 'run', 'datatug-app:e2e-access', '--skip-nx-cache']
+
+
 def inside():
     private = Path(os.environ['DATATUG_ACCESS_PRIVATE_DIR'])
     report = Path(os.environ['DATATUG_ACCESS_REPORT_DIR'])
@@ -210,7 +218,8 @@ def inside():
                DATATUG_ACCESS_DEMO_CA_OUT=str(private / 'fixture-ca.pem'),
                DATATUG_ACCESS_CA=str(private / 'fixture-ca.pem'),
                GOMAXPROCS='2', NX_DAEMON='false', NX_PARALLEL='1',
-               NODE_OPTIONS='--max-old-space-size=1536')
+               NODE_OPTIONS='--max-old-space-size=1536', TMPDIR=str(private))
+    play_command = headed_playwright_command()
     fixture = Owned([os.environ['DATATUG_ACCESS_FIXTURE'],
                      '-test.run=^TestAccessDemoServer$', '-test.count=1',
                      '-test.timeout=12m', '-test.v'], env=env, cwd=private)
@@ -227,8 +236,11 @@ def inside():
             except (OSError, ValueError):
                 return False
         await_condition(ready, 90, 'fixture-readiness-timeout')
-        play = Owned(['pnpm', 'nx', 'run', 'datatug-app:e2e-access', '--skip-nx-cache'],
-                     env=env, cwd=ROOT)
+        # Inherit the outer Firebase owner's exclusive group and256process cap.
+        # xvfb-run cleans its exact Xvfb PID on normal command exit; outer group
+        # TERM/KILL remains the authority if this inner owner exits abnormally.
+        # Starting a new session here would escape that outer cleanup fence.
+        play = Owned(play_command, env=env, cwd=ROOT)
         require(play.wait(360) == 0, 'browser-cli-journey-failed')
         raw_report = json.loads((private / 'playwright.json').read_text())
         # The existing shared oracle also runs; no auth-bearing report content
@@ -407,6 +419,25 @@ class ContractTests(unittest.TestCase):
                                      'GIT_CONFIG_VALUE_0': 'private',
                                      'DBUS_SESSION_BUS_ADDRESS': 'owned'}, clear=True):
             self.assertEqual(clean_environment(), {'DBUS_SESSION_BUS_ADDRESS': 'owned'})
+
+    def test_headed_prerequisites_fail_closed(self):
+        for missing in ('xvfb-run', 'Xvfb', 'xauth'):
+            with self.subTest(missing=missing), patch('shutil.which', side_effect=lambda name: None if name == missing else '/usr/bin/' + name):
+                with self.assertRaisesRegex(StageError, '^headed-browser-prerequisite-missing$'):
+                    headed_playwright_command()
+
+    def test_headed_child_inherits_outer_cleanup_group(self):
+        with patch('shutil.which', side_effect=lambda name: '/usr/bin/' + name), \
+                patch('subprocess.Popen') as spawn, patch('threading.Thread'):
+            command = headed_playwright_command()
+            owner = Owned(command, env={'TMPDIR': '/owned/private'}, cwd=ROOT)
+        self.assertEqual(command, ['xvfb-run', '-a',
+                                  '--server-args=-screen 0 1280x1024x24 -nolisten tcp',
+                                  'pnpm', 'nx', 'run', 'datatug-app:e2e-access', '--skip-nx-cache'])
+        self.assertFalse(owner.group)
+        self.assertFalse(spawn.call_args.kwargs['start_new_session'])
+        self.assertEqual(spawn.call_args.args[0], command)
+        self.assertEqual(spawn.call_args.kwargs['env']['TMPDIR'], '/owned/private')
 
     def test_cleanup_failure_is_not_success(self):
         failed = Mock()
