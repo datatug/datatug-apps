@@ -121,7 +121,27 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
         await observerWindow.happyDOM.close();
       }
     });
-    vi.stubGlobal('MutationObserver', observerWindow.MutationObserver);
+    let feedbackButton: HTMLElement | undefined;
+    let observerDelivered = false;
+    const RealMutationObserver = observerWindow.MutationObserver;
+    class FeedbackMutationObserver extends RealMutationObserver {
+      constructor(...args: ConstructorParameters<typeof RealMutationObserver>) {
+        const [callback] = args;
+        super((records, observer) => {
+          if (
+            records.some(
+              (record) =>
+                Object.is(record.target, feedbackButton) &&
+                record.attributeName === 'aria-busy',
+            )
+          ) {
+            observerDelivered = true;
+          }
+          callback.call(observer, records, observer);
+        });
+      }
+    }
+    vi.stubGlobal('MutationObserver', FeedbackMutationObserver);
     const fixture = configure('notAuthenticated');
     expect(
       fixture.nativeElement.querySelector('[data-testid="home-feedback"]'),
@@ -139,6 +159,7 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
     const button: HTMLElement = fixture.nativeElement.querySelector(
       '[data-testid="home-feedback"]',
     );
+    feedbackButton = button;
     expect(button.textContent).toContain('Suggest an improvement');
     // Ionic forwards ARIA attributes to its accessible native shadow button.
     const nativeButton = button.shadowRoot?.querySelector('button');
@@ -150,7 +171,18 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
     port.loading.set(true);
     await fixture.whenStable();
     await vi.waitFor(() =>
-      expect(nativeButton?.getAttribute('aria-busy')).toBe('true'),
+      expect(
+        nativeButton?.getAttribute('aria-busy'),
+        JSON.stringify({
+          ownerLoading: port.loading() === true,
+          hostBusy: button.getAttribute('aria-busy') === 'true',
+          nativeBusy: nativeButton?.getAttribute('aria-busy') === 'true',
+          currentNode:
+            nativeButton === button.shadowRoot?.querySelector('button'),
+          isConnected: nativeButton?.isConnected === true,
+          observerDelivered,
+        }),
+      ).toBe('true'),
     );
     button.click();
     expect(port.open).toHaveBeenCalledTimes(1);
