@@ -20,6 +20,7 @@ test('engine loading: failed download offers an explicit retry with the complete
   });
   await page.goto('/sql/');
   const query = page.getByRole('textbox', { name: 'Query', exact: true });
+  const navigation = page.locator('.mobile-workspace-navigation');
   const sql = 'SELECT 33 AS preserved_after_download_failure;';
   await query.fill(sql);
   await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
@@ -31,12 +32,15 @@ test('engine loading: failed download offers an explicit retry with the complete
   await expect(page.locator('.results-card')).toContainText(
     'Your SQL and seed data are preserved.',
   );
-  await page.getByRole('tab', { name: 'Editors', exact: true }).click();
+  await navigation.locator('ion-segment-button[value=editors]').click();
+  await expect(
+    navigation.getByRole('tab', { name: 'Editors', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
   await expect(query).toHaveText(sql);
-  await page
-    .locator('.mobile-workspace-navigation')
-    .getByRole('tab', { name: 'Results', exact: true })
-    .click();
+  await navigation.locator('ion-segment-button[value=results]').click();
+  await expect(
+    navigation.getByRole('tab', { name: 'Results', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
   await retry.click();
   await expect(page.locator('.result-summary')).toContainText('1 rows', {
     timeout: 65_000,
@@ -45,7 +49,10 @@ test('engine loading: failed download offers an explicit retry with the complete
     page.locator('.ag-cell[col-id=c0]').filter({ hasText: /^33$/ }),
   ).toBeVisible();
   await expect(retry).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Editors', exact: true }).click();
+  await navigation.locator('ion-segment-button[value=editors]').click();
+  await expect(
+    navigation.getByRole('tab', { name: 'Editors', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
   await expect(query).toHaveText(sql);
 });
 for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
@@ -53,6 +60,7 @@ for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
     page,
     context,
   }, testInfo) => {
+    const navigation = page.locator('.mobile-workspace-navigation');
     let release!: () => void,
       seen!: () => void,
       held = false;
@@ -162,8 +170,12 @@ for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
       await expect(page.locator('.engine-progress[role=status]')).toHaveCount(
         0,
       );
-      if (ru)
-        await page.getByRole('tab', { name: 'Редакторы', exact: true }).click();
+      if (ru) {
+        await navigation.locator('ion-segment-button[value=editors]').click();
+        await expect(
+          navigation.getByRole('tab', { name: 'Редакторы', exact: true }),
+        ).toHaveAttribute('aria-selected', 'true');
+      }
       await page
         .getByRole('textbox', { name: ru ? 'Запрос' : 'Query', exact: true })
         .fill('SELECT 1 AS recovered;');

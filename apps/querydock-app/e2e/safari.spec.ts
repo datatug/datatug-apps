@@ -6,7 +6,8 @@ test('Safari: mobile Editors and Results retain mounted editor state and real re
   await page.setViewportSize({ width: 390, height: 664 });
   await page.goto('/sql/');
   const query = page.getByRole('textbox', { name: 'Query', exact: true });
-  await query.fill('SELECT 9 AS retained;');
+  const navigation = page.locator('.mobile-workspace-navigation');
+  await query.fill('SELECT 9 AS retained WHERE :minimum >= 0;');
   await query.evaluate((node) =>
     node.setAttribute('data-retained-editor', 'original'),
   );
@@ -16,18 +17,21 @@ test('Safari: mobile Editors and Results retain mounted editor state and real re
   });
   await expect(page.locator('.workbench')).not.toBeVisible();
   await expect(
-    page.getByRole('tab', { name: 'Results', exact: true }).first(),
+    navigation.getByRole('tab', { name: 'Results', exact: true }),
   ).toHaveAttribute('aria-selected', 'true');
   const cell = page.locator('.ag-cell[col-id=c0]').filter({ hasText: /^9$/ });
   await expect(cell).toBeInViewport();
-  await page.getByRole('tab', { name: 'Editors', exact: true }).click();
-  await expect(query).toHaveText('SELECT 9 AS retained;');
+  await navigation.locator('ion-segment-button[value=editors]').click();
+  await expect(
+    navigation.getByRole('tab', { name: 'Editors', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await expect(query).toHaveText('SELECT 9 AS retained WHERE :minimum >= 0;');
   await expect(query).toHaveAttribute('data-retained-editor', 'original');
   await expect(page.locator('.results-card')).not.toBeVisible();
-  await page
-    .locator('.mobile-workspace-navigation')
-    .getByRole('tab', { name: 'Results', exact: true })
-    .click();
+  await navigation.locator('ion-segment-button[value=results]').click();
+  await expect(
+    navigation.getByRole('tab', { name: 'Results', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
   await expect(cell).toBeInViewport();
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.locator('.workbench')).toBeVisible();
@@ -423,8 +427,13 @@ test('Safari: completed footer Run respects deliberate query focus', async ({
     await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
     await seen;
     await expect(page.locator('.footer-run ion-spinner')).toBeVisible();
-    if (isMobile)
-      await page.getByRole('tab', { name: 'Editors', exact: true }).click();
+    if (isMobile) {
+      const navigation = page.locator('.mobile-workspace-navigation');
+      await navigation.locator('ion-segment-button[value=editors]').click();
+      await expect(
+        navigation.getByRole('tab', { name: 'Editors', exact: true }),
+      ).toHaveAttribute('aria-selected', 'true');
+    }
     await query.click();
     await expect(query).toBeFocused();
     release();

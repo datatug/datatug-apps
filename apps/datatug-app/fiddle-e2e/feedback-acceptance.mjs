@@ -896,7 +896,11 @@ export async function feedbackAcceptance(
       await expect(launcher).toBeFocused();
       await validateRecordedWire(frame, element, 'theme-' + theme);
     }
-    await page.getByRole('tab', { name: 'Editors', exact: true }).click();
+    const navigation = page.locator('.mobile-workspace-navigation');
+    await navigation.locator('ion-segment-button[value=editors]').click();
+    await expect(
+      navigation.getByRole('tab', { name: 'Editors', exact: true }),
+    ).toHaveAttribute('aria-selected', 'true');
     await expect(query).toHaveText(c.sqlBefore ?? '');
     c.sqlPreservedAfterWidget = true;
     const rerunSQL = (c.sqlBefore ?? '').replace('n<60', 'n<59');

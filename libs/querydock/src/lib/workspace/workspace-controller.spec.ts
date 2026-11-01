@@ -8,6 +8,7 @@ import type {
   QueryDockRunResult,
 } from '../execution';
 import { QueryDockWorkspaceController } from './workspace-controller';
+import { QueryDockWorkerController } from '../worker-controller';
 const fixture = () => validateSnapshot(vectors[0].snapshot);
 const result = (value: string): QueryDockRunResult => ({
   engine: 'sqlite',
@@ -192,6 +193,42 @@ describe('QueryDock UI execution and draft orchestration', () => {
 });
 
 describe('engine initialization presentation phase', () => {
+  it('keeps parameter preflight errors out of startup recovery while retaining genuine worker-start failures', async () => {
+    let workerCreations = 0;
+    const { repository } = setup();
+    const controller = new QueryDockWorkspaceController(
+      repository,
+      fixture(),
+      () => new QueryDockWorkerController(() => {
+        workerCreations++;
+        throw new Error('Worker could not start');
+      }),
+    );
+    await controller.initialize();
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 9 AS retained;',
+      parameters: { minimum: { type: 'number', value: 1 } },
+    }));
+    const before = exportSnapshot(controller.snapshot());
+    await controller.run();
+    expect(workerCreations).toBe(0);
+    expect(controller.error()).toContain('parameters: Unused or invalid parameter :minimum.');
+    expect(controller.failedPhase()).toBeNull();
+    expect(controller.phase()).toBeNull();
+    expect(controller.view()).toBe('messages');
+    expect(exportSnapshot(controller.snapshot())).toBe(before);
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 9 AS retained WHERE :minimum >= 0;',
+    }));
+    await controller.run();
+    expect(workerCreations).toBe(1);
+    expect(controller.error()).toContain('The database worker could not start.');
+    expect(controller.failedPhase()).toBe('initializing');
+    expect(controller.query().parameters.minimum).toEqual({ type: 'number', value: 1 });
+    controller.dispose();
+  });
   it('shows initializing before executor work, then running, and clears on completion', async () => {
     const { controller, requests, pending } = setup();
     await controller.initialize();

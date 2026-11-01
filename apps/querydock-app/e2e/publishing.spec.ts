@@ -238,8 +238,18 @@ test('publishing: two explicit saved revisions compare additions and removals wi
     name: 'Revision comparison',
     exact: true,
   });
-  await panel.getByLabel('Base revision', { exact: true }).selectOption('1');
-  await panel.getByLabel('Target revision', { exact: true }).selectOption('2');
+  const base = panel.getByRole('combobox', {
+    name: 'Base revision',
+    exact: true,
+  });
+  const targetRevision = panel.getByRole('combobox', {
+    name: 'Target revision',
+    exact: true,
+  });
+  await base.selectOption('1');
+  await targetRevision.selectOption('2');
+  await expect(base).toHaveValue('1');
+  await expect(targetRevision).toHaveValue('2');
   await panel
     .getByRole('button', { name: 'Compare saved revisions', exact: true })
     .click();

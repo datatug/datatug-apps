@@ -245,7 +245,11 @@ export class QueryDockWorkspaceController {
       };
       const message = `${failure.pane ?? 'engine'}${failure.line ? `:${failure.line}` : ''}: ${failure.message ?? 'Execution failed.'}`;
       this.error.set(message);
-      this.failedPhase.set(this.phase());
+      this.failedPhase.set(
+        failure.pane === 'parameters' && this.phase() === 'initializing'
+          ? null
+          : this.phase(),
+      );
       this.messages.set([message]);
       this.view.set('messages');
     } finally {
