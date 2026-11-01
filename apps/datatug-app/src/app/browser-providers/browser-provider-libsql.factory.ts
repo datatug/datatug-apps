@@ -28,8 +28,9 @@ import {
   type LibsqlKeyType,
   type LibsqlRelation,
 } from './browser-provider-libsql-session';
+import { libsqlBrowserProviderDefinition } from './browser-provider-definitions';
 
-const PROVIDER_ID = 'libsql';
+const PROVIDER_ID = libsqlBrowserProviderDefinition.id;
 /**
  * The browser runtime asks for at most its own 100-row logical page, but the
  * adapter's native default is 100 as well. Ask for the same declared bound the
@@ -412,31 +413,7 @@ async function connectLibsql(
  * bounded ordered read of that relation; a sample is never treated as proof.
  */
 export const libsqlBrowserProviderFactory: BrowserProviderFactory = Object.freeze({
-  id: PROVIDER_ID,
-  title: 'libSQL / Turso protocol (native table)',
-  summary:
-    'Read one known existing SQLite/libSQL table through the Hrana v3 HTTP protocol. Name the table, ordered columns, identity and its real storage class, and confirm the owner guarantees UNIQUE and NOT NULL. Read-only; no discovery, no SQL editor.',
-  credentials: Object.freeze([
-    Object.freeze({
-      id: 'token',
-      label: 'Read-only bearer token',
-      secret: true,
-      required: true,
-      placeholder: 'A short-lived reader token (a: "ro")',
-    }),
-  ]),
-  resource: Object.freeze({
-    resourceLabel: 'Table',
-    tableLabel: 'Table',
-    fieldLabel: 'Column',
-    resourcePlaceholder: 'The existing table or view name, for example items',
-  }),
-  configuredMetadata: 'libsql-known-relation',
-  capabilities: Object.freeze({
-    structuredTugQL: true,
-    pagination: 'cursor',
-    maxLimit: MAX_QUERY_LIMIT,
-  }),
+  ...libsqlBrowserProviderDefinition,
   testConnection: testLibsqlConnection,
   connect: connectLibsql,
 });

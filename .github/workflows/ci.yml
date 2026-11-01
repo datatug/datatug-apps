@@ -478,6 +478,7 @@ jobs:
           node --test tools/assert-playwright-report.test.mjs
           node --test tools/public-route-payload.test.cjs
           node --test tools/e2e-startup-contract.test.cjs
+          node --test tools/browser-provider-lazy.test.mjs tools/browser-provider-bundle-boundary.test.mjs
 
   test-main:
     needs: preflight
@@ -665,7 +666,10 @@ jobs:
       - name: Build the production bundle
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
-        run: pnpm nx run datatug-app:build:production
+        run: pnpm nx run datatug-app:build:production --stats-json
+
+      - name: Enforce browser and server adapter separation
+        run: node tools/check-browser-provider-bundles.mjs dist/apps/datatug-app/browser-stats.json
 
       - uses: actions/upload-artifact@v7
         with:
@@ -698,7 +702,10 @@ jobs:
       - name: Build the e2e-optimized bundle
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
-        run: pnpm nx run datatug-app:build:e2e-optimized
+        run: pnpm nx run datatug-app:build:e2e-optimized --stats-json
+
+      - name: Enforce browser and server adapter separation
+        run: node tools/check-browser-provider-bundles.mjs dist/apps/datatug-app/browser-stats.json
 
       - uses: actions/upload-artifact@v7
         with:

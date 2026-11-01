@@ -19,8 +19,9 @@ import {
   postgrestCredentialsOf,
   type PostgrestCredentials,
 } from './browser-provider-postgrest-auth';
+import { supabaseBrowserProviderDefinition } from './browser-provider-definitions';
 
-const PROVIDER_ID = 'supabase';
+const PROVIDER_ID = supabaseBrowserProviderDefinition.id;
 const MAX_QUERY_LIMIT = 1000;
 /** The adapter enforces the same simple-identifier rule. */
 const SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u;
@@ -356,38 +357,7 @@ async function connectSupabase(
  * boundaries; observed duplicates within this query's result are refused.
  */
 export const supabaseBrowserProviderFactory: BrowserProviderFactory = Object.freeze({
-  id: PROVIDER_ID,
-  title: 'Supabase (configured table)',
-  summary:
-    'Read one known Supabase/PostgREST table when the gateway hides API metadata. Name the table and columns, and confirm the owner guarantees a UNIQUE, NOT NULL identity. No discovery; use a publishable key and user token, never a server key.',
-  credentials: Object.freeze([
-    Object.freeze({
-      id: 'apiKey',
-      label: 'Publishable (anon) API key',
-      secret: false,
-      required: true,
-      placeholder: 'sb_publishable_… or the anon JWT',
-    }),
-    Object.freeze({
-      id: 'bearer',
-      label: 'User access token (bearer)',
-      secret: true,
-      required: true,
-      placeholder: 'The signed-in user’s token',
-    }),
-  ]),
-  resource: Object.freeze({
-    resourceLabel: 'Table',
-    tableLabel: 'Table',
-    fieldLabel: 'Column',
-    resourcePlaceholder: 'The exposed relation name, for example orders',
-  }),
-  configuredMetadata: 'postgrest-known-relation',
-  capabilities: Object.freeze({
-    structuredTugQL: true,
-    pagination: 'cursor',
-    maxLimit: MAX_QUERY_LIMIT,
-  }),
+  ...supabaseBrowserProviderDefinition,
   testConnection: testSupabaseConnection,
   connect: connectSupabase,
 });
