@@ -225,7 +225,7 @@ export class ProjectEnvironmentStateService {
   private nativeActiveEnvironments(ref: IProjectRef, state: EnvironmentState): Observable<IEnvironmentFull[]> {
     const branch = state.scope.resolvedBranch;
     if (typeof branch !== 'string' || !branch || branch.length > 256 ||
-        branch.trim() !== branch || /[\u0000-\u001f\u007f]/.test(branch) ||
+        branch.trim() !== branch || containsControlCharacters(branch) ||
         (ref.branch !== undefined && ref.branch !== branch))
       return throwError(() => new Error('The current environment branch could not be verified.'));
     // The native read independently verifies this checked-out branch and HEAD.
@@ -238,7 +238,7 @@ export class ProjectEnvironmentStateService {
         for (const row of rows) {
           const id = row?.id;
           if (typeof id !== 'string' || !id || id.length > 128 || id.trim() !== id ||
-              id === '.' || id === '..' || /[\\/\u0000-\u001f\u007f]/.test(id) ||
+              id === '.' || id === '..' || /[\\/]/.test(id) || containsControlCharacters(id) ||
               !known.has(id) || active.has(id))
             throw new Error('Active environments could not be verified.');
           assertScalarString(id);
@@ -294,6 +294,14 @@ export class ProjectEnvironmentStateService {
       },
     );
   }
+}
+
+function containsControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
 }
 
 const isPublicGithubRead = (ref: IProjectRef, error: unknown): boolean =>
