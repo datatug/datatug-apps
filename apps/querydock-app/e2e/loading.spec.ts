@@ -11,9 +11,14 @@ test('engine loading: failed download offers an explicit retry with the complete
 }) => {
   await page.setViewportSize({ width: 390, height: 664 });
   let refused = false;
+  let recordRefusedAsset!: (url: string) => void;
+  const refusedAsset = new Promise<string>((resolve) => {
+    recordRefusedAsset = resolve;
+  });
   await context.route('**/*.wasm', (route) => {
     if (!refused) {
       refused = true;
+      recordRefusedAsset(route.request().url());
       return route.abort('failed');
     }
     return route.continue();
@@ -21,9 +26,12 @@ test('engine loading: failed download offers an explicit retry with the complete
   await page.goto('/sql/');
   const query = page.getByRole('textbox', { name: 'Query', exact: true });
   const navigation = page.locator('.mobile-workspace-navigation');
-  const sql = 'SELECT 33 AS preserved_after_download_failure;';
+  const sql = 'SELECT 33 AS preserved_after_download_failure WHERE :minimum >= 0;';
   await query.fill(sql);
   await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
+  const failedAssetUrl = await refusedAsset;
+  expect(refused).toBe(true);
+  expect(new URL(failedAssetUrl).pathname).toMatch(/\.wasm$/);
   const retry = page.getByRole('button', {
     name: 'Retry engine startup',
     exact: true,
