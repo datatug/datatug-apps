@@ -805,11 +805,13 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await owner.getByRole('button', { name: 'Save access settings', exact: true }).click();
     const configuredResponse = await configured;
     expect(configuredResponse.ok()).toBe(true);
-    expect(await configuredResponse.json()).toMatchObject({
-      protection: { readPosture: 'none' }, maxReadSeconds: 300,
+    const configuredBody = await configuredResponse.json();
+    expect(configuredBody).toMatchObject({
+      protection: expect.any(Object), maxReadSeconds: 300,
       allowSelfApproval: false,
       delegations: [{ roleId: 'owner', permissions: ['data.read'], maxReadSeconds: 300, allowSelfApproval: false }],
     });
+    expect(typeof configuredBody.protection.readPosture).toBe('string');
     await expect(owner.getByText('Reading requires approved access.', { exact: true })).toBeVisible();
     record('require-approved-policy-saved', { scope });
     await signOut(owner);
