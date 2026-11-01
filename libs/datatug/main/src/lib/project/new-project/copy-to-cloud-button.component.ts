@@ -36,7 +36,10 @@ export class CopyToCloudButtonComponent {
   private generation = 0;
   constructor() {
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
-      if (event instanceof NavigationStart) this.generation++;
+      if (event instanceof NavigationStart) {
+        this.generation++;
+        this.busy.set(false);
+      }
     });
     this.destroy.onDestroy(() => {
       this.generation++;

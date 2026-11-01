@@ -58,6 +58,46 @@ describe('demo to Cloud entry', () => {
     expect(h.component.error()).toContain('could not be verified');
     expect(h.component.busy()).toBe(false);
   });
+  it('allows cached-page reentry while an obsolete lookup settles', async () => {
+    let first!: (source: unknown) => void;
+    let second!: (source: unknown) => void;
+    resolve.mockReturnValueOnce(
+      new Promise((done) => {
+        first = done;
+      }),
+    );
+    resolve.mockReturnValueOnce(
+      new Promise((done) => {
+        second = done;
+      }),
+    );
+    const h = await harness();
+    const old = h.component.copy();
+    h.events.next(new NavigationStart(1, '/elsewhere'));
+    h.events.next(new NavigationStart(2, '/project/demo'));
+    expect(h.component.busy()).toBe(false);
+    const newer = h.component.copy();
+    first(source);
+    await old;
+    expect(h.component.busy()).toBe(true);
+    expect(h.navigate).not.toHaveBeenCalled();
+    second(source);
+    await newer;
+    expect(h.navigate).toHaveBeenCalledOnce();
+    expect(h.component.busy()).toBe(false);
+  });
+  it('allows another copy after successful navigation and returning from cancel', async () => {
+    resolve.mockResolvedValue(source);
+    const h = await harness();
+    h.navigate.mockImplementation(() =>
+      h.events.next(new NavigationStart(1, '/new-project?store=cloud')),
+    );
+    await h.component.copy();
+    h.events.next(new NavigationStart(2, '/project/demo'));
+    await h.component.copy();
+    expect(h.navigate).toHaveBeenCalledTimes(2);
+    expect(h.component.busy()).toBe(false);
+  });
   it('drops late source resolution after navigation or component dismissal', async () => {
     let complete!: (source: unknown) => void;
     resolve.mockReturnValueOnce(
