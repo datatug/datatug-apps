@@ -1,4 +1,5 @@
 import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { ProjectQueryApiService } from '../../../services/project/project-query-api.service';
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
@@ -12,7 +13,7 @@ import {
   InvestigationContextService,
   type ContextScope,
 } from '@sneat/datatug-semantic';
-import { BehaviorSubject, defer, Observable, of, Subject } from 'rxjs';
+import { BehaviorSubject, defer, Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 import { IncidentDetailPageComponent } from './incident-detail-page.component';
 import { IncidentClientService } from '../../../incidents/incident-client.service';
@@ -178,6 +179,12 @@ describe('IncidentDetailPageComponent', () => {
           },
         },
         { provide: ProjectLifecycleService, useValue: { manage } },
+        { provide: ProjectQueryApiService, useValue: {
+          agentInfo: () => of({version: '0.133.0', principal: {id: 'reader', roles: [], groups: []},
+            securityContextId: securityContextId(), projects: [{id: 'billing'}],
+            capabilities: {protectedQueries: true, opaqueReadOnly: false}}),
+          lifecycleCatalog: () => throwError(() => ({status: 403})),
+        } },
         {
           provide: IncidentClientService,
           useValue: { get: getSpy, events: eventsSpy, append: appendSpy },

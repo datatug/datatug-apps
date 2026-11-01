@@ -174,6 +174,7 @@ export class IncidentListPageComponent {
   );
   protected readonly isLoading = signal(false);
   protected readonly unavailableMessage = signal<string | undefined>(undefined);
+  private readonly listReload = signal(0);
   protected projectIncidentRoute(): boolean {
     return !!incidentProjectRefFromUrl(this.router.url);
   }
@@ -192,6 +193,8 @@ export class IncidentListPageComponent {
       !this.staleRecoveryInProgress(),
     () => this.requestContext()?.scope.environment || '',
     agentIncidentManagementUnavailable,
+    false,
+    () => this.requestContext(),
   );
   protected canManageIncident(item: IncidentSummary): boolean {
     return (
@@ -202,7 +205,8 @@ export class IncidentListPageComponent {
   protected async manageIncident(item: IncidentSummary): Promise<void> {
     if (!this.canManageIncident(item)) return;
     try {
-      await this.incidentManagement.manage(item);
+      const result = await this.incidentManagement.manage(item);
+      if (result?.refresh) this.listReload.update(value => value + 1);
     } catch {
       this.unavailableMessage.set(
         'Incident management could not be opened. Try again.',
@@ -216,6 +220,7 @@ export class IncidentListPageComponent {
   private readonly staleRecoveryInProgress = signal(false);
 
   private readonly loadIncidents = effect((onCleanup) => {
+    this.listReload();
     const context = this.requestContext();
     this.unavailableMessage.set(undefined);
     this.incidents.set(undefined);

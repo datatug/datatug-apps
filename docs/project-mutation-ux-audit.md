@@ -121,7 +121,7 @@ lifecycle support. Paths retain the exact project context on navigation.
 | Project items / Archived items | Project-menu entries and direct routes; existing item creators remain on their owning screens. | Active/Archived catalog rows open fresh Shared Manage; acknowledged Archive/Restore refreshes discovery. | Grouped searchable list with kind/visibility filters, refresh and loading/empty/error/incomplete states. Refreshes on Ionic re-entry. Demo offers Fork. |
 | Watch | Existing create/edit, Pause and Resume. | Detail opens Shared Manage; direct Delete and deleted-status shortcuts reject unverified usage. | Header action. External coordinator visibility stays unavailable without verified owning identity and capability; permanent deletion still requires complete usage. |
 | Sessions | Existing operational creation and context/execution flows. | Header opens Shared Manage using verified namespace/session identity. | Drafts, busy/uncertain writes, missing namespace and unresolved accepted runs disable management. Stop/Resume are operational commands. |
-| Incidents | Existing report/create and append/investigation flows; Work-backed records keep their canonical Work link. | Verified Work-owned projections use canonical Work identity. Other exact saved hosted/project-qualified agent rows/details explain missing Incident ownership and keep Archive/Delete/Restore disabled without lifecycle requests. | Header/row actions retain the full returned Incident store/id. Standalone/global routes inherit no project authority; dedicated/application/unknown store ownership stays unavailable. Curated samples remain read-only. |
+| Incidents | Existing report/create and append/investigation flows; Work-backed records keep their canonical Work link. | Hosted projections use canonical Work identity when present; standalone hosted records can use the owning Incident lifecycle review. Native project list/detail now require exact fresh provider-catalog membership under a stable actual principal/session, followed by a fresh action review. One real CLI owner journey passed Archive/Restore and retained direct reads, facts/events and associated query results. | Full returned store/id, selected agent, project, environment, actor/session and loaded record stay bound. Unknown/global/foreign and unattested Work-linked native records stay read-only with no review/change. Catalog/read success alone never grants mutation authority. Curated samples remain read-only. |
 | Data models and versions | Pinned registry browser; demo Add data model leads to Fork with catalog-ownership guidance. No universal model creator/editor is claimed. | Actual project-owned `data-model` declarations can appear in the shared lifecycle catalog where the provider supplies their identity. External registry entries are not mutable project items. | Active model lists/pickers filter archived declarations while direct/reference metadata stays available. Version detail is read-only; registry publication is external. |
 | Source workspace and Shipping | Adapter-owned installation, authoring and operational commands; demo source handoffs lead to Fork. | No generic adapter lifecycle proof is claimed. | Follow the source descriptor and provider authorization; unsupported operations stay explicit. |
 | Quick search, tags, schema search, diff, catalogs, tables and results | Navigation/exploration utilities; any data write belongs to its explicitly writable provider. | No independent definition lifecycle for the view itself. | Manage the underlying project definition through its owning screen. |
@@ -214,8 +214,8 @@ lifecycle support. Paths retain the exact project context on navigation.
   selects that commit. Host
   [main CI](https://github.com/datatug/datatug-cloud/actions/runs/41262402295)
   and [deployment](https://github.com/datatug/datatug-cloud/actions/runs/41263082097)
-  passed. Production revision `00052-j2w` and preview revision `00049-swr`
-  receive 100% of their services' traffic for that commit; health/identity checks
+  passed. At the recorded deployment, production revision `00052-j2w` and preview revision `00049-swr`
+  received 100% of their services' traffic for that commit; health/identity checks
   passed. This verifies deployment identity, not a production user journey.
 - The named real demo-to-Cloud browser journey passed locally in 31.4 seconds
   against the actual Cloud host artifact whose source tree matches the pinned
@@ -231,7 +231,7 @@ lifecycle support. Paths retain the exact project context on navigation.
 - That journey exposed a saved-query URL retaining draft state after Save. The
   owning correction at `a89ed449d2882b10e9480e4b0939cda470785592` passed 432
   focused tests, typecheck and lint, then the real journey above. It waits for
-  the saved query's persistent identity and clears draft state; a Saved label
+  the saved query's persistent identity and removes the already-consumed draft token from the URL; a Saved label
   alone does not establish a durable permalink. Production and Cloud-test
   bundles were rebuilt and all 11 locked RecordsetCompare assets verified.
 - The complete Cloud suite passed **14 cases** in 2.3 minutes with no retries
@@ -244,12 +244,31 @@ lifecycle support. Paths retain the exact project context on navigation.
   No guarded request escaped. The run used an 8 GiB/two-CPU container and hit its
   256-task cap 74 times while completing successfully, with no OOM event; this
   is a functional pass under pressure, not a zero-pressure qualification.
+- The native standalone Incident ownership correction passed 98 focused tests,
+  main typecheck, owning main/app lint, global UI guards, the library declaration
+  build and optimized application bundle with all 11 locked assets. The full
+  owning main suite, with the separately owned environment-fixture correction,
+  passed 10,019 tests (228 isolated and 9,791 shared), with four
+  existing skips; focused tests are a subset and are not added to that count.
+  One real released CLI `v0.133.0` owner browser journey passed in 5.6 seconds
+  without retries/skips or guarded request escapes: create, retain its fact and
+  query result, Archive, cold active-list absence, direct Incident/events/facts
+  and query access, cold archived detail, Archived list and Restore. It uses an
+  authentic isolated empty-policy operator configuration and finite native
+  `follow=false` NDJSON event snapshots, with no Incident/provider response
+  fixtures. The full configured native project then passed all 24 cases in
+  1.5 minutes without retries/skips, guarded escapes or live GitHub/DemoDB
+  traffic, including the positive/negative Incident cases and older persisted
+  journeys. Task-limit and all memory-event counters stayed zero. That profile
+  excludes the explicit live-network case and separately configured session
+  continuity; exact candidate CI and production user-flow acceptance remain
+  separate.
 - Apps main merges are explicitly paused; Apps PR #682 remains a draft for
   candidate validation until that pause is lifted. No Apps main landing or
   production deployment is claimed. Full production lifecycle user-flow
   acceptance remains pending.
 - No universal create/edit support is claimed for every catalog kind or provider.
-  Incident ownership gaps, external registry publication, scanned/runtime-only
+  Unverified Incident stores, external registry publication, scanned/runtime-only
   resources, unsupported adapters and provider-reported unavailable operations
   remain explicit. Legacy native restoration retains its operational semantics;
   visibility restoration does not restart execution.

@@ -104,6 +104,10 @@ interface JourneyWorkerFixtures {
    * copy. Incident journeys may persist and restart it without changing the
    * shared datatug-demo-projects checkout. */
   incidentAgentServer: AgentServer;
+  /** Readonly-management cases must not seed the empty-state Incident journey's repository. */
+  incidentManagementAgentServer: AgentServer;
+  /** Authentic project owner; isolated from all other append-only Incident journeys. */
+  incidentLifecycleAgentServer: AgentServer;
   supportAgentServer: AgentServer;
   /** Phase 1 Task 14 (J2b) — an admin agent started with `--http-offline`, so every
    * HTTP-typed saved query's live fetch fails `SOURCE_UNAVAILABLE` deterministically in
@@ -371,6 +375,8 @@ interface StartAgentOptions {
   readonly createProjects?: boolean;
   /** Initialize only the worker-owned copy for branch-aware mutation tests. */
   readonly initializeGit?: boolean;
+  /** Keep a new owning Incident fixture's private history outside its Git checkout. */
+  readonly privateEvidence?: boolean;
   /** S174 — when set, `startAgent()` creates a fresh `t.TempDir()`-equivalent
    * directory, seeds it with one `<id>.query.json` for the demo project (via
    * {@link seedPersonalQuery}), and starts the child process with
@@ -446,6 +452,20 @@ async function startAgent(
     evidenceDir = path.join(isolatedProjectRoot, 'private-evidence');
     fs.mkdirSync(projectsRoot, {recursive: true});
     fs.mkdirSync(evidenceDir, {recursive: true, mode: 0o700});
+    const policiesDir = path.join(isolatedProjectRoot, 'empty-policies');
+    const stateDir = path.join(isolatedProjectRoot, 'private-agent-state');
+    fs.mkdirSync(policiesDir, {recursive: true, mode: 0o700});
+    fs.mkdirSync(stateDir, {recursive: true, mode: 0o700});
+    creationConfig = path.join(isolatedProjectRoot, 'settings.yaml');
+    fs.writeFileSync(creationConfig, '{}\n', {mode: 0o600});
+    creationEnvironment = {DATATUG_POLICIES_DIR: policiesDir, DATATUG_DAEMON_DIR: stateDir};
+  }
+  if (opts.privateEvidence) {
+    if (!isolatedProjectRoot) throw new Error('Private evidence requires a worker-owned project.');
+    evidenceDir = path.join(isolatedProjectRoot, 'private-evidence');
+    fs.mkdirSync(evidenceDir, {recursive: true, mode: 0o700});
+    // `serve` chooses its unrestricted owner profile when no policy set exists;
+    // --no-policies is a query-run flag, not a serve flag in CLI v0.133.0.
     const policiesDir = path.join(isolatedProjectRoot, 'empty-policies');
     const stateDir = path.join(isolatedProjectRoot, 'private-agent-state');
     fs.mkdirSync(policiesDir, {recursive: true, mode: 0o700});
@@ -539,6 +559,7 @@ async function startAgent(
     opts.role,
     ...(opts.extraArgs ?? []),
     ...(projectsRoot && evidenceDir && creationConfig ? ['--projects-root', projectsRoot, '--evidence-dir', evidenceDir, '--config', creationConfig] : []),
+    ...(opts.privateEvidence && evidenceDir && creationConfig ? ['--evidence-dir', evidenceDir, '--config', creationConfig] : []),
   ];
   let exited:
     | { code: number | null; signal: NodeJS.Signals | null }
@@ -825,6 +846,30 @@ export const test = base.extend<{}, JourneyWorkerFixtures>({
       await started.value.stop();
     },
     { scope: 'worker' },
+  ],
+  incidentManagementAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({
+        as: 'admin', role: 'admin', label: 'incident-management',
+        workerIndex: workerInfo.workerIndex, isolateProject: true,
+        extraArgs: ['--allow-writes'],
+      });
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
+  ],
+  incidentLifecycleAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({
+        as: 'admin', role: 'admin', label: 'incident-lifecycle', workerIndex: workerInfo.workerIndex,
+        isolateProject: true, initializeGit: true, privateEvidence: true,
+        extraArgs: ['--allow-writes'],
+      });
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
   ],
   localCreationAgentServer: [
     // eslint-disable-next-line no-empty-pattern

@@ -154,12 +154,16 @@ export class IncidentDetailPageComponent {
       !this.contextMutationInFlight(),
     () => this.requestContext()?.scope.environment || '',
     agentIncidentManagementUnavailable,
+    false,
+    () => this.requestContext(),
   );
   protected async manageIncident(): Promise<void> {
     const item = this.incident();
     if (!item) return;
     try {
-      await this.incidentManagement.manage(item);
+      const result = await this.incidentManagement.manage(item);
+      if (result?.refresh && !this.destroyRef.destroyed)
+        await this.router.navigateByUrl(this.incidentListUrl());
     } catch {
       if (!this.destroyRef.destroyed)
         this.contextMutationError.set(

@@ -24,6 +24,12 @@
 </ion-header>
 
 <ion-content color="light">
+  @if (incidentManagement.checking()) {
+    <p role="status" class="ion-padding-horizontal">Checking permissions…</p>
+  }
+  @if (incidentManagement.permissionError(); as message) {
+    <p role="alert" class="ion-padding-horizontal">{{ message }}</p>
+  }
   @if (!requestContext()) {
     <sneat-datatug-incident-empty-state>
       <div class="ion-padding">

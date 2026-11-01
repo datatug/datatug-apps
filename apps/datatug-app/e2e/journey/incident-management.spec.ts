@@ -8,18 +8,18 @@ for (const width of [390, 1440]) {
   test(`saved Incident management keeps unknown ownership readonly at ${width}px`, async ({
     page,
     request,
-    incidentAgentServer,
+    incidentManagementAgentServer,
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
-    const origin = `http://${incidentAgentServer.host}:${incidentAgentServer.port}`;
+    const origin = `http://${incidentManagementAgentServer.host}:${incidentManagementAgentServer.port}`;
     const project = 'datatug-demo-project';
     const scope = new URLSearchParams({
-      agent: incidentAgentServer.storeId,
+      agent: incidentManagementAgentServer.storeId,
       storeId: project,
       project,
       environment: 'local',
     });
-    const projectUrl = `/store/${incidentAgentServer.storeId}/project/${project}`;
+    const projectUrl = `/store/${incidentManagementAgentServer.storeId}/project/${project}`;
     const agentInfo = await request.get(`${origin}/datatug/agent-info`);
     expect(agentInfo.ok()).toBe(true);
     const { securityContextId } = await agentInfo.json();
@@ -167,8 +167,15 @@ for (const width of [390, 1440]) {
       const url = new URL(request.url());
       expect(request.method()).toBe('GET');
       expect(url.origin).toBe(origin);
-      expect([...url.searchParams.entries()].sort()).toEqual([['storage', 'local'], ['project', project], ['archived', 'true']].sort());
-      expect(request.headers()['authorization']).toBe(`Bearer ${incidentAgentServer.sessionToken()}`);
+      const permissionCheck = url.searchParams.has('environment');
+      const archived = url.searchParams.get('archived');
+      if (permissionCheck) expect(['false', 'true']).toContain(archived);
+      else expect(archived).toBe('true');
+      expect([...url.searchParams.entries()].sort()).toEqual([
+        ['storage', 'local'], ['project', project], ['archived', archived],
+        ...(permissionCheck ? [['environment', 'local']] : []),
+      ].sort());
+      expect(request.headers()['authorization']).toBe(`Bearer ${incidentManagementAgentServer.sessionToken()}`);
     }
     expect(lifecycleRequests).toEqual([]);
     expect(
