@@ -1,5 +1,16 @@
 # Project mutation UX audit
 
+> **Current release direction — 1 November 2026:** The user has approved coordinated
+> deployment after required gates, targeting **2 November 18:00 Europe/Dublin
+> (UTC)**, with 23:59 the hard deadline. Historical “main paused” and pending-CI
+> statements below describe their recorded runs, not a current deployment veto.
+> Audit continues alongside implementation. Universal owned-item CRUD is still
+> incomplete: unready provider authoring remains explicitly deferred, not fixed.
+> The [share-readiness plan](../spec/plans/datatug-share-readiness-2026-11-02/README.md)
+> defines scope/candidate freezes, conditional lanes, five evidence columns and
+> the finite 25-family audit. Deployment/live acceptance remains to be proved.
+
+
 Source and qualification review updated: 1 November 2026. This report describes the implemented
 project journeys, control placement and provider limits. Qualification evidence
 is listed separately below. The Backend is merged and released, and the Cloud
