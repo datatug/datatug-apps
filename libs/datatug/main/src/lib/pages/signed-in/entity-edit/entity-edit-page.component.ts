@@ -41,11 +41,7 @@ import {
   IEntity,
   IEntityFieldDef,
 } from '../../../models/definition/metapedia/entity';
-import { IProjectContext, isAgentStoreId } from '../../../nav/nav-models';
-import {
-  isLocalProjectRef,
-  isValidProjectRef,
-} from '../../../core/project-context';
+import { IProjectContext } from '../../../nav/nav-models';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
@@ -131,23 +127,11 @@ export class EntityEditPageComponent implements OnDestroy {
     () => this.project()?.ref,
     () => undefined,
   );
-  /** The legacy body has no Space, branch, API or revision condition. */
-  readonly unavailableReason = computed(() => {
-    const ref = this.project()?.ref;
-    if (this.mode === 'edit')
-      return 'Editing entity files is not available in this form. Existing definitions remain readable.';
-    if (!ref) return undefined;
-    if (this.mutations.isDemo(ref))
-      return 'The demo is read-only. Create entity files in a supported local project; this form cannot write to the demo or its Cloud and GitHub copies.';
-    return !isValidProjectRef(ref) ||
-      !isLocalProjectRef(ref) ||
-      !isAgentStoreId(ref.storeId) ||
-      ref.projectApi !== undefined ||
-      ref.branch !== undefined ||
-      ref.spaceID !== undefined
-      ? 'Creating entity files is not available for this project connection. This form cannot preserve its Space, branch and revision. Existing definitions remain readable.'
-      : undefined;
-  });
+  /** This legacy writer cannot bind an accepted intent to the credential actually dispatched. */
+  readonly unavailableReason = computed<string | undefined>(
+    () =>
+      'Creating and editing entity files is not available in this form yet. Existing definitions remain readable.',
+  );
   readonly inputsDisabled = computed(
     () =>
       !this.visible() ||
@@ -177,7 +161,7 @@ export class EntityEditPageComponent implements OnDestroy {
   });
   /** The specific problem with the name, reported once the field is touched; `undefined` while it is fine. */
   readonly nameError = computed(() => {
-    if (!this.nameTouched()) return undefined;
+    if (this.unavailableReason() || !this.nameTouched()) return undefined;
     const title = this.entity().title?.trim();
     const id = this.entityId();
     if (!title) return 'Enter a name.';
@@ -285,6 +269,7 @@ export class EntityEditPageComponent implements OnDestroy {
     failed?: () => void,
     intent = this.intentIdentity(),
   ): void {
+    if (this.unavailableReason() || !this.visible()) return;
     const visit = this.visit;
     this.entityService
       .getAllEntities(project.ref, forceReload)
