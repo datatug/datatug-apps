@@ -1242,6 +1242,12 @@ function assertStaticBootstrapControls() {
   expect(reasons).toEqual(['query', 'credentials', 'body']);
 }
 
+// Ionic retains earlier routed views. Assertions target the active visible
+// access page and still reject multiple simultaneously visible matches.
+function activeAccessPage(page: Page) {
+  return page.locator('sneat-datatug-data-access-page:visible');
+}
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value || !isAbsolute(value)) throw new Error(`Missing owned ${name}`);
@@ -1574,9 +1580,21 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
     page: Page,
     scope: { spaceID: string; projectId: string; connectionId: string },
   ) => {
-    await expect(page.getByTestId('access-request-state')).toHaveText(
-      'requested',
-    );
+    record('request-detail-view-counts', {
+      matched: Math.min(
+        8,
+        await page.getByTestId('access-request-state').count(),
+      ),
+      active: Math.min(
+        8,
+        await activeAccessPage(page)
+          .getByTestId('access-request-state')
+          .count(),
+      ),
+    });
+    await expect(
+      activeAccessPage(page).getByTestId('access-request-state'),
+    ).toHaveText('requested');
     const ref = {
       storeId: 'firestore',
       spaceID: scope.spaceID,
@@ -1868,9 +1886,9 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       .click();
     const createdResponse = await created;
     expect(createdResponse.ok()).toBe(true);
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'requested',
-    );
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('requested');
     const detailPrefix = `${projectUrl(ref, 'access')}/`;
     await expect(member).toHaveURL(
       (url) =>
@@ -1966,9 +1984,9 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       .click();
     const approvedResponse = await approved;
     expect(approvedResponse.ok()).toBe(true);
-    await expect(reviewer.getByTestId('access-request-state')).toHaveText(
-      'approved',
-    );
+    await expect(
+      activeAccessPage(reviewer).getByTestId('access-request-state'),
+    ).toHaveText('approved');
     await expect(reviewer).toHaveURL(`${appOrigin}${durable}`);
     const approvedBody = grantFromList(
       await providerRead<AccessGrantListRead>(
@@ -1992,10 +2010,9 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
         },
       },
     });
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'approved',
-      { timeout: 15_000 },
-    );
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('approved', { timeout: 15_000 });
     record('approved-original-expiry-preserved');
     const allowed = await cli(readArgs).done;
     expect(allowed.exit).toBe(0);
@@ -2021,9 +2038,9 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       .click();
     const revokedResponse = await revoked;
     expect(revokedResponse.ok()).toBe(true);
-    await expect(reviewer.getByTestId('access-request-state')).toHaveText(
-      'revoked',
-    );
+    await expect(
+      activeAccessPage(reviewer).getByTestId('access-request-state'),
+    ).toHaveText('revoked');
     await expect(reviewer).toHaveURL(`${appOrigin}${durable}`);
     const revokedBody = grantFromList(
       await providerRead<AccessGrantListRead>(
@@ -2059,15 +2076,14 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       exit: after.exit,
       bytes: Buffer.byteLength(after.stdout),
     });
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'revoked',
-      { timeout: 15_000 },
-    );
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('revoked', { timeout: 15_000 });
     record('member-observed-revocation-without-reload');
     await reviewer.reload();
-    await expect(reviewer.getByTestId('access-request-state')).toHaveText(
-      'revoked',
-    );
+    await expect(
+      activeAccessPage(reviewer).getByTestId('access-request-state'),
+    ).toHaveText('revoked');
     await expect(
       reviewer.getByText('Reviewed controlled onboarding request', {
         exact: true,
@@ -2248,14 +2264,14 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       objects: [{ namespace: 'main', name: 'Customers' }],
       requires: ['objects.exact'],
     });
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'requested',
-    );
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('requested');
     const firstShortDetail = firstShortAddress.durable;
     await reviewer.goto(firstShortDetail);
-    await expect(reviewer.getByTestId('access-request-scope')).toHaveText(
-      'Only "main"."Customers"',
-    );
+    await expect(
+      activeAccessPage(reviewer).getByTestId('access-request-scope'),
+    ).toHaveText('Only "main"."Customers"');
     await reviewer
       .locator('ion-textarea[label="Decision note (one line)"] textarea')
       .fill('Please explain the narrower investigation');
@@ -2268,9 +2284,9 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
     await reviewer.getByRole('button', { name: 'Refuse', exact: true }).click();
     const refusalResponse = await refusal;
     expect(refusalResponse.ok()).toBe(true);
-    await expect(reviewer.getByTestId('access-request-state')).toHaveText(
-      'refused',
-    );
+    await expect(
+      activeAccessPage(reviewer).getByTestId('access-request-state'),
+    ).toHaveText('refused');
     await expect(reviewer).toHaveURL(`${appOrigin}${firstShortDetail}`);
     const refusedView = grantFromList(
       await providerRead<AccessGrantListRead>(
@@ -2293,10 +2309,9 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
         by: { id: 'protected_project_owner' },
       },
     });
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'refused',
-      { timeout: 15_000 },
-    );
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('refused', { timeout: 15_000 });
     await expect(
       member.getByText('Please explain the narrower investigation', {
         exact: true,
@@ -2396,13 +2411,13 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       Date.parse(firstShortGrant.expiresAt),
     );
     const secondShortDetail = secondShortAddress.durable;
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'requested',
-    );
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('requested');
     await reviewer.goto(secondShortDetail);
-    await expect(reviewer.getByTestId('access-request-scope')).toHaveText(
-      'Only "main"."Customers"',
-    );
+    await expect(
+      activeAccessPage(reviewer).getByTestId('access-request-scope'),
+    ).toHaveText('Only "main"."Customers"');
     const shortApprovalPath = `grants/${secondShortGrant.id}/approve`;
     const shortApproval = reviewer.waitForResponse(
       (r) =>
@@ -2414,9 +2429,9 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       .click();
     const shortApprovalResponse = await shortApproval;
     expect(shortApprovalResponse.ok()).toBe(true);
-    await expect(reviewer.getByTestId('access-request-state')).toHaveText(
-      'approved',
-    );
+    await expect(
+      activeAccessPage(reviewer).getByTestId('access-request-state'),
+    ).toHaveText('approved');
     await expect(reviewer).toHaveURL(`${appOrigin}${secondShortDetail}`);
     const shortApprovedView = grantFromList(
       await providerRead<AccessGrantListRead>(
@@ -2458,14 +2473,12 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       'unlisted-table-denied-during-exact-grant',
       await deniedPreview(unlistedTableArgs),
     );
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'approved',
-      { timeout: 15_000 },
-    );
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'expired',
-      { timeout: 25_000 },
-    );
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('approved', { timeout: 15_000 });
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('expired', { timeout: 25_000 });
     expect(Date.now()).toBeGreaterThanOrEqual(
       Date.parse(secondShortGrant.expiresAt),
     );
@@ -2473,16 +2486,15 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       (await cli(['auth', 'product', 'status', ...productArgs]).done).exit,
     ).toBe(0);
     record('short-native-preview-after-real-expiry', await deniedPreview());
-    await expect(reviewer.getByTestId('access-request-state')).toHaveText(
-      'expired',
-      { timeout: 15_000 },
-    );
+    await expect(
+      activeAccessPage(reviewer).getByTestId('access-request-state'),
+    ).toHaveText('expired', { timeout: 15_000 });
     record('both-browsers-observed-real-expiry-without-reload');
     await signOut(reviewer);
     await member.goto(durable);
-    await expect(member.getByTestId('access-request-state')).toHaveText(
-      'revoked',
-    );
+    await expect(
+      activeAccessPage(member).getByTestId('access-request-state'),
+    ).toHaveText('revoked');
     await signOut(member);
     expect(
       (await cli(['auth', 'product', 'logout', ...productArgs]).done).exit,
