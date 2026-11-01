@@ -3169,9 +3169,10 @@ describe('Cloud create acknowledgement ownership', () => {
     } finally {
       read.mockRestore();
     }
-    expect(
-      JSON.parse(sessionStorage.getItem('datatug:new-project:draft')!),
-    ).toMatchObject({
+    const persistedDraft = sessionStorage.getItem('datatug:new-project:draft');
+    if (persistedDraft === null)
+      throw new Error('Expected the persisted project draft.');
+    expect(JSON.parse(persistedDraft)).toMatchObject({
       actorID: 'actor',
       cloudRetryLocked: false,
       title: 'Original project',
@@ -3279,9 +3280,12 @@ describe('Cloud create acknowledgement ownership', () => {
       if (outcome === 'success') expect(h.nav.goProject).toHaveBeenCalledOnce();
       else {
         expect(h.nav.goProject).not.toHaveBeenCalled();
-        expect(
-          JSON.parse(sessionStorage.getItem('datatug:new-project:draft')!),
-        ).toMatchObject({
+        const persistedDraft = sessionStorage.getItem(
+          'datatug:new-project:draft',
+        );
+        if (persistedDraft === null)
+          throw new Error('Expected the persisted project draft.');
+        expect(JSON.parse(persistedDraft)).toMatchObject({
           cloudCommandID: request.commandID,
           title: request.title,
           cloudRetryLocked: true,
@@ -3358,9 +3362,15 @@ describe('Cloud create acknowledgement ownership', () => {
       } finally {
         read.mockRestore();
       }
-      expect(
-        JSON.parse(sessionStorage.getItem('datatug:new-project:draft')!),
-      ).toMatchObject({ cloudCommandID: command, cloudRetryLocked: locked });
+      const persistedDraft = sessionStorage.getItem(
+        'datatug:new-project:draft',
+      );
+      if (persistedDraft === null)
+        throw new Error('Expected the persisted project draft.');
+      expect(JSON.parse(persistedDraft)).toMatchObject({
+        cloudCommandID: command,
+        cloudRetryLocked: locked,
+      });
     },
   );
   it.each(['success', 'error'] as const)(
@@ -3406,9 +3416,10 @@ describe('Cloud create acknowledgement ownership', () => {
   });
   it('persists the actor-bound uncertain command before a delayed same-visit success', async () => {
     const h = await pendingCreate();
-    const saved = JSON.parse(
-      sessionStorage.getItem('datatug:new-project:draft')!,
-    );
+    const persistedDraft = sessionStorage.getItem('datatug:new-project:draft');
+    if (persistedDraft === null)
+      throw new Error('Expected the persisted project draft.');
+    const saved = JSON.parse(persistedDraft);
     expect(saved).toMatchObject({
       actorID: 'actor',
       title: 'Original project',

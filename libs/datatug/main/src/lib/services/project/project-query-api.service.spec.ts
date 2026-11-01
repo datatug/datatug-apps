@@ -100,9 +100,12 @@ describe('ProjectQueryApiService', () => {
     async (ref, path, storage, project, branch, spaceID) => {
       const service = TestBed.inject(ProjectQueryApiService);
       await firstValueFrom(service.meaningsDiscovery(ref));
-      const [url, options] = (
-        storage === 'local' ? http.get : api.get
-      ).mock.calls.at(-1)!;
+      const request = (storage === 'local' ? http.get : api.get).mock.calls.at(
+        -1,
+      );
+      if (!request)
+        throw new Error('Expected an ordinary meanings discovery request.');
+      const [url, options] = request;
       const params =
         storage === 'local'
           ? (options as { params: HttpParams }).params
