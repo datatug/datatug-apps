@@ -2,7 +2,7 @@
  * Real browser Google-emulator sign-in, product consent, published CLI/default
  * OS keyring, Core policy and native SQLite. No auth or API response injection.
  */
-import { expect, test, Page, BrowserContext } from '@playwright/test';
+import { expect, test, Page, BrowserContext, Response } from '@playwright/test';
 import { spawn, ChildProcess } from 'node:child_process';
 import { closeSync, openSync, opendirSync, readSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -692,7 +692,18 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
   const denials = new Map<BootstrapDenial, number>();
   const network = networkDiagnostics();
   const signIns: object[] = [];
-  let requestJSONFailure: ReturnType<typeof requestJSONDiagnostic> | undefined;
+  type MutationStage = 'protection' | 'request' | 'approve' | 'revoke';
+  let requestJSONFailure: (ReturnType<typeof requestJSONDiagnostic> & { stage: MutationStage }) | undefined;
+  // Begin retrieval on response arrival, before the triggering click settles.
+  // Classify a failure immediately without retaining a private body or error.
+  const captureJSON = (stage: MutationStage) => async (response: Response) => {
+    try {
+      return {response, body: await response.json()};
+    } catch (error) {
+      requestJSONFailure = {stage, ...requestJSONDiagnostic(error, response.status(), response.headers()['content-type'])};
+      return {response, body: undefined};
+    }
+  };
   const pageLifecycle = {
     version: numericBrowserVersion(browser.version()), initiallyConnected: browser.isConnected(),
     disconnected: 0, contexts: 0, contextCloses: 0, pages: 0, pageCloses: 0, pageCrashes: 0,
@@ -801,11 +812,13 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     }
     await expect(ownerApprover).toHaveAttribute('aria-checked', 'true', { timeout: roleRemaining() });
     await owner.keyboard.press('Escape');
-    const configured = owner.waitForResponse((r) => r.url().endsWith('/datatug/access/protection') && r.request().method() === 'POST');
+    const configured = owner.waitForResponse((r) => r.url().endsWith('/datatug/access/protection') && r.request().method() === 'POST')
+      .then(captureJSON('protection'));
     await owner.getByRole('button', { name: 'Save access settings', exact: true }).click();
-    const configuredResponse = await configured;
+    const {response: configuredResponse, body: configuredBody} = await configured;
     expect(configuredResponse.ok()).toBe(true);
-    expect(await configuredResponse.json()).toMatchObject({
+    if (requestJSONFailure) throw new Error('Access mutation response JSON could not be read');
+    expect(configuredBody).toMatchObject({
       protection: { readPosture: 'none' }, maxReadSeconds: 300,
       allowSelfApproval: false,
       delegations: [{ roleId: 'owner', permissions: ['data.read'], maxReadSeconds: 300, allowSelfApproval: false }],
@@ -831,16 +844,11 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await member.goto(`${projectUrl(ref, ['access', 'new'])}?connectionId=${scope.connectionId}`);
     await member.locator('ion-textarea[label="Why do you need access?"] textarea').fill('Investigate the controlled onboarding sample');
     await select(member, 'Access duration', '5 minutes');
-    const created = member.waitForResponse((r) => r.url().endsWith('/datatug/access/requests') && r.request().method() === 'POST');
+    const created = member.waitForResponse((r) => r.url().endsWith('/datatug/access/requests') && r.request().method() === 'POST')
+      .then(captureJSON('request'));
     await member.getByRole('button', { name: 'Submit request', exact: true }).click();
-    const createdResponse = await created;
+    const {response: createdResponse, body: requested} = await created;
     expect(createdResponse.ok()).toBe(true);
-    let requested: Awaited<ReturnType<typeof createdResponse.json>> = undefined;
-    try {
-      requested = await createdResponse.json();
-    } catch (error) {
-      requestJSONFailure = requestJSONDiagnostic(error, createdResponse.status(), createdResponse.headers()['content-type']);
-    }
     if (requestJSONFailure) throw new Error('Request response JSON could not be read');
     expect(requested.grant.requestedBy.id).toBe('protected_project_member');
     expect(requested.grant.subject.id).toBe('protected_project_member');
@@ -860,11 +868,13 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     record('fresh-owner-step-up');
     await reviewer.goto(durable);
     await reviewer.locator('ion-textarea[label="Decision note (one line)"] textarea').fill('Reviewed controlled onboarding request');
-    const approved = reviewer.waitForResponse((r) => r.url().endsWith(`/grants/${grantId}/approve`));
+    const approved = reviewer.waitForResponse((r) => r.url().endsWith(`/grants/${grantId}/approve`))
+      .then(captureJSON('approve'));
     await reviewer.getByRole('button', { name: 'Approve read access', exact: true }).click();
-    const approvedResponse = await approved;
+    const {response: approvedResponse, body: approvedBody} = await approved;
     expect(approvedResponse.ok()).toBe(true);
-    expect((await approvedResponse.json()).grant).toMatchObject({
+    if (requestJSONFailure) throw new Error('Access mutation response JSON could not be read');
+    expect(approvedBody.grant).toMatchObject({
       expiresAt: expiry, decision: { by: { id: 'protected_project_owner' } },
     });
     await expect(reviewer.getByTestId('access-request-state')).toHaveText('approved');
@@ -875,11 +885,13 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     record('approved-native-read', { exit: allowed.exit, bytes: Buffer.byteLength(allowed.stdout) });
     await reviewer.screenshot({ path: join(required('DATATUG_ACCESS_REPORT_DIR'), 'approved.png') });
     expect(Date.now()).toBeLessThan(Date.parse(expiry));
-    const revoked = reviewer.waitForResponse((r) => r.url().endsWith(`/grants/${grantId}/revoke`));
+    const revoked = reviewer.waitForResponse((r) => r.url().endsWith(`/grants/${grantId}/revoke`))
+      .then(captureJSON('revoke'));
     await reviewer.getByRole('button', { name: 'Revoke access', exact: true }).click();
-    const revokedResponse = await revoked;
+    const {response: revokedResponse, body: revokedBody} = await revoked;
     expect(revokedResponse.ok()).toBe(true);
-    const revokedGrant = (await revokedResponse.json()).grant;
+    if (requestJSONFailure) throw new Error('Access mutation response JSON could not be read');
+    const revokedGrant = revokedBody.grant;
     expect(revokedGrant.expiresAt).toBe(expiry);
     expect(Date.parse(revokedGrant.decision.at)).toBeLessThan(Date.parse(expiry));
     record('revoked-before-original-expiry');
