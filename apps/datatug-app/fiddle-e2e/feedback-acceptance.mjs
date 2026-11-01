@@ -317,13 +317,11 @@ export async function feedbackAcceptance(
   try {
     await page.goto(route);
     if (fiddle) {
-      await page
-        .getByLabel('Fiddle JSON file')
-        .setInputFiles({
-          name: 'fictional-final-proof.json',
-          mimeType: 'application/json',
-          buffer: Buffer.from(JSON.stringify(snapshot)),
-        });
+      await page.getByLabel('Fiddle JSON file').setInputFiles({
+        name: 'fictional-final-proof.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(snapshot)),
+      });
       await expect(
         page.getByRole('status').filter({ hasText: 'Ready to run ·' }),
       ).toBeVisible();

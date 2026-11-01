@@ -26,7 +26,8 @@ test('engine loading: failed download offers an explicit retry with the complete
   await page.goto('/sql/');
   const query = page.getByRole('textbox', { name: 'Query', exact: true });
   const navigation = page.locator('.mobile-workspace-navigation');
-  const sql = 'SELECT 33 AS preserved_after_download_failure WHERE :minimum >= 0;';
+  const sql =
+    'SELECT 33 AS preserved_after_download_failure WHERE :minimum >= 0;';
   await query.fill(sql);
   await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
   const failedAssetUrl = await refusedAsset;

@@ -199,10 +199,11 @@ describe('engine initialization presentation phase', () => {
     const controller = new QueryDockWorkspaceController(
       repository,
       fixture(),
-      () => new QueryDockWorkerController(() => {
-        workerCreations++;
-        throw new Error('Worker could not start');
-      }),
+      () =>
+        new QueryDockWorkerController(() => {
+          workerCreations++;
+          throw new Error('Worker could not start');
+        }),
     );
     await controller.initialize();
     controller.updateQuery((query) => ({
@@ -213,7 +214,9 @@ describe('engine initialization presentation phase', () => {
     const before = exportSnapshot(controller.snapshot());
     await controller.run();
     expect(workerCreations).toBe(0);
-    expect(controller.error()).toContain('parameters: Unused or invalid parameter :minimum.');
+    expect(controller.error()).toContain(
+      'parameters: Unused or invalid parameter :minimum.',
+    );
     expect(controller.failedPhase()).toBeNull();
     expect(controller.phase()).toBeNull();
     expect(controller.view()).toBe('messages');
@@ -224,9 +227,14 @@ describe('engine initialization presentation phase', () => {
     }));
     await controller.run();
     expect(workerCreations).toBe(1);
-    expect(controller.error()).toContain('The database worker could not start.');
+    expect(controller.error()).toContain(
+      'The database worker could not start.',
+    );
     expect(controller.failedPhase()).toBe('initializing');
-    expect(controller.query().parameters.minimum).toEqual({ type: 'number', value: 1 });
+    expect(controller.query().parameters.minimum).toEqual({
+      type: 'number',
+      value: 1,
+    });
     controller.dispose();
   });
   it('shows initializing before executor work, then running, and clears on completion', async () => {
