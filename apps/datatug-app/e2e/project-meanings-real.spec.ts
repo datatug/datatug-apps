@@ -12,6 +12,7 @@ import {
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { waitForAngularAfterNavigation } from './helpers/angular-ready';
 interface FixtureCatalog {
   readonly revision: string;
   readonly scope: {
@@ -113,6 +114,7 @@ test('durable meanings authoring and retained-reference protection through a rea
     `${api}/${path}?${new URLSearchParams({ storage: 'local', project, ...extra })}`;
   const active = () =>
     page.locator('sneat-datatug-meanings-page.ion-page:not(.ion-page-hidden)');
+  waitForAngularAfterNavigation(page);
   try {
     await expect
       .poll(

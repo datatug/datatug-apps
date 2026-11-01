@@ -31,6 +31,22 @@ deployment and acceptance receipts, or keep the remaining limitations explicit.
 | Native Incident ownership versus readable identity | Native project list/detail previously always disabled Incident lifecycle even when the provider inventory attested the exact standalone Incident. The UI now verifies fresh active and archived catalogs under the selected agent/project/environment, matching exact kind/store/id and a stable actual principal/session before and after. Fresh shared review still authorizes each action. | **Named native owner journey passed:** real CLI `v0.133.0`, 5.6s, no retries/skips or guard escapes, preserving direct Incident/facts/events and associated SQL results through Archive, cold reads and Archived Restore. Source qualification: 98 focused tests, typecheck, main/app lint, global UI guards, declaration build, optimized bundle/11 locked assets, and full main with the separate environment-fixture correction: 10,019 passes and four existing skips. The 98 focused tests are a subset, not additional passes. The full configured native project then passed all 24 cases in 1.5 minutes, without retries/skips, guarded escapes or live GitHub/DemoDB traffic; task-limit and all memory-event counters stayed zero. The profile excludes the explicit live-network case and separately configured session continuity. Exact candidate CI remains pending. Unknown, foreign/global and unattested Work-linked records stay read-only; late contexts discard proof and transient errors retain readable content. Hosted canonical Work and standalone Incident support was already present. |
 | Exact CLI command and HTTP mode contracts | The initial new owner fixture incorrectly passed `--no-policies` to `serve`; released CLI `v0.133.0` exposes that flag on a different command. The corrected fixture uses a worker-owned empty policy directory, private settings/state and evidence paths, as supported by `serve`'s actual session resolver. The next test read incorrectly waited for EOF/JSON on a live NDJSON event feed; it now uses the existing `follow=false` finite snapshot and validates complete frames/sequences through the known high-water mark. | Both failures occurred before Incident UI mutation and were fixture/test contract errors. No production permissions, CLI pin or event assertions were weakened. The corrected real owner journey passed; event equality compares the retained events, while transport cursors stay opaque. Existing guidance to verify the exact released command and reuse the owning client/HTTP contract applies; no new UI-bible rule is needed. |
 
+### Meanings profile startup follow-up
+
+Exact CI `41300850536` passed the configured 24-case native project but its
+separate Meanings profile failed the first content assertion before authoring.
+The snapshot showed only the shell, so it did not establish a product runtime
+defect. That profile ignored the supplied prebuilt bundle, started a development
+server, and omitted the existing Angular/Ionic route-readiness helper. It now
+reuses the offline optimized/prebuilt preview and installs that helper before
+the first navigation, retaining failure traces. Content expectations still use
+their original five-second budget; native authoring, cold reads and retained-
+reference/Delete assertions remain unchanged. The repaired owning profile passed
+one real CLI `v0.133.0` case locally in 6.9 seconds (Nx 7.2s), without retries or
+skips. Exact candidate CI and production acceptance remain pending. Reuse the
+owning bundle and semantic startup helper rather than extending content timeouts;
+this is harness guidance, not a new UI-bible rule.
+
 For tested integration `1e207127926052296c11ea2cd6afe6e14d39c4fc`, exact CI
 run `41285676235` subsequently passed first-Cloud, external browser providers,
 checkout/AI, all three app browser shards, query-author/mobile WebKit, app gates,
