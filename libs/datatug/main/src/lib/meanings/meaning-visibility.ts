@@ -2,6 +2,7 @@ import type {
   MeaningEntity,
   MeaningField,
   MeaningIdentity,
+  ProjectMeaningsCatalog,
 } from './project-meanings-contract';
 
 export function meaningArchived(
@@ -35,4 +36,41 @@ export function activeMeaningEntities(
       ...entity,
       fields: activeMeaningFields(entity.fields, archived),
     }));
+}
+
+/** Compare two ordinary reads of the same retained snapshot, without replacing complete definitions. */
+export function archivedMeaningsFromDiscovery(
+  complete: ProjectMeaningsCatalog,
+  active: ProjectMeaningsCatalog,
+): ReadonlySet<string> {
+  if (
+    complete.version !== active.version ||
+    complete.revision !== active.revision ||
+    complete.writable !== active.writable ||
+    complete.referencesComplete !== active.referencesComplete ||
+    complete.lifecycleComplete !== active.lifecycleComplete ||
+    complete.scope.storage !== active.scope.storage ||
+    complete.scope.project !== active.scope.project ||
+    complete.scope.spaceID !== active.scope.spaceID ||
+    complete.scope.branch !== active.scope.branch
+  )
+    throw new Error(
+      'Meanings changed while active discovery was read. Reload to retry.',
+    );
+  const identities = (catalog: ProjectMeaningsCatalog): Set<string> =>
+    new Set(
+      catalog.entities
+        .flatMap((entity) => [entity, ...entity.fields])
+        .filter((item) => item.documentId === 'project')
+        .map((item) =>
+          JSON.stringify(['meaning', `${item.documentId}/${item.conceptId}`]),
+        ),
+    );
+  const all = identities(complete),
+    shown = identities(active);
+  if ([...shown].some((key) => !all.has(key)))
+    throw new Error(
+      'Active meanings contain an unknown project identity. Reload to retry.',
+    );
+  return new Set([...all].filter((key) => !shown.has(key)));
 }

@@ -1,3 +1,6 @@
+import { isCanonicalPublicDemo } from '../detective/public-scenario-catalog';
+import type { IRecord } from '@sneat/data';
+import type { IEntity } from '../models/definition/metapedia/entity';
 import { RepositoryMeaningsReaderService } from './repository-meanings-reader.service';
 import { inject, Injectable } from '@angular/core';
 import {
@@ -58,6 +61,36 @@ export class ProjectMeaningsService {
       }),
     );
   }
+  /** Fresh retained entity definitions for matching and detail references, never an active-list authority. */
+  entityFiles(ref: IProjectRef): Observable<IRecord<IEntity>[]> {
+    return this.assets
+      .retainedEntities(ref)
+      .pipe(
+        map((items) =>
+          items.map((item) => ({ id: item.id, dbo: item as IEntity })),
+        ),
+      );
+  }
+
+  /** No repository enrichment or mutation authority is derived from this display projection. */
+  discovery(ref: IProjectRef): Observable<ProjectMeaningsCatalog> {
+    return this.api.meaningsDiscovery(ref).pipe(
+      map((catalog) => {
+        validateProjectMeaningsCatalog(catalog);
+        const expected = this.api.meaningScope(ref),
+          scope = catalog.scope;
+        if (
+          scope.storage !== expected.storage ||
+          scope.project !== expected.project ||
+          scope.spaceID !== expected.spaceID ||
+          (expected.branch !== undefined && scope.branch !== expected.branch)
+        )
+          throw new Error('Active meanings belong to another project scope.');
+        return catalog;
+      }),
+    );
+  }
+
   private async presentation(
     ref: IProjectRef,
     catalog: ProjectMeaningsCatalog,
@@ -87,10 +120,7 @@ export class ProjectMeaningsService {
   }
   private catalogAt(ref: IProjectRef): Observable<ProjectMeaningsCatalog> {
     return defer(() => {
-      if (
-        ['github', 'github.com'].includes(ref.storeId) &&
-        ref.projectApi === undefined
-      ) {
+      if (isCanonicalPublicDemo(ref)) {
         const address = githubProjectAddressForRef(ref);
         return forkJoin({
           folder: this.github.getQueriesFolder(address),
@@ -116,7 +146,7 @@ export class ProjectMeaningsService {
                   : of([]),
               ),
             ),
-          boards: this.assets.boards(ref).pipe(
+          boards: this.assets.retainedBoards(ref).pipe(
             switchMap((boards) => {
               if (boards.length > 100)
                 throw new Error(

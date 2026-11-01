@@ -209,3 +209,8 @@ export const getDbServerId = (dbServer: IDbServer): string => {
   }
   return dbServer.port ? `${host}:${dbServer.port}` : host;
 };
+
+/** Saved owning identity only. This is not a connection or database-count declaration. */
+export interface IDeclaredDbServerHeader {
+  readonly lifecycleId: string;
+}

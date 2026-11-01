@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   activeMeaningEntities,
   activeMeaningFields,
+  archivedMeaningsFromDiscovery,
 } from './meaning-visibility';
-import type { MeaningEntity } from './project-meanings-contract';
+import type {
+  MeaningEntity,
+  ProjectMeaningsCatalog,
+} from './project-meanings-contract';
 
 const entities: readonly MeaningEntity[] = [
   {
@@ -70,4 +74,56 @@ describe('meaning discovery visibility', () => {
       ),
     ).toEqual(entities);
   });
+});
+
+describe('ordinary meaning projection admission', () => {
+  const full: ProjectMeaningsCatalog = {
+    version: 1,
+    scope: { storage: 'local', project: 'mine', branch: 'main' },
+    revision: 'r1',
+    writable: false,
+    referencesComplete: false,
+    entities,
+  };
+  it('hides only missing project identities while preserving full retained references and imported/query identities', () => {
+    const external = {
+      ...entities[0],
+      documentId: 'query/orders',
+      origin: 'query' as const,
+      fields: [],
+    };
+    const complete = { ...full, entities: [...entities, external] };
+    const active = {
+      ...full,
+      entities: [{ ...entities[0], fields: [] }, external],
+    };
+    const hidden = archivedMeaningsFromDiscovery(complete, active);
+    expect(activeMeaningEntities(complete.entities, hidden)[0].fields).toEqual(
+      [],
+    );
+    expect(activeMeaningEntities(complete.entities, hidden)[1]).toEqual(
+      external,
+    );
+    expect(complete.entities[0].fields[0].resources[0].id).toBe('orders');
+    expect(
+      archivedMeaningsFromDiscovery(complete, { ...full, entities: [] }),
+    ).toEqual(archived('project/customer', 'project/customer-id'));
+  });
+  it.each(['revision', 'scope', 'authority', 'unknown'] as const)(
+    'refuses %s mismatch instead of publishing an unverified active list',
+    (kind) => {
+      const active =
+        kind === 'revision'
+          ? { ...full, revision: 'new' }
+          : kind === 'scope'
+            ? { ...full, scope: { ...full.scope, branch: 'foreign' } }
+            : kind === 'authority'
+              ? { ...full, writable: true }
+              : {
+                  ...full,
+                  entities: [{ ...entities[0], conceptId: 'unknown' }],
+                };
+      expect(() => archivedMeaningsFromDiscovery(full, active)).toThrow();
+    },
+  );
 });

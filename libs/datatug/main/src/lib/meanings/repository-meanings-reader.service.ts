@@ -97,7 +97,7 @@ export class RepositoryMeaningsReaderService {
         ? firstValueFrom(this.github.listEntityIds(address)).then((ids) =>
             ids.map((id) => ({ id })),
           )
-        : firstValueFrom(this.assets.entities(pinned))
+        : firstValueFrom(this.assets.retainedEntities(pinned))
     ).catch(() => {
       notices.push('Some project entity declarations could not be read.');
       return [];
@@ -164,7 +164,7 @@ export class RepositoryMeaningsReaderService {
       notices.push('Some saved query declarations could not be read.');
     }
     try {
-      const list = await firstValueFrom(this.assets.boards(pinned));
+      const list = await firstValueFrom(this.assets.retainedBoards(pinned));
       if (list.length > 100)
         throw new Error('Board discovery exceeds its read bound.');
       for (const brief of list)

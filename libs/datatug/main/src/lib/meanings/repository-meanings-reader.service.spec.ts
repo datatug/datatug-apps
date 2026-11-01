@@ -39,11 +39,11 @@ function setup(source = data) {
   const files = source[demo].files,
     ids = ['Customer', 'Invoice', 'Country'];
   const assets = {
-    entities: vi.fn(() => of(ids.map((id) => ({ id })))),
+    retainedEntities: vi.fn(() => of(ids.map((id) => ({ id })))),
     entity: vi.fn((_ref, id: string) =>
       of(JSON.parse(files[`demo-project-1/entities/${id}/${id}.entity.json`])),
     ),
-    boards: vi.fn(() => of([{ id: 'board1' }])),
+    retainedBoards: vi.fn(() => of([{ id: 'board1' }])),
     board: vi.fn(() =>
       of({
         ...JSON.parse(files['demo-project-1/boards/board1/board.json']),
@@ -139,14 +139,17 @@ describe('repository meanings reader with immutable real source fixtures', () =>
   it('verifies meaning uses of a TugQL query whose structured body is "<id>.query.tugql.yaml" against the declared type (demo#88)', async () => {
     const { service, catalog } = setup();
     await expect(
-      service.enrich({ storeId: 'github.com', projectId: catalog.scope.project }, catalog),
+      service.enrich(
+        { storeId: 'github.com', projectId: catalog.scope.project },
+        catalog,
+      ),
     ).resolves.toMatchObject({ revision: catalog.revision });
   });
 
   it('never reads anonymous GitHub for local or cloud-qualified private sources and preserves managed mutation authority', async () => {
     const { service, gh, assets, catalog } = setup();
-    assets.entities.mockReturnValue(of([]));
-    assets.boards.mockReturnValue(of([]));
+    assets.retainedEntities.mockReturnValue(of([]));
+    assets.retainedBoards.mockReturnValue(of([]));
     for (const ref of [
       { storeId: 'local', projectId: 'p' },
       {
