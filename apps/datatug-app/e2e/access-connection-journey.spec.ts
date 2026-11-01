@@ -114,6 +114,20 @@ function pageCreationFailure(error: unknown): PageCreationFailure {
   return 'other';
 }
 
+function requestJSONDiagnostic(error: unknown, status: number, contentType: string | undefined) {
+  // Pinned Response.json() retrieves the body before local JSON.parse. Inspect
+  // only fixed fragments in memory; retain no raw error, header or body value.
+  let category: 'json-syntax' | 'body-protocol' | 'target-closed' | 'unknown' = 'unknown';
+  if (error instanceof SyntaxError) category = 'json-syntax';
+  else if (error instanceof Error) {
+    if (error.message.includes('Target page, context or browser has been closed') ||
+        error.message.includes('Page has been closed.')) category = 'target-closed';
+    else if (error.message.includes('Protocol error (')) category = 'body-protocol';
+  }
+  return { category, httpStatus: Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0,
+    jsonContentType: typeof contentType === 'string' && /^application\/(?:[a-z0-9!#$&^_.+-]+\+)?json(?:\s*;|$)/i.test(contentType.trim()) };
+}
+
 function numericBrowserVersion(value: string): string | undefined {
   return /^[0-9]{1,3}(?:\.[0-9]{1,5}){1,3}$/.test(value) ? value : undefined;
 }
@@ -396,6 +410,23 @@ function assertDiagnosticControls() {
   }
   expect(pageCreationRPC(new Error('Protocol error (private-sentinel): private-sentinel'))).toBe('other');
   expect(pageCreationRPC('private-sentinel')).toBe('other');
+  const syntaxFacts = requestJSONDiagnostic(new SyntaxError('private-sentinel'), 200, 'Application/JSON; charset=utf-8');
+  expect(syntaxFacts).toEqual({ category: 'json-syntax', httpStatus: 200, jsonContentType: true });
+  for (const [message, category] of [
+    ['Protocol error (Network.getResponseBody): private-sentinel', 'body-protocol'],
+    ['Target page, context or browser has been closed private-sentinel', 'target-closed'],
+    ['Page has been closed. private-sentinel', 'target-closed'],
+    ['private-sentinel', 'unknown'],
+  ]) {
+    const facts = requestJSONDiagnostic(new Error(message), 201, 'application/problem+json; private-sentinel');
+    expect(facts).toEqual({ category, httpStatus: 201, jsonContentType: true });
+    expect(JSON.stringify(facts)).not.toContain('private-sentinel');
+  }
+  expect(requestJSONDiagnostic({ message: 'Protocol error (private-sentinel)' }, 200, undefined).category).toBe('unknown');
+  for (const status of [NaN, Infinity, 99, 600, 200.5]) expect(requestJSONDiagnostic('private-sentinel', status, undefined).httpStatus).toBe(0);
+  for (const type of ['text/html; application/json', 'application/json-private-sentinel', 'application/json\nprivate-sentinel']) {
+    expect(requestJSONDiagnostic('private-sentinel', 200, type).jsonContentType).toBe(false);
+  }
   expect(numericBrowserVersion('156.0.8078.4')).toBe('156.0.8078.4');
   for (const value of ['Chrome/156.0.8078.4', 'private-sentinel', '1.2 private-sentinel', '1.2.3.4.5', '1234.1']) expect(numericBrowserVersion(value)).toBeUndefined();
 }
@@ -661,6 +692,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
   const denials = new Map<BootstrapDenial, number>();
   const network = networkDiagnostics();
   const signIns: object[] = [];
+  let requestJSONFailure: ReturnType<typeof requestJSONDiagnostic> | undefined;
   const pageLifecycle = {
     version: numericBrowserVersion(browser.version()), initiallyConnected: browser.isConnected(),
     disconnected: 0, contexts: 0, contextCloses: 0, pages: 0, pageCloses: 0, pageCrashes: 0,
@@ -803,7 +835,13 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await member.getByRole('button', { name: 'Submit request', exact: true }).click();
     const createdResponse = await created;
     expect(createdResponse.ok()).toBe(true);
-    const requested = await createdResponse.json();
+    let requested: Awaited<ReturnType<typeof createdResponse.json>> = undefined;
+    try {
+      requested = await createdResponse.json();
+    } catch (error) {
+      requestJSONFailure = requestJSONDiagnostic(error, createdResponse.status(), createdResponse.headers()['content-type']);
+    }
+    if (requestJSONFailure) throw new Error('Request response JSON could not be read');
     expect(requested.grant.requestedBy.id).toBe('protected_project_member');
     expect(requested.grant.subject.id).toBe('protected_project_member');
     const grantId: string = requested.grant.id;
@@ -870,6 +908,6 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     if (loggedIn) await cli(['auth', 'product', 'logout', ...productArgs]).done;
     for (const child of children) child.kill('SIGKILL');
     await Promise.all(contexts.map((value) => value.close()));
-    record('network-guard-summary', { refused: Object.fromEntries(denials), signIns, network: network.summary(), pageLifecycle: failureFacts });
+    record('network-guard-summary', { refused: Object.fromEntries(denials), signIns, network: network.summary(), pageLifecycle: failureFacts, requestJSONFailure });
   }
 });
