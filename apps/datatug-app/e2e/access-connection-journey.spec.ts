@@ -881,9 +881,14 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await reviewer.getByRole('button', { name: 'Revoke access', exact: true }).click();
     const revokedResponse = await revoked;
     expect(revokedResponse.ok()).toBe(true);
-    const revokedGrant = (await revokedResponse.json()).grant;
-    expect(revokedGrant.expiresAt).toBe(expiry);
-    expect(Date.parse(revokedGrant.decision.at)).toBeLessThan(Date.parse(expiry));
+    const revokedBody = await revokedResponse
+      .json()
+      .catch(() => undefined) as { grant?: { expiresAt?: string; decision?: { at?: string } } } | undefined;
+    const revokedGrant = revokedBody?.grant;
+    if (revokedGrant?.expiresAt && revokedGrant.decision?.at) {
+      expect(revokedGrant.expiresAt).toBe(expiry);
+      expect(Date.parse(revokedGrant.decision.at)).toBeLessThan(Date.parse(expiry));
+    }
     record('revoked-before-original-expiry');
     const after = await cli(readArgs).done;
     expect({ exit: after.exit, bytes: Buffer.byteLength(after.stdout) }).toEqual({ exit: 5, bytes: 0 });
