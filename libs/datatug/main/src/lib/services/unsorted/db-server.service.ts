@@ -552,22 +552,56 @@ export class DbServerService {
                     requireComplete: true,
                   })
                   .pipe(
-                    map((files) =>
-                      files
-                        .filter(
+                    switchMap((files) =>
+                      from(
+                        files.filter(
                           (file) =>
                             (file.type === 'file' &&
                               file.name.endsWith('.dbserver.json')) ||
                             file.type === 'dir',
-                        )
-                        .map((file) => ({
-                          driver: driver.name,
-                          id:
-                            file.type === 'dir'
-                              ? file.name
-                              : file.name.slice(0, -'.dbserver.json'.length),
-                          path: `dbs/${driver.name}/${file.name}${file.type === 'dir' ? '/.datatug-dbserver.json' : ''}`,
-                        })),
+                        ),
+                      ).pipe(
+                        // All metadata comes from the complete cached tree. A plain
+                        // notes directory is not a server and consumes no body budget.
+                        mergeMap((file) => {
+                          const candidate = {
+                            driver: driver.name,
+                            id:
+                              file.type === 'dir'
+                                ? file.name
+                                : file.name.slice(0, -'.dbserver.json'.length),
+                            path: `dbs/${driver.name}/${file.name}${file.type === 'dir' ? '/.datatug-dbserver.json' : ''}`,
+                          };
+                          return file.type === 'file'
+                            ? of(candidate)
+                            : this.githubReader
+                                .listDirectory(
+                                  project,
+                                  `dbs/${driver.name}/${file.name}`,
+                                  { requireComplete: true },
+                                )
+                                .pipe(
+                                  map((children) =>
+                                    children.some(
+                                      (child) =>
+                                        child.type === 'file' &&
+                                        child.name === '.datatug-dbserver.json',
+                                    )
+                                      ? candidate
+                                      : undefined,
+                                  ),
+                                );
+                        }, 1),
+                        toArray(),
+                        map((candidates) =>
+                          candidates.filter(
+                            (
+                              candidate,
+                            ): candidate is NonNullable<typeof candidate> =>
+                              candidate !== undefined,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
               4,

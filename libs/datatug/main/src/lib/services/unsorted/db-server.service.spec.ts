@@ -26,6 +26,20 @@ describe('DbServerService', () => {
   const getEnvironmentSummary = vi.fn();
   const listDirectory = vi.fn();
   const getRawJson = vi.fn();
+  // Existing nested fixtures have a real listed marker; individual absence and
+  // completeness regressions below provide their own exact child metadata.
+  const mockDirectories = (
+    read: (
+      project: string,
+      path: string,
+      options?: { requireComplete?: boolean },
+    ) => unknown,
+  ) =>
+    listDirectory.mockImplementation((project, path: string, options) =>
+      path.split('/').length === 3
+        ? of([{ type: 'file', name: '.datatug-dbserver.json' }])
+        : read(project, path, options),
+    );
 
   beforeEach(() => {
     auth = new Subject();
@@ -342,7 +356,7 @@ describe('DbServerService', () => {
         ],
       }),
     );
-    listDirectory.mockImplementation((_project, path) =>
+    mockDirectories((_project, path) =>
       of(
         path === 'dbs'
           ? [{ type: 'dir', name: 'postgres' }]
@@ -374,7 +388,7 @@ describe('DbServerService', () => {
         ],
       }),
     );
-    listDirectory.mockImplementation((_project, path) =>
+    mockDirectories((_project, path) =>
       of(
         path === 'dbs'
           ? [{ type: 'dir', name: 'postgres' }]
@@ -432,7 +446,7 @@ describe('DbServerService', () => {
           ],
         }),
       );
-      listDirectory.mockImplementation((_project, path) =>
+      mockDirectories((_project, path) =>
         of(
           path === 'dbs'
             ? [{ type: 'dir', name: 'postgres' }]
@@ -489,7 +503,7 @@ describe('DbServerService', () => {
     it('keeps distinct host/port/path tuples from granting an unrelated environment endpoint native ownership', async () => {
       definitions();
       const id = 'postgres:a:1';
-      listDirectory.mockImplementation((_project, path) =>
+      mockDirectories((_project, path) =>
         of(
           path === 'dbs'
             ? [{ type: 'dir', name: 'postgres' }]
@@ -535,7 +549,7 @@ describe('DbServerService', () => {
       async (layout) => {
         definitions();
         const id = 'postgres:archived';
-        listDirectory.mockImplementation((_project, path) =>
+        mockDirectories((_project, path) =>
           of(
             path === 'dbs'
               ? [{ type: 'dir', name: 'postgres' }]
@@ -602,7 +616,7 @@ describe('DbServerService', () => {
       async (layout) => {
         listEnvironmentIds.mockReturnValue(of([]));
         const id = 'postgres:active';
-        listDirectory.mockImplementation((_project, path) =>
+        mockDirectories((_project, path) =>
           of(
             path === 'dbs'
               ? [{ type: 'dir', name: 'postgres' }]
@@ -653,13 +667,93 @@ describe('DbServerService', () => {
         }
       },
     );
+    it('skips marker-less directories before budgets while retaining mixed flat and nested archive ownership', async () => {
+      definitions();
+      const notes = Array.from({ length: 257 }, (_, i) => ({
+        type: 'dir',
+        name: `notes-${i}`,
+      }));
+      listDirectory.mockImplementation((_project, path: string, options) => {
+        expect(options).toEqual({ requireComplete: true });
+        if (path === 'dbs') return of([{ type: 'dir', name: 'postgres' }]);
+        if (path === 'dbs/postgres')
+          return of([
+            ...notes,
+            { type: 'file', name: `${ids[0]}.dbserver.json` },
+            { type: 'dir', name: ids[1] },
+          ]);
+        return of([
+          {
+            type: 'file',
+            name: path.endsWith('/' + ids[1])
+              ? '.datatug-dbserver.json'
+              : 'README.md',
+          },
+        ]);
+      });
+      getRawJson.mockClear();
+      const result = await firstValueFrom(
+        service.listActiveServerInventory(ref),
+      );
+      expect(result.headers).toEqual([]);
+      expect(result.rows.map((row) => row.dbServer.host)).toEqual([
+        'env-only',
+        'active',
+      ]);
+      expect(getRawJson).toHaveBeenCalledTimes(2);
+      expect(
+        getRawJson.mock.calls.every(
+          (call) => !String(call[1]).includes('notes-'),
+        ),
+      ).toBe(true);
+      const retained = await firstValueFrom(service.getDbServers(ref));
+      expect(
+        retained.some((row) => row.lifecycleId === `postgres/${ids[1]}`),
+      ).toBe(true);
+    });
+    it('refuses a listed marker that disappears or malforms and propagates child metadata auth, transport and incomplete-tree failures', async () => {
+      definitions();
+      listEnvironmentIds.mockReturnValue(of([]));
+      const id = ids[0];
+      const metadata = (_project: string, path: string) =>
+        of(
+          path === 'dbs'
+            ? [{ type: 'dir', name: 'postgres' }]
+            : path === 'dbs/postgres'
+              ? [{ type: 'dir', name: id }]
+              : [{ type: 'file', name: '.datatug-dbserver.json' }],
+        );
+      listDirectory.mockImplementation(metadata);
+      for (const body of [undefined, { server: null }]) {
+        getRawJson.mockReturnValue(of(body));
+        await expect(
+          firstValueFrom(service.listActiveServerInventory(ref)),
+        ).rejects.toThrow(/unavailable|invalid/);
+      }
+      for (const failure of [
+        { status: 403 },
+        { status: 500 },
+        new Error('Incomplete GitHub tree'),
+      ]) {
+        listDirectory.mockImplementation((project, path: string) =>
+          path.split('/').length === 3
+            ? throwError(() => failure)
+            : metadata(project, path),
+        );
+        getRawJson.mockClear();
+        await expect(
+          firstValueFrom(service.listActiveServerInventory(ref)),
+        ).rejects.toBe(failure);
+        expect(getRawJson).not.toHaveBeenCalled();
+      }
+    });
     it('uses bounded authorized identities above the rich256 budget without reading bodies or inventing endpoint metadata', async () => {
       listEnvironmentIds.mockReturnValue(of([]));
       const names = Array.from(
         { length: 257 },
         (_, i) => `postgres:db-${i}:5432`,
       );
-      listDirectory.mockImplementation((_project, path) =>
+      mockDirectories((_project, path) =>
         of(
           path === 'dbs'
             ? [{ type: 'dir', name: 'postgres' }]
@@ -719,7 +813,7 @@ describe('DbServerService', () => {
         firstValueFrom(service.listActiveServerInventory(ref)),
       ).rejects.toThrow('do not match');
       definitions();
-      listDirectory.mockImplementation((_project, path) =>
+      mockDirectories((_project, path) =>
         of(
           path === 'dbs'
             ? [{ type: 'dir', name: 'postgres' }]
@@ -861,7 +955,7 @@ describe('DbServerService', () => {
       discoveryRefs.mockReturnValue(pending);
       archive.mockReturnValue(throwError(() => ({ status: 403 })));
       listEnvironmentIds.mockReturnValue(of([]));
-      listDirectory.mockImplementation((_project, path) =>
+      mockDirectories((_project, path) =>
         of(
           path === 'dbs'
             ? [{ type: 'dir', name: 'postgres' }]
