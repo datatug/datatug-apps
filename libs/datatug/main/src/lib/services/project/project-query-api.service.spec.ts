@@ -2,7 +2,11 @@ import { QueryType } from '../../models/definition/query-def';
 import assignment from '../../queries/testdata/shipping-assignment-outcome.query.json';
 import assignmentSQL from '../../queries/testdata/shipping-assignment-outcome.query.sql?raw';
 import { TestBed } from '@angular/core/testing';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import {
+  HttpClient,
+  HttpParams,
+  HttpErrorResponse,
+} from '@angular/common/http';
 import {
   HttpTestingController,
   provideHttpClientTesting,
@@ -70,6 +74,35 @@ describe('ProjectQueryApiService', () => {
       ],
     });
   });
+  it.each([
+    { storeId: 'github.com', projectId: 'repo@owner@folder' },
+    { storeId: 'firestore', projectId: 'cloud', spaceID: 'space' },
+  ])(
+    'preserves unsupported discovery refusal without auth recovery for $storeId',
+    async (ref) => {
+      const service = TestBed.inject(ProjectQueryApiService);
+      const denied = vi.fn();
+      const reconnect = vi.fn();
+      service.authorityDenied.subscribe(denied);
+      service.githubReauthorizationRequired.subscribe(reconnect);
+      const failure = new HttpErrorResponse({
+        status: 501,
+        error: { error: { code: 'server_discovery_scope_unsupported' } },
+      });
+      api.get.mockReturnValue(throwError(() => failure));
+      await expect(
+        firstValueFrom(service.dbServersDiscoveryRefs(ref)),
+      ).rejects.toBe(failure);
+      expect(denied).not.toHaveBeenCalled();
+      expect(reconnect).not.toHaveBeenCalled();
+      api.get.mockReturnValue(
+        of([{ kind: 'server', id: 'postgres/warehouse' }]),
+      );
+      await expect(
+        firstValueFrom(service.dbServersDiscoveryRefs(ref)),
+      ).resolves.toEqual([{ kind: 'server', id: 'postgres/warehouse' }]);
+    },
+  );
   it.each([
     [
       { storeId: 'http-localhost:8989', projectId: 'mine', branch: 'selected' },

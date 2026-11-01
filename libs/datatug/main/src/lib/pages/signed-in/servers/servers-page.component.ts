@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalog';
 import type { IDeclaredDbServerHeader } from '../../../models/definition/apis/database';
 import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
@@ -788,6 +789,14 @@ export class ServersPageComponent implements OnDestroy {
       );
   }
 
+  private serverDiscoveryError(error: unknown, fallback: string): string {
+    return error instanceof HttpErrorResponse &&
+      error.status === 501 &&
+      error.error?.error?.code === 'server_discovery_scope_unsupported'
+      ? 'Server discovery is not supported for this project with your current access.'
+      : fallback;
+  }
+
   private loadDbServers(target: IProjectRef, epoch: number): void {
     const request = ++this.dbServersRequest;
     this.dbServers.set(undefined);
@@ -808,7 +817,10 @@ export class ServersPageComponent implements OnDestroy {
             if (epoch !== this.loadEpoch || request !== this.dbServersRequest)
               return;
             this.dbServersError.set(
-              'Saved server identities could not be loaded. The provider may need an update.',
+              this.serverDiscoveryError(
+                err,
+                'Saved server identities could not be loaded. The provider may need an update.',
+              ),
             );
             this.errorLogger.logError(
               err,
@@ -838,7 +850,14 @@ export class ServersPageComponent implements OnDestroy {
           if (epoch !== this.loadEpoch || request !== this.dbServersRequest)
             return;
           this.dbServers.set(undefined);
-          this.dbServersError.set('Database servers could not be loaded.');
+          this.dbServersError.set(
+            inventory
+              ? this.serverDiscoveryError(
+                  err,
+                  'Database servers could not be loaded.',
+                )
+              : 'Database servers could not be loaded.',
+          );
           this.errorLogger.logError(err, 'Failed to load list of DB servers');
         },
       });

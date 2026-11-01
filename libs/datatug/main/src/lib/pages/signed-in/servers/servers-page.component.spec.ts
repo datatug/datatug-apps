@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import {
   ProjectLifecycleService,
   ProjectLifecycleResult,
@@ -1819,6 +1820,7 @@ describe('ServersPage ordinary saved identity headers', () => {
         filterText: { set(value: string): void };
         direction: { set(value: 'asc' | 'desc'): void };
         catalogError: () => string | undefined;
+        dbServers: () => unknown;
       };
       if (regression === 'sort') {
         expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
@@ -1903,6 +1905,57 @@ describe('ServersPage ordinary saved identity headers', () => {
       );
       expect(retry).not.toBeNull();
       expect(retry.textContent).toContain('Retry servers');
+      const capabilityMessage =
+        'Server discovery is not supported for this project with your current access.';
+      const unsupported = {
+        error: { code: 'server_discovery_scope_unsupported' },
+      };
+      for (const [status, error, expected] of [
+        [501, unsupported, capabilityMessage],
+        [403, unsupported, errorLabel.textContent],
+        [501, { error: { code: 'other' } }, errorLabel.textContent],
+        [
+          501,
+          { code: 'server_discovery_scope_unsupported' },
+          errorLabel.textContent,
+        ],
+        [501, JSON.stringify(unsupported), errorLabel.textContent],
+        [501, null, errorLabel.textContent],
+      ] as const) {
+        headers.mockReturnValue(
+          throwError(() => new HttpErrorResponse({ status, error })),
+        );
+        retry.click();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="server-discovery-error"] ion-label',
+          )?.textContent,
+        ).toBe(expected);
+        expect(visibleIds()).toEqual([]);
+        expect(page.dbServers()).toBeUndefined();
+        expect(fixture.nativeElement.textContent).not.toContain(
+          'No databases are configured',
+        );
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="server-filter-empty"]',
+          ),
+        ).toBeNull();
+      }
+      headers.mockReturnValue(of(declared));
+      retry.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="server-discovery-error"]',
+        ),
+      ).toBeNull();
+      expect(endpoints).not.toHaveBeenCalled();
+      expect(nav).not.toHaveBeenCalled();
     },
   );
 });

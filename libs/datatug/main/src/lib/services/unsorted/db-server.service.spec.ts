@@ -1,7 +1,7 @@
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import { TestBed } from '@angular/core/testing';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import {
   firstValueFrom,
   from,
@@ -861,9 +861,15 @@ describe('DbServerService', () => {
       await expect(
         firstValueFrom(service.listActiveServerInventory(ref)),
       ).rejects.toThrow('duplicated');
-      for (const status of [403, 500]) {
+      for (const failure of [
+        { status: 403 },
+        { status: 500 },
+        new HttpErrorResponse({
+          status: 501,
+          error: { error: { code: 'server_discovery_scope_unsupported' } },
+        }),
+      ]) {
         definitions();
-        const failure = { status };
         getRawJson.mockReturnValue(throwError(() => failure));
         await expect(
           firstValueFrom(service.listActiveServerInventory(ref)),
@@ -928,8 +934,15 @@ describe('DbServerService', () => {
         firstValueFrom(service.listActiveDeclaredServerHeaders(ref)),
       ).rejects.toThrow('invalid');
     }
-    for (const status of [403, 404, 503]) {
-      const failure = { status };
+    for (const failure of [
+      { status: 403 },
+      { status: 404 },
+      { status: 503 },
+      new HttpErrorResponse({
+        status: 501,
+        error: { error: { code: 'server_discovery_scope_unsupported' } },
+      }),
+    ]) {
       discoveryRefs.mockReturnValue(throwError(() => failure));
       await expect(
         firstValueFrom(service.listActiveDeclaredServerHeaders(ref)),
