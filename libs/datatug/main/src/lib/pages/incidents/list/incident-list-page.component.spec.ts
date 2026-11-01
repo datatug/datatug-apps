@@ -1,4 +1,5 @@
 import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { ProjectQueryApiService } from '../../../services/project/project-query-api.service';
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -14,7 +15,7 @@ import {
   InvestigationContextService,
   type ContextScope,
 } from '@sneat/datatug-semantic';
-import { BehaviorSubject, defer, of, Subject } from 'rxjs';
+import { BehaviorSubject, defer, of, Subject, throwError } from 'rxjs';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import type { Mock } from 'vitest';
 import { IncidentListPageComponent } from './incident-list-page.component';
@@ -130,6 +131,12 @@ describe('IncidentListPageComponent', () => {
           },
         },
         { provide: ProjectLifecycleService, useValue: { manage } },
+        { provide: ProjectQueryApiService, useValue: {
+          agentInfo: () => of({version: '0.133.0', principal: {id: 'reader', roles: [], groups: []},
+            securityContextId: securityContextId(), projects: [{id: 'billing'}],
+            capabilities: {protectedQueries: true, opaqueReadOnly: false}}),
+          lifecycleCatalog: () => throwError(() => ({status: 403})),
+        } },
         { provide: IncidentClientService, useValue: { list: listSpy } },
         {
           provide: SneatAuthStateService,

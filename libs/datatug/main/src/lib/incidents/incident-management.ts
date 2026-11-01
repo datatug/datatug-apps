@@ -1,9 +1,11 @@
 import { DestroyRef, inject, Injector, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { IProjectRef } from '../core/project-context';
+import { equalProjectRef, IProjectRef } from '../core/project-context';
 import { projectItemScope } from '../project/lifecycle/project-item-scope';
 import { ProjectLifecycleResult, ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import { IncidentRef, IncidentRequestContext } from './models';
+import { ProjectQueryApiService } from '../services/project/project-query-api.service';
+import { NativeIncidentContextChangedError, nativeIncidentLifecycleVerified } from './native-incident-lifecycle';
 import {
   incidentProjectRefFromUrl,
   incidentProjectRouteScope,
@@ -61,6 +63,7 @@ export function useIncidentManagement(
   environment: () => string,
   ownershipReason?: string,
   workOwnershipVerified = false,
+  nativeContext?: () => IncidentRequestContext | undefined,
 ) {
   const injector = inject(Injector);
   const destroyRef = inject(DestroyRef);
@@ -76,6 +79,8 @@ export function useIncidentManagement(
     | undefined
   >(undefined);
   const managing = signal(false);
+  const checking = signal(false);
+  const permissionError = signal<string | undefined>(undefined);
   const target = (item: SavedIncident) => {
     if (workOwnershipVerified && item.workItemId) {
       const id = item.workItemId;
@@ -100,6 +105,8 @@ export function useIncidentManagement(
   return {
     identity,
     managing,
+    checking,
+    permissionError,
     canManage: (item: SavedIncident) => !managing() && current(item),
     acceptLoad(key: string | undefined, items: readonly SavedIncident[]): void {
       if (key && key === identity() && !destroyRef.destroyed)
@@ -127,15 +134,38 @@ export function useIncidentManagement(
         object = target(item),
         key = identity();
       if (!ref || !object || managing() || !current(item)) return;
+      const projectRef = structuredClone(ref), selectedEnvironment = environment();
+      const selectedNativeContext = nativeContext?.();
+      const contextIdentity = JSON.stringify(selectedNativeContext);
       managing.set(true);
-      const scopeCurrent = () => key === identity() && current(item);
+      permissionError.set(undefined);
+      const scopeCurrent = () => key === identity() && current(item) &&
+        equalProjectRef(projectRef, project()) && selectedEnvironment === environment() &&
+        (!nativeContext || JSON.stringify(nativeContext()) === contextIdentity);
       try {
+        let unavailableReason = ownershipReason;
+        if (nativeContext) {
+          const context = selectedNativeContext;
+          checking.set(true);
+          try {
+            const verified = context && await nativeIncidentLifecycleVerified(
+              injector.get(ProjectQueryApiService), projectRef, context, item,
+              selectedEnvironment, scopeCurrent,
+            );
+            if (!scopeCurrent()) return;
+            unavailableReason = verified ? undefined : agentIncidentManagementUnavailable;
+          } catch (error) {
+            if (scopeCurrent()) permissionError.set(error instanceof NativeIncidentContextChangedError
+              ? error.message : 'Permissions could not be checked. Try Manage again.');
+            return;
+          } finally { if (!destroyRef.destroyed) checking.set(false); }
+        }
         const result = await injector
           .get(ProjectLifecycleService)
-          .manage(ref, object, item.title, {
-            environment: environment(),
+          .manage(projectRef, object, item.title, {
+            environment: selectedEnvironment,
             scopeCurrent,
-            unavailableReason: ownershipReason,
+            unavailableReason,
           });
         if (!scopeCurrent()) return;
         return result;

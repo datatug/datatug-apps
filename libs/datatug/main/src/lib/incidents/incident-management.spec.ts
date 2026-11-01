@@ -3,7 +3,8 @@ import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
+import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 import { IProjectRef } from '../core/project-context';
 import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {
@@ -45,6 +46,16 @@ describe('unavailable Incident management authority', () => {
   let router: { url: string };
   let helper: ReturnType<typeof useIncidentManagement>;
   let finish: () => void;
+  const actualInfo = {version: '0.133.0', principal: {id: 'admin', roles: ['admin'], groups: []},
+    securityContextId: 'session-a', projects: [{id: 'billing'}],
+    capabilities: {protectedQueries: true, opaqueReadOnly: true}};
+  const api = {
+    agentInfo: vi.fn(() => of(actualInfo)),
+    lifecycleCatalog: vi.fn((_ref: IProjectRef, archived: boolean) => of({
+      revision: 'catalog-r1', complete: false, archiveSupported: true,
+      items: archived ? [] : [{ref: {kind: 'incident', id: 'owned-store/INC-1'}, archived: false}],
+    })),
+  };
   beforeEach(() => {
     project.set({ storeId: 'url-agent:8989', projectId: 'billing' });
     selection.set('loaded-route');
@@ -62,10 +73,13 @@ describe('unavailable Incident management authority', () => {
           finish = resolve;
         }),
     );
+    api.agentInfo.mockReset().mockReturnValue(of(actualInfo));
+    api.lifecycleCatalog.mockClear();
     TestBed.configureTestingModule({
       providers: [
         { provide: Router, useValue: router },
         { provide: ProjectLifecycleService, useValue: { manage } },
+        { provide: ProjectQueryApiService, useValue: api },
         { provide: SneatAuthStateService, useValue: { authState: auth } },
         {
           provide: AgentContextService,
@@ -247,4 +261,91 @@ describe('unavailable Incident management authority', () => {
     await helper.manage(item);
     expect(manage).not.toHaveBeenCalled();
   });
+
+  it('checks native ownership before removing the unavailable guard and opening fresh shared review', async () => {
+    const standalone = {...item, workItemId: undefined};
+    helper = TestBed.runInInjectionContext(() => useIncidentManagement(
+      project, () => [selection(), environment()], available, environment,
+      agentIncidentManagementUnavailable, false, () => nativeContext,
+    ));
+    helper.acceptLoad(helper.identity(), [standalone]);
+    const pending = helper.manage(standalone);
+    expect(helper.checking()).toBe(true);
+    expect(helper.canManage(standalone)).toBe(false);
+    expect(manage).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(manage).toHaveBeenCalledOnce());
+    expect(helper.checking()).toBe(false);
+    expect(manage).toHaveBeenCalledWith(project(), {kind: 'incident', id: 'owned-store/INC-1'}, item.title,
+      expect.objectContaining({environment: 'prod', unavailableReason: undefined}));
+    finish(); await pending;
+  });
+
+  it('keeps an unattested native Work association readonly without management inventory reads', async () => {
+    helper = TestBed.runInInjectionContext(() => useIncidentManagement(
+      project, () => [selection(), environment()], available, environment,
+      agentIncidentManagementUnavailable, false, () => nativeContext,
+    ));
+    helper.acceptLoad(helper.identity(), [item]);
+    const pending = helper.manage(item);
+    await vi.waitFor(() => expect(manage).toHaveBeenCalledOnce());
+    expect(api.agentInfo).not.toHaveBeenCalled();
+    expect(api.lifecycleCatalog).not.toHaveBeenCalled();
+    expect(manage.mock.calls[0][3].unavailableReason).toBe(agentIncidentManagementUnavailable);
+    finish(); await pending;
+  });
+
+  it('discards late native verification after an account change instead of opening management', async () => {
+    const answer = new Subject<typeof actualInfo>();
+    api.agentInfo.mockReturnValue(answer);
+    const standalone = {...item, workItemId: undefined};
+    helper = TestBed.runInInjectionContext(() => useIncidentManagement(
+      project, () => [selection(), environment()], available, environment,
+      agentIncidentManagementUnavailable, false, () => nativeContext,
+    ));
+    helper.acceptLoad(helper.identity(), [standalone]);
+    const pending = helper.manage(standalone);
+    auth.next({status: 'authenticated', user: {uid: 'actor-b'}});
+    answer.next(actualInfo);
+    await pending;
+    expect(manage).not.toHaveBeenCalled();
+    expect(api.lifecycleCatalog).not.toHaveBeenCalled();
+    expect(helper.checking()).toBe(false);
+    expect(helper.managing()).toBe(false);
+  });
+
+  it('clears Checking permissions and permits explicit retry after a native verification failure', async () => {
+    api.agentInfo.mockReturnValue(throwError(() => new Error('native offline')));
+    const standalone = {...item, workItemId: undefined};
+    helper = TestBed.runInInjectionContext(() => useIncidentManagement(
+      project, () => [selection(), environment()], available, environment,
+      agentIncidentManagementUnavailable, false, () => nativeContext,
+    ));
+    helper.acceptLoad(helper.identity(), [standalone]);
+    await expect(helper.manage(standalone)).resolves.toBeUndefined();
+    expect(manage).not.toHaveBeenCalled();
+    expect(helper.checking()).toBe(false);
+    expect(helper.permissionError()).toBe('Permissions could not be checked. Try Manage again.');
+    expect(helper.canManage(standalone)).toBe(true);
+  });
+  it.each(['project', 'native-context'])(
+    'discards in-place %s changes during native ownership verification', async changed => {
+      const answer = new Subject<typeof actualInfo>();
+      api.agentInfo.mockReturnValue(answer);
+      const selectedProject = {...project()}, selectedContext = structuredClone(nativeContext);
+      project.set(selectedProject);
+      const standalone = {...item, workItemId: undefined};
+      helper = TestBed.runInInjectionContext(() => useIncidentManagement(
+        project, () => [selection(), environment()], available, environment,
+        agentIncidentManagementUnavailable, false, () => selectedContext,
+      ));
+      helper.acceptLoad(helper.identity(), [standalone]);
+      const pending = helper.manage(standalone);
+      if (changed === 'project') selectedProject.projectId = 'other';
+      else selectedContext.scope.storeId = 'other-store';
+      answer.next(actualInfo);
+      await pending;
+      expect(manage).not.toHaveBeenCalled();
+      expect(api.lifecycleCatalog).not.toHaveBeenCalled();
+    },
+  );
 });

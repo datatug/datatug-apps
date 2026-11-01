@@ -167,7 +167,14 @@ for (const width of [390, 1440]) {
       const url = new URL(request.url());
       expect(request.method()).toBe('GET');
       expect(url.origin).toBe(origin);
-      expect([...url.searchParams.entries()].sort()).toEqual([['storage', 'local'], ['project', project], ['archived', 'true']].sort());
+      const permissionCheck = url.searchParams.has('environment');
+      const archived = url.searchParams.get('archived');
+      if (permissionCheck) expect(['false', 'true']).toContain(archived);
+      else expect(archived).toBe('true');
+      expect([...url.searchParams.entries()].sort()).toEqual([
+        ['storage', 'local'], ['project', project], ['archived', archived],
+        ...(permissionCheck ? [['environment', 'local']] : []),
+      ].sort());
       expect(request.headers()['authorization']).toBe(`Bearer ${incidentManagementAgentServer.sessionToken()}`);
     }
     expect(lifecycleRequests).toEqual([]);
