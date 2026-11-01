@@ -3173,7 +3173,7 @@ describe('Cloud create acknowledgement ownership', () => {
       JSON.parse(sessionStorage.getItem('datatug:new-project:draft')!),
     ).toMatchObject({
       actorID: 'actor',
-      cloudRetryLocked: true,
+      cloudRetryLocked: false,
       title: 'Original project',
     });
   });
@@ -3245,6 +3245,8 @@ describe('Cloud create acknowledgement ownership', () => {
     ['github', 'error'],
     ['local', 'success'],
     ['local', 'error'],
+    ['bogus', 'success'],
+    ['bogus', 'error'],
   ] as const)(
     'settles cached Cloud recovery after entering %s (%s)',
     async (store, outcome) => {
@@ -3309,6 +3311,99 @@ describe('Cloud create acknowledgement ownership', () => {
       expect(h.local.create).not.toHaveBeenCalled();
     },
   );
+  it.each([false, true])(
+    'restores the prior retry lock after a pre-dispatch save failure (locked=%s)',
+    async (locked) => {
+      const h = await harness();
+      h.fixture.detectChanges();
+      await h.fixture.whenStable();
+      h.component.title.set('Original project');
+      h.component['cloudRetryLocked'].set(locked);
+      const command = h.component['cloudCommandID']();
+      const save = vi
+        .spyOn(sessionStorage, 'setItem')
+        .mockImplementation(() => {
+          throw new Error('storage unavailable');
+        });
+      try {
+        h.component.create();
+        expect(h.createCloud).not.toHaveBeenCalled();
+        expect(h.component['cloudRetryLocked']()).toBe(locked);
+        expect(h.component['cloudCommandID']()).toBe(command);
+        expect(h.component['isCreating']()).toBe(false);
+      } finally {
+        save.mockRestore();
+      }
+    },
+  );
+  it.each([false, true])(
+    'restores the prior persisted retry lock after a pre-dispatch read failure (locked=%s)',
+    async (locked) => {
+      const h = await harness();
+      h.fixture.detectChanges();
+      await h.fixture.whenStable();
+      h.component.title.set('Original project');
+      h.component['cloudRetryLocked'].set(locked);
+      const command = h.component['cloudCommandID']();
+      const read = vi
+        .spyOn(sessionStorage, 'getItem')
+        .mockImplementation(() => {
+          throw new Error('storage unavailable');
+        });
+      try {
+        h.component.create();
+        expect(h.createCloud).not.toHaveBeenCalled();
+        expect(h.component['cloudRetryLocked']()).toBe(locked);
+        expect(h.component['isCreating']()).toBe(false);
+      } finally {
+        read.mockRestore();
+      }
+      expect(
+        JSON.parse(sessionStorage.getItem('datatug:new-project:draft')!),
+      ).toMatchObject({ cloudCommandID: command, cloudRetryLocked: locked });
+    },
+  );
+  it.each(['success', 'error'] as const)(
+    'releases only its visible busy state after the saved draft changes (%s)',
+    async (outcome) => {
+      const h = await pendingCreate();
+      const command = h.component['cloudCommandID']();
+      const replacement = JSON.stringify({
+        actorID: 'actor',
+        store: 'cloud',
+        title: 'Newer draft',
+        cloudCommandID: 'replacement-command',
+      });
+      sessionStorage.setItem('datatug:new-project:draft', replacement);
+      if (outcome === 'success') h.pending.next(acknowledgement);
+      else h.pending.error({ status: 400 });
+      await h.fixture.whenStable();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(h.component['formError']()).toContain(
+        'Saved project details changed',
+      );
+      expect(h.component['cloudCommandID']()).toBe(command);
+      expect(h.component['cloudRetryLocked']()).toBe(true);
+      expect(h.component.title()).toBe('Original project');
+      expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(
+        replacement,
+      );
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.createCloud).toHaveBeenCalledOnce();
+    },
+  );
+  it('explains the session boundary after an uncertain Cloud result', async () => {
+    const h = await pendingCreate();
+    h.pending.error({ status: 503 });
+    await h.fixture.whenStable();
+    expect(h.component['formError']()).toContain(
+      'while this session continues',
+    );
+    expect(h.component['formError']()).toContain(
+      'sign out or switch accounts, check My projects',
+    );
+    expect(h.component['cloudRetryLocked']()).toBe(true);
+  });
   it('persists the actor-bound uncertain command before a delayed same-visit success', async () => {
     const h = await pendingCreate();
     const saved = JSON.parse(
