@@ -26,6 +26,7 @@ export class QueryDockWorkspaceController {
   readonly error = signal('');
   readonly running = signal<'query' | 'explain' | null>(null);
   readonly phase = signal<QueryDockRunPhase | null>(null);
+  readonly failedPhase = signal<QueryDockRunPhase | null>(null);
   readonly result = signal<QueryDockRunResult | null>(null);
   readonly plan = signal<QueryDockRunResult | null>(null);
   readonly view = signal<'results' | 'chart' | 'plan' | 'messages'>('results');
@@ -184,6 +185,7 @@ export class QueryDockWorkspaceController {
     this.#executor = undefined;
     this.running.set(null);
     this.phase.set(null);
+    this.failedPhase.set(null);
     this.result.set(null);
     this.plan.set(null);
     this.error.set('');
@@ -205,6 +207,7 @@ export class QueryDockWorkspaceController {
     this.#executor?.dispose();
     this.error.set('');
     this.messages.set([]);
+    this.failedPhase.set(null);
     if (mode) this.plan.set(null);
     else {
       this.result.set(null);
@@ -242,6 +245,7 @@ export class QueryDockWorkspaceController {
       };
       const message = `${failure.pane ?? 'engine'}${failure.line ? `:${failure.line}` : ''}: ${failure.message ?? 'Execution failed.'}`;
       this.error.set(message);
+      this.failedPhase.set(this.phase());
       this.messages.set([message]);
       this.view.set('messages');
     } finally {

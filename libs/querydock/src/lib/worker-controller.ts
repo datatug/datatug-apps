@@ -242,7 +242,7 @@ export class QueryDockWorkerController implements QueryDockExecutor {
             'protocol',
           );
         session.phase = 'run';
-        this.#phase(session, 'running');
+        this.#phase(session, 'preparing');
         if (this.#session !== session) return;
         this.#deadline(session);
         this.#send(session, {
@@ -254,6 +254,10 @@ export class QueryDockWorkerController implements QueryDockExecutor {
         return;
       }
       switch (op) {
+        case 'executing':
+          protocolObject(value, ['op', 'generation']);
+          this.#phase(session, 'running');
+          break;
         case 'columns': {
           const data = protocolObject(value, ['op', 'generation', 'columns']);
           const columns = data['columns'];

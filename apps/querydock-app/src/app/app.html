@@ -63,8 +63,9 @@
         </p>
         <p>
           {{ locale() === 'ru' ? 'Ожидаемый результат:' : 'Expected result:' }}
-          {{ example.expected }}
+          {{ locale() === 'ru' ? example.ruExpected : example.expected }}
         </p>
+        <details><summary>{{locale() === 'ru' ? 'Почему это работает и что попробовать' : 'Why it works and what to try'}}</summary><p>{{locale() === 'ru' ? example.ruWhy : example.why}}</p><p>{{locale() === 'ru' ? example.ruTryNext : example.tryNext}}</p></details>
         <small
           >{{ locale() === 'ru' ? 'Оригинальный пример QueryDock. Вымышленные
           данные.' : 'Original QueryDock example. Fictional data.' }}</small
@@ -97,6 +98,17 @@
   (cloneRequested)="cloneWorkspace()"
   (handoffRequested)="openInDataTug()"
 >
+  @if(lesson(); as guidance){
+    <section class="lesson-guidance" [attr.aria-label]="locale() === 'ru' ? 'Разбор SQL' : 'SQL lesson'">
+      <details open><summary>{{locale() === 'ru' ? 'Разбор примера' : 'Example walkthrough'}}</summary>
+      <p><strong>{{locale() === 'ru' ? 'Цель' : 'Goal'}}:</strong> {{guidance.goal}}</p>
+      <p>{{guidance.why}}</p>
+      <p><strong>{{locale() === 'ru' ? 'Ожидаемый результат исходного запроса' : 'Expected output of the original query'}}</strong></p><pre>{{guidance.expected}}</pre>
+      <p>{{guidance.tryNext}}</p>
+      <p>{{locale() === 'ru' ? 'Пример открыт локально. Нажмите «Выполнить», когда будете готовы.' : 'This example is local. Choose Run when you are ready.'}}</p>
+      </details>
+    </section>
+  }
   @if (handoffRecovery()) {
   <section class="handoff-recovery">
     <p>{{ publicNotice() }}</p>
@@ -165,6 +177,7 @@
         >{{p('fork')}}</ion-button
       >
       @if(latestReceipt(); as saved){
+      <ion-button size="small" fill="clear" data-action="revision-history" [disabled]="historyBusy() || !!workspace.validationError() || hasParameterError()" (click)="revisionHistory()">{{locale() === 'ru' ? 'История ревизий' : 'Revision history'}}</ion-button>
       <ion-button
         size="small"
         fill="clear"
@@ -189,6 +202,32 @@
       >
       }
     </div>
+    @if(cloneSource(); as source){
+      <p data-testid="clone-source">{{locale() === 'ru' ? 'Локальная копия ревизии' : 'Local copy of revision'}} <a [href]="source.url">{{source.id}} / {{source.revision}}</a></p>
+    }
+    @if(historyOpen()){
+      <section class="revision-history" [attr.aria-label]="locale() === 'ru' ? 'Сравнение ревизий' : 'Revision comparison'">
+        <h2>{{locale() === 'ru' ? 'История сохранённых ревизий' : 'Saved revision history'}}</h2>
+        <p>{{locale() === 'ru' ? 'Выберите две сохранённые ревизии для сравнения. Локальный черновик не заменяется и не публикуется.' : 'Choose two saved revisions to compare. Your local draft stays editable and is not published.'}}</p>
+        @if(historyBusy()){<p role="status">{{locale() === 'ru' ? 'Чтение ревизии…' : 'Reading revision…'}}</p>}
+        @if(revisionNumbers().length){
+          <label>{{locale() === 'ru' ? 'Исходная ревизия' : 'Base revision'}} <select [value]="selectedRevision()" (change)="selectComparisonRevision($any($event.target).value, 'before')">@for(number of revisionNumbers();track number){<option [value]="number">{{number}}</option>}</select></label>
+          <label>{{locale() === 'ru' ? 'Целевая ревизия' : 'Target revision'}} <select [value]="comparisonRevision()" (change)="selectComparisonRevision($any($event.target).value, 'after')">@for(number of revisionNumbers();track number){<option [value]="number">{{number}}</option>}</select></label>
+          <ion-button size="small" [disabled]="historyBusy()" (click)="revisionHistory(true)">{{locale() === 'ru' ? 'Сравнить сохранённые ревизии' : 'Compare saved revisions'}}</ion-button>
+        }
+        @if(historyError()){<p role="alert">{{historyError()}}</p><ion-button size="small" (click)="revisionHistory(!!revisionNumbers().length)">{{t('retry')}}</ion-button>}
+        @if(comparison(); as diff){
+          <p role="status">{{diff.changedFields}} {{locale() === 'ru' ? 'изменённых полей' : 'changed fields'}} · {{locale() === 'ru' ? 'Ревизия' : 'Revision'}} {{diff.beforeRevision}} → {{locale() === 'ru' ? 'Ревизия' : 'Revision'}} {{diff.afterRevision}}</p>
+          @if(!diff.changedFields){<p>{{locale() === 'ru' ? 'Сохранённые снимки совпадают.' : 'The saved snapshots are unchanged.'}}</p>}
+          <p><a [href]="'/sql/' + diff.publicationId + '/' + diff.beforeRevision" target="_blank" rel="noopener noreferrer">{{locale() === 'ru' ? 'Открыть исходную ревизию' : 'Open complete base revision'}}</a> · <a [href]="'/sql/' + diff.publicationId + '/' + diff.afterRevision" target="_blank" rel="noopener noreferrer">{{locale() === 'ru' ? 'Открыть целевую ревизию' : 'Open complete target revision'}}</a></p>
+          @if(diff.truncated){<p>{{locale() === 'ru' ? 'Показаны до 32 полей и фрагменты до 768 символов вокруг первого различия. Откройте сохранённые ревизии для просмотра полных снимков.' : 'Showing up to 32 fields and excerpts of up to 768 characters around the first difference. Open the saved revisions for their complete snapshots.'}}</p>}
+          @for(change of diff.changes;track change.field){
+            <details><summary>{{change.field}} · {{locale() === 'ru' ? (change.kind === 'added' ? 'добавлено' : change.kind === 'removed' ? 'удалено' : 'изменено') : change.kind}}</summary>@if(change.excerptStart){<p>{{locale() === 'ru' ? 'Фрагмент начинается с символа' : 'Excerpt starts at character'}} {{change.excerptStart + 1}}.</p>}<div class="revision-values"><div><strong>{{locale() === 'ru' ? 'Ревизия' : 'Revision'}} {{diff.beforeRevision}}</strong><pre>{{change.before}}</pre></div><div><strong>{{locale() === 'ru' ? 'Ревизия' : 'Revision'}} {{diff.afterRevision}}</strong><pre>{{change.after}}</pre></div></div></details>
+          }
+        }
+        <ion-button size="small" fill="clear" (click)="closeRevisionHistory()">{{locale() === 'ru' ? 'Закрыть сравнение' : 'Close comparison'}}</ion-button>
+      </section>
+    }
     @if(publication.busy()){
     <p role="status">{{p('saving')}}</p>
     } @if(publication.message()){

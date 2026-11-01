@@ -7,6 +7,8 @@ import {
   output,
   signal,
   computed,
+  effect,
+  untracked,
   viewChild,
   ElementRef,
   inject,
@@ -37,11 +39,13 @@ import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { ThemeSwitcherComponent } from '@datatug/query-ui/theme';
 import { LocalWorkspaceController } from './local-workspace-controller';
 import { WorkspaceFooterComponent } from './workspace-footer.component';
+import { WorkspacePaneNavigationComponent } from './workspace-pane-navigation.component';
 @Component({
   selector: 'datatug-local-workspace',
   imports: [
     NgTemplateOutlet,
     WorkspaceFooterComponent,
+    WorkspacePaneNavigationComponent,
     ThemeSwitcherComponent,
     IonApp,
     IonButton,
@@ -69,6 +73,14 @@ import { WorkspaceFooterComponent } from './workspace-footer.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LocalWorkspaceComponent {
+  constructor() {
+    effect(() => {
+      const c = this.controller();
+      c.workspace.drafts.workspace().activeFiddleId;
+      c.snapshot().activeQueryId;
+      untracked(() => this.workspacePane.set('editors'));
+    });
+  }
   readonly themeLabels = computed(() =>
     this.controller().locale() === 'ru'
       ? {
@@ -101,6 +113,7 @@ export class LocalWorkspaceComponent {
     )
       return;
     this.footer()?.closeDetailsWithoutFocus();
+    this.selectWorkspacePane('results');
     const snapshot = c.snapshot();
     const completion = c.run();
     const generation = c.workspace.executionGeneration;
@@ -205,6 +218,11 @@ export class LocalWorkspaceComponent {
     typeof matchMedia !== 'undefined' &&
       matchMedia('(max-width: 720px)').matches,
   );
+  readonly workspacePane = signal<'editors' | 'results'>('editors');
+  selectWorkspacePane(value: unknown): void {
+    if (value !== 'editors' && value !== 'results') return;
+    this.workspacePane.set(value);
+  }
   @HostListener('window:resize') updateViewport(): void {
     this.mobile.set(matchMedia('(max-width: 720px)').matches);
     if (!this.mobile()) this.mobileOpen.set(false);
@@ -257,6 +275,11 @@ export class LocalWorkspaceComponent {
   @HostListener('document:keydown', ['$event']) onKey(
     event: KeyboardEvent,
   ): void {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void this.quickRun();
+      return;
+    }
     if (event.key === 'Escape' && this.footer()?.storageDetailsOpen()) {
       this.footer()?.closeStorageDetails();
       event.preventDefault();

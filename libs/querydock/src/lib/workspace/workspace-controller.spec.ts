@@ -197,11 +197,35 @@ describe('engine initialization presentation phase', () => {
     await controller.initialize();
     const running = controller.run();
     expect(controller.phase()).toBe('initializing');
+    requests[0].onPhase?.('preparing');
+    expect(controller.phase()).toBe('preparing');
     requests[0].onPhase?.('running');
     expect(controller.phase()).toBe('running');
     pending[0].resolve(result('native'));
     await running;
     expect(controller.phase()).toBeNull();
+    controller.dispose();
+  });
+  it('retains the full edited snapshot after startup failure and retries it in a new execution generation', async () => {
+    const { controller, requests, pending, disposed } = setup();
+    await controller.initialize();
+    controller.updateQuery((query) => ({ ...query, sql: 'SELECT :minimum AS kept;' }));
+    const before = exportSnapshot(controller.snapshot());
+    const first = controller.run();
+    const generation = controller.executionGeneration;
+    pending[0].reject(new Error('runtime download failed'));
+    await first;
+    expect(controller.failedPhase()).toBe('initializing');
+    expect(exportSnapshot(controller.snapshot())).toBe(before);
+    const retry = controller.run();
+    expect(controller.executionGeneration).toBeGreaterThan(generation);
+    expect(controller.failedPhase()).toBeNull();
+    expect(requests[1].snapshot).toEqual(requests[0].snapshot);
+    pending[1].resolve(result('recovered'));
+    await retry;
+    expect(controller.result()?.rows).toEqual([['recovered']]);
+    expect(exportSnapshot(controller.snapshot())).toBe(before);
+    expect(disposed).toContain(0);
     controller.dispose();
   });
   it('clears on error/cancel/edit/dispose and prevents late phases from reviving stale loading state', async () => {

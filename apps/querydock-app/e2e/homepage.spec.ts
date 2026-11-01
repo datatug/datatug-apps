@@ -1,6 +1,41 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 const evidence = process.env['QUERYDOCK_HOMEPAGE_EVIDENCE'];
+test('homepage: ten public EN/RU documents expose styled initial HTML without JavaScript', async ({ browser, baseURL }, testInfo) => {
+  if (!baseURL) throw new Error('Owned candidate origin required');
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+  const writes: string[] = [];
+  await context.route('**/*', (route) => {
+    const request = route.request();
+    if (request.method() !== 'GET') { writes.push(request.url()); return route.abort(); }
+    return new URL(request.url()).origin === baseURL && ['document', 'stylesheet', 'image'].includes(request.resourceType()) ? route.continue() : route.abort();
+  });
+  try {
+    const page = await context.newPage();
+    for (const locale of ['en', 'ru']) {
+      for (const suffix of ['', 'examples/', 'sql/postgres/run/', 'sql/sqlite/run/', 'sql/duckdb/run/']) {
+        const path = locale === 'en' && !suffix ? '/' : `/${locale}/${suffix}`;
+        const response = await page.goto(path, { waitUntil: 'domcontentloaded' });
+        expect(response?.status()).toBe(200);
+        await expect(page.locator('html')).toHaveAttribute('lang', locale);
+        await expect(page.locator('h1')).toHaveCount(1);
+        await expect(page.locator('main').first()).toBeVisible();
+        await expect(page.locator('main').first()).toContainText(locale === 'en' ? /without sign-up|no account/i : /без регистрации/i);
+        await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://querydock.run' + path);
+        await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', locale === 'en' ? /Sign in to save online/i : /Для онлайн-сохранения нужен вход/i);
+        await expect(page.locator('link[rel="alternate"]')).toHaveCount(3);
+        expect((await response?.text())?.length).toBeLessThan(2 * 1024 * 1024);
+        if (path === '/') {
+          const preboot = page.getByTestId('preboot-home');
+          await expect(preboot).toHaveCSS('background-color', 'rgb(249, 248, 243)');
+          await expect(preboot).toHaveCSS('color', 'rgb(24, 59, 70)');
+          await page.screenshot({ path: testInfo.outputPath('root-nojs.png') });
+        }
+      }
+    }
+    expect(writes).toEqual([]);
+  } finally { await context.close(); }
+});
 async function shot(page: Page, name: string) {
   if (!evidence) return;
   await mkdir(evidence, { recursive: true });

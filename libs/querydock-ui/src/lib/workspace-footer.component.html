@@ -139,6 +139,8 @@
           ? c.locale() === 'ru'
             ? 'Загрузка…'
             : 'Loading…'
+          : c.workspace.phase() === 'preparing'
+            ? c.locale() === 'ru' ? 'Подготовка…' : 'Preparing…'
           : c.locale() === 'ru'
             ? 'Выполнение…'
             : 'Running…'

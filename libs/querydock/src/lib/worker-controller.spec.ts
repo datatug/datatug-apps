@@ -91,6 +91,9 @@ describe('dedicated-worker run lifecycle (protocol doubles, not engine acceptanc
     expect(workers[0].requests.map((r) => r.op)).toEqual(['initialize', 'run']);
     await vi.advanceTimersByTimeAsync(9_999);
     expect(workers[0].terminated).toBe(false);
+    // Transitioning from schema/seed preparation to query execution must not
+    // restart the shared ten-second fixture/query deadline.
+    workers[0].emit({ op: 'executing', generation: workers[0].generation });
     await vi.advanceTimersByTimeAsync(1);
     await failed;
     expect(workers[0].terminated).toBe(true);
@@ -378,8 +381,10 @@ describe('local runtime phase observer', () => {
         engine,
         engineVersion: versions[engine],
       });
-      expect(onPhase.mock.calls).toEqual([['initializing'], ['running']]);
+      expect(onPhase.mock.calls).toEqual([['initializing'], ['preparing']]);
       expect(workers[0].requests[1].op).toBe('run');
+      workers[0].emit({ op: 'executing', generation: workers[0].generation });
+      expect(onPhase.mock.calls).toEqual([['initializing'], ['preparing'], ['running']]);
       workers[0].complete();
       await pending;
       controller.dispose();

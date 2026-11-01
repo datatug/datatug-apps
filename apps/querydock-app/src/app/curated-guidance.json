@@ -1,0 +1,1342 @@
+{
+  "f48eded41d4ad813b36108b05f62ebef63fbc7de27cfdba8306fc56217d915ea": {
+    "goal": "How does a second grouping key change the output grain?",
+    "why": "Grouping by both BillingCountry and BillingCity creates one output row per country/city pair. COUNT and SUM are computed separately for each pair.",
+    "columns": [
+      "BillingCountry",
+      "BillingCity",
+      "InvoiceCount",
+      "Revenue"
+    ],
+    "rows": [
+      [
+        "Argentina",
+        "Buenos Aires",
+        7,
+        37.62
+      ],
+      [
+        "Australia",
+        "Sidney",
+        7,
+        37.62
+      ],
+      [
+        "Austria",
+        "Vienne",
+        7,
+        42.62
+      ]
+    ],
+    "rowCount": 53,
+    "ruGoal": "Как второй ключ группировки меняет детализацию?",
+    "ruWhy": "GROUP BY BillingCountry, BillingCity создаёт отдельную строку для каждой пары страны и города, а не только для страны.",
+    "tryNext": "Remove BillingCity from SELECT, GROUP BY and ORDER BY. Compare the number of groups.",
+    "ruTryNext": "Уберите BillingCity из SELECT, GROUP BY и ORDER BY. Сравните число групп."
+  },
+  "9ce8907eabc47ba2c09c737e57b6a928004026de41ff913433fe17321d387ce3": {
+    "goal": "How many invoices and how much revenue belong to each billing country?",
+    "why": "GROUP BY BillingCountry produces one row per billing country. COUNT counts invoices; SUM and AVG calculate revenue and average invoice size within each country.",
+    "columns": [
+      "BillingCountry",
+      "InvoiceCount",
+      "Revenue",
+      "AverageInvoice"
+    ],
+    "rows": [
+      [
+        "Argentina",
+        7,
+        37.62,
+        5.37
+      ],
+      [
+        "Australia",
+        7,
+        37.62,
+        5.37
+      ],
+      [
+        "Austria",
+        7,
+        42.62,
+        6.09
+      ]
+    ],
+    "rowCount": 24,
+    "ruGoal": "Сколько счетов и выручки приходится на каждую страну?",
+    "ruWhy": "COUNT, SUM и AVG вычисляются отдельно для каждой BillingCountry. ROUND меняет отображаемую точность суммы и среднего.",
+    "tryNext": "Add HAVING COUNT(*) >= 20 after GROUP BY. Which countries remain?",
+    "ruTryNext": "Добавьте HAVING COUNT(*) >= 20 после GROUP BY. Какие страны останутся?"
+  },
+  "ca6ef0b600b23119a072b27834b7997e7639ed705a75d8f25509e58e9fa6858f": {
+    "goal": "Return billing countries with at least 20 invoices, showing count and total revenue.",
+    "why": "HAVING COUNT(*) >= 20 filters complete country groups after aggregation. The count and revenue still include every invoice in each retained country.",
+    "columns": [
+      "BillingCountry",
+      "InvoiceCount",
+      "Revenue"
+    ],
+    "rows": [
+      [
+        "Brazil",
+        35,
+        190.1
+      ],
+      [
+        "Canada",
+        56,
+        303.96
+      ],
+      [
+        "France",
+        35,
+        195.1
+      ]
+    ],
+    "rowCount": 6,
+    "ruGoal": "Какие страны имеют хотя бы 20 счетов?",
+    "ruWhy": "HAVING COUNT(*) >= 20 отбирает уже сформированные группы стран; COUNT и SUM относятся ко всем счетам каждой страны.",
+    "tryNext": "Raise HAVING COUNT(*) >= 20 to >= 25. Predict which groups disappear.",
+    "ruTryNext": "Замените HAVING COUNT(*) >= 20 на >= 25. Предскажите, какие группы исчезнут."
+  },
+  "97a84bed08299e9834a2d71f915eeb1da2aef816d8421fc62821151400628c28": {
+    "goal": "Return country/city groups with more than 15 revenue from invoices dated in 2025.",
+    "why": "WHERE selects 2025 invoices before grouping. HAVING SUM(Total) > 15 then filters country/city groups using only that selected year.",
+    "columns": [
+      "BillingCountry",
+      "BillingCity",
+      "Revenue"
+    ],
+    "rows": [
+      [
+        "Argentina",
+        "Buenos Aires",
+        24.75
+      ],
+      [
+        "Brazil",
+        "São Paulo",
+        16.83
+      ],
+      [
+        "Canada",
+        "Edmonton",
+        15.84
+      ]
+    ],
+    "rowCount": 13,
+    "ruGoal": "Какие группы страны и города дали больше 15 выручки за 2025 год?",
+    "ruWhy": "WHERE оставляет счета за 2025 год до группировки. HAVING SUM(Total) > 15 затем отбирает пары страны и города по сумме этих счетов.",
+    "tryNext": "Change HAVING SUM(Total) > 15 to > 30. Keep the date filter unchanged.",
+    "ruTryNext": "Замените HAVING SUM(Total) > 15 на > 30, сохранив фильтр дат."
+  },
+  "a339f830a947d7c2e3048110dd7a47d1ef57d1f64d14246746a2db2e89858c02": {
+    "goal": "How many customers have a company value?",
+    "why": "COUNT(*) counts every customer, while COUNT(Company) skips NULL values. Their difference measures missing Company values.",
+    "columns": [
+      "CustomerCount",
+      "KnownCompanies",
+      "MissingCompanies"
+    ],
+    "rows": [
+      [
+        59,
+        10,
+        49
+      ]
+    ],
+    "rowCount": 1,
+    "ruGoal": "У скольких покупателей указана компания?",
+    "ruWhy": "COUNT(*) считает всех покупателей, а COUNT(Company) пропускает NULL. Их разность показывает число отсутствующих значений Company.",
+    "tryNext": "Replace COUNT(Company) with COUNT(Country). Compare missing values in the two columns.",
+    "ruTryNext": "Замените COUNT(Company) на COUNT(Country). Сравните пропуски в этих столбцах."
+  },
+  "844c76518295aa8ba1fa63ae58ea039e1f9fd4edcf17b8a0d53099a74714fc98": {
+    "goal": "What are the invoice count, revenue and average invoice amount?",
+    "why": "Without GROUP BY, all Invoice rows form one aggregate group. COUNT, SUM and AVG return a single summary row.",
+    "columns": [
+      "InvoiceCount",
+      "Revenue",
+      "AverageInvoice"
+    ],
+    "rows": [
+      [
+        412,
+        2328.6,
+        5.65
+      ]
+    ],
+    "rowCount": 1,
+    "ruGoal": "Сколько всего счетов и каковы сумма и среднее?",
+    "ruWhy": "Без GROUP BY все счета образуют одну агрегатную группу. COUNT, SUM и AVG возвращают одну итоговую строку.",
+    "tryNext": "Add WHERE Total > 10 before the semicolon. How does the input population change?",
+    "ruTryNext": "Добавьте WHERE Total > 10 перед точкой с запятой. Как изменится набор исходных счетов?"
+  },
+  "455a4f3865095491fd4f204448ed9ef0269a68dbf469aa3d45ba4e79d1bdb45b": {
+    "goal": "Inspect the exact input population for the grouped and window outputs.",
+    "why": "All 412 invoices across 59 customers. Every row is retained by the detail-preserving window example.",
+    "columns": [
+      "InvoiceId",
+      "CustomerId",
+      "InvoiceDate",
+      "Total"
+    ],
+    "rows": [
+      [
+        98,
+        1,
+        "2022-03-11 00:00:00",
+        3.98
+      ],
+      [
+        121,
+        1,
+        "2022-06-13 00:00:00",
+        3.96
+      ],
+      [
+        143,
+        1,
+        "2022-09-15 00:00:00",
+        5.94
+      ]
+    ],
+    "rowCount": 412,
+    "ruGoal": "Какие счета входят в исходный набор для групп и окон?",
+    "ruWhy": "Запрос возвращает все 412 счетов без группировки. CustomerId, InvoiceDate и InvoiceId задают устойчивый порядок строк внутри покупателя.",
+    "tryNext": "Add WHERE CustomerId = 1 before ORDER BY. Compare the seven invoices with the full input.",
+    "ruTryNext": "Добавьте WHERE CustomerId = 1 перед ORDER BY. Сравните семь счетов с полным набором."
+  },
+  "fab95366a47220d7b7d34a233f839aac69c9c42bc17d58219f1ac61100266888": {
+    "goal": "How many rows does every possible combination produce?",
+    "why": "59 × 412 = 24,308. CROSS JOIN makes the Cartesian product explicit; a forgotten predicate in an implicit comma join does the same.",
+    "columns": [
+      "Combinations"
+    ],
+    "rows": [
+      [
+        24308
+      ]
+    ],
+    "rowCount": 1,
+    "ruGoal": "Сколько строк даёт каждая возможная пара покупателя и счёта?",
+    "ruWhy": "CROSS JOIN сочетает каждого из 59 покупателей с каждым из 412 счетов: получается 24 308 пар без условия связи.",
+    "tryNext": "Replace CROSS JOIN with JOIN and add ON i.CustomerId = c.CustomerId. Compare the count.",
+    "ruTryNext": "Замените CROSS JOIN на JOIN и добавьте ON i.CustomerId = c.CustomerId. Сравните число строк."
+  },
+  "8ea06d0a8c3a644c3eff607825efd111eab5af83be0d3c07fa88a4afdcf1abfc": {
+    "goal": "Who are the 59 customers?",
+    "why": "SELECT returns the customer ID, names and country without grouping or filtering. ORDER BY CustomerId fixes the display order for all 59 customers.",
+    "columns": [
+      "CustomerId",
+      "FirstName",
+      "LastName",
+      "Country"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís",
+        "Gonçalves",
+        "Brazil"
+      ],
+      [
+        2,
+        "Leonie",
+        "Köhler",
+        "Germany"
+      ],
+      [
+        3,
+        "François",
+        "Tremblay",
+        "Canada"
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Кто эти 59 покупателей?",
+    "ruWhy": "SELECT показывает идентификатор, имя, фамилию и страну каждого покупателя. ORDER BY CustomerId сохраняет порядок по ключу.",
+    "tryNext": "Add WHERE Country = 'Brazil' before ORDER BY. Which customers remain?",
+    "ruTryNext": "Добавьте WHERE Country = 'Brazil' перед ORDER BY. Какие покупатели останутся?"
+  },
+  "a824e18423fbc50d377a882d26ed7a6031a64c68acac58b2502d0521aec8cfd4": {
+    "goal": "Summarize invoices before joining customers.",
+    "why": "One summary row per CustomerId makes this a many-to-one join. The derived table is non-correlated: it never refers to c.",
+    "columns": [
+      "CustomerId",
+      "FirstName",
+      "Spending"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís",
+        39.62
+      ],
+      [
+        2,
+        "Leonie",
+        37.62
+      ],
+      [
+        3,
+        "François",
+        39.62
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Как сначала посчитать суммы, а затем соединить их с покупателями?",
+    "ruWhy": "Вложенный SELECT группирует счета до соединения и выдаёт одну сумму на CustomerId. LEFT JOIN сохраняет покупателей, а COALESCE заменяет отсутствующую сумму нулём.",
+    "tryNext": "Add COUNT(*) AS InvoiceCount to the inner SELECT and s.InvoiceCount to the outer SELECT.",
+    "ruTryNext": "Добавьте COUNT(*) AS InvoiceCount во внутренний SELECT и s.InvoiceCount во внешний SELECT."
+  },
+  "7f6a71be33625cf77f1bf7135e7f100ab3b381b30ea3a138b0f7aba09d8420eb": {
+    "goal": "Return each matching customer once.",
+    "why": "DISTINCT compares the entire selected row. Adding InvoiceId restores 412 distinct rows. Keep CustomerId: two people can share a name.",
+    "columns": [
+      "CustomerId",
+      "FirstName"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís"
+      ],
+      [
+        2,
+        "Leonie"
+      ],
+      [
+        3,
+        "François"
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Как вернуть каждого подходящего покупателя один раз?",
+    "ruWhy": "JOIN создаёт строку для каждого совпавшего счёта. DISTINCT сравнивает всю выбранную строку CustomerId, FirstName и оставляет 59 покупателей.",
+    "tryNext": "Add i.InvoiceId to SELECT DISTINCT. Why does the output return to 412 rows?",
+    "ruTryNext": "Добавьте i.InvoiceId в SELECT DISTINCT. Почему результат снова содержит 412 строк?"
+  },
+  "0f1cb912c6f60aa90d73792e55eea85ae53f39d483f4b806ecb27a592688f281": {
+    "goal": "Which customers have at least one invoice?",
+    "why": "The correlation links invoices to the current outer customer. The value 1 is irrelevant: EXISTS tests the presence of a row.",
+    "columns": [
+      "CustomerId",
+      "FirstName"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís"
+      ],
+      [
+        2,
+        "Leonie"
+      ],
+      [
+        3,
+        "François"
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "У каких покупателей есть хотя бы один счёт?",
+    "ruWhy": "Условие i.CustomerId = c.CustomerId связывает подзапрос с текущим покупателем. EXISTS проверяет наличие строки, а не значение SELECT 1.",
+    "tryNext": "Change SELECT 1 inside EXISTS to SELECT NULL. Predict whether the matching customers change.",
+    "ruTryNext": "Замените SELECT 1 внутри EXISTS на SELECT NULL. Изменится ли список покупателей?"
+  },
+  "99307a364a6c9fd5e9d11ef2fbef19e2e0deac9d3ea067a5d0613c711598ba05": {
+    "goal": "Which customers spent more than 45 across all invoices?",
+    "why": "GROUP BY forms one group per customer. HAVING SUM(Total) > 45 filters those complete customer totals rather than individual invoices.",
+    "columns": [
+      "CustomerId",
+      "InvoiceCount",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        6,
+        7,
+        49.62
+      ],
+      [
+        26,
+        7,
+        47.62
+      ],
+      [
+        45,
+        7,
+        45.62
+      ]
+    ],
+    "rowCount": 5,
+    "ruGoal": "Какие покупатели потратили больше 45 по всем счетам?",
+    "ruWhy": "GROUP BY собирает счета каждого покупателя; HAVING SUM(Total) > 45 фильтрует суммы групп, а не отдельные счета.",
+    "tryNext": "Raise the HAVING threshold from 45 to 50. Predict which customer totals remain.",
+    "ruTryNext": "Поднимите порог HAVING с 45 до 50. Какие суммы покупателей останутся?"
+  },
+  "bcfac3e5cb9661b45186dba792a4e5bbb59db551ef3b87a4bac83c08dd728cad": {
+    "goal": "Which customers spent more than 10 during 2025?",
+    "why": "The half-open date interval selects 2025 invoices before aggregation. HAVING compares only that year’s customer totals with 10.",
+    "columns": [
+      "CustomerId",
+      "InvoiceCount",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        6,
+        2,
+        27.84
+      ],
+      [
+        10,
+        2,
+        15.84
+      ],
+      [
+        12,
+        3,
+        11.88
+      ]
+    ],
+    "rowCount": 18,
+    "ruGoal": "Кто потратил больше 10 в течение 2025 года?",
+    "ruWhy": "Полуоткрытый интервал дат в WHERE отбирает 2025 год до подсчёта сумм. HAVING сравнивает с 10 только эти годовые суммы.",
+    "tryNext": "Change both date boundaries to 2024-01-01 and 2025-01-01. Compare the annual totals.",
+    "ruTryNext": "Замените границы дат на 2024-01-01 и 2025-01-01. Сравните годовые суммы."
+  },
+  "3567ce470b84fbd3db15ac08efd63e75c44ff6b5be1112152cae3ffa7bc95ce3": {
+    "goal": "Return customers 1–3 whose all-time spending exceeds 38.",
+    "why": "WHERE CustomerId <= 3 limits the invoice population first. GROUP BY then totals those customers, and HAVING keeps spending above 38.",
+    "columns": [
+      "CustomerId",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        1,
+        39.62
+      ],
+      [
+        3,
+        39.62
+      ]
+    ],
+    "rowCount": 2,
+    "ruGoal": "Кто из покупателей 1–3 потратил больше 38 за всё время?",
+    "ruWhy": "WHERE CustomerId <= 3 ограничивает исходные счета. Затем GROUP BY и HAVING оставляют покупателей с общей суммой больше 38.",
+    "tryNext": "Change CustomerId <= 3 to <= 5. Keep the spending threshold and compare the eligible groups.",
+    "ruTryNext": "Замените CustomerId <= 3 на <= 5, сохранив порог суммы. Сравните подходящие группы."
+  },
+  "43a122ecda1c912a9ef026ea5d442db1709e95a37fee99b439d3469ff7ae5e6a": {
+    "goal": "Return customers with at least two invoices in 2025; show the invoice count.",
+    "why": "WHERE selects 2025 invoices; COUNT counts them per customer. HAVING COUNT(*) >= 2 removes customer groups with fewer qualifying invoices.",
+    "columns": [
+      "CustomerId",
+      "InvoiceCount"
+    ],
+    "rows": [
+      [
+        3,
+        2
+      ],
+      [
+        6,
+        2
+      ],
+      [
+        8,
+        2
+      ]
+    ],
+    "rowCount": 26,
+    "ruGoal": "У каких покупателей не меньше двух счетов за 2025 год?",
+    "ruWhy": "WHERE отбирает счета за 2025 год, COUNT считает их по покупателям, HAVING COUNT(*) >= 2 исключает группы с меньшим числом счетов.",
+    "tryNext": "Change HAVING COUNT(*) >= 2 to >= 3. Which annual groups survive?",
+    "ruTryNext": "Замените HAVING COUNT(*) >= 2 на >= 3. Какие годовые группы останутся?"
+  },
+  "d52b8c8508bc6ed1fd14974a03c2eb6dc93582abf7714e075152ed11dfbe0b2c": {
+    "goal": "Can a group-key condition return exactly the same result?",
+    "why": "HAVING CustomerId <= 3 filters a group key after grouping. The same key condition can be applied earlier with WHERE without changing these result values.",
+    "columns": [
+      "CustomerId",
+      "InvoiceCount",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        1,
+        7,
+        39.62
+      ],
+      [
+        2,
+        7,
+        37.62
+      ],
+      [
+        3,
+        7,
+        39.62
+      ]
+    ],
+    "rowCount": 3,
+    "ruGoal": "Можно ли отфильтровать ключ группы после группировки?",
+    "ruWhy": "HAVING CustomerId <= 3 проверяет ключ уже созданной группы. Для этого ключа тот же отбор можно выполнить раньше через WHERE.",
+    "tryNext": "Move CustomerId <= 3 from HAVING to WHERE before GROUP BY. Compare all returned values.",
+    "ruTryNext": "Перенесите CustomerId <= 3 из HAVING в WHERE перед GROUP BY. Сравните все значения результата."
+  },
+  "94d57f7afb24423779918afd09186cb6b674b3e85bb5d0ee73f923c85b6f422c": {
+    "goal": "Can WHERE filter totals at a different query level?",
+    "why": "The CustomerTotals CTE creates one aggregate row per customer. In the outer query, CustomerTotal is an ordinary column that WHERE can filter.",
+    "columns": [
+      "CustomerId",
+      "InvoiceCount",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        6,
+        7,
+        49.62
+      ],
+      [
+        26,
+        7,
+        47.62
+      ],
+      [
+        45,
+        7,
+        45.62
+      ]
+    ],
+    "rowCount": 5,
+    "ruGoal": "Можно ли фильтровать суммы через WHERE на внешнем уровне?",
+    "ruWhy": "CTE CustomerTotals сначала создаёт суммы покупателей. Во внешнем SELECT CustomerTotal — обычный столбец, поэтому его можно фильтровать через WHERE.",
+    "tryNext": "Change the outer CustomerTotal > 45 to > 50. Keep the CTE unchanged.",
+    "ruTryNext": "Замените внешнее CustomerTotal > 45 на > 50, не меняя CTE."
+  },
+  "5d95c2664790c3b2781b1c8f44c35d4b537f8202face197818b8e076452548c7": {
+    "goal": "How many invoices and customer groups are eligible?",
+    "why": "COUNT(DISTINCT CustomerId) counts customers once. CASE supplies 1 only for eligible invoices; COUNT ignores the NULL produced for all others.",
+    "columns": [
+      "AllInvoices",
+      "AllCustomers",
+      "EligibleInvoices",
+      "EligibleCustomers"
+    ],
+    "rows": [
+      [
+        412,
+        59,
+        21,
+        3
+      ]
+    ],
+    "rowCount": 1,
+    "ruGoal": "Сколько счетов и покупателей допускает условие CustomerId <= 3?",
+    "ruWhy": "COUNT(DISTINCT CustomerId) считает покупателей без повторов. CASE возвращает 1 только для подходящих счетов, а COUNT пропускает остальные NULL.",
+    "tryNext": "Change both CustomerId <= 3 conditions to <= 5. Compare eligible invoices and customers.",
+    "ruTryNext": "Замените оба условия CustomerId <= 3 на <= 5. Сравните число подходящих счетов и покупателей."
+  },
+  "73c50f76b75ad06fecf14a2c2712853685b9f2ede2ae0c21a463a47a2126fd0e": {
+    "goal": "Can an equivalent expression lead to more work?",
+    "why": "CustomerId is constant within its own group, so MAX(CustomerId) equals that group key. The aggregate expression retains the same keys as CustomerId <= 3.",
+    "columns": [
+      "CustomerId",
+      "InvoiceCount",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        1,
+        7,
+        39.62
+      ],
+      [
+        2,
+        7,
+        37.62
+      ],
+      [
+        3,
+        7,
+        39.62
+      ]
+    ],
+    "rowCount": 3,
+    "ruGoal": "Можно ли то же условие выразить через агрегат?",
+    "ruWhy": "Внутри группы CustomerId ключ постоянен, поэтому MAX(CustomerId) равен этому ключу. HAVING MAX(CustomerId) <= 3 даёт тот же отбор ключей.",
+    "tryNext": "Replace MAX(CustomerId) <= 3 with CustomerId <= 3 in HAVING. Compare the result.",
+    "ruTryNext": "Замените MAX(CustomerId) <= 3 на CustomerId <= 3 в HAVING. Сравните результат."
+  },
+  "8c9deb99e9c0f7e1d95e66693747e70bccc449b1811a6b1ce707e6c4dc00ab11": {
+    "goal": "What did customers 1–3 spend across all their invoices?",
+    "why": "WHERE CustomerId <= 3 filters invoices before grouping. COUNT and SUM then include all invoices belonging to those selected customers.",
+    "columns": [
+      "CustomerId",
+      "InvoiceCount",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        1,
+        7,
+        39.62
+      ],
+      [
+        2,
+        7,
+        37.62
+      ],
+      [
+        3,
+        7,
+        39.62
+      ]
+    ],
+    "rowCount": 3,
+    "ruGoal": "Сколько всего потратили покупатели 1–3?",
+    "ruWhy": "WHERE CustomerId <= 3 выбирает счета до GROUP BY. COUNT и SUM затем учитывают все отобранные счета каждого из этих покупателей.",
+    "tryNext": "Change CustomerId <= 3 to CustomerId = 1. Which grouped row remains?",
+    "ruTryNext": "Замените CustomerId <= 3 на CustomerId = 1. Какая итоговая строка останется?"
+  },
+  "696361cfe67626a573204156eaf22105d732d841191f0fb1d8f22537463b29a2": {
+    "goal": "Why does a running total jump across peers?",
+    "why": "The team-A sales of 10 both include the preceding 5 and both 10s: RANGE returns 25. ROWS steps through 15 then 25. DefaultRange equals ExplicitRange in SQLite.",
+    "columns": [
+      "SaleId",
+      "Team",
+      "Amount",
+      "DefaultRange",
+      "ExplicitRange",
+      "ExplicitRows"
+    ],
+    "rows": [
+      [
+        6,
+        "A",
+        5,
+        5,
+        5,
+        5
+      ],
+      [
+        1,
+        "A",
+        10,
+        25,
+        25,
+        15
+      ],
+      [
+        2,
+        "A",
+        10,
+        25,
+        25,
+        25
+      ]
+    ],
+    "rowCount": 6,
+    "ruGoal": "Почему накопительная сумма прыгает на равных значениях?",
+    "ruWhy": "RANGE с ORDER BY Amount включает все строки с равной суммой сразу. ROWS с дополнительным SaleId проходит строки по одной: для двух десяток команды A получаются 15 и 25.",
+    "tryNext": "Add SaleId after Amount in both RANGE window orderings. Compare the two Amount=10 rows.",
+    "ruTryNext": "Добавьте SaleId после Amount в обоих окнах RANGE. Сравните две строки с Amount=10."
+  },
+  "de0a1958f26cdeed5e6b21b626a8ce44114998a0d2c0d10faab91f1a5cbe20a8": {
+    "goal": "Find total spending per customer.",
+    "why": "412 invoice rows become 59 customer summary rows. Every customer appears because all 59 have invoices.",
+    "columns": [
+      "CustomerId",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        1,
+        39.62
+      ],
+      [
+        2,
+        37.62
+      ],
+      [
+        3,
+        39.62
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Как посчитать общую сумму для каждого покупателя?",
+    "ruWhy": "GROUP BY CustomerId сворачивает 412 счетов в 59 строк покупателей. SUM(Total) вычисляет сумму каждой группы, ROUND задаёт два знака.",
+    "tryNext": "Add COUNT(*) AS InvoiceCount beside CustomerTotal. Compare counts without changing the number of groups.",
+    "ruTryNext": "Добавьте COUNT(*) AS InvoiceCount рядом с CustomerTotal. Сравните число счетов без изменения числа групп."
+  },
+  "5df3f28ecd259ad3fb38e41ab55a2b6690507914dc099e6a2043c9d4bcad49b8": {
+    "goal": "Which customer IDs occur in Invoice?",
+    "why": "Repeated IDs inside IN do not multiply outer rows. This positive membership test selects the same customers here; both keys are non-null.",
+    "columns": [
+      "CustomerId",
+      "FirstName"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís"
+      ],
+      [
+        2,
+        "Leonie"
+      ],
+      [
+        3,
+        "François"
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Какие идентификаторы покупателей встречаются в Invoice?",
+    "ruWhy": "IN проверяет принадлежность набору идентификаторов из счетов. Повторяющиеся CustomerId внутри подзапроса не размножают внешние строки покупателей.",
+    "tryNext": "Add WHERE Total > 20 inside the IN subquery. Which customer IDs remain members?",
+    "ruTryNext": "Добавьте WHERE Total > 20 внутри подзапроса IN. Какие покупатели останутся в наборе?"
+  },
+  "60d641b594429403b33d338bead1a929a413fd9076fb64e6fc8f256fc70bdf30": {
+    "goal": "Which invoices belong to customer 1?",
+    "why": "WHERE CustomerId = 1 keeps one customer’s seven invoices. InvoiceDate orders them chronologically and InvoiceId breaks date ties.",
+    "columns": [
+      "InvoiceId",
+      "CustomerId",
+      "InvoiceDate",
+      "Total"
+    ],
+    "rows": [
+      [
+        98,
+        1,
+        "2022-03-11 00:00:00",
+        3.98
+      ],
+      [
+        121,
+        1,
+        "2022-06-13 00:00:00",
+        3.96
+      ],
+      [
+        143,
+        1,
+        "2022-09-15 00:00:00",
+        5.94
+      ]
+    ],
+    "rowCount": 7,
+    "ruGoal": "Какие счета относятся к покупателю 1?",
+    "ruWhy": "WHERE CustomerId = 1 оставляет семь счетов одного покупателя. InvoiceDate задаёт хронологию, а InvoiceId разрешает совпадения дат.",
+    "tryNext": "Change CustomerId = 1 to CustomerId = 2. Compare the ordered invoices.",
+    "ruTryNext": "Замените CustomerId = 1 на CustomerId = 2. Сравните счета в хронологическом порядке."
+  },
+  "957a2c73d87a4224551881b500f9836a81822388955380b0ed9869edb032ff33": {
+    "goal": "Which customers have invoices? Inspect every match.",
+    "why": "412 invoice matches across 59 customers. Most customers have seven invoices; one has six. Repeated customer identifiers are the correct one-to-many result, not duplicate invoices.",
+    "columns": [
+      "CustomerId",
+      "FirstName",
+      "InvoiceId"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís",
+        98
+      ],
+      [
+        1,
+        "Luís",
+        121
+      ],
+      [
+        1,
+        "Luís",
+        143
+      ]
+    ],
+    "rowCount": 412,
+    "ruGoal": "Какие покупатели имеют счета и сколько совпадений даёт JOIN?",
+    "ruWhy": "INNER JOIN связывает покупателя с каждым его счётом по CustomerId. 412 строк — это совпадения счетов; повторение покупателя отражает связь один-ко-многим.",
+    "tryNext": "Add WHERE c.CustomerId = 1 before ORDER BY. Inspect the seven invoice matches.",
+    "ruTryNext": "Добавьте WHERE c.CustomerId = 1 перед ORDER BY. Изучите семь совпавших счетов."
+  },
+  "8fada283dc5db11335dda6cde09a8ec093e5ac89180910bddba8c0ecf17dc17d": {
+    "goal": "Find each customer with an invoice over 20, once.",
+    "why": "The correlated EXISTS requires both a matching CustomerId and Total > 20. It returns each qualifying customer once regardless of how many large invoices match.",
+    "columns": [
+      "CustomerId",
+      "FirstName"
+    ],
+    "rows": [
+      [
+        6,
+        "Helena"
+      ],
+      [
+        26,
+        "Richard"
+      ],
+      [
+        45,
+        "Ladislav"
+      ]
+    ],
+    "rowCount": 4,
+    "ruGoal": "У каких покупателей есть хотя бы один счёт больше 20?",
+    "ruWhy": "Коррелированный EXISTS проверяет одновременно связь CustomerId и условие Total > 20. Каждый покупатель выводится не более одного раза.",
+    "tryNext": "Raise i.Total > 20 to > 25 inside EXISTS. Compare the qualifying customers.",
+    "ruTryNext": "Поднимите i.Total > 20 до > 25 внутри EXISTS. Сравните подходящих покупателей."
+  },
+  "1e15f63ad26bdcbc832fd8ad328f5e832d407d8314a4284ca519a1e14e2b0ca8": {
+    "goal": "Count invoices over 20 for every customer, including zero.",
+    "why": "Only four customers have a qualifying invoice. COUNT(i.InvoiceId) correctly returns zero for each null-extended row; COUNT(*) would incorrectly return one for the other 55 customers.",
+    "columns": [
+      "CustomerId",
+      "InvoiceCount"
+    ],
+    "rows": [
+      [
+        1,
+        0
+      ],
+      [
+        2,
+        0
+      ],
+      [
+        3,
+        0
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Как посчитать счета больше 20 для всех покупателей, включая нули?",
+    "ruWhy": "Условие Total > 20 находится в ON, поэтому LEFT JOIN сохраняет всех покупателей. COUNT(i.InvoiceId) пропускает отсутствующий счёт и даёт ноль для 55 покупателей.",
+    "tryNext": "Replace COUNT(i.InvoiceId) with COUNT(*). Which zero counts become incorrect ones?",
+    "ruTryNext": "Замените COUNT(i.InvoiceId) на COUNT(*). Какие нули превратятся в ошибочные единицы?"
+  },
+  "cd4e94686ac643d169e8a60a0334a56d209f5d753a68c9dc01bc9129984ab77a": {
+    "goal": "Find invoiced customers spending more than the mean of invoiced customers.",
+    "why": "The denominator is all 59 invoiced customers. No customer is omitted from that population here. In a database with customers without invoices, including their zero spending would change the business question and average.",
+    "columns": [
+      "CustomerId",
+      "Spending"
+    ],
+    "rows": [
+      [
+        1,
+        39.62
+      ],
+      [
+        3,
+        39.62
+      ],
+      [
+        4,
+        39.62
+      ]
+    ],
+    "rowCount": 22,
+    "ruGoal": "Кто из покупателей со счетами потратил больше их среднего?",
+    "ruWhy": "CTE spending создаёт одну сумму на покупателя. Скалярный SELECT AVG(Amount) вычисляет среднее по всем 59 таким суммам, а внешний WHERE сравнивает каждую сумму с ним.",
+    "tryNext": "Replace AVG(Amount) with MAX(Amount) in the subquery. Can any amount be strictly above that maximum?",
+    "ruTryNext": "Замените AVG(Amount) на MAX(Amount) в подзапросе. Может ли сумма быть строго больше максимума?"
+  },
+  "da4135ad1e81acf27fc5b76b73216152f18b1b95c19e297a96f15a7af4cafac1": {
+    "goal": "Who has an invoice over 20 units, while keeping every customer visible?",
+    "why": "Only customers 6, 26, 45 and 46 have an invoice over 20. The other 55 customers receive a null-extended row. Keeping the amount condition in ON preserves them; moving it to WHERE removes them.",
+    "columns": [
+      "CustomerId",
+      "FirstName",
+      "InvoiceId",
+      "Total"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís",
+        null,
+        null
+      ],
+      [
+        2,
+        "Leonie",
+        null,
+        null
+      ],
+      [
+        3,
+        "François",
+        null,
+        null
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Как сохранить каждого покупателя при отборе счетов больше 20?",
+    "ruWhy": "LEFT JOIN с фильтром суммы в ON оставляет всех покупателей. Для 55 покупателей без подходящего счёта поля счёта становятся NULL.",
+    "tryNext": "Move i.Total > 20 from ON into WHERE before ORDER BY. Which null-extended rows disappear?",
+    "ruTryNext": "Перенесите i.Total > 20 из ON в WHERE перед ORDER BY. Какие строки с NULL исчезнут?"
+  },
+  "150bd8dd5a35b6aaeac789c805166d1b25ec840112caa04af87c4218e46550bb": {
+    "goal": "Smooth customer 1’s invoice amounts over three consecutive invoices.",
+    "why": "The first frame has one row, the second two, later frames three. This is a three-invoice average, not a three-day average: dates are irregular.",
+    "columns": [
+      "InvoiceId",
+      "InvoiceDate",
+      "Total",
+      "MovingAverage"
+    ],
+    "rows": [
+      [
+        98,
+        "2022-03-11 00:00:00",
+        3.98,
+        3.98
+      ],
+      [
+        121,
+        "2022-06-13 00:00:00",
+        3.96,
+        3.97
+      ],
+      [
+        143,
+        "2022-09-15 00:00:00",
+        5.94,
+        4.63
+      ]
+    ],
+    "rowCount": 7,
+    "ruGoal": "Как усреднить суммы по трём последовательным счетам покупателя 1?",
+    "ruWhy": "ROWS BETWEEN 2 PRECEDING AND CURRENT ROW включает текущий и до двух предыдущих счетов. Это среднее по счетам, а не по дням; первый кадр содержит одну строку.",
+    "tryNext": "Change 2 PRECEDING to 1 PRECEDING. Compare the two-invoice and three-invoice averages.",
+    "ruTryNext": "Замените 2 PRECEDING на 1 PRECEDING. Сравните средние по двум и трём счетам."
+  },
+  "b01080625c04edb510e99067aeb873acb802dace17f463cf4f6f7e2927e37bba": {
+    "goal": "Compare each invoice with its previous and following invoices.",
+    "why": "The first previous and last next values are NULL: no neighbor, not zero sales. LAG/LEAD address ordered rows; changing an aggregate frame does not change those offsets.",
+    "columns": [
+      "InvoiceId",
+      "Total",
+      "PreviousTotal",
+      "NextTotal",
+      "ChangeFromPrevious"
+    ],
+    "rows": [
+      [
+        98,
+        3.98,
+        null,
+        3.96,
+        null
+      ],
+      [
+        121,
+        3.96,
+        3.98,
+        5.94,
+        -0.02
+      ],
+      [
+        143,
+        5.94,
+        3.96,
+        0.99,
+        1.98
+      ]
+    ],
+    "rowCount": 7,
+    "ruGoal": "Как сравнить счёт с предыдущим и следующим?",
+    "ruWhy": "LAG и LEAD находят соседние строки в порядке InvoiceDate, InvoiceId. Для первого предыдущего и последнего следующего счёта возвращается NULL, а не нулевая сумма.",
+    "tryNext": "Change LAG(Total) to LAG(Total, 2) in both occurrences. Compare the new two-invoice offset.",
+    "ruTryNext": "Замените оба LAG(Total) на LAG(Total, 2). Сравните сдвиг на два счёта."
+  },
+  "f634bbe224cb0bb8965de1d9a99ce3b8b66be8d00b09d7b03240a5837a0b8ff9": {
+    "goal": "Who has no invoices?",
+    "why": "No rows: all 59 customers in this database have at least one invoice. NOT EXISTS still expresses absence correctly; an empty result is the answer for this population.",
+    "columns": [
+      "CustomerId",
+      "FirstName"
+    ],
+    "rows": [],
+    "rowCount": 0,
+    "ruGoal": "У каких покупателей нет ни одного счёта?",
+    "ruWhy": "NOT EXISTS проверяет отсутствие счёта с CustomerId текущего покупателя. В этом наборе все 59 покупателей имеют счета, поэтому пустой результат верен.",
+    "tryNext": "Add AND i.Total > 20 inside the subquery. Find customers without a qualifying large invoice.",
+    "ruTryNext": "Добавьте AND i.Total > 20 внутрь подзапроса. Найдите покупателей без подходящего крупного счёта."
+  },
+  "41382ebdfd579b7bf581d733e7a87cbaa0ca3519299454ca17bf180477adf582": {
+    "goal": "Does any candidate equal 2?",
+    "why": "One row, 2. NULL does not equal 2. For nullable outer keys too, decide explicitly whether unknown values should count as matches.",
+    "columns": [
+      "Candidate"
+    ],
+    "rows": [
+      [
+        2
+      ]
+    ],
+    "rowCount": 1,
+    "ruGoal": "Есть ли в наборе значение, равное 2?",
+    "ruWhy": "Коррелировать здесь нечего: NOT EXISTS ищет строку с value = 2. Ни 1, ни NULL этому условию не удовлетворяют, поэтому внешняя строка 2 остаётся.",
+    "tryNext": "Add (2) to the VALUES list. Predict whether the outer row remains.",
+    "ruTryNext": "Добавьте (2) в список VALUES. Останется ли внешняя строка?"
+  },
+  "97577b744f3261e047c86d46f0b3f2de82300c7558128d7fa65a8429641662ee": {
+    "goal": "Is 2 absent from a nullable set?",
+    "why": "No rows. The comparison involving NULL is unknown; WHERE retains only true predicates.",
+    "columns": [
+      "Candidate"
+    ],
+    "rows": [],
+    "rowCount": 0,
+    "ruGoal": "Можно ли проверить отсутствие 2 через NOT IN при наличии NULL?",
+    "ruWhy": "В наборе есть NULL, поэтому 2 NOT IN (1, NULL) имеет неизвестное значение. WHERE оставляет только истинные условия, и результат пуст.",
+    "tryNext": "Remove (NULL) from VALUES. Predict why the candidate 2 then appears.",
+    "ruTryNext": "Уберите (NULL) из VALUES. Почему после этого появится кандидат 2?"
+  },
+  "2fb938f42ae16ae9b7e84ba0252f7e48d93145425d8b7002639ea2ff655b63f7": {
+    "goal": "What fraction of total revenue is each invoice?",
+    "why": "Empty OVER() treats all 412 rows as one partition. 100.0 avoids integer division on engines where integer / integer truncates. Rounded percentages need not sum to exactly 100.",
+    "columns": [
+      "InvoiceId",
+      "Total",
+      "PercentOfRevenue"
+    ],
+    "rows": [
+      [
+        1,
+        1.98,
+        0.09
+      ],
+      [
+        2,
+        3.96,
+        0.17
+      ],
+      [
+        3,
+        5.94,
+        0.26
+      ]
+    ],
+    "rowCount": 412,
+    "ruGoal": "Какую долю общей выручки даёт каждый счёт?",
+    "ruWhy": "SUM(Total) OVER () вычисляет одну общую сумму без сворачивания 412 строк. Множитель 100.0 сохраняет дробное деление; округлённые проценты могут не сложиться ровно в 100.",
+    "tryNext": "Add CustomerId to SELECT and PARTITION BY CustomerId inside OVER(). Compare each invoice’s share within its customer.",
+    "ruTryNext": "Добавьте CustomerId в SELECT и PARTITION BY CustomerId в OVER(). Сравните долю счёта внутри покупателя."
+  },
+  "98b15cdc05a099476cc43e39045b6ed6e6ee131de61dee9ac13e80bea855a4de": {
+    "goal": "How does customer 1’s revenue accumulate?",
+    "why": "WHERE selects seven invoices before the window runs. The final total is 39.62. The uniformly formatted YYYY-MM-DD HH:MM:SS dates determine chronology; InvoiceId breaks any date ties.",
+    "columns": [
+      "InvoiceId",
+      "InvoiceDate",
+      "Total",
+      "RunningTotal"
+    ],
+    "rows": [
+      [
+        98,
+        "2022-03-11 00:00:00",
+        3.98,
+        3.98
+      ],
+      [
+        121,
+        "2022-06-13 00:00:00",
+        3.96,
+        7.94
+      ],
+      [
+        143,
+        "2022-09-15 00:00:00",
+        5.94,
+        13.88
+      ]
+    ],
+    "rowCount": 7,
+    "ruGoal": "Как накапливаются расходы покупателя 1?",
+    "ruWhy": "WHERE сначала отбирает семь счетов покупателя 1. Окно ROWS от начала до текущей строки накапливает сумму; последний итог равен 39,62.",
+    "tryNext": "Change UNBOUNDED PRECEDING to 1 PRECEDING. Compare the moving two-row sum with the cumulative total.",
+    "ruTryNext": "Замените UNBOUNDED PRECEDING на 1 PRECEDING. Сравните сумму двух строк с накопительным итогом."
+  },
+  "af69393717fe1a449a173a7a9f603b3a9ee4938f5c0601ac390c2a18d525e519": {
+    "goal": "Show each customer’s total spending.",
+    "why": "All 59 customers have invoices here, so every spending total is positive. This aggregate subquery has no GROUP BY, HAVING, LIMIT or OFFSET and returns one row; for no matches its value is NULL, converted to zero by COALESCE. SQLite takes the first row of a multi-row scalar subquery; PostgreSQL raises an error. Use a query guaranteed to produce at most one value.",
+    "columns": [
+      "CustomerId",
+      "FirstName",
+      "Spending"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís",
+        39.62
+      ],
+      [
+        2,
+        "Leonie",
+        37.62
+      ],
+      [
+        3,
+        "François",
+        39.62
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Как показать общую сумму расходов рядом с каждым покупателем?",
+    "ruWhy": "Подзапрос SUM связан с текущим покупателем через CustomerId и без GROUP BY возвращает одно значение. COALESCE заменил бы NULL нулём при отсутствии счетов; здесь счета есть у всех покупателей.",
+    "tryNext": "Add AND i.Total > 20 to the subquery. Observe customers whose filtered SUM becomes zero through COALESCE.",
+    "ruTryNext": "Добавьте AND i.Total > 20 в подзапрос. Изучите покупателей, у которых COALESCE заменит отсутствующую сумму нулём."
+  },
+  "2fa5993557c9ce5bffa241926f8b3a82ceabaac23fe2518016ec734abedca273": {
+    "goal": "Should tied sales share a position?",
+    "why": "Team A amounts 20, 10, 10, 5 receive row numbers 1,2,3,4; ranks 1,2,2,4; dense ranks 1,2,2,3. SaleId breaks ROW_NUMBER ties only: adding it to RANK would remove the tie.",
+    "columns": [
+      "SaleId",
+      "Team",
+      "Amount",
+      "RowNumber",
+      "RankWithGaps",
+      "DenseRank"
+    ],
+    "rows": [
+      [
+        3,
+        "A",
+        20,
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        "A",
+        10,
+        2,
+        2,
+        2
+      ],
+      [
+        2,
+        "A",
+        10,
+        3,
+        2,
+        2
+      ]
+    ],
+    "rowCount": 6,
+    "ruGoal": "Должны ли равные суммы иметь одинаковое место?",
+    "ruWhy": "ROW_NUMBER с SaleId даёт уникальные позиции. RANK оставляет пропуск после равных десяток, DENSE_RANK — нет: для команды A получаются ранги 1,2,2,4 и 1,2,2,3.",
+    "tryNext": "Add SaleId to the RANK and DENSE_RANK orderings. Why do equal Amount values stop sharing a rank?",
+    "ruTryNext": "Добавьте SaleId в ORDER BY для RANK и DENSE_RANK. Почему равные Amount перестанут делить ранг?"
+  },
+  "b63636e20aa2e4cfc44e99f995521ac799e4e889bec75880e7830306774360bb": {
+    "goal": "Keep at most three largest invoices per customer.",
+    "why": "A CTE computes positions before the outer WHERE filters them. RANK/DENSE_RANK can keep more than three invoices if ties are included; that is a different business rule.",
+    "columns": [
+      "InvoiceId",
+      "CustomerId",
+      "Total",
+      "Position"
+    ],
+    "rows": [
+      [
+        327,
+        1,
+        13.86,
+        1
+      ],
+      [
+        382,
+        1,
+        8.91,
+        2
+      ],
+      [
+        143,
+        1,
+        5.94,
+        3
+      ]
+    ],
+    "rowCount": 177,
+    "ruGoal": "Как оставить не больше трёх крупнейших счетов каждого покупателя?",
+    "ruWhy": "CTE вычисляет ROW_NUMBER отдельно для каждого CustomerId. Внешний WHERE Position <= 3 фильтрует уже рассчитанные позиции и оставляет не больше трёх счетов на покупателя.",
+    "tryNext": "Change Position <= 3 to <= 2. Compare the maximum retained rows per customer.",
+    "ruTryNext": "Замените Position <= 3 на <= 2. Сравните максимальное число строк на покупателя."
+  },
+  "5831c219a7dfd78db6b6b4df58f1a875a77f129c77dbd65a86ad005c0cc750cd": {
+    "goal": "What happens if we forget the customer link?",
+    "why": "All 59 customers appear because some invoice exists anywhere. Every customer happens to have an invoice in this database, so the data hides this missing-correlation bug. The predicate would also admit a newly added customer with no invoices.",
+    "columns": [
+      "CustomerId",
+      "FirstName"
+    ],
+    "rows": [
+      [
+        1,
+        "Luís"
+      ],
+      [
+        2,
+        "Leonie"
+      ],
+      [
+        3,
+        "François"
+      ]
+    ],
+    "rowCount": 59,
+    "ruGoal": "Что произойдёт, если забыть связь с покупателем?",
+    "ruWhy": "EXISTS без условия CustomerId проверяет наличие любого счёта во всей таблице. Поэтому он пропускает всех покупателей; этот набор скрывает ошибку, поскольку счета есть у каждого.",
+    "tryNext": "Add WHERE i.CustomerId = c.CustomerId inside EXISTS. Explain why the missing link was invisible in this dataset.",
+    "ruTryNext": "Добавьте WHERE i.CustomerId = c.CustomerId внутрь EXISTS. Почему отсутствие связи было незаметно в этом наборе?"
+  },
+  "0f232994b11821c49eefae29a45580afb472ed074545241ef0c1118b170d1437": {
+    "goal": "Show every invoice alongside its customer’s total.",
+    "why": "All 412 rows remain. Each customer total repeats on that customer’s invoice rows. Summing CustomerTotal again would count the same spending multiple times.",
+    "columns": [
+      "InvoiceId",
+      "CustomerId",
+      "Total",
+      "CustomerTotal"
+    ],
+    "rows": [
+      [
+        98,
+        1,
+        3.98,
+        39.62
+      ],
+      [
+        121,
+        1,
+        3.96,
+        39.62
+      ],
+      [
+        143,
+        1,
+        5.94,
+        39.62
+      ]
+    ],
+    "rowCount": 412,
+    "ruGoal": "Как показать каждый счёт рядом с общей суммой покупателя?",
+    "ruWhy": "SUM(Total) OVER (PARTITION BY CustomerId) повторяет сумму покупателя на каждом его счёте, сохраняя все 412 строк. Складывать CustomerTotal повторно нельзя: сумма будет посчитана несколько раз.",
+    "tryNext": "Remove PARTITION BY CustomerId. Compare the repeated customer totals with one repeated global total.",
+    "ruTryNext": "Уберите PARTITION BY CustomerId. Сравните суммы покупателей с повторяющейся общей суммой."
+  },
+  "47a3fcddb06a9274a5a170fbf5d3e44bcfd8d8e8b63bef5aaf862025eaa04a7f": {
+    "goal": "Preserve every invoice and add its customer’s invoice count.",
+    "why": "COUNT(*) OVER (PARTITION BY CustomerId) counts each customer’s invoice rows without collapsing them. The count repeats alongside every invoice.",
+    "columns": [
+      "InvoiceId",
+      "CustomerId",
+      "InvoiceCount"
+    ],
+    "rows": [
+      [
+        98,
+        1,
+        7
+      ],
+      [
+        121,
+        1,
+        7
+      ],
+      [
+        143,
+        1,
+        7
+      ]
+    ],
+    "rowCount": 412,
+    "ruGoal": "Как сохранить счета и добавить каждому число счетов покупателя?",
+    "ruWhy": "COUNT(*) OVER (PARTITION BY CustomerId) считает строки покупателя, но не сворачивает их. Количество счетов повторяется на каждой его строке.",
+    "tryNext": "Add SUM(Total) OVER (PARTITION BY CustomerId) AS CustomerTotal to SELECT. Keep every invoice row.",
+    "ruTryNext": "Добавьте SUM(Total) OVER (PARTITION BY CustomerId) AS CustomerTotal в SELECT, сохранив каждую строку счёта."
+  },
+  "2ad931f515eb60ccc4982db1e6aa1dd5f3d4bd323c93614ba266ecfc2039c16c": {
+    "goal": "Restart cumulative spending for each customer.",
+    "why": "Without PARTITION BY, spending leaks across customers. Without final ORDER BY, display order is not guaranteed.",
+    "columns": [
+      "InvoiceId",
+      "CustomerId",
+      "Total",
+      "RunningTotal"
+    ],
+    "rows": [
+      [
+        98,
+        1,
+        3.98,
+        3.98
+      ],
+      [
+        121,
+        1,
+        3.96,
+        7.94
+      ],
+      [
+        143,
+        1,
+        5.94,
+        13.88
+      ]
+    ],
+    "rowCount": 412,
+    "ruGoal": "Как начинать накопительную сумму заново для каждого покупателя?",
+    "ruWhy": "PARTITION BY CustomerId разделяет покупателей, а ROWS накапливает суммы в порядке даты и InvoiceId внутри каждой группы. Финальный ORDER BY явно задаёт порядок вывода.",
+    "tryNext": "Remove PARTITION BY CustomerId from the window. Inspect where totals begin to combine different customers.",
+    "ruTryNext": "Уберите PARTITION BY CustomerId из окна. Изучите, где итог начнёт объединять разных покупателей."
+  },
+  "4282250d7acacb76df2456a0e09e11be5cfd642d9bd0850a8cffc9438ae50691": {
+    "goal": "Keep the two highest distinct invoice amounts per customer, including ties.",
+    "why": "This keeps two amount bands, not necessarily two rows. RANK <= 2 may omit the second distinct amount if the highest amount is tied.",
+    "columns": [
+      "InvoiceId",
+      "CustomerId",
+      "Total",
+      "AmountRank"
+    ],
+    "rows": [
+      [
+        327,
+        1,
+        13.86,
+        1
+      ],
+      [
+        382,
+        1,
+        8.91,
+        2
+      ],
+      [
+        12,
+        2,
+        13.86,
+        1
+      ]
+    ],
+    "rowCount": 118,
+    "ruGoal": "Как оставить две наибольшие различные суммы каждого покупателя с равными значениями?",
+    "ruWhy": "DENSE_RANK ранжирует различные суммы внутри покупателя без пропусков. Условие AmountRank <= 2 оставляет две группы сумм, поэтому строк может быть больше двух.",
+    "tryNext": "Replace DENSE_RANK() with ROW_NUMBER(). Compare how ties change the retained invoice rows.",
+    "ruTryNext": "Замените DENSE_RANK() на ROW_NUMBER(). Сравните, как равные суммы повлияют на оставшиеся счета."
+  }
+}

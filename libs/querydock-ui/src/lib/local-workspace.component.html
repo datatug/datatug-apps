@@ -101,6 +101,8 @@
     </details>
     @defer (when c.workspace.ready()) {
       <sneat-datatug-sql
+                        [style.max-height]="mobile() ? 'none' : null"
+                        [style.overflow]="mobile() ? 'visible' : null"
         [sql]="c.query().sql"
         [readonly]="false"
         [disabled]="!c.workspace.ready()"
@@ -217,7 +219,7 @@
           !!c.workspace.validationError() ||
           c.hasParameterError()
         "
-        (click)="c.run()"
+        (click)="quickRun()"
         color="primary"
         fill="solid"
         >{{ c.t('run') }} <span class="shortcut">⌘/Ctrl ↵</span></ion-button
@@ -229,9 +231,7 @@
     @if (c.workspace.running()) {
       <p class="state engine-status" role="status" aria-live="polite">
         <ion-spinner name="dots" aria-hidden="true" />{{
-          c.workspace.phase() === 'initializing'
-            ? c.engineLoadingText()
-            : c.t('running')
+          c.executionStageText()
         }}
       </p>
     }
@@ -243,6 +243,7 @@
   [class.sidebar-collapsed]="collapsed()"
   [class.focused]="focused()"
   [class.mobile-sidebar-open]="mobileOpen()"
+  [class.mobile-results]="workspacePane() === 'results'"
 >
   @if (homepage()) {
     <aside
@@ -569,7 +570,12 @@
           {{ c.mappingError() }}
         </p>
       }
-      <div class="workbench">
+      <datatug-workspace-pane-navigation
+        class="mobile-workspace-navigation"
+        [value]="workspacePane()" [locale]="c.locale()"
+        (paneRequested)="selectWorkspacePane($event)"
+      />
+      <div class="workbench" [style.display]="mobile() && workspacePane() === 'results' ? 'none' : null">
         <aside [attr.aria-label]="c.t('schema')" class="schema-rail">
           <ion-card>
             <ion-item-divider color="light"
@@ -710,6 +716,8 @@
                 <div class="editor-content">
                   @defer (when c.workspace.ready()) {
                     <sneat-datatug-sql
+                        [style.max-height]="mobile() ? 'none' : null"
+                        [style.overflow]="mobile() ? 'visible' : null"
                       [sql]="c.snapshot().schemaSql"
                       [readonly]="false"
                       [disabled]="!c.workspace.ready()"
@@ -846,6 +854,8 @@
                   @if (c.snapshot().seed.format === 'sql' || c.tableSeed()) {
                     @defer (when c.workspace.ready()) {
                       <sneat-datatug-sql
+                        [style.max-height]="mobile() ? 'none' : null"
+                        [style.overflow]="mobile() ? 'visible' : null"
                         [sql]="c.seedSource()"
                         [language]="
                           c.snapshot().seed.format === 'sql'
@@ -887,7 +897,7 @@
           </div>
         </div>
       </div>
-      <ion-card #resultsCard class="results-card">
+      <ion-card #resultsCard class="results-card" [style.display]="mobile() && workspacePane() === 'editors' ? 'none' : null">
         <ion-item-divider color="light"
           ><ion-label>{{ c.t('results') }}</ion-label
           ><ion-button
@@ -905,6 +915,17 @@
           ></ion-item-divider
         >
         <ion-card-content>
+          @if (c.workspace.running()) {
+            <p class="engine-progress" role="status" aria-live="polite">{{ c.executionStageText() }}</p>
+            <ion-button data-action="cancel-results" (click)="c.cancelRun()">{{c.t('cancel')}}</ion-button>
+          }
+          @if (c.workspace.error()) {
+            <p class="error" role="alert">{{ c.workspace.error() }}</p>
+            @if (c.workspace.failedPhase() === 'initializing') {
+              <p>{{ c.locale() === 'ru' ? 'SQL и данные сохранены. Проверьте соединение и повторите запуск движка.' : 'Your SQL and seed data are preserved. Check your connection and retry engine startup.' }}</p>
+              <ion-button data-action="retry-engine" [disabled]="!!c.workspace.running() || !!c.workspace.validationError() || c.hasParameterError()" (click)="quickRun()">{{ c.locale() === 'ru' ? 'Повторить запуск движка' : 'Retry engine startup' }}</ion-button>
+            }
+          }
           <ion-segment
             [scrollable]="true"
             [value]="c.workspace.view()"
@@ -966,7 +987,7 @@
                     }
                   </p>
                 </details>
-                <div class="grid-pane">
+                <div class="grid-pane" [style.height]="mobile() ? 'clamp(12rem, 52dvh, 28rem)' : null" [style.overflow]="mobile() ? 'hidden' : null">
                   @defer (when c.workspace.result()) {
                     <sneat-datatug-results-grid
                       [columnDefs]="c.gridColumns()"

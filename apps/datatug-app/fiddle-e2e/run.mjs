@@ -1,6 +1,9 @@
 /** Owner: DataTug fiddle E2E runner. Every listener/workerd is disposed in finally. */
 import { resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { localWorker } from '../../querydock-app/deploy/local.mjs';
+import { browserTelemetry } from './browser-telemetry.mjs';
 import {
   Miniflare,
   convertV4MiniflareOptions,
@@ -23,11 +26,25 @@ const options = convertV4MiniflareOptions({
 options.workers[0].config.assets.hasUserWorker = true;
 const worker = new Miniflare(options);
 let child;
+let querydock;
+let finishTelemetry;
 const stop = () => child?.kill('SIGTERM');
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 try {
+  if (process.env.DATATUG_FIDDLE_FEEDBACK_LIVE === '1') {
+    if (process.env.CI) {
+      const source = (await readFile('dist/apps/querydock-deploy/tested-source-sha.txt', 'utf8')).trim();
+      if (!/^[a-f0-9]{40}$/.test(source) || source !== process.env.GITHUB_SHA)
+        throw new Error('Feedback candidate must be the production package tested at this workflow SHA');
+      // Playwright clears its outputDir on startup. Keep the owner's start/final
+      // observations in a sibling directory so its lifecycle cannot erase them.
+      finishTelemetry = await browserTelemetry((process.env.DATATUG_FIDDLE_E2E_ARTIFACTS ?? 'coverage/apps/datatug-fiddle-feedback-e2e/observations') + '-resources');
+    }
+    querydock = localWorker('dist/apps/querydock-deploy');
+  }
   const origin = (await worker.ready).origin;
+  const querydockOrigin = querydock ? (await querydock.ready).origin : undefined;
   const ready = await fetch(origin + '/fiddle/import');
   if (!ready.ok) throw new Error('Fiddle Worker health check failed');
   console.log(
@@ -44,7 +61,13 @@ try {
     ],
     {
       stdio: 'inherit',
-      env: { ...process.env, DATATUG_FIDDLE_E2E_ORIGIN: origin },
+      env: {
+        ...process.env,
+        DATATUG_FIDDLE_E2E_ORIGIN: origin,
+        ...(querydockOrigin ? { QUERYDOCK_FEEDBACK_E2E_ORIGIN: querydockOrigin } : {}),
+        // Bound WebKit's native core-dependent pools without disabling JIT or Wasm.
+        WTF_numberOfProcessorCores: '2',
+      },
     },
   );
   process.exitCode = await new Promise((done, reject) => {
@@ -54,6 +77,14 @@ try {
 } finally {
   process.removeListener('SIGINT', stop);
   process.removeListener('SIGTERM', stop);
-  await worker.dispose();
+  try {
+    await worker.dispose();
+  } finally {
+    try {
+      await querydock?.dispose();
+    } finally {
+      await finishTelemetry?.(process.exitCode ?? 1);
+    }
+  }
   console.log(`DataTug fiddle workerd disposed pid=${process.pid}`);
 }

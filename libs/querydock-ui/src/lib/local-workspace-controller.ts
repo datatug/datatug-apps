@@ -139,6 +139,17 @@ export class LocalWorkspaceController {
       ? `Загрузка движка ${name}…`
       : `Loading ${name} engine…`;
   }
+  executionStageText(): string {
+    if (this.workspace.phase() === 'initializing')
+      return this.engineLoadingText() + (this.locale() === 'ru'
+        ? ' Загрузка среды и файлов WebAssembly; первый запуск может занять до 60 секунд.'
+        : ' Loading runtime and WebAssembly assets; the first start can take up to 60 seconds.');
+    if (this.workspace.phase() === 'preparing')
+      return this.locale() === 'ru'
+        ? 'Подготовка базы: создание схемы и загрузка данных…'
+        : 'Preparing database: applying schema and loading seed data…';
+    return this.t('running');
+  }
   t(key: LabelKey): string {
     return LABELS[this.locale()][key];
   }
