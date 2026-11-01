@@ -14,7 +14,7 @@ const children = new Set<ChildProcess>();
 const productArgs = ['--auth-host', issuer, '--realm', realm];
 
 type BootstrapDenial = 'budget' | 'body' | 'method' | 'resource' | 'origin' | 'credentials' | 'url' | 'query' | 'path';
-type SignInPhase = 'login-opened' | 'popup-opened' | 'account-selected' | 'expected-identity-ready' | 'popup-cleanup-done';
+type SignInPhase = 'login-opened' | 'popup-opened' | 'popup-ready' | 'account-selected' | 'expected-identity-ready' | 'popup-cleanup-done';
 
 function staticBootstrapBudget(onDeny?: (reason: BootstrapDenial) => void) {
   let remaining = 8;
@@ -167,6 +167,10 @@ async function googleSignIn(page: Page, email: string, uid: string, progress: (p
   await page.getByRole('button', { name: 'Login with Google', exact: true }).click();
   const google = await popup;
   progress('popup-opened');
+  // The emulator renders account rows before the bottom inline script attaches
+  // their real click listeners. Popup availability alone does not mean ready.
+  await google.waitForLoadState('domcontentloaded', { timeout: 15_000 });
+  progress('popup-ready');
   // Actual Firebase Auth Emulator account chooser, using its seeded Google
   // accounts. No password substitution or Firebase/session-storage injection.
   await google.locator('.js-reuse-account').filter({ hasText: email }).click();
