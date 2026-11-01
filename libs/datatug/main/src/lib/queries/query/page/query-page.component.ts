@@ -1380,7 +1380,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   private currentBrowserDispatchScope(): string {
     return JSON.stringify({
-      project: this.project?.ref,
+      project: this.projectRefKey(this.project?.ref),
       environment: this.envId,
     });
   }
