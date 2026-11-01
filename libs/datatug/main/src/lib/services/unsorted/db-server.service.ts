@@ -35,6 +35,11 @@ import { ProjectService } from '../project/project.service';
 import { githubProjectAddressForRef } from '../project/project-assets-read.service';
 import { isCanonicalPublicDemo } from '../../detective/public-scenario-catalog';
 
+export interface ActiveServerInventory {
+  readonly rows: IProjDbServerSummary[];
+  readonly headers: IDeclaredDbServerHeader[];
+}
+
 const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
 
@@ -270,32 +275,60 @@ export class DbServerService {
             'Cloud server declarations are available, but connection details are not supported here yet.',
           ),
       );
+    return this.listActiveServerInventory(projectRef).pipe(
+      map(({ rows, headers }) => {
+        if (headers.length)
+          throw new Error(
+            'Some saved server identities have no supported connection details. Open Servers to browse their identities.',
+          );
+        return rows;
+      }),
+    );
+  }
+
+  /** Discovery inventory keeps unsupported rich enrichment distinct from endpoint data. */
+  public listActiveServerInventory(
+    ref: IProjectRef,
+  ): Observable<ActiveServerInventory> {
+    if (!isGithubStoreId(ref.storeId) || isCanonicalPublicDemo(ref))
+      return this.listActiveDbServers(ref).pipe(
+        map((rows) => ({ rows, headers: [] })),
+      );
     return defer(() => {
-      const scope = this.discoveryScope(projectRef);
+      const scope = this.discoveryScope(ref);
       return forkJoin({
-        rows: this.getDbServers(projectRef),
+        catalog: this.getGithubServerInventory(
+          githubProjectAddressForRef(ref),
+          true,
+        ),
         active: this.injector
           .get(ProjectQueryApiService)
-          .dbServersDiscoveryRefs(projectRef)
+          .dbServersDiscoveryRefs(ref)
           .pipe(map(hostedActiveServerRefs)),
       }).pipe(
-        map(({ rows, active }) => {
-          if (scope !== this.discoveryScope(projectRef))
+        map(({ catalog, active }) => {
+          if (scope !== this.discoveryScope(ref))
             throw new Error(
               'Project access changed while reading active servers. Reload to retry.',
             );
-          const owned = new Set(
-            rows.flatMap((row) => (row.lifecycleId ? [row.lifecycleId] : [])),
-          );
-          if ([...active].some((id) => !owned.has(id)))
+          if ([...active].some((id) => !catalog.identities.has(id)))
             throw new Error(
               'Active servers do not match the complete project declarations. Reload to retry.',
             );
-          return rows.filter(
+          const rows = catalog.rows.filter(
             (row) =>
               !row.archived &&
               (!row.lifecycleId || active.has(row.lifecycleId)),
           );
+          const enriched = new Set(
+            rows.flatMap((row) => (row.lifecycleId ? [row.lifecycleId] : [])),
+          );
+          return {
+            rows,
+            headers: [...active]
+              .filter((id) => !enriched.has(id))
+              .map((lifecycleId) => ({ lifecycleId })),
+          };
         }),
       );
     });
@@ -402,6 +435,18 @@ export class DbServerService {
   private getGithubDbServers(
     projectId: string,
   ): Observable<IProjDbServerSummary[]> {
+    return this.getGithubServerInventory(projectId, false).pipe(
+      map((result) => result.rows),
+    );
+  }
+
+  private getGithubServerInventory(
+    projectId: string,
+    allowIdentityOnly: boolean,
+  ): Observable<{
+    rows: IProjDbServerSummary[];
+    identities: ReadonlySet<string>;
+  }> {
     const environments = this.githubReader.listEnvironmentIds(projectId).pipe(
       switchMap((envIds) =>
         envIds.length
@@ -450,13 +495,17 @@ export class DbServerService {
     );
     return forkJoin({
       environments,
-      native: this.githubNativeDbServers(projectId),
+      native: this.githubNativeDbServers(projectId, allowIdentityOnly),
     }).pipe(
       map(({ environments, native }) => {
+        if (!native.complete && environments.length)
+          throw new Error(
+            'The native server ownership catalog exceeds its rich read limit. Environment references cannot be classified safely.',
+          );
         const rows = new Map(
           environments.map((row) => [serverKey(row.dbServer), row]),
         );
-        for (const row of native) {
+        for (const row of native.rows) {
           const key = serverKey(row.dbServer),
             existing = rows.get(key);
           rows.set(
@@ -473,14 +522,19 @@ export class DbServerService {
               : row,
           );
         }
-        return [...rows.values()];
+        return { rows: [...rows.values()], identities: native.identities };
       }),
     );
   }
 
   private githubNativeDbServers(
     project: string,
-  ): Observable<IProjDbServerSummary[]> {
+    allowIdentityOnly: boolean,
+  ): Observable<{
+    rows: IProjDbServerSummary[];
+    identities: ReadonlySet<string>;
+    complete: boolean;
+  }> {
     return this.githubReader
       .listDirectory(project, 'dbs', { requireComplete: true })
       .pipe(
@@ -502,13 +556,17 @@ export class DbServerService {
                       files
                         .filter(
                           (file) =>
-                            file.type === 'file' &&
-                            file.name.endsWith('.dbserver.json'),
+                            (file.type === 'file' &&
+                              file.name.endsWith('.dbserver.json')) ||
+                            file.type === 'dir',
                         )
                         .map((file) => ({
                           driver: driver.name,
-                          id: file.name.slice(0, -'.dbserver.json'.length),
-                          path: `dbs/${driver.name}/${file.name}`,
+                          id:
+                            file.type === 'dir'
+                              ? file.name
+                              : file.name.slice(0, -'.dbserver.json'.length),
+                          path: `dbs/${driver.name}/${file.name}${file.type === 'dir' ? '/.datatug-dbserver.json' : ''}`,
                         })),
                     ),
                   ),
@@ -519,10 +577,26 @@ export class DbServerService {
         }),
         switchMap((groups) => {
           const files = groups.flat();
-          if (files.length > 256)
+          const identities = new Set<string>();
+          for (const file of files) {
+            const id = nativeServerLifecycleId(file.driver, file.id);
+            if (!id || identities.has(id))
+              throw new Error(
+                'A native server identity is invalid or duplicated.',
+              );
+            identities.add(id);
+          }
+          if (files.length > 4096)
+            throw new Error(
+              'The native server identity catalog exceeds its read limit.',
+            );
+          if (files.length > 256) {
+            if (allowIdentityOnly)
+              return of({ rows: [], identities, complete: false });
             throw new Error(
               'The native server catalog exceeds its read limit.',
             );
+          }
           return from(files).pipe(
             mergeMap(
               (file) =>
@@ -532,7 +606,24 @@ export class DbServerService {
                       throw new Error(
                         'A native server definition is unavailable.',
                       );
-                    const value = raw as {
+                    const definition = raw as Record<string, unknown>;
+                    const canonical = definition['server'] !== undefined;
+                    if (
+                      canonical &&
+                      (!definition['server'] ||
+                        typeof definition['server'] !== 'object' ||
+                        Array.isArray(definition['server']) ||
+                        ('id' in definition && definition['id'] !== file.id) ||
+                        (definition['server'] as Record<string, unknown>)[
+                          'driver'
+                        ] !== file.driver)
+                    )
+                      throw new Error('A native server definition is invalid.');
+                    if (canonical)
+                      return nativeDiscoveryRows([
+                        { ...definition, id: file.id, archived: false },
+                      ])[0];
+                    const value = (canonical ? definition['server'] : raw) as {
                       driver?: unknown;
                       host?: unknown;
                       port?: unknown;
@@ -547,13 +638,25 @@ export class DbServerService {
                       !lifecycleId ||
                       value.driver !== file.driver ||
                       (value.host !== undefined &&
-                        typeof value.host !== 'string') ||
+                        (typeof value.host !== 'string' ||
+                          value.host.length > 2048 ||
+                          Array.from(value.host).some(
+                            (char) =>
+                              char.charCodeAt(0) < 32 ||
+                              char.charCodeAt(0) === 127,
+                          ))) ||
                       (value.port !== undefined &&
                         (!Number.isInteger(value.port) ||
                           Number(value.port) < 0 ||
                           Number(value.port) > 65535)) ||
                       (value.path !== undefined &&
-                        typeof value.path !== 'string')
+                        (typeof value.path !== 'string' ||
+                          value.path.length > 4096 ||
+                          Array.from(value.path).some(
+                            (char) =>
+                              char.charCodeAt(0) < 32 ||
+                              char.charCodeAt(0) === 127,
+                          )))
                     )
                       throw new Error('A native server definition is invalid.');
                     const dbServer: IDbServer = {
@@ -569,8 +672,8 @@ export class DbServerService {
                     return {
                       dbServer,
                       lifecycleId,
-                      databasesCount: Array.isArray(value.catalogs)
-                        ? value.catalogs.length
+                      databasesCount: Array.isArray(definition['catalogs'])
+                        ? definition['catalogs'].length
                         : 0,
                     };
                   }),
@@ -578,16 +681,21 @@ export class DbServerService {
               4,
             ),
             toArray(),
+            map((rows) => ({ rows, identities, complete: true })),
           );
         }),
       );
   }
 }
 
+// Endpoint ownership uses a tuple, with Go's omitted/zero port equivalence.
 const serverKey = (server: IDbServer): string =>
-  [server.driver, server.host ?? '', server.port ?? '', server.path ?? ''].join(
-    ':',
-  );
+  JSON.stringify([
+    server.driver,
+    server.host ?? '',
+    server.port === 0 ? '' : (server.port ?? ''),
+    server.path ?? '',
+  ]);
 
 const nativeServerLifecycleId = (
   driver: string,
@@ -626,6 +734,8 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
     const server = item['server'];
     if (!server || typeof server !== 'object' || Array.isArray(server))
       return invalid();
+    // Go nil DbCatalogs slices serialize as null; stored definitions may omit them.
+    const catalogs = item['catalogs'] ?? [];
     const fields = server as Record<string, unknown>;
     const driver = fields['driver'],
       host = fields['host'] ?? '',
@@ -640,8 +750,8 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
       Number(port) > 65535 ||
       (path !== undefined &&
         (typeof path !== 'string' || path.length > 4096)) ||
-      !Array.isArray(item['catalogs']) ||
-      item['catalogs'].length > 4096 ||
+      !Array.isArray(catalogs) ||
+      catalogs.length > 4096 ||
       item['archived'] === true
     )
       return invalid();
@@ -652,7 +762,7 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
     if (control(host) || (typeof path === 'string' && control(path)))
       return invalid();
     const catalogIds = new Set<string>();
-    for (const catalog of item['catalogs']) {
+    for (const catalog of catalogs) {
       if (
         !catalog ||
         typeof catalog !== 'object' ||
@@ -679,7 +789,7 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
         ...(Number(port) > 0 ? { port: Number(port) } : {}),
         ...(path === undefined ? {} : { path: path as string }),
       },
-      databasesCount: item['catalogs'].length,
+      databasesCount: catalogs.length,
     };
   });
 }

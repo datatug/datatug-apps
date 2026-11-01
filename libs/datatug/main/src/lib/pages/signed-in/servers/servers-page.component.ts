@@ -1,3 +1,4 @@
+import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalog';
 import type { IDeclaredDbServerHeader } from '../../../models/definition/apis/database';
 import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import {
@@ -804,14 +805,21 @@ export class ServersPageComponent implements OnDestroy {
         });
       return;
     }
-    this.dbServerService
-      .listActiveDbServers(target)
+    const inventory =
+      isGithubStoreId(target.storeId) && !isCanonicalPublicDemo(target);
+    (inventory
+      ? this.dbServerService.listActiveServerInventory(target)
+      : this.dbServerService
+          .listActiveDbServers(target)
+          .pipe(map((rows) => ({ rows, headers: [] })))
+    )
       .pipe(takeUntil(this.destroyed))
       .subscribe({
-        next: (dbServers) => {
+        next: ({ rows, headers }) => {
           if (epoch !== this.loadEpoch || request !== this.dbServersRequest)
             return;
-          this.dbServers.set(dbServers || []);
+          this.declaredServerHeaders.set(headers);
+          this.dbServers.set(rows);
         },
         error: (err) => {
           if (epoch !== this.loadEpoch || request !== this.dbServersRequest)
