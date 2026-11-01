@@ -92,6 +92,15 @@ export class ScenarioDetailPageComponent {
   protected readonly casesUrl = computed(() =>
     this.router.parseUrl(this.casesHref()),
   );
+  protected readonly editUrl = computed(() => {
+    const url = this.casesHref();
+    return this.router.parseUrl(
+      `${url}${url.includes('?') ? '&' : '?'}editScenario=${encodeURIComponent(this.scenarioId() || '')}`,
+    );
+  });
+  protected readonly canEdit = computed(
+    () => this.canManage() && !!this.state()?.capabilities?.canWrite,
+  );
   protected readonly state = signal<DetectiveState | undefined>(undefined);
   protected readonly loading = signal(false);
   protected readonly error = signal('');
@@ -102,29 +111,52 @@ export class ScenarioDetailPageComponent {
   protected readonly scenario = computed(() =>
     this.state()?.scenarios.find((item) => item.id === this.scenarioId()),
   );
-  protected readonly canManage = computed(() =>
-    !!this.scenario() && !this.loading() &&
-    !!this.loadedIdentity() && this.loadedIdentity() === this.pageIdentity(),
+  protected readonly canManage = computed(
+    () =>
+      !!this.scenario() &&
+      !this.loading() &&
+      !!this.loadedIdentity() &&
+      this.loadedIdentity() === this.pageIdentity(),
   );
 
   protected async manageScenario(): Promise<void> {
-    const item = this.scenario(), ref = this.scope.ref(), identity = this.loadedIdentity();
-    if (!item || !ref || !identity || !this.canManage() || this.managing()) return;
-    const current = () => !this.destroyRef.destroyed && identity === this.pageIdentity() &&
-      this.scenario() === item && this.scenarioId() === item.id;
+    const item = this.scenario(),
+      ref = this.scope.ref(),
+      identity = this.loadedIdentity();
+    if (!item || !ref || !identity || !this.canManage() || this.managing())
+      return;
+    const current = () =>
+      !this.destroyRef.destroyed &&
+      identity === this.pageIdentity() &&
+      this.scenario() === item &&
+      this.scenarioId() === item.id;
     this.managing.set(true);
     try {
-      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'scenario', id: item.id}, item.title, {scopeCurrent: current});
+      const result = await this.injector
+        .get(ProjectLifecycleService)
+        .manage(ref, { kind: 'scenario', id: item.id }, item.title, {
+          scopeCurrent: current,
+        });
       if (!current() || !result?.refresh) return;
-      if (result.action === 'archive' || result.action === 'delete') await this.router.navigateByUrl(this.casesHref(), {replaceUrl: true});
+      if (result.action === 'archive' || result.action === 'delete')
+        await this.router.navigateByUrl(this.casesHref(), { replaceUrl: true });
       else this.retry();
     } catch {
-      if (current()) this.error.set('Project usage could not be opened. Try again.');
-    } finally { this.managing.set(false); }
+      if (current())
+        this.error.set('Project usage could not be opened. Try again.');
+    } finally {
+      this.managing.set(false);
+    }
   }
+  private enteredOnce = false;
+  ionViewWillEnter(): void {
+    if (this.enteredOnce) this.retry();
+    this.enteredOnce = true;
+  }
+
   protected retry(): void {
     this.loadedIdentity.set(undefined);
-    this.refreshToken.update(value => value + 1);
+    this.refreshToken.update((value) => value + 1);
   }
 
   private readonly loadState = effect((onCleanup) => {
