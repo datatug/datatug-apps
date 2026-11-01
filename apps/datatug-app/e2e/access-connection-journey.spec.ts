@@ -597,7 +597,8 @@ async function googleSignIn(page: Page, email: string, uid: string, progress: (p
     await expect(account).toBeVisible({ timeout: remaining() });
     // c122 imports DisplayName(uid). This checks that expected fixture label;
     // real server decision and CLI-principal assertions remain independent.
-    await expect(account).toHaveAttribute('aria-label', `Open user menu for ${uid}`, { timeout: remaining() });
+    await expect(account.getByRole('button', { name: `Open user menu for ${uid}`, exact: true }))
+      .toBeVisible({ timeout: remaining() });
     progress('expected-identity-ready');
     // Firebase deliberately treats window.close as best-effort. Close only our
     // remaining owned popup after readiness, without substituting auth state.
