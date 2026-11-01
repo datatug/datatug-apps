@@ -39,7 +39,7 @@ async function setup() {
   const context = agentContextStub();
   const completion = new Subject<void>();
   const queryParameters = new BehaviorSubject(convertToParamMap({}));
-  let page: QueryPageComponent | undefined;
+  const activePage: { component?: QueryPageComponent } = {};
   let navigation: { id: number; extras: { info?: unknown } } | null = null;
   let navigationInfo: (info: unknown) => unknown = info => info;
   const route = {
@@ -70,7 +70,7 @@ async function setup() {
   };
   const editor = {
     queryEditorState: of(undefined), updateQueryState: vi.fn(), openQuery: vi.fn(), newQuery: vi.fn(),
-    getQueryState: vi.fn(() => page?.queryState), reloadQuery: vi.fn(),
+    getQueryState: vi.fn(() => activePage.component?.queryState), reloadQuery: vi.fn(),
     saveQuery: vi.fn(() => completion.asObservable()),
   };
   const drafts = { read: vi.fn(), consume: vi.fn() };
@@ -99,7 +99,8 @@ async function setup() {
     ],
   }).overrideComponent(QueryPageComponent, { set: { imports: [], template: '', providers: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] } }).compileComponents();
   const fixture = TestBed.createComponent(QueryPageComponent);
-  page = fixture.componentInstance;
+  const page = fixture.componentInstance;
+  activePage.component = page;
   const component = page;
   vi.spyOn(component as unknown as { setActiveEnv(id: string): void }, 'setActiveEnv').mockImplementation(() => undefined);
   page.project = { ref: { ...ref } } as IProjectContext;
