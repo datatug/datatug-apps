@@ -365,7 +365,7 @@ export class DbServerService {
       : null;
     return JSON.stringify([
       ref,
-      actor?.status,
+      isLocalProjectRef(ref) ? undefined : actor?.status,
       actor?.user?.uid,
       agent?.contextFor(agentBaseUrl(ref.storeId)).securityContextId(),
     ]);

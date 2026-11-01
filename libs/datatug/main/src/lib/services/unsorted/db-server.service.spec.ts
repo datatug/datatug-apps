@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import {
   firstValueFrom,
+  BehaviorSubject,
   from,
   of,
   Subject,
@@ -86,7 +87,14 @@ describe('DbServerService', () => {
     );
 
   beforeEach(() => {
-    auth = new Subject();
+    auth = new BehaviorSubject<{
+      status: string;
+      user?: { uid: string };
+      loadingPhase?: string;
+    }>({
+      status: 'authenticating',
+      loadingPhase: 'checking-session',
+    });
     listDirectory.mockReset().mockReturnValue(of([]));
     definitionFiles
       .mockReset()
@@ -363,6 +371,78 @@ describe('DbServerService', () => {
       ),
     ).rejects.toThrow('complete project');
     expect(archive).not.toHaveBeenCalled();
+  });
+  it.each([undefined, 'same-user'])(
+    'accepts a delayed local read when auth settles without changing principal %s',
+    async (uid) => {
+      if (uid) auth.next({ status: 'authenticating', user: { uid } });
+      const delayed = new Subject<unknown>();
+      discovery.mockReturnValue(delayed);
+      const pending = firstValueFrom(
+        service.listActiveDbServers({
+          storeId: 'http://agent',
+          projectId: 'mine',
+          branch: 'selected',
+        }),
+      );
+      auth.next({
+        status: uid ? 'authenticated' : 'notAuthenticated',
+        ...(uid ? { user: { uid } } : {}),
+      });
+      delayed.next([
+        {
+          id: 'mysql:active',
+          server: { driver: 'mysql', host: 'active' },
+          catalogs: [],
+        },
+      ]);
+      delayed.complete();
+      await expect(pending).resolves.toMatchObject([
+        {
+          lifecycleId: 'mysql/mysql:active',
+          dbServer: { driver: 'mysql', host: 'active' },
+        },
+      ]);
+      expect(archive).not.toHaveBeenCalled();
+    },
+  );
+  it.each([undefined, 'first-user'])(
+    'refuses a delayed local read when principal changes from %s',
+    async (uid) => {
+      auth.next({
+        status: uid ? 'authenticated' : 'authenticating',
+        ...(uid ? { user: { uid } } : {}),
+      });
+      const delayed = new Subject<unknown>();
+      discovery.mockReturnValue(delayed);
+      const pending = firstValueFrom(
+        service.listActiveDbServers({
+          storeId: 'http://agent',
+          projectId: 'mine',
+          branch: 'selected',
+        }),
+      );
+      auth.next({ status: 'authenticated', user: { uid: 'different-user' } });
+      delayed.next([]);
+      delayed.complete();
+      await expect(pending).rejects.toThrow('access changed');
+    },
+  );
+  it('still refuses a hosted read when only auth status changes for the same principal', async () => {
+    auth.next({ status: 'authenticating', user: { uid: 'same-user' } });
+    const delayed = new Subject<unknown>();
+    discoveryRefs.mockReturnValue(delayed);
+    const pending = firstValueFrom(
+      service.listActiveDeclaredServerHeaders({
+        storeId: 'firestore',
+        spaceID: 'space',
+        projectId: 'cloud',
+      }),
+    );
+    auth.next({ status: 'authenticated', user: { uid: 'same-user' } });
+    delayed.next([{ kind: 'server', id: 'postgres/warehouse' }]);
+    delayed.complete();
+    await expect(pending).rejects.toThrow('access changed');
   });
   it('keeps older/denied discovery fail-closed and discards an earlier agent response after its context changes', async () => {
     const ref = {
