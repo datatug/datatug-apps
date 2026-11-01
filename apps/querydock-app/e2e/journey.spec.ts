@@ -489,11 +489,23 @@ for (const width of [390, 1280])
       await run(page, 'sqlite');
       await expect(page.locator('.schema-rail')).toContainText('ports');
       await page
-        .locator('.results-card ion-segment-button[value=chart]')
+        .locator('.results-card ion-segment-button')
+        .filter({
+          has: page.getByRole('tab', {
+            name: /^(Chart|Диаграмма)$/,
+            exact: true,
+          }),
+        })
         .click();
       await expect(page.locator('.category-bars li')).toHaveCount(2);
       await page
-        .locator('.results-card ion-segment-button[value=results]')
+        .locator('.results-card ion-segment-button')
+        .filter({
+          has: page.getByRole('tab', {
+            name: /^(Results|Результаты)$/,
+            exact: true,
+          }),
+        })
         .click();
       const csv = await downloadText(page, 'Export CSV');
       expect(csv).toContain("'=2+2");
