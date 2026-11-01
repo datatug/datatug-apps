@@ -595,7 +595,7 @@ async function googleSignIn(page: Page, email: string, uid: string, progress: (p
     };
     const account = page.getByTestId('header-user-menu');
     await expect(account).toBeVisible({ timeout: remaining() });
-    // c122 imports DisplayName(uid). This checks that expected fixture label;
+    // The pinned Cloud fixture imports DisplayName(uid). This checks its label;
     // real server decision and CLI-principal assertions remain independent.
     await expect(account.getByRole('button', { name: `Open user menu for ${uid}`, exact: true }))
       .toBeVisible({ timeout: remaining() });

@@ -27,7 +27,7 @@ from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
 PORTS = (19000, 19001, 19443, 19199, 19180, 19440, 19450, 9150)
-CLOUD = 'c122889a0cf0e32f3cf5c0352b6c62520319e2d8'
+CLOUD = 'b25206072fd1740af59cba05b49424a7eb8dadf5'
 RULES = '1d7680a1e73dfd05fc9f93a00baa93842725d0b5'
 ROOT = Path(__file__).resolve().parent.parent
 
