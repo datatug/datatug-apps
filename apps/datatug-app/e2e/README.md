@@ -2,30 +2,33 @@
 
 ## Lane matrix: which lanes run when, and which touch live hosts
 
-CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host never runs on pull requests or merge groups; the live lanes (`e2e-postgres-ovdb`, `github-live-smoke`) are jobs of `ci.yml` that run on a push to main or by hand. Rule of the repo: no live request from a per-PR path (on 2026-10-16 about 25,500 CI requests for one
+CI is `.github/workflows/ci.yml`. Live third-party requests stay out of pull requests and merge groups except for the required read-only `e2e-fiddle-feedback` contract below. The optional live lanes (`e2e-postgres-ovdb`, `github-live-smoke`) run on a push to main or by hand. DemoDB stays offline in per-PR paths (on 2026-10-16 about 25,500 CI requests for one
 `chinook.demodb.dev` file got the whole demodb.dev zone rate limited with HTTP 429).
 
-| Lane (job) | pull_request / merge_group / push | In `deploy-gate` | Live hosts |
-| --- | --- | --- | --- |
-| `build`, `test` | yes | yes | none |
-| `e2e-checkout` | yes, `nx affected` | yes | none |
-| `e2e-cloud-logs` | yes | yes | none |
-| `e2e-first-cloud-project` (real datatug-cloud at `DATATUG_CLOUD_REF`; also manual) | yes, when `datatug-app` is affected or `ci.yml` changed | no, until proven stable; a failure shows on the job only | none: third parties stubbed or from local fixtures |
-| `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts. `e2e-query-mobile` keeps a trace only from a CI retry, so a local run has none: add `--trace on` when you need one |
-| `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
-| `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
-| `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports, a Supabase-style Kong 3.9.3 gateway in front of a dedicated capped PostgREST instance, and a digest-pinned libSQL server 0.24.33 with ephemeral reader tokens |
-| `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file) |
-| `agent-links` | only when `DATATUG_LINKS_CLI_REF` is set | yes (may be `skipped`) | none |
-| `e2e-demo-sqlite-adventureworks` (job of `ci.yml`, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
-| `e2e-postgres-ovdb` (job of `ci.yml`: manual `live_lane` or path-filtered push to main, never a PR) | no | no | `cloud.openvaultdb.com` |
-| `demodb-live-smoke.yml` (manual `workflow_dispatch`) | no | no | `*.demodb.dev`, Chromium only |
-| `github-live-smoke` (job of `ci.yml`: push to `main` or manual `live_lane`; never a PR, never scheduled) | no | no | `api.github.com` (budget 50/run), `raw.githubusercontent.com`; every other lane answers GitHub from the pins ("GitHub checkouts") |
+| Lane (job)                                                                                                                                                                                     | pull_request / merge_group / push                       | In `deploy-gate`                                         | Live hosts                                                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build`, `test`                                                                                                                                                                                | yes                                                     | yes                                                      | none                                                                                                                                                                                                                                                                |
+| `e2e-checkout`                                                                                                                                                                                 | yes, `nx affected`                                      | yes                                                      | none                                                                                                                                                                                                                                                                |
+| `e2e-cloud-logs`                                                                                                                                                                               | yes                                                     | yes                                                      | none                                                                                                                                                                                                                                                                |
+| `e2e-first-cloud-project` (real datatug-cloud at `DATATUG_CLOUD_REF`; also manual)                                                                                                             | yes, when `datatug-app` is affected or `ci.yml` changed | no, until proven stable; a failure shows on the job only | none: third parties stubbed or from local fixtures                                                                                                                                                                                                                  |
+| `e2e-app`, `e2e-query-mobile`                                                                                                                                                                  | yes, `nx affected`                                      | yes                                                      | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts. `e2e-query-mobile` keeps a trace only from a CI retry, so a local run has none: add `--trace on` when you need one                                     |
+| `e2e-demo-sqlite` (3 browsers)                                                                                                                                                                 | yes, `nx affected`                                      | yes                                                      | none: pinned files from local fixtures                                                                                                                                                                                                                              |
+| `e2e-demo-handoff`                                                                                                                                                                             | yes, `nx affected`                                      | yes                                                      | none (local build, third parties stubbed)                                                                                                                                                                                                                           |
+| `e2e-fiddle-feedback`                                                                                                                                                                          | yes, full mode                                          | yes                                                      | real ImproveIt widget and public metadata API; no sign-in or feedback submission                                                                                                                                                                                    |
+| `e2e-browser-providers`                                                                                                                                                                        | yes, always (full mode)                                 | yes                                                      | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports, a Supabase-style Kong 3.9.3 gateway in front of a dedicated capped PostgREST instance, and a digest-pinned libSQL server 0.24.33 with ephemeral reader tokens |
+| `journey e2e (real datatug-cli agent)`                                                                                                                                                         | yes, always                                             | yes                                                      | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file)                                                                                                                                                       |
+| `agent-links`                                                                                                                                                                                  | only when `DATATUG_LINKS_CLI_REF` is set                | yes (may be `skipped`)                                   | none                                                                                                                                                                                                                                                                |
+| `e2e-demo-sqlite-adventureworks` (job of `ci.yml`, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered                                           | no                                                       | none: gzip parts from the `demo-db/adventureworks` GitHub repo                                                                                                                                                                                                      |
+| `e2e-postgres-ovdb` (job of `ci.yml`: manual `live_lane` or path-filtered push to main, never a PR)                                                                                            | no                                                      | no                                                       | `cloud.openvaultdb.com`                                                                                                                                                                                                                                             |
+| `demodb-live-smoke.yml` (manual `workflow_dispatch`)                                                                                                                                           | no                                                      | no                                                       | `*.demodb.dev`, Chromium only                                                                                                                                                                                                                                       |
+| `github-live-smoke` (job of `ci.yml`: push to `main` or manual `live_lane`; never a PR, never scheduled)                                                                                       | no                                                      | no                                                       | `api.github.com` (budget 50/run), `raw.githubusercontent.com`; every other lane answers GitHub from the pins ("GitHub checkouts")                                                                                                                                   |
 
 `deploy-gate` requires exact `success` for its lanes (only `agent-links` may be `skipped`), so a lane that is
 `skipped` because `nx affected` found nothing still reports `success` (the job runs, its step is a no-op). A job that is
-skipped by an `if:` does not gate anything even if it is a required check; that is why the live-host lanes are kept
+skipped by an `if:` does not gate anything even if it is a required check; that is why the optional live-host lanes are kept
 out of `needs`.
+
+`e2e-fiddle-feedback` reuses this workflow's DataTug production artifact and the QueryDock production candidate uploaded after its deploy contract. The candidate receipt's tested source SHA must match `GITHUB_SHA`. Owned Workers serve QueryDock `/`, QueryDock `/sql/` and DataTug `/fiddle/import`; Chromium and WebKit must each execute all three cases with one worker, zero retries, and no skips, flakes or failures. Required checks include real PGlite and ImproveIt behavior, privacy wire, retained drafts/themes, native geometry, a native WebKit core-setting probe with JIT/Wasm enabled, resource observations, and negative controls against production fallback. Existing deadlines and caps remain unchanged. This defines the gate; it does not claim the new six-case contract has passed. Combined-candidate CI remains pending.
 
 The `e2e-browser-providers` job runs `datatug-app:e2e-browser-providers` unconditionally in full mode (not through
 `nx affected`), with Playwright retries 0. It requires Docker with Compose and Java for the Firestore emulator, and it
@@ -51,9 +54,9 @@ All lanes that run on a pull request, merge group or push (above, plus the manua
    every context (`newContext`, `newPage`, the `context` fixture, contexts a spec creates by hand) gets a route for
    `demodb.dev` and every sub-domain. It answers from fixtures, refuses what has none, and counts every request. A request
    that still reaches the network (a response from a real server address, or a failed name lookup / connection) is counted
-   as *escaped* and fails the test; one that a spec's own route fulfils from bundled bytes does not leave the machine and is not.
+   as _escaped_ and fails the test; one that a spec's own route fulfils from bundled bytes does not leave the machine and is not.
    `chat-phase4.spec.ts` is a deliberate exception (Chromium aborts its `/favicon.ico` navigation while a route is
-   installed), and the real-agent lanes (`journey`, `session-continuity`, `agent-links`) use the guard *passively*: they count
+   installed), and the real-agent lanes (`journey`, `session-continuity`, `agent-links`) use the guard _passively_: they count
    requests and detect escapes on every context but install no route, because interception of every request slowed those
    long flows into their test timeouts on CI runners; for them layers 2 and 3 do the blocking and layer 4 the proof.
 2. **Chromium resolves every `*.demodb.dev` name to nothing** (`helpers/demodb-config.ts`, `--host-resolver-rules`; not in
@@ -126,14 +129,14 @@ valid, and CI saves its cache only then. `corpus.json` and the six dataset home 
 `e2e/fixtures/demodb/` (built from `demo-db/websites`, provenance and SHA-256 in `provenance.json`; refresh them by building
 the websites repo and copying the outputs). The `journey` lane downloads nothing (`--project=journey` skips the fixtures).
 
-* **Not served, refused:** the OVDB API on `ovdb.demodb.dev`; and, unless the run asked for them, the chunked AdventureWorks
+- **Not served, refused:** the OVDB API on `ovdb.demodb.dev`; and, unless the run asked for them, the chunked AdventureWorks
   download (`*.parts.json` manifest and gzip parts). Only the AdventureWorks lane asks: `DEMODB_FIXTURE_ADVENTUREWORKS=only` (set by
   `playwright.demo-sqlite-adventureworks.config.ts`; `=1` adds it to the default set) makes `fetch-demodb-fixtures.mjs` download the two
   provider gzip parts (`artifacts/adventureworks.sqlite.gz.part-000N` of `demo-db/adventureworks` at a pinned commit, 35.4 MB, 2 requests
   to raw.githubusercontent.com), check every part and the joined gzip against `corpus.json`, gunzip the result and check the unpacked file
   against the catalog pin (126,820,352 bytes, SHA-256), and write a `demodb-chunked-export/v1` manifest named like the live one
   (`adventureworks.sqlite.gz.<sha256[:16]>.part-<n>`, as `demo-db/websites` `scripts/build-hosts.mjs` does). The guard serves both.
-* **AdventureWorks journey** (`demo-sqlite-adventureworks.spec.ts`, Chromium only, workflow `demo-sqlite-adventureworks.yml`):
+- **AdventureWorks journey** (`demo-sqlite-adventureworks.spec.ts`, Chromium only, workflow `demo-sqlite-adventureworks.yml`):
   fixture integrity -> confirmation before the large download -> download (manifest + each part once) -> stored OPFS file hashed in the
   page -> table list = registry -> read a table -> edit (capability gated) -> reload keeps it -> Reset Database (confirmation, downloads
   again: single-copy) -> original value back, also after a reload. It is heavy (126.8 MB unpacked, downloaded twice), so it runs on its
@@ -142,21 +145,21 @@ the websites repo and copying the outputs). The `journey` lane downloads nothing
   `demo-sqlite-adventureworks-e2e-report`. Run it locally with `GH_TOKEN=... pnpm nx run datatug-app:e2e-demo-sqlite-adventureworks`
   (the build needs a token for the private Core artifact check). The older opt-in journeys behind `DATATUG_E2E_ADVENTUREWORKS=1`
   (`demo-sqlite.spec.ts`, `demo-sqlite-datasets.spec.ts`) remain for a manual run in live mode.
-* **Newly live-only checks** (the 28 skipped demo-sqlite tests in CI are WebKit/OPFS, the opt-in AdventureWorks journeys, and
+- **Newly live-only checks** (the 28 skipped demo-sqlite tests in CI are WebKit/OPFS, the opt-in AdventureWorks journeys, and
   these 21 that probe the live site rather than the app): "every complete-database download DemoDB advertises answers"
   for each of the 6 datasets and the AdventureWorks manifest check, in 3 browsers. They run in the manual smoke only.
-* `DEMODB_E2E_MODE=live` (only the manual `DemoDB live smoke` workflow): real hosts, each URL at most once per run
+- `DEMODB_E2E_MODE=live` (only the manual `DemoDB live smoke` workflow): real hosts, each URL at most once per run
   (repeats come from a file memo shared by all workers), at most `DEMODB_E2E_MAX_LIVE_REQUESTS` (15) per test and
   `DEMODB_E2E_MAX_RUN_LIVE_REQUESTS` (120) per run. The budgets are enforced before a request is sent (a 503 retry by the
   app spends budget), Playwright retries 0, `maxFailures` 1.
-* A rate-limit answer (HTTP 429, or a Cloudflare block page: 403/503/52x with `cf-mitigated`, or an error 1015/1020/1027
+- A rate-limit answer (HTTP 429, or a Cloudflare block page: 403/503/52x with `cf-mitigated`, or an error 1015/1020/1027
   page) trips a breaker kept in a file, so every worker of the run, also one started after a failure, refuses every
   further request. The `e2e-postgres-ovdb` job (nx target `e2e-demo-postgresql`) has retries 0, `maxFailures` 1 and a per-test budget of 40 requests to
   `cloud.openvaultdb.com` (`DEMODB_E2E_MAX_OVDB_REQUESTS`), refused once spent. `helpers/demodb-guard-state.unit.ts` and
   `helpers/demodb-guard-logic.unit.ts` test the state and the request logic (run in the `test` job together with
   `scripts/mutate-demodb-guard.mjs`, which breaks the budget, count-before-send, breaker and 52x rules one at a time and
   requires the tests to fail).
-* `scripts/check-demo-sqlite-catalog.mjs --online` and `check-demo-postgresql-catalog.mjs --online` are manual only and are
+- `scripts/check-demo-sqlite-catalog.mjs --online` and `check-demo-postgresql-catalog.mjs --online` are manual only and are
   in no CI path.
 
 ### Navigations wait for Angular to start
@@ -303,11 +306,11 @@ It runs Chromium, Firefox and WebKit, one worker each, retries 0.
 
 Three things the suite proves, kept apart:
 
-* **Genuine SQLite execution.** The preview serves the bundled
+- **Genuine SQLite execution.** The preview serves the bundled
   `@sqlite.org/sqlite-wasm` worker and the real challenge runtime, so submitted
   SQL executes in the browser and the page's own grading compares the resulting
   database state. Nothing inside the engine is stubbed.
-* **Synthetic fixtures.** Challenges come from the pinned
+- **Synthetic fixtures.** Challenges come from the pinned
   `datatug/datatug-demo-project` commits in `github-pins.json`
   (`demo-challenges`, QA `508415c…`; `demo-challenges-public`, public
   `2367ff8…` with its published manifest size and SHA-256). The authored
@@ -315,7 +318,7 @@ Three things the suite proves, kept apart:
   data, never user data. `globalSetup` re-verifies those bytes, the Core
   feedback vectors and the mutation SQL, and writes
   `coverage/apps/datatug-app-challenges-e2e/preflight.json`.
-* **Controlled observation.** Specs record rather than assume: a transport
+- **Controlled observation.** Specs record rather than assume: a transport
   audit (`installTransportAudit`) lists every request, aborts mutations,
   backend calls and unpinned provider calls, counts blocked telemetry, and
   records the Firebase Auth SDK's static gapi bootstrap
@@ -429,13 +432,13 @@ them from environment variables, and **skips the whole project with a clear
 reason** when they are not available — it never fails CI silently and never
 fails CI hard just because the binary wasn't provisioned for that job.
 
-| Variable                  | Meaning                                                                                                                                                                                                                                                                                                                                                             | Default                                                                                                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATATUG_BIN`             | Path to a built `datatug` binary.                                                                                                                                                                                                                                                                                                                                   | —                                                                                                                                                                                   |
-| `DATATUG_CLI_DIR`         | Path to a `datatug-cli` checkout; used to `go build` a binary on demand when `DATATUG_BIN` is not set.                                                                                                                                                                                                                                                              | —                                                                                                                                                                                   |
-| `DATATUG_DEMO_DIR`        | Path to `datatug-demo-project/demo-project-1`, in a checkout on a named branch (a detached HEAD gets 409 from the agent's environment state).                                                                                                                                                                                                                                                                                                                      | `../datatug-demo-project/demo-project-1` relative to this repo (tried at 1–3 directory levels up, to cover both a plain sibling checkout and a nested `.worktrees/<task>` checkout) |
-| `DATATUG_E2E_GITHUB_FAKE` | Set by globalSetup to the lane's demo project pin checkout (see "GitHub checkouts"), for specs that read its files directly. Set it by hand only to serve a local working checkout of `datatug/datatug-demo-project` as its `HEAD`/`main` instead of the pin. | The lane's demo pin |
-| `DATATUG_LARGE_E2E`       | Set to `1` to run the cross-source join journey with 120,000 rows instead of the CI default of 205 rows and 25-row source pages.                                                                                                                                                                                                                                    | Unset                                                                                                                                                                               |
+| Variable                  | Meaning                                                                                                                                                                                                                                                       | Default                                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATATUG_BIN`             | Path to a built `datatug` binary.                                                                                                                                                                                                                             | —                                                                                                                                                                                   |
+| `DATATUG_CLI_DIR`         | Path to a `datatug-cli` checkout; used to `go build` a binary on demand when `DATATUG_BIN` is not set.                                                                                                                                                        | —                                                                                                                                                                                   |
+| `DATATUG_DEMO_DIR`        | Path to `datatug-demo-project/demo-project-1`, in a checkout on a named branch (a detached HEAD gets 409 from the agent's environment state).                                                                                                                 | `../datatug-demo-project/demo-project-1` relative to this repo (tried at 1–3 directory levels up, to cover both a plain sibling checkout and a nested `.worktrees/<task>` checkout) |
+| `DATATUG_E2E_GITHUB_FAKE` | Set by globalSetup to the lane's demo project pin checkout (see "GitHub checkouts"), for specs that read its files directly. Set it by hand only to serve a local working checkout of `datatug/datatug-demo-project` as its `HEAD`/`main` instead of the pin. | The lane's demo pin                                                                                                                                                                 |
+| `DATATUG_LARGE_E2E`       | Set to `1` to run the cross-source join journey with 120,000 rows instead of the CI default of 205 rows and 25-row source pages.                                                                                                                              | Unset                                                                                                                                                                               |
 
 If neither `DATATUG_BIN` nor `DATATUG_CLI_DIR` is set, or the demo project
 can't be found, every journey test is skipped with a message naming exactly
@@ -559,7 +562,6 @@ gate the `store/:storeId/**` routes behind sign-in, and do not reach for
 the emulator sign-in recipe, to "fix" a journey failure — neither
 addresses any failure mode this suite has actually had.
 
-
 ### Unattended isolated TEST authentication
 
 The provider suite can sign in normally with a dedicated TEST account using
@@ -605,12 +607,12 @@ runs it.
 The buyer comes only from the environment. Without the first two variables every
 case is skipped and no dev server is started.
 
-| Variable | Meaning |
-| --- | --- |
-| `DATATUG_BUSINESS_PREVIEW_BUYER_EMAIL` | the TEST buyer's email |
-| `DATATUG_BUSINESS_PREVIEW_BUYER_PASSWORD` | the TEST buyer's password |
-| `DATATUG_BUSINESS_PREVIEW_BUYER_UID` | optional: the signed-in uid must equal it |
-| `DATATUG_BUSINESS_PREVIEW_PROJECT` | optional: `<repository>@<owner>@<folder>`, default is the preview's pinned project |
+| Variable                                  | Meaning                                                                            |
+| ----------------------------------------- | ---------------------------------------------------------------------------------- |
+| `DATATUG_BUSINESS_PREVIEW_BUYER_EMAIL`    | the TEST buyer's email                                                             |
+| `DATATUG_BUSINESS_PREVIEW_BUYER_PASSWORD` | the TEST buyer's password                                                          |
+| `DATATUG_BUSINESS_PREVIEW_BUYER_UID`      | optional: the signed-in uid must equal it                                          |
+| `DATATUG_BUSINESS_PREVIEW_PROJECT`        | optional: `<repository>@<owner>@<folder>`, default is the preview's pinned project |
 
 ```sh
 DATATUG_BUSINESS_PREVIEW_BUYER_EMAIL=... DATATUG_BUSINESS_PREVIEW_BUYER_PASSWORD=... \

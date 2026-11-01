@@ -34,9 +34,7 @@
       >
       <ion-button
         class="footer-handoff"
-        [title]="
-          c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
-        "
+        [title]="c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'"
         [attr.aria-label]="
           c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
         "
@@ -51,8 +49,7 @@
         ><span class="action-label">{{
           c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
         }}</span>
-        <span class="action-compact" aria-hidden="true"
-          >DataTug</span
+        <span class="action-compact" aria-hidden="true">DataTug</span
         ><span class="action-tiny" aria-hidden="true">↗</span></ion-button
       >
     </div>
@@ -139,9 +136,13 @@
           ? c.locale() === 'ru'
             ? 'Загрузка…'
             : 'Loading…'
-          : c.locale() === 'ru'
-            ? 'Выполнение…'
-            : 'Running…'
+          : c.workspace.phase() === 'preparing'
+            ? c.locale() === 'ru'
+              ? 'Подготовка…'
+              : 'Preparing…'
+            : c.locale() === 'ru'
+              ? 'Выполнение…'
+              : 'Running…'
       }}</span>
     } @else {
       <span class="footer-run-label">{{ c.t('run') }}</span>
