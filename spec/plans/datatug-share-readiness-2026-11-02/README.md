@@ -15,6 +15,22 @@ status: Draft
 
 Share the best qualified DataTug.app release by **2 November 2026, 18:00 Europe/Dublin (UTC)**, with a hard end-of-day deadline of 23:59. The user authorized deployment after gates and explicit postponement where necessary. This is a share-readiness cut, not a claim that the original universal project/item create, edit, Archive and Restore requirement is complete. Audit continues independently while two implementation workers fix the selected release issues.
 
+### Progress snapshot — 1 November 2026, 18:30 UTC
+
+This snapshot updates the execution status of the previously Opus-reviewed plan; it preserves the historical review inputs below. The **18:00 target / 23:59 hard deadline on 2 November**, **20:00 scope freeze today**, and existing code/dependency cuts remain unchanged. Root is the sole Apps integration, merge and deployment owner. Final admitted pins, repair/reviewer register and F0 whitelist will be recorded at 20:00; no new merge, deployment or live acceptance is asserted here.
+
+| Evidence / work | Current disposition |
+| --- | --- |
+| Combined candidate `36aa76c66f709029a13980d2d4b7b967f6307fe5` | [CI 41331066137](https://github.com/datatug/datatug-apps/actions/runs/41331066137) completed **failure**. Four direct failed jobs: `test-main`, the Session step within `journey e2e (real datatug-cli agent)`, and both QueryDock browser/deploy jobs. Two further failed jobs are downstream: `e2e-fiddle-feedback` could not obtain its required candidate, and `deploy-gate` aggregated failed prerequisites. This does not establish a feedback browser product failure. App deployment was skipped. |
+| Successful gates on that same candidate | Access, first Cloud project, checkout, build, both app bundles, browser providers, query mobile/author, app shards/gates and the other successful browser jobs retain their exact-run evidence. They do not turn the overall run green or qualify changed successor source. |
+| Session admission repair `2ed031dbda194018e28bd9be46252eb8e45f8674` | Independently reviewed: 58 owning tests and one real released CLI 0.133.0 continuity journey passed locally. Fresh-read admission is retried once; no command replay or durable-journal deletion. Successor combined CI is pending. |
+| Cloud create/copy safety `96d86260f54ce9597341aab1b3b1eafc8915d737` | Independently reviewed: 155 owning tests plus type/lint/format/UI guards passed locally. The original command is locked and persisted before dispatch; cold destination entry and storage failures preserve recovery; only the owning visit settles the acknowledgement. Successor combined/provider acceptance remains pending. |
+| Home feedback diagnostics `7b707185351bb3c4833fd21f4f4812bc7efee694` | Twelve owning tests, typecheck and lint pass. The native busy assertion and timeout are unchanged; failure-only fixed booleans will discriminate the next CI result. **The original CI cause is unresolved, not fixed.** Bounded hydration/order probes did not reproduce it; no speculative isolation or timeout remedy is admitted. |
+| Assigned forward fixes | Entity original-intent/account-generation fence and ordinary provider discovery are assigned. Their final independently reviewed pins and qualification remain register entries to complete, not assumed PASS. Dedicated QueryDock qualification is resource-blocked; it is not a test pass. |
+| Audit inventory and finding register | All 25 screen families are dispositioned. Evidence remains 22 source inspections / 14 older-public observations, plus fresh candidate UI on seven required families and the row 14 Check-reference path; source-binding limitations remain explicit. The 22 issue classes and 17 tracked findings are separate counts: seven A-series findings + the prior acknowledgement issue + five Opus findings + four Astra code majors. Repeated visual observations are linked to their existing finding, not counted again. |
+
+**Required final reviews:** the user now explicitly requires actual **Opus 5.5 and Astra exact-final-head code, security and design reviews** before merge/deployment. Earlier Opus plan-only and UI reviews are not code approval. Initial Astra review raised four code majors and repeated some visual observations; disposition must bind the final candidate. Root's Opus code-risk review is in progress using a narrowed read-only packet after the first broad attempt timed out; a timeout is not a completed review. Both final review receipts and all required CI gates must be complete before release. The 17:00 deployed audit/evidence review remains a separate post-deployment obligation.
+
 ### User journey and observable acceptance
 
 | Step | New user's journey | Observable good result |
@@ -29,7 +45,7 @@ Share the best qualified DataTug.app release by **2 November 2026, 18:00 Europe/
 
 ## Approach
 
-Freeze scope today, qualify the smallest coherent candidate, then use one coordinated Apps integration and final combined CI. Preserve explicit ownership, permissions, immutable fixtures, current actor/session/visit fences and confirmed-write recovery. The dedicated audit worker continues the finite 25-family inventory while two implementation workers address release repairs; audit findings do not automatically enter this release. Opus 5.5 reviews the plan and audit batch through the coordinator, using a compact evidence packet rather than the whole source conversation.
+Freeze scope today, qualify the smallest coherent candidate, then use one coordinated Apps integration and final combined CI. Preserve explicit ownership, permissions, immutable fixtures, current actor/session/visit fences and confirmed-write recovery. The dedicated audit worker continues the finite 25-family inventory while two implementation workers address release repairs; audit findings do not automatically enter this release. Opus 5.5 reviews the plan and audit batch through the coordinator, using a compact evidence packet rather than the whole source conversation. Actual final-head Opus 5.5 and Astra code/security/design approval is a separate required release gate.
 
 ### One P0 definition and mandatory share floor
 
@@ -70,7 +86,7 @@ Root must compose F0 for the **1 November 20:30 rehearsal (latest start 2 Novemb
 | --- | --- | --- |
 | Mandatory floor | J1/J2/J5, including A02/A06; authorization/destructive-write/corruption safety | Must actually pass; no unsupported fallback for these journeys. J3/J4 keep qualified baseline behavior; preserve unmet universal CRUD requirements in the deferred ledger. |
 | Ready lanes to compose | QueryDock `82ec…`, lazy browser adapters PR #688, Access `e291…` plus its E2E forward fix, non-Git discovery Apps `1d123b86…` plus released CLI containing `367abbdc…`, embedded feedback `bfe…` | Journey mapping: QueryDock→J2; #688→J2 adapter/bundle dependency safety; Access→J3/J4 authority; environment discovery→J4 and floor rows 10/11; feedback→optional first-touch support, cut first if unqualified. At 20:00 Root records exact full SHAs, reviews/receipts and dependency closure; until then these prefixes are planning references, not admitted release pins. #688 already has 28 Node boundary/factory checks and no NPM manifest change; reuse that evidence, no new engine UI matrix. |
-| Conditional | Cloud existing Check/Validator/Scenario editors R7 | Include only if owning tests, independent review and real Cloud fixture are green before 1 Nov 20:00. Pending ACK settlement, visit re-entry and draft-version recovery remain open until proved; metadata management must not grant runtime/Case permission. |
+| Composed; successor evidence required | Existing Cloud Check/Validator/Scenario editors | The reviewed metadata lane and real Cloud fixture are in the 36aa candidate; prior ACK/version/visit fixes retain their receipts. The new create/copy recovery forward fix above still needs successor composition/CI. Metadata management grants no runtime/Case permission. |
 | Deferred now | Full entity editing across Cloud/GitHub/local | The safety owner has preserved the whole 25-file WIP branch (manifest `c6fd…`) and deferred it. Separate legacy Entity/server safety-only work may make reachable actions truthfully read-only/unavailable; it does not admit the full feature or claim CRUD parity. |
 | Conditional external addition | Current CHApp contribution | Include only with registry, independent review and owning-adapter proof by scope freeze. Do not repeat the editor UI matrix per engine. |
 | D1 — post-share | GitHub Detective definition authoring; Cloud Cases | Known unmet provider requirements, not fixed and not a request for human product judgment. |
@@ -83,17 +99,17 @@ Root must compose F0 for the **1 November 20:30 rehearsal (latest start 2 Novemb
 | Work | Repair owner | Independent reviewer / coordinator | Acceptance |
 | --- | --- | --- | --- |
 | A02 model row/Back/cold and A06 Check reference | Sol Apps delivery (`apps_delivery`) | Root native Sol, not author | J5 actual nested UI + cold link and reference identity |
-| Existing Cloud metadata editors R7 (conditional) | Sol Apps delivery | Root native Sol or assigned non-author peer | J3 metadata capability, dirty-version/ACK settlement, leave/re-entry and real Cloud fixture |
+| Existing Cloud metadata editors / create-copy recovery forward fix | Sol Apps delivery / Cloud delivery | Root native Sol or assigned non-author peer | Composed metadata receipts; successor J3 recovery, visit/ACK and provider acceptance |
 | Legacy Entity/server truthful safety; permissions/data integrity | Sol Cloud delivery (`cloud_delivery`) | Root native Sol or assigned non-author peer | Unsafe entry absent/read-only/honestly unavailable; owning mutation boundaries unchanged |
 | Environment released pin, Access/QueryDock/#688 closure | Root with external owning source authors | Exact existing non-author receipts; Root verifies composition | J2/J3/J4, no unmanaged dependency upgrade |
 |25-family inventory, candidate floor and deployed delta | Sol local delivery (`local_delivery`) | Opus 5.5 batch review, Root resolves findings | Actual candidate floor rows and explicit non-floor gaps |
-| F0 composition, CI, deployment, rollback, report | Root coordinator | Non-author exact-head source reviewers + Opus audit review | J1–J7 and final artifact identity |
+| F0 composition, CI, deployment, rollback, report | Root coordinator | Non-author lane reviews + required final-head Opus 5.5 and Astra code/security/design reviews; separate Opus audit review | J1–J7 and final artifact identity |
 
 At 20:00 Root appends each admitted lane’s full SHA/reviewer/receipt, and each named forward fix’s owner plus completed or explicitly pending review, to this register. Forward-fix independent reviewer assignment is due by 22:00; an unreviewed repair does not become eligible to deploy. There is one Apps landing owner; external CLI/Backend owners publish their own released dependencies.
 
 ### Finite audit coverage
 
-The pre-candidate inventory closes by 10:00 with all25 families dispositioned. Current pass records **22 source inspections and14 older-deployed read-only UI observations**, not25 runtime passes; no new owned fixture/provider mutation or candidate-live proof is claimed. Production source is `2be1da06ef1250fa507968e1653e4b373db772e8`; the current inspected Root candidate is `fb14d29d4d15648202f4957fe84b05e79ba204b2`. Record the exact built/deployed revision and URL for each later pass; a later candidate replaces neither of these historical identities silently.
+All 25 families now have an explicit disposition; this is inventory coverage, not 25 runtime passes or universal creator support. The historical baseline retains **22 source inspections and 14 older-deployed read-only UI observations**, with production source `2be1da06ef1250fa507968e1653e4b373db772e8` and inspected Root candidate `fb14d29d4d15648202f4957fe84b05e79ba204b2`. The later fresh candidate audit observed seven required families (rows 1/2/3/10/11/19/23) plus the row 14 A06 reference; record its actual artifact/source binding and limitations rather than treating those observations as final successor or deployed proof. The 18:30 snapshot names the subsequently CI-tested 36aa head. No later candidate silently replaces a historical identity. Record exact built/deployed revisions and URLs for each later pass.
 
 For every row keep **source contract, actual UI, fixture, distinct provider, deployed/live** columns separate. Use “N/A: shared UI; SQLite proof at <exact revision>” for a genuinely shared UI provider cell, rather than inventing missing engine tests. Existing fixture/provider receipts keep their original revision, scope and limitation. **Rows 1, 2, 3, 10, 11, 19, 23 and the row 14 A06 Check→query path require actual UI evidence on the exact candidate head and cannot close as gaps. This is a pre-deploy gate due by 13:00, or within a changed candidate’s CI window; missing evidence means do not deploy / NO-GO.** Remaining non-floor unverified cells become explicit deferred evidence, not PASS.
 
@@ -127,7 +143,7 @@ After deployment, audit the mandatory J1/J2/J5 live floor and all rows touched b
 | 24 | Source workspace/Shipping | Read versus publishing authority; honest unavailable states |
 | 25 | Quicksearch/tags/schema/diff/catalogs/tables/results | Reuse shared UI evidence; remaining discovery/cold-reference gaps |
 
-Each finding includes entry/reproduction, expected/observed behavior, impact, evidence class, new/known status, owner and disposition. Check every deferred feature’s reachable entry: it must be absent, read-only or honestly unsupported; an unsafe route is P0, not an acceptable deferral. Preserve the 22 existing issue classes. Record recommendations now, but defer new rules/UI-bible writing until after share; no new binding rules in this cut. Difficulty or absent implementation alone is not human judgment. A real unresolved product choice must state competing outcomes.
+Each finding includes entry/reproduction, expected/observed behavior, impact, evidence class, new/known status, owner and disposition. Check every deferred feature’s reachable entry: it must be absent, read-only or honestly unsupported; an unsafe route is P0, not an acceptable deferral. Preserve the 22 issue classes and the separate 17-finding register described in the snapshot; deduplicate repeated visual findings. Record recommendations now, but defer new rules/UI-bible writing until after share; no new binding rules in this cut. Difficulty or absent implementation alone is not human judgment. A real unresolved product choice must state competing outcomes.
 
 ### Fixture authorization and rollback
 
@@ -143,6 +159,11 @@ Before app deployment Root records the previous deployed artifact/deployment as 
 - Use canonical semantic identity and exact actor/project/provider/branch/namespace fences. External registry content is not automatically project-owned.
 - Use immutable, isolated fixtures and current released command contracts. Preserve real persistence, direct references and negative permission assertions.
 - Keep focused/source, fixture/provider, exact-head CI, artifact/deployment and live acceptance receipts distinct. Reuse unaffected evidence; rerun named failures and avoid duplicate database-engine UI matrices.
+- Capture the original intent generation before the first asynchronous lookup and retain actor/status epochs through dispatch and acknowledgement, including account A→B→A. Current equality alone cannot prove an unchanged intent.
+- Persist uncertain commands before dispatch and preserve their exact saved destination on cold entry; only the owning visit may clear/rotate a confirmed command. Storage failures fail closed without a second mutation.
+- Use normal provider discovery for ordinary readers; successful reads do not grant owner-management inventory authority. Keep complete definitions/order for references and filter only discovery.
+- Require a discriminating RED before selecting test isolation, hydration or timeout fixes. Passing local probes do not explain a CI-only failure; retain semantic assertions and emit only safe fixed diagnostics where the cause remains unknown.
+- Count direct CI failures separately from downstream missing-candidate/aggregation failures; successful independent gates retain their exact-head scope but never imply an overall pass.
 - Maintain one Apps landing owner and explicit finite runtime leases. Two implementation workers continue while audit proceeds; stop optional scope at the release cut.
 
 ## Tasks
@@ -152,14 +173,14 @@ Before app deployment Root records the previous deployed artifact/deployment as 
 **Status:** planning
 **Verifies:** J1–J7 have observable acceptance, owners and deadlines; conditional/deferred work is explicit.
 
-Root coordinator resolves the actual Opus 5.5 plan review below, publishes full admitted/F0 pins and evidence at 20:00 and assigns the repair/reviewer register. Sol audit owns the independent coverage ledger. External source owners retain their releases/security boundaries; no competing landing.
+Root coordinator preserves the completed Opus 5.5 plan-review history below, obtains the required final-head Opus 5.5 and Astra code/security/design reviews, publishes full admitted/F0 pins and evidence at 20:00 and assigns the repair/reviewer register. Sol audit owns the independent coverage ledger. External source owners retain their releases/security boundaries; no competing landing.
 
 ### Task 2: Complete the finite remaining audit in parallel
 
 **Status:** planning
 **Verifies:** 25-family pre-candidate disposition by 10:00; candidate floor rows1/2/3/10/11/19/23 plus row14 A06 have exact-head actual UI evidence before deploy; touched/deployed delta closes by 17:00.
 
-Sol audit keeps source/public observations moving without duplicate editor/engine UI tests. Root supplies owned fixtures/authorization by 22:00 today. Retain 22 source / 14 older-public counts, obtain missing floor UI on the exact candidate and distinguish later deployed evidence. No non-floor gap masks missing floor acceptance; Opus reviews the audit batch 17:00 tomorrow.
+Sol audit keeps source/public observations moving without duplicate editor/engine UI tests. Root supplies owned fixtures/authorization by 22:00 today. Retain 22 source / 14 older-public counts and the fresh seven-family + row 14 observations with their source-binding limits; obtain any missing final-candidate floor proof and distinguish later deployed evidence. No non-floor gap masks missing floor acceptance; Opus reviews the audit batch 17:00 tomorrow.
 
 ### Task 3: Qualify P0 repairs and eligible lanes
 
@@ -173,7 +194,7 @@ Named workers/reviewers finish admitted repairs. Root verifies full 20:00 pins, 
 **Status:** planning
 **Verifies:** J1–J6 on the exact combined candidate; immutable source, full-order/reference retention and negative permissions remain intact.
 
-Root runs the first combined CI rehearsal tonight 20:30 (latest 07:00 tomorrow), and reruns required gates for composition changes. Reuse valid exact-head green results; final head must satisfy every required gate. Shared SQLite UI is tested once, distinct Cloud/GitHub/local storage/auth separately. Respect 12:00/17:00 changed-candidate budget boundaries; no mock, arbitrary timeout, weakened assertion or waiver replaces proof.
+Root runs the first combined CI rehearsal tonight 20:30 (latest 07:00 tomorrow), and reruns required gates for composition changes. Reuse valid exact-head green results; final head must satisfy every required gate and both final-head code/security/design reviews. Shared SQLite UI is tested once, distinct Cloud/GitHub/local storage/auth separately. Respect 12:00/17:00 changed-candidate budget boundaries; no mock, arbitrary timeout, weakened assertion or waiver replaces proof.
 
 ### Task 5: Deploy and verify live
 
@@ -216,7 +237,7 @@ Review artifact identity (private originals retained by Root; no machine ledger 
 ## Open Questions
 
 - Exact combined release head, deployment artifact and live receipts are deliberately pending execution; the coordinator fills them at their gates.
-- Whether conditional Cloud definitions/CHApp meet 20:00 admission is an evidence outcome, not a deadline extension. Full entity editing is already deferred; only separate safety-only repair is admitted.
+- Whether assigned forward fixes and any conditional CHApp contribution meet 20:00 admission is an evidence outcome, not a deadline extension. Cloud metadata editors retain their qualified composed receipts; their new recovery forward fix still needs successor evidence. Full entity editing and optional visual polish remain deferred; only separate safety/intent repair is admitted.
 - No new human product choice currently blocks this share cut. Known deferred universal CRUD gaps remain requirements for subsequent delivery.
 
 ---
