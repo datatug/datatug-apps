@@ -9,7 +9,7 @@ import {
   incidentProjectRouteScope,
 } from './incident-navigation';
 
-interface SavedIncident {
+export interface SavedIncident {
   readonly ref: IncidentRef;
   readonly title: string;
   readonly workItemId?: string;
