@@ -67,7 +67,7 @@
     </ion-menu>
     <ion-router-outlet id="main-content" />
   </ion-split-pane>
-  <datatug-improveit-feedback [config]="profile.feedback" />
+  <datatug-improveit-feedback [config]="profile.feedback" [launcher]="false" />
   <!--
     One lazily instantiated root watcher of the admitted walkthrough chapter
     lifetime. It is referenced only here and renders no UI: the coordinator it

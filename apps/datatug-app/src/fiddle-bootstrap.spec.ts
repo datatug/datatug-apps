@@ -17,7 +17,7 @@ it('keeps the Fiddle injector minimal and wraps the existing local workspace', (
 });
 it('does not gate the root feedback launcher on checkout while preserving the menu gate', () => {
   expect(root).toContain(
-    '<datatug-improveit-feedback [config]="profile.feedback" />',
+    '<datatug-improveit-feedback [config]="profile.feedback" [launcher]="false" />',
   );
   expect(root).toContain('[disabled]="checkout()"');
 });

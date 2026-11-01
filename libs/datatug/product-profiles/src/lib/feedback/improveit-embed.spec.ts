@@ -63,7 +63,7 @@ function setup(
   const roots: ShadowRoot[] = [];
   const attach = browser.HTMLElement.prototype.attachShadow;
   vi.spyOn(browser.HTMLElement.prototype, 'attachShadow').mockImplementation(
-    function (options) {
+    function (this: InstanceType<typeof browser.HTMLElement>, options) {
       const root = attach.call(this, options);
       roots.push(root as unknown as ShadowRoot);
       return root;

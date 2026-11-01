@@ -33,4 +33,5 @@ export {
 export { tabStorage } from './lib/tab-storage';
 // Persistent product feedback for the Angular app shells, with static context only.
 export { ImproveItFeedbackComponent } from './lib/feedback/improveit-feedback.component';
+export { ImproveItFeedbackTrigger } from './lib/feedback/improveit-feedback-trigger.service';
 export type { FeedbackConfig } from './lib/feedback/improveit-embed';

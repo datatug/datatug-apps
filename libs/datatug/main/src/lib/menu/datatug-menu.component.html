@@ -39,6 +39,22 @@
   </ion-card>
 }
 
+@if (feedback.available()) {
+  <ion-button
+    class="feedback-entry"
+    data-testid="menu-feedback"
+    type="button"
+    fill="clear"
+    color="medium"
+    expand="block"
+    aria-haspopup="dialog"
+    [attr.aria-disabled]="feedback.loading() || null"
+    [attr.aria-busy]="feedback.loading()"
+    (click)="feedback.open($event)"
+    >{{ feedback.label() }}</ion-button
+  >
+}
+
 @if (!isHomePage()) {
   <ion-card>
     <sneat-app-version />

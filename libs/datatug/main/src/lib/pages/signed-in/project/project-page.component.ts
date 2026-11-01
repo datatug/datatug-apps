@@ -1,10 +1,21 @@
 import { GraphActionsComponent } from '../../../codegrapher/graph-actions.component';
-import { ProjectItemCreationService, NewProjectItem } from '../../../services/project/project-item-creation.service';
+import { ImproveItFeedbackTrigger } from '@datatug/product-profiles';
+import {
+  ProjectItemCreationService,
+  NewProjectItem,
+} from '../../../services/project/project-item-creation.service';
 import { ProjectChallengesComponent } from '../../../challenges/project-challenges.component';
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
-import { Component, Injector, OnDestroy, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  Injector,
+  OnDestroy,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { merge, race, Subject, of, Observable } from 'rxjs';
 import { catchError, shareReplay, switchMap, takeUntil } from 'rxjs/operators';
@@ -77,7 +88,10 @@ import {
 } from './space-project-databases.component';
 import { ProjectIntroPanelComponent } from './intro-panel/project-intro-panel.component';
 import { ProjectShareActionComponent } from '../../../sharing/project-share-action.component';
-import { QueriesService, isGithubReadOnlyProject } from '../../../queries/queries.service';
+import {
+  QueriesService,
+  isGithubReadOnlyProject,
+} from '../../../queries/queries.service';
 import type { IQueryFolder } from '../../../models/definition/query-def';
 import { ProjectQueriesPreviewComponent } from './project-queries-preview.component';
 import { ProjectDatabaseServersPreviewComponent } from './project-database-servers-preview.component';
@@ -177,9 +191,16 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
 export class ProjectPageComponent
   implements OnDestroy, ViewWillEnter, ViewDidLeave
 {
+  protected readonly feedback = inject(ImproveItFeedbackTrigger);
   private readonly creation = inject(ProjectItemCreationService);
-  addItem(kind: NewProjectItem): void { void this.creation.open(this.project()?.ref, kind, { cloudProject: this.cloudProject() }); }
-  private readonly githubAuthorization = inject(GithubAuthorizationStateService);
+  addItem(kind: NewProjectItem): void {
+    void this.creation.open(this.project()?.ref, kind, {
+      cloudProject: this.cloudProject(),
+    });
+  }
+  private readonly githubAuthorization = inject(
+    GithubAuthorizationStateService,
+  );
   protected readonly githubRequestFloor = signal(0);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
@@ -263,7 +284,9 @@ export class ProjectPageComponent
    */
   protected readonly actionsProjectTitle = computed(() => {
     const project = this.project();
-    return project?.ref?.spaceID ? (project.brief?.title ?? '') : this.projectTitle();
+    return project?.ref?.spaceID
+      ? (project.brief?.title ?? '')
+      : this.projectTitle();
   });
   protected readonly projectMetadata = computed((): readonly MetaBadge[] => {
     const project = this.project();
@@ -588,7 +611,10 @@ export class ProjectPageComponent
   };
 
   /** Queries from `all_queries` and boards from `all_boards` in the project's `dev` environment. */
-  private loadSpaceOverview(ref: IProjectRef, cancel$: Observable<unknown>): void {
+  private loadSpaceOverview(
+    ref: IProjectRef,
+    cancel$: Observable<unknown>,
+  ): void {
     this.querySource.set(
       this.queriesService
         .getQueriesFolder(ref, '~', 'shared')
@@ -655,7 +681,8 @@ export class ProjectPageComponent
   }
 
   ionViewWillEnter(): void {
-    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
+    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER)
+      this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
     this.isActiveView = true;
   }
 
