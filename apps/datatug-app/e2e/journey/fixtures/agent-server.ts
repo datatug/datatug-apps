@@ -104,6 +104,8 @@ interface JourneyWorkerFixtures {
    * copy. Incident journeys may persist and restart it without changing the
    * shared datatug-demo-projects checkout. */
   incidentAgentServer: AgentServer;
+  /** Readonly-management cases must not seed the empty-state Incident journey's repository. */
+  incidentManagementAgentServer: AgentServer;
   supportAgentServer: AgentServer;
   /** Phase 1 Task 14 (J2b) — an admin agent started with `--http-offline`, so every
    * HTTP-typed saved query's live fetch fails `SOURCE_UNAVAILABLE` deterministically in
@@ -825,6 +827,18 @@ export const test = base.extend<{}, JourneyWorkerFixtures>({
       await started.value.stop();
     },
     { scope: 'worker' },
+  ],
+  incidentManagementAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({
+        as: 'admin', role: 'admin', label: 'incident-management',
+        workerIndex: workerInfo.workerIndex, isolateProject: true,
+        extraArgs: ['--allow-writes'],
+      });
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
   ],
   localCreationAgentServer: [
     // eslint-disable-next-line no-empty-pattern
