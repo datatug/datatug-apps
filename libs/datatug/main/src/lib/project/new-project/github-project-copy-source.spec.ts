@@ -118,10 +118,12 @@ describe('GitHub project copy source', () => {
     let now = 0;
     const fetchFn = github();
     const deps = { fetchFn, token: () => undefined, now: () => now };
-    await Promise.all([
-      resolveDemoProjectCopySource(deps),
-      resolveDemoProjectCopySource(deps),
-    ]);
+    expect(
+      await Promise.all([
+        resolveDemoProjectCopySource(deps),
+        resolveDemoProjectCopySource(deps),
+      ]),
+    ).toEqual([source, source]);
     expect(fetchFn).toHaveBeenCalledTimes(3);
     now = COPY_SOURCE_TTL_MS - 1;
     await resolveDemoProjectCopySource(deps);
@@ -176,6 +178,53 @@ describe('GitHub project copy source', () => {
       expect(fetchFn.mock.calls.map(auth)).toEqual(
         Array(4).fill('Bearer gho_same_actor'),
       );
+    },
+  );
+  it.each([
+    ['id', { id: 0 }],
+    ['id', { id: Number.MAX_SAFE_INTEGER + 1 }],
+    ['id', { id: '42' }],
+    ['owner.login', { owner: { login: 'invalid/owner' } }],
+    ['owner.login', { owner: {} }],
+    ['owner.login', { owner: null }],
+    ['name', { name: '' }],
+    ['name', { name: 'invalid/name' }],
+    ['name', { name: 'a'.repeat(101) }],
+  ] as const)(
+    'evicts malformed repository %s before a valid same-identity retry',
+    async (_field, malformed) => {
+      const answers = github();
+      let failed = true;
+      const fetchFn = vi.fn(async (url: string, init: RequestInit) => {
+        if (failed && url.endsWith('/datatug-demo-project')) {
+          failed = false;
+          return json({
+            id: source.repositoryID,
+            owner: { login: source.owner },
+            name: source.name,
+            default_branch: source.branch,
+            ...malformed,
+          });
+        }
+        return answers(url, init);
+      });
+      const deps = { fetchFn, token: () => 'gho_same_actor' };
+      await expect(resolveDemoProjectCopySource(deps)).rejects.toThrow(
+        'The source project revision could not be verified. Please try again.',
+      );
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(await resolveDemoProjectCopySource(deps)).toEqual(source);
+      expect(fetchFn).toHaveBeenCalledTimes(4);
+      expect(
+        fetchFn.mock.calls.filter(([url]) =>
+          url.endsWith('/datatug-demo-project'),
+        ),
+      ).toHaveLength(2);
+      expect(fetchFn.mock.calls.map(auth)).toEqual(
+        Array(4).fill('Bearer gho_same_actor'),
+      );
+      expect(await resolveDemoProjectCopySource(deps)).toEqual(source);
+      expect(fetchFn).toHaveBeenCalledTimes(4);
     },
   );
   it('never follows a redirect with the token', async () => {

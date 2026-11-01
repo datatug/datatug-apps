@@ -177,6 +177,12 @@ async function pinSource(
   if (!mine.repository) {
     const asked = get('').then((repo: IDemoRepository) => {
       if (
+        !Number.isSafeInteger(repo?.id) ||
+        repo.id <= 0 ||
+        ![repo?.owner?.login, repo?.name].every(
+          (part) =>
+            typeof part === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(part),
+        ) ||
         typeof repo?.default_branch !== 'string' ||
         !repo.default_branch ||
         repo.default_branch.length > 255 ||
