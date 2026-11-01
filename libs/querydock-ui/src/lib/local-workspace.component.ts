@@ -76,8 +76,8 @@ export class LocalWorkspaceComponent {
   constructor() {
     effect(() => {
       const c = this.controller();
-      c.workspace.drafts.workspace().activeFiddleId;
-      c.snapshot().activeQueryId;
+      void c.workspace.drafts.workspace().activeFiddleId;
+      void c.snapshot().activeQueryId;
       untracked(() => this.workspacePane.set('editors'));
     });
   }

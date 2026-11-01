@@ -967,7 +967,9 @@ export async function feedbackAcceptance(
     report.failures.push({ name, error: String(error) });
     try {
       c.failureScreenshot = await screenshot('failure');
-    } catch {}
+    } catch {
+      // Preserve the original acceptance failure if its screenshot also fails.
+    }
   } finally {
     const observerResults = await Promise.allSettled([
       ...pending,

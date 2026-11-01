@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { webkit } from '@playwright/test';
 
 if (process.platform !== 'linux')
@@ -92,7 +93,7 @@ if (process.argv.includes('--child')) {
       throw new Error('Native option error');
     let block;
     for (const raw of result.stderr.split('\n')) {
-      const line = raw.replace(/\x1b\[[0-9;]*m/g, '');
+      const line = stripVTControlCharacters(raw);
       if (line.includes('All JSC options:')) {
         block = {};
         report.blocks.push(block);
