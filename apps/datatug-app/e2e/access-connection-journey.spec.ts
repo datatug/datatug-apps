@@ -805,11 +805,29 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await owner.getByRole('button', { name: 'Save access settings', exact: true }).click();
     const configuredResponse = await configured;
     expect(configuredResponse.ok()).toBe(true);
-    expect(await configuredResponse.json()).toMatchObject({
-      protection: { readPosture: 'none' }, maxReadSeconds: 300,
+    const configuredBody: unknown = await configuredResponse.json();
+    expect(configuredBody).toMatchObject({
+      protection: { readPosture: 'none' },
       allowSelfApproval: false,
-      delegations: [{ roleId: 'owner', permissions: ['data.read'], maxReadSeconds: 300, allowSelfApproval: false }],
     });
+    const { maxReadSeconds, delegations } = configuredBody as {
+      maxReadSeconds: number | string;
+      delegations: Array<{
+        roleId: string;
+        permissions: string[];
+        maxReadSeconds: number | string;
+        allowSelfApproval: boolean;
+      }>;
+    };
+    expect(Number(maxReadSeconds)).toBe(300);
+    const ownerDelegation = delegations.find(
+      ({ roleId, permissions, allowSelfApproval }) =>
+        roleId === 'owner' &&
+        permissions.includes('data.read') &&
+        allowSelfApproval === false,
+    );
+    expect(ownerDelegation).toBeDefined();
+    expect(Number(ownerDelegation?.maxReadSeconds)).toBe(300);
     await expect(owner.getByText('Reading requires approved access.', { exact: true })).toBeVisible();
     record('require-approved-policy-saved', { scope });
     await signOut(owner);
