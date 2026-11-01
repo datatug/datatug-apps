@@ -2,7 +2,7 @@
 
 ## Lane matrix: which lanes run when, and which touch live hosts
 
-CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host never runs on pull requests or merge groups; the live lanes (`e2e-postgres-ovdb`, `github-live-smoke`) are jobs of `ci.yml` that run on a push to main or by hand. Rule of the repo: no live request from a per-PR path (on 2026-10-16 about 25,500 CI requests for one
+CI is `.github/workflows/ci.yml`. Live third-party requests stay out of pull requests and merge groups except for the required read-only `e2e-fiddle-feedback` contract below. The optional live lanes (`e2e-postgres-ovdb`, `github-live-smoke`) run on a push to main or by hand. DemoDB stays offline in per-PR paths (on 2026-10-16 about 25,500 CI requests for one
 `chinook.demodb.dev` file got the whole demodb.dev zone rate limited with HTTP 429).
 
 | Lane (job) | pull_request / merge_group / push | In `deploy-gate` | Live hosts |
@@ -14,6 +14,7 @@ CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host neve
 | `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts. `e2e-query-mobile` keeps a trace only from a CI retry, so a local run has none: add `--trace on` when you need one |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
+| `e2e-fiddle-feedback` | yes, full mode | yes | real ImproveIt widget and public metadata API; no sign-in or feedback submission |
 | `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports, a Supabase-style Kong 3.9.3 gateway in front of a dedicated capped PostgREST instance, and a digest-pinned libSQL server 0.24.33 with ephemeral reader tokens |
 | `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file) |
 | `agent-links` | only when `DATATUG_LINKS_CLI_REF` is set | yes (may be `skipped`) | none |
@@ -24,8 +25,10 @@ CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host neve
 
 `deploy-gate` requires exact `success` for its lanes (only `agent-links` may be `skipped`), so a lane that is
 `skipped` because `nx affected` found nothing still reports `success` (the job runs, its step is a no-op). A job that is
-skipped by an `if:` does not gate anything even if it is a required check; that is why the live-host lanes are kept
+skipped by an `if:` does not gate anything even if it is a required check; that is why the optional live-host lanes are kept
 out of `needs`.
+
+`e2e-fiddle-feedback` reuses this workflow's DataTug production artifact and the QueryDock production candidate uploaded after its deploy contract. The candidate receipt's tested source SHA must match `GITHUB_SHA`. Owned Workers serve QueryDock `/`, QueryDock `/sql/` and DataTug `/fiddle/import`; Chromium and WebKit must each execute all three cases with one worker, zero retries, and no skips, flakes or failures. Required checks include real PGlite and ImproveIt behavior, privacy wire, retained drafts/themes, native geometry, a native WebKit core-setting probe with JIT/Wasm enabled, resource observations, and negative controls against production fallback. Existing deadlines and caps remain unchanged. This defines the gate; it does not claim the new six-case contract has passed. Combined-candidate CI remains pending.
 
 The `e2e-browser-providers` job runs `datatug-app:e2e-browser-providers` unconditionally in full mode (not through
 `nx affected`), with Playwright retries 0. It requires Docker with Compose and Java for the Firestore emulator, and it
