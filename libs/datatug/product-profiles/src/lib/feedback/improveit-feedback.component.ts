@@ -3,10 +3,12 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   effect,
   inject,
   Input,
   signal,
+  output,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import {
@@ -132,6 +134,9 @@ import {
   `,
 })
 export class ImproveItFeedbackComponent {
+  /** Layout only: hosts can keep scrollable content clear of this launcher. */
+  readonly launcherHeightChange = output<number>();
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   /**
    * One product and origin policy per document. Structural changes disable feedback;
    * a different policy needs a fresh document. Equivalent copies reuse the runtime.
@@ -175,7 +180,23 @@ export class ImproveItFeedbackComponent {
   private embedConfigKey: string | undefined;
 
   constructor() {
-    afterNextRender(() => this.rendered.set(true));
+    const destroyRef = inject(DestroyRef);
+    afterNextRender(() => {
+      this.rendered.set(true);
+      if (typeof ResizeObserver !== 'function') return;
+      let previous = -1;
+      const observer = new ResizeObserver(() => {
+        if (destroyRef.destroyed) return;
+        const height = Math.ceil(
+          this.host.nativeElement.getBoundingClientRect().height,
+        );
+        if (height === previous) return;
+        previous = height;
+        this.launcherHeightChange.emit(height);
+      });
+      observer.observe(this.host.nativeElement);
+      destroyRef.onDestroy(() => observer.disconnect());
+    });
     effect(() => {
       const config = this.config();
       if (!this.rendered()) return;
@@ -202,7 +223,7 @@ export class ImproveItFeedbackComponent {
       this.embed?.setTheme(this.themeState());
       this.embed?.setEnabled(this.isEligible(key));
     });
-    inject(DestroyRef).onDestroy(() => this.embed?.destroy());
+    destroyRef.onDestroy(() => this.embed?.destroy());
   }
 
   private isEligible(key: string | undefined): boolean {

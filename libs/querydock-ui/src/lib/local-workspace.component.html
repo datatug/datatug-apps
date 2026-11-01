@@ -238,6 +238,7 @@
   </div>
 </ng-template>
 <ion-app
+  style="bottom: var(--workspace-bottom-inset, 0px)"
   [class.querydock-home]="homepage()"
   [class.sidebar-collapsed]="collapsed()"
   [class.focused]="focused()"
@@ -1119,7 +1120,10 @@
       }
     </main>
   </ion-content>
-  <ion-footer>
+  <!-- Reserve the launcher's rail outside scrolling content, above the compact Run footer. -->
+  <ion-footer
+    style="margin-block-start: var(--workspace-feedback-clearance, 0px)"
+  >
     <datatug-workspace-footer
       [controller]="c"
       [querydockActions]="querydockActions()"
