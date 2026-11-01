@@ -188,12 +188,15 @@ describe('the routes as registered', () => {
     expect(old?.redirectTo).toBeUndefined();
   });
 
-  it('guards the shared project route and exposes Meanings, Shipping, Boards, Watch, Incident, query, Check, Detective and session children', () => {
+  it('guards the shared project route and exposes Access, Meanings, Shipping, Boards, Watch, Incident, query, Check, Detective and session children', () => {
     const shared = datatugRoutes.find(
       (r) => r.path === 'space/:spaceId/store/:storeId/project/:projectId',
     );
     expect(shared?.canMatch).toHaveLength(1);
     expect(shared?.children?.map((r) => r.path)).toEqual([
+      'access/new',
+      'access/:accessGrantId',
+      'access',
       'watch/new',
       'watch/:watchId',
       'watch',
