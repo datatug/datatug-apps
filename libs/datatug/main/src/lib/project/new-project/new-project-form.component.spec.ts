@@ -828,7 +828,7 @@ describe('New project through authenticated common API', () => {
     h.fixture.detectChanges();
     await h.fixture.whenStable();
     expect(h.fixture.nativeElement.querySelector('ion-title').textContent).toBe(
-      'New DataTug Project',
+      'New project',
     );
   });
 
