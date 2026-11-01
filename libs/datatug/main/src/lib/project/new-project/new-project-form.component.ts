@@ -678,13 +678,6 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       const store = target.get('store');
       const rawAgent = target.get('agentStore');
       const agent = localProjectStoreId(rawAgent);
-      if (store !== 'local' && store !== 'cloud' && store !== 'github') {
-        this.deactivateLocalView();
-        this.formError.set(
-          'The project destination link is invalid. Choose a destination from New project.',
-        );
-        return;
-      }
       if (
         this.isCreateRetryLocked() &&
         (store !== this.store() ||
@@ -719,6 +712,13 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         );
         return;
       }
+      if (store !== 'local' && store !== 'cloud' && store !== 'github') {
+        this.deactivateLocalView();
+        this.formError.set(
+          'The project destination link is invalid. Choose a destination from New project.',
+        );
+        return;
+      }
       if (
         store === 'local' &&
         rawAgent !== null &&
@@ -744,7 +744,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   }
   cancel(): void {
     if (this.isCreating()) return;
-    // An unconfirmed create keeps its draft: reopening retries the same command, never a second Space or setup.
+    // During this signed-in session an unconfirmed create keeps its original command for recovery.
     if (
       !this.isSetupLocked() &&
       !this.createNeedsSameOperationRetry() &&
@@ -1860,8 +1860,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.isCreating.set(true);
     this.cloudCreateAfterSignIn.set(false);
     // Persist the actor-bound original command before dispatch, including when its ACK is lost.
+    const previouslyLocked = this.cloudRetryLocked();
     this.cloudRetryLocked.set(true);
     if (!this.saveDraft()) {
+      this.cloudRetryLocked.set(previouslyLocked);
       this.isCreating.set(false);
       return;
     }
@@ -1874,6 +1876,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     };
     const savedDraft = readSavedDraft();
     if (savedDraft === undefined) {
+      this.cloudRetryLocked.set(previouslyLocked);
+      this.saveDraft();
       this.isCreating.set(false);
       this.formError.set(
         'Project details could not be read in this browser. Restore session storage access, then retry the saved request.',
@@ -1900,7 +1904,14 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         );
         return false;
       }
-      return savedDraft === draft;
+      if (savedDraft !== draft) {
+        this.isCreating.set(false);
+        this.formError.set(
+          'Saved project details changed while this request was running. Check My projects for its result, then reopen New project to recover the saved details.',
+        );
+        return false;
+      }
+      return true;
     };
     this.cloudProjects
       .createCloudProject({ commandID, title, ...(source ? { source } : {}) })
@@ -1935,7 +1946,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             this.cloudRetryLocked.set(true);
             this.saveDraft();
             this.formError.set(
-              'We could not confirm the project was created. Retry the same request; it will not create a second project.',
+              'We could not confirm the project was created. Retry this saved request while this session continues. If you sign out or switch accounts, check My projects before starting another project.',
             );
             return;
           }
