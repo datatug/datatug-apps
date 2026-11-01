@@ -29,7 +29,10 @@ import {
   CreateEnvironmentRequest,
   SaveEnvironmentOrderRequest,
 } from '../../models/definition/environment-state';
-import { assertScalarString, resolveEnvironmentOrder } from '../../models/definition/environment-order';
+import {
+  assertScalarString,
+  resolveEnvironmentOrder,
+} from '../../models/definition/environment-order';
 import { ProjectQueryApiService } from './project-query-api.service';
 import { isHostedReadRefused, isSignedOut } from './hosted-read-refused';
 
@@ -192,60 +195,118 @@ export class ProjectEnvironmentStateService {
     // Archive metadata only annotates its separate discovery projection. Keep
     // this outside the owning-read fallback so a metadata refusal cannot turn
     // a verified state into an unfiltered public/legacy discovery list.
-    return owning.pipe(switchMap(view => {
-      const state = 'state' in view ? view.state : undefined;
-      if (!state) return of(view);
-      if (!equalProjectRef(ref, selected))
-        return throwError(() => new Error('The selected project changed during environment discovery.'));
-      if (isLocalProjectRef(selected) && state.scope.resolvedBranch !== undefined)
-        return this.nativeActiveEnvironments(selected, state).pipe(
-          map(items => {
-            if (!equalProjectRef(ref, selected))
-              throw new Error('The selected project changed during environment discovery.');
-            return {...view, items};
-          }),
-        );
-      if (isLocalProjectRef(selected) && selected.branch !== undefined)
-        return throwError(() => new Error('The current environment branch could not be verified.'));
-      // Non-Git native owners retain their existing authorized catalog read.
-      // A refusal still fails closed; capabilities never imply ownership.
-      return this.injector.get(ProjectItemVisibilityService).archived(selected, {required: true}).pipe(
-        map(archived => {
-          if (!equalProjectRef(ref, selected))
-            throw new Error('The selected project changed during environment discovery.');
-          return {...view, items: state.environments.map(item => ({
-            ...item, archived: item.archived === true || archived.has(JSON.stringify(['environment', item.id])),
-          }))};
-        }),
-      );
-    }));
+    return owning.pipe(
+      switchMap((view) => {
+        const state = 'state' in view ? view.state : undefined;
+        if (!state) return of(view);
+        if (!equalProjectRef(ref, selected))
+          return throwError(
+            () =>
+              new Error(
+                'The selected project changed during environment discovery.',
+              ),
+          );
+        if (isLocalProjectRef(selected)) {
+          if (
+            selected.branch !== undefined &&
+            state.scope.resolvedBranch === undefined
+          )
+            return throwError(
+              () =>
+                new Error(
+                  'The current environment branch could not be verified.',
+                ),
+            );
+          return this.nativeActiveEnvironments(selected, state).pipe(
+            map((items) => {
+              if (!equalProjectRef(ref, selected))
+                throw new Error(
+                  'The selected project changed during environment discovery.',
+                );
+              return { ...view, items };
+            }),
+          );
+        }
+        // Hosted discovery retains its owning visibility contract. Native reads
+        // never require access to the private aggregate management inventory.
+        return this.injector
+          .get(ProjectItemVisibilityService)
+          .archived(selected, { required: true })
+          .pipe(
+            map((archived) => {
+              if (!equalProjectRef(ref, selected))
+                throw new Error(
+                  'The selected project changed during environment discovery.',
+                );
+              return {
+                ...view,
+                items: state.environments.map((item) => ({
+                  ...item,
+                  archived:
+                    item.archived === true ||
+                    archived.has(JSON.stringify(['environment', item.id])),
+                })),
+              };
+            }),
+          );
+      }),
+    );
   }
 
   /** Normal native discovery must not depend on private management inventory. */
-  private nativeActiveEnvironments(ref: IProjectRef, state: EnvironmentState): Observable<IEnvironmentFull[]> {
+  private nativeActiveEnvironments(
+    ref: IProjectRef,
+    state: EnvironmentState,
+  ): Observable<IEnvironmentFull[]> {
     const branch = state.scope.resolvedBranch;
-    if (typeof branch !== 'string' || !branch || branch.length > 256 ||
-        branch.trim() !== branch || containsControlCharacters(branch) ||
-        (ref.branch !== undefined && ref.branch !== branch))
-      return throwError(() => new Error('The current environment branch could not be verified.'));
-    // The native read independently verifies this checked-out branch and HEAD.
-    // Keep the selected agent/project; only add its already attested branch.
-    return this.api.environments<unknown>({...ref, branch, projectApi: 'local'}).pipe(
-      map(rows => {
-        if (!Array.isArray(rows)) throw new Error('Active environments could not be verified.');
-        const known = new Set(state.environments.map(item => item.id));
+    if (
+      (branch !== undefined &&
+        (typeof branch !== 'string' ||
+          !branch ||
+          branch.length > 256 ||
+          branch.trim() !== branch ||
+          containsControlCharacters(branch))) ||
+      (ref.branch !== undefined && ref.branch !== branch)
+    )
+      return throwError(
+        () =>
+          new Error('The current environment branch could not be verified.'),
+      );
+    // A selected branch stays mandatory for Git. A branchless read is admitted
+    // server-side only for a registered non-Git root, under the same read policy.
+    const selected =
+      branch === undefined
+        ? { ...ref }
+        : { ...ref, branch, projectApi: 'local' as const };
+    return this.api.environments<unknown>(selected).pipe(
+      map((rows) => {
+        if (!Array.isArray(rows))
+          throw new Error('Active environments could not be verified.');
+        const known = new Set(state.environments.map((item) => item.id));
         const active = new Set<string>();
         for (const row of rows) {
           const id = row?.id;
-          if (typeof id !== 'string' || !id || id.length > 128 || id.trim() !== id ||
-              id === '.' || id === '..' || /[\\/]/.test(id) || containsControlCharacters(id) ||
-              !known.has(id) || active.has(id))
+          if (
+            typeof id !== 'string' ||
+            !id ||
+            id.length > 128 ||
+            id.trim() !== id ||
+            id === '.' ||
+            id === '..' ||
+            /[\\/]/.test(id) ||
+            containsControlCharacters(id) ||
+            !known.has(id) ||
+            active.has(id)
+          )
             throw new Error('Active environments could not be verified.');
           assertScalarString(id);
           active.add(id);
         }
         // The full state, shared order and mutation/recovery scope stay intact.
-        return state.environments.map(item => ({...item, archived: item.archived === true || !active.has(item.id)}));
+        return state.environments.map((item) => ({
+          ...item,
+          archived: item.archived === true || !active.has(item.id),
+        }));
       }),
     );
   }
@@ -337,9 +398,7 @@ const isPreContractSignal = (error: unknown): boolean => {
 export const isPreContractVersion = (info: unknown): boolean => {
   const version = (info as { version?: unknown } | null)?.version;
   const match =
-    typeof version === 'string'
-      ? /^v?(\d+)\.(\d+)\.(\d+)/.exec(version)
-      : null;
+    typeof version === 'string' ? /^v?(\d+)\.(\d+)\.(\d+)/.exec(version) : null;
   if (!match) return false;
   const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
   for (let i = 0; i < 3; i++) {
