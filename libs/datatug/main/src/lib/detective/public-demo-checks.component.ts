@@ -8,7 +8,7 @@ import {
   input,
   signal,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink, UrlTree } from '@angular/router';
 import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {
   IonButton,
@@ -76,17 +76,38 @@ export class PublicDemoChecksComponent {
   protected readonly manageIcon = ellipsisVertical;
   protected readonly managing = signal(false);
   private readonly lifecycle = inject(ProjectLifecycleService);
+  private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly loadedProject = signal<IProjectRef | undefined>(undefined);
   protected async manageCheck(): Promise<void> {
-    const check = this.current(), ref = this.project();
-    if (!check || !equalProjectRef(this.loadedProject(), ref) || this.busy() || this.managing()) return;
-    const current = () => !this.destroyRef.destroyed && equalProjectRef(ref, this.project()) && equalProjectRef(this.loadedProject(), ref) && this.current()?.id === check.id;
+    const check = this.current(),
+      ref = this.project();
+    if (
+      !check ||
+      !equalProjectRef(this.loadedProject(), ref) ||
+      this.busy() ||
+      this.managing()
+    )
+      return;
+    const current = () =>
+      !this.destroyRef.destroyed &&
+      equalProjectRef(ref, this.project()) &&
+      equalProjectRef(this.loadedProject(), ref) &&
+      this.current()?.id === check.id;
     this.managing.set(true);
     try {
-      await this.lifecycle.manage(ref, {kind: 'check', id: check.id}, check.title, {scopeCurrent: current});
-    } catch { if (current()) this.error.set('Item management could not be opened. Try again.'); }
-    finally { this.managing.set(false); }
+      await this.lifecycle.manage(
+        ref,
+        { kind: 'check', id: check.id },
+        check.title,
+        { scopeCurrent: current },
+      );
+    } catch {
+      if (current())
+        this.error.set('Item management could not be opened. Try again.');
+    } finally {
+      this.managing.set(false);
+    }
   }
   protected readonly filter = signal('');
   protected readonly sort = signal<string>(SORT_BY_NAME.id);
@@ -154,12 +175,17 @@ export class PublicDemoChecksComponent {
     this.error.set('');
     this.selectedRun.set(undefined);
   });
-  protected url(id?: string): string {
-    return projectPageHref(this.project(), id ? ['checks', id] : 'checks');
+  protected url(id?: string): UrlTree {
+    return this.router.parseUrl(
+      projectPageHref(this.project(), id ? ['checks', id] : 'checks'),
+    );
   }
-  protected queryUrl(id: string): string {
-    const url = projectPageHref(this.project(), ['query', id]);
-    return `${url}${url.includes('?') ? '&' : '?'}id=${encodeURIComponent(id)}`;
+  protected queryUrl(id: string): UrlTree {
+    const url = this.router.parseUrl(
+      projectPageHref(this.project(), ['query', id]),
+    );
+    url.queryParams = { ...url.queryParams, id };
+    return url;
   }
   protected expected(check: CheckDefinition): string {
     return check.steps
