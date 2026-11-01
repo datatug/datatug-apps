@@ -134,6 +134,16 @@
                 </p>
               </ion-label>
             </ion-item>
+          } @empty {
+            @if (declaredServerFilterEmpty()) {
+              <ion-item
+                lines="none"
+                role="status"
+                data-testid="server-filter-empty"
+              >
+                <ion-label>No servers match your filter.</ion-label>
+              </ion-item>
+            }
           }
         </ion-list>
         <sneat-datatug-project-database-sources
@@ -145,7 +155,8 @@
             !!environmentsError() ||
             !!catalogError() ||
             !!dbServersError() ||
-            !!declaredServerHeaders().length
+            !!visibleDeclaredServerHeaders().length ||
+            declaredServerFilterEmpty()
           "
           (openTarget)="openDatabaseTarget($event)"
           (removeServer)="removeDatabaseServer($event.event, $event.target)"

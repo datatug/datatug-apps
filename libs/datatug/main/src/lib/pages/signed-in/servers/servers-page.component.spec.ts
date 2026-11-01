@@ -1715,14 +1715,23 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
 });
 
 describe('ServersPage ordinary saved identity headers', () => {
-  it.each(['firestore', 'github.com'])(
-    'renders %s saved active identity text without invented connection data, count or navigation and provides retry on provider refusal',
-    async (storeId) => {
+  it.each([
+    { storeId: 'firestore', regression: 'sort' },
+    { storeId: 'github.com', regression: 'sort' },
+    { storeId: 'firestore', regression: 'filter' },
+    { storeId: 'github.com', regression: 'filter' },
+  ])(
+    'keeps $storeId saved identities usable through $regression without invented connection authority and provides refusal retry',
+    async ({ storeId, regression }) => {
       const target =
         storeId === 'firestore'
           ? { storeId, spaceID: 'space', projectId: 'cloud' }
           : { storeId, projectId: 'repo@owner@project', branch: 'main' };
-      const headers = vi.fn(() => of([{ lifecycleId: 'postgres/warehouse' }]));
+      const declared = [
+        { lifecycleId: 'postgres/warehouse' },
+        { lifecycleId: 'mysql/alpha' },
+      ];
+      const headers = vi.fn(() => of(declared));
       const endpoints = vi.fn();
       const inventory = vi.fn(() =>
         headers().pipe(map((headers) => ({ rows: [], headers }))),
@@ -1772,10 +1781,22 @@ describe('ServersPage ordinary saved identity headers', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      const row = fixture.nativeElement.querySelector(
-        '[data-testid="declared-server-header"]',
-      ) as HTMLElement;
-      expect(row).not.toBeNull();
+      const visibleIds = () =>
+        Array.from(
+          fixture.nativeElement.querySelectorAll(
+            '[data-testid="declared-server-header"] strong',
+          ) as NodeListOf<HTMLElement>,
+        ).map((item) => item.textContent?.trim());
+      const row = Array.from(
+        fixture.nativeElement.querySelectorAll(
+          '[data-testid="declared-server-header"]',
+        ) as NodeListOf<HTMLElement>,
+      ).find(
+        (item) =>
+          item.querySelector('strong')?.textContent?.trim() ===
+          'postgres/warehouse',
+      );
+      if (!row) throw new Error('Expected the declared warehouse identity.');
       const identity = row.querySelector('strong');
       const limitation = row.querySelector('p');
       expect(identity).not.toBeNull();
@@ -1794,6 +1815,72 @@ describe('ServersPage ordinary saved identity headers', () => {
       expect(
         storeId === 'firestore' ? headers : inventory,
       ).toHaveBeenCalledWith(target);
+      const page = fixture.componentInstance as unknown as {
+        filterText: { set(value: string): void };
+        direction: { set(value: 'asc' | 'desc'): void };
+        catalogError: () => string | undefined;
+      };
+      if (regression === 'sort') {
+        expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+        page.direction.set('desc');
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual(['postgres/warehouse', 'mysql/alpha']);
+        page.direction.set('asc');
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+        expect(declared.map((item) => item.lifecycleId)).toEqual([
+          'postgres/warehouse',
+          'mysql/alpha',
+        ]);
+      } else {
+        page.filterText.set('warehouse');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual(['postgres/warehouse']);
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="server-filter-empty"]',
+          ),
+        ).toBeNull();
+        expect(fixture.nativeElement.textContent).not.toContain(
+          'No database sources match the current filters.',
+        );
+        page.filterText.set('no-such-identity');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual([]);
+        const emptyStatus = fixture.nativeElement.querySelector(
+          '[data-testid="server-filter-empty"]',
+        );
+        expect(emptyStatus).not.toBeNull();
+        expect(emptyStatus.getAttribute('role')).toBe('status');
+        expect(emptyStatus.textContent).toContain(
+          'No servers match your filter.',
+        );
+        expect(fixture.nativeElement.textContent).not.toContain(
+          'No database sources match the current filters.',
+        );
+        if (storeId === 'firestore') {
+          expect(page.catalogError()).toBe(
+            'Database connection declarations are unavailable for shared projects.',
+          );
+          expect(fixture.nativeElement.textContent).toContain(
+            'Retry declarations',
+          );
+        } else expect(page.catalogError()).toBeUndefined();
+        page.filterText.set('');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="server-filter-empty"]',
+          ),
+        ).toBeNull();
+        expect(fixture.nativeElement.textContent).not.toContain(
+          'No database sources match the current filters.',
+        );
+      }
       headers.mockReturnValue(throwError(() => ({ status: 404 })));
       fixture.componentInstance['retryDbServers']();
       await fixture.whenStable();

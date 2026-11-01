@@ -194,11 +194,24 @@ export class ServersPageComponent implements OnDestroy {
   >([]);
   protected readonly visibleDeclaredServerHeaders = computed(() => {
     const filter = this.filterText().trim().toLowerCase();
-    return this.declaredServerHeaders().filter(
-      (row) => !filter || row.lifecycleId.toLowerCase().includes(filter),
-    );
+    return this.declaredServerHeaders()
+      .filter(
+        (row) => !filter || row.lifecycleId.toLowerCase().includes(filter),
+      )
+      .sort((a, b) =>
+        applyListDirection(
+          compareNames(a.lifecycleId, b.lifecycleId),
+          this.direction(),
+        ),
+      );
   });
   protected readonly filterText = signal('');
+  protected readonly declaredServerFilterEmpty = computed(
+    () =>
+      this.declaredServerHeaders().length > 0 &&
+      this.visibleDeclaredServerHeaders().length === 0 &&
+      !!this.filterText().trim(),
+  );
   protected readonly sortOptions = [SORT_BY_NAME] as const;
   protected readonly direction = signal<ListSortDirection>('asc');
   protected readonly dbServersError = signal<string | undefined>(undefined);
