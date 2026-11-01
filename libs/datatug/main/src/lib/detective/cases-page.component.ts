@@ -91,6 +91,7 @@ import {
 import {
   CaseEvent,
   CaseFinding,
+  CheckBinding,
   CheckInput,
   CheckRun,
   DetectiveCase,
@@ -704,6 +705,33 @@ export class CasesPageComponent {
               }
             : step,
         ),
+      });
+  }
+  protected updateScenarioBinding(
+    stepIndex: number,
+    index: number,
+    patch: Partial<CheckBinding>,
+  ): void {
+    const step = this.scenarioDraft()?.steps[stepIndex];
+    if (!step || step.kind !== 'query') return;
+    this.updateScenarioStep(stepIndex, {
+      bindings: (step.bindings || []).map((binding, i) =>
+        i === index ? { ...binding, ...patch } : binding,
+      ),
+    });
+  }
+  protected addScenarioBinding(stepIndex: number): void {
+    const step = this.scenarioDraft()?.steps[stepIndex];
+    if (step?.kind === 'query')
+      this.updateScenarioStep(stepIndex, {
+        bindings: [...(step.bindings || []), { input: '', fromInput: '' }],
+      });
+  }
+  protected removeScenarioBinding(stepIndex: number, index: number): void {
+    const step = this.scenarioDraft()?.steps[stepIndex];
+    if (step?.kind === 'query')
+      this.updateScenarioStep(stepIndex, {
+        bindings: (step.bindings || []).filter((_, i) => i !== index),
       });
   }
   protected removeScenarioStep(index: number): void {
