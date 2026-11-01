@@ -318,6 +318,11 @@ describe('DataModelsPageComponent nested project navigation', () => {
       COMMIT_A,
     );
     expect(h.service.list).not.toHaveBeenCalled();
+    expect(
+      pageText(
+        h.harness.routeNativeElement?.querySelector<HTMLElement>('ion-title'),
+      ).trim(),
+    ).toBe('Chinook');
     expect(pageText(h.harness.routeNativeElement)).toContain('InvoiceId');
     const back = h.harness.routeNativeElement?.querySelector<HTMLElement>(
       'ion-item[detail="false"]',
@@ -403,6 +408,62 @@ describe('DataModelsPageComponent', () => {
     expect(page.querySelector('sneat-datatug-notice-card')).toBeTruthy();
     expect(service.list).not.toHaveBeenCalled();
     expect(service.detail).not.toHaveBeenCalled();
+  });
+
+  it('updates the real header from fetched detail without extra change detection and clears stale titles', async () => {
+    const first$ = new Subject<DataModelDetail>();
+    const second$ = new Subject<DataModelDetail>();
+    const service = {
+      configured: true,
+      list: vi.fn(() => of([summary])),
+      detail: vi.fn((id: string) => (id === 'first' ? first$ : second$)),
+    };
+    const harness = await setup(service);
+    const heading = () =>
+      pageText(
+        harness.routeNativeElement?.querySelector<HTMLElement>('ion-title'),
+      ).trim();
+    await harness.navigateByUrl('/data-models', DataModelsPageComponent);
+    expect(heading()).toBe('Data models');
+    await harness.navigateByUrl(
+      `/data-models/first/versions/${COMMIT_A}`,
+      DataModelsPageComponent,
+    );
+    expect(heading()).toBe('Data models');
+    first$.next({ ...detail, title: 'Fetched first model' });
+    await harness.fixture.whenStable();
+    expect(heading()).toBe('Fetched first model');
+    expect(
+      harness.routeNativeElement?.querySelector('ion-back-button'),
+    ).not.toBeNull();
+    expect(
+      pageText(
+        harness.routeNativeElement?.querySelector('ion-item[detail="false"]'),
+      ),
+    ).toContain('All data models');
+    await harness.navigateByUrl(
+      `/data-models/second/versions/${COMMIT_B}`,
+      DataModelsPageComponent,
+    );
+    expect(heading()).toBe('Data models');
+    first$.next({ ...detail, title: 'Stale first model' });
+    await harness.fixture.whenStable();
+    expect(heading()).toBe('Data models');
+    second$.next({
+      ...detail,
+      title: 'Fetched second model',
+      commit: COMMIT_B,
+    });
+    await harness.fixture.whenStable();
+    expect(heading()).toBe('Fetched second model');
+    second$.error(new Error('Pinned model unavailable'));
+    await harness.fixture.whenStable();
+    expect(heading()).toBe('Data models');
+    expect(pageText(harness.routeNativeElement)).toContain(
+      'Pinned model unavailable',
+    );
+    await harness.navigateByUrl('/data-models', DataModelsPageComponent);
+    expect(heading()).toBe('Data models');
   });
 
   it('renders a late list emission after the first render without another detectChanges call', async () => {
