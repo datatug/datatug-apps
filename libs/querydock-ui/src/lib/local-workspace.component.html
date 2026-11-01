@@ -931,9 +931,11 @@
             <p class="engine-progress" role="status" aria-live="polite">
               {{ c.executionStageText() }}
             </p>
-            <ion-button data-action="cancel-results" (click)="c.cancelRun()">{{
-              c.t('cancel')
-            }}</ion-button>
+            @if (mobile()) {
+              <ion-button data-action="cancel-results" (click)="c.cancelRun()">{{
+                c.t('cancel')
+              }}</ion-button>
+            }
           }
           @if (c.workspace.error()) {
             <p class="error" role="alert">{{ c.workspace.error() }}</p>
