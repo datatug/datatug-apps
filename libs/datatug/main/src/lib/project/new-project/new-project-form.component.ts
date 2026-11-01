@@ -693,6 +693,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         if (this.store() === 'cloud') {
           // This cached page is visible again: recover its saved command, not the incoming destination.
           this.localViewActive.set(true);
+          if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER)
+            this.githubRequestFloor.set(
+              this.githubAuthorization.captureFloor(),
+            );
           this.formError.set(
             'A Cloud project request is still unconfirmed. Retry that original request before changing destinations.',
           );
