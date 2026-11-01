@@ -53,8 +53,18 @@ function diagnosticResource(value: string): DiagnosticResource {
     ? value as DiagnosticResource : 'other';
 }
 
+function externalResponseDependency(raw: string): ExternalDependency | undefined {
+  let url: URL;
+  try { url = new URL(raw); } catch { return undefined; }
+  return ['localhost', '127.0.0.1'].includes(url.hostname) ? undefined : externalDependency(raw);
+}
+
 function networkDiagnostics() {
+  const attempts = new Map<string, number>();
+  const transportFailures = new Map<string, number>();
   const responses = new Map<string, number>();
+  const externalResponses = new Map<string, number>();
+  const externalTransportFailures = new Map<string, number>();
   const external = new Map<string, number>();
   let observed = 0;
   let omitted = 0;
@@ -65,14 +75,27 @@ function networkDiagnostics() {
     counts.set(key, (counts.get(key) ?? 0) + 1);
   };
   return {
-    response(raw: string, status: number) {
+    attempt(raw: string) {
       const endpoint = localEndpoint(raw);
-      if (endpoint && Number.isInteger(status) && status >= 100 && status <= 599) count(responses, `${endpoint}:${status}`);
+      if (endpoint) count(attempts, endpoint);
+    },
+    transportFailure(raw: string) {
+      const endpoint = localEndpoint(raw), dependency = externalResponseDependency(raw);
+      if (endpoint) count(transportFailures, endpoint);
+      else if (dependency) count(externalTransportFailures, dependency);
+    },
+    response(raw: string, status: number) {
+      if (!Number.isInteger(status) || status < 100 || status > 599) return;
+      const endpoint = localEndpoint(raw), dependency = externalResponseDependency(raw);
+      if (endpoint) count(responses, `${endpoint}:${status}`);
+      else if (dependency) count(externalResponses, `${dependency}:${status}`);
     },
     external(raw: string, resource: string, continued: boolean) {
       count(external, `${externalDependency(raw)}:${diagnosticResource(resource)}:${continued ? 'continued' : 'blocked'}`);
     },
-    summary: () => ({ responses: Object.fromEntries(responses), external: Object.fromEntries(external), observed, omitted }),
+    summary: () => ({ attempts: Object.fromEntries(attempts), transportFailures: Object.fromEntries(transportFailures),
+      responses: Object.fromEntries(responses), externalResponses: Object.fromEntries(externalResponses),
+      externalTransportFailures: Object.fromEntries(externalTransportFailures), external: Object.fromEntries(external), observed, omitted }),
   };
 }
 
@@ -89,11 +112,17 @@ async function signInDiagnostics(page: Page, popup: Page | undefined) {
   // Read-only counterpart of the pinned emulator's opener.frames matching.
   // Return bounded counts/flags only; never inspect auth state or relay payloads.
   let relayUnavailable = false;
-  let relay: { openerPresent: boolean; frames: number; readable: number; matching: number; truncated: boolean } | undefined;
+  let relay: { openerPresent: boolean; frames: number; readable: number; matching: number; helperInitialized: boolean;
+    popupAsserted: boolean; popupNoMatchingFrame: boolean; truncated: boolean } | undefined;
   try { relay = popupOpen && popup ? await popup.evaluate(() => {
     const own = new URLSearchParams(location.search);
     const apiKey = own.get('apiKey'), appName = own.get('appName');
     let frames = 0, readable = 0, matching = 0;
+    let helperInitialized = false;
+    // Pinned widget assert() replaces the body and applies precisely these
+    // styles. Return fixed booleans only, never the error/stack or DOM text.
+    const popupAsserted = document.body?.style.color === 'red' && document.body?.style.whiteSpace === 'pre';
+    const popupNoMatchingFrame = popupAsserted && document.body?.textContent?.includes('Auth Emulator Internal Error: No matching frame') === true;
     const openerPresent = !!window.opener;
     let truncated = false;
     if (openerPresent) {
@@ -103,11 +132,16 @@ async function signInDiagnostics(page: Page, popup: Page | undefined) {
         try {
           const query = new URLSearchParams(window.opener.frames[i].location.search);
           readable++;
-          if (apiKey && appName && query.get('apiKey') === apiKey && query.get('appName') === appName) matching++;
+          if (apiKey && appName && query.get('apiKey') === apiKey && query.get('appName') === appName) {
+            matching++;
+            // Only inspect the plain helper initialization flag in a matching
+            // same-origin frame; never return its handle or read auth payloads.
+            helperInitialized ||= (window.opener.frames[i] as Window & { parentContainer?: unknown }).parentContainer != null;
+          }
         } catch { /* Cross-origin frames are intentionally unreadable. */ }
       }
     }
-    return { openerPresent, frames, readable, matching, truncated };
+    return { openerPresent, frames, readable, matching, helperInitialized, popupAsserted, popupNoMatchingFrame, truncated };
   }) : undefined; } catch { relayUnavailable = true; }
   return { route, signing, preparing, retry, accountChoice, popupOpen, relay, relayUnavailable };
 }
@@ -128,16 +162,28 @@ function assertDiagnosticControls() {
   expect(externalDependency(`https://fonts.googleapis.com/css2${sentinel}`)).toBe('google-fonts');
   expect(externalDependency('https://apis.google.com.evil/js/api.js')).toBe('other-external');
   expect(diagnosticResource('private_sentinel')).toBe('other');
+  expect(externalResponseDependency(idp)).toBeUndefined();
+  expect(externalResponseDependency('http://localhost:19198/private_sentinel')).toBeUndefined();
+  expect(externalResponseDependency('invalid-private_sentinel')).toBeUndefined();
   const counters = networkDiagnostics();
+  counters.attempt(idp);
+  counters.transportFailure(idp);
   counters.response(idp, 200);
   counters.response(idp, NaN);
   counters.response(idp, 700);
   counters.response(idp, 200.5);
+  counters.response(`https://apis.google.com/js/api.js${sentinel}`, 200);
+  counters.transportFailure(`https://apis.google.com/js/api.js${sentinel}`);
+  counters.attempt('https://private_sentinel.invalid/');
+  counters.transportFailure('http://localhost:19198/private_sentinel');
+  counters.response('http://localhost:19198/private_sentinel', 200);
   counters.external(`https://private_sentinel.invalid/${sentinel}`, 'private_sentinel', false);
-  expect(counters.summary()).toEqual({ responses: { 'auth-idp:200': 1 }, external: { 'other-external:other:blocked': 1 }, observed: 2, omitted: 0 });
+  expect(counters.summary()).toEqual({ attempts: { 'auth-idp': 1 }, transportFailures: { 'auth-idp': 1 },
+    responses: { 'auth-idp:200': 1 }, externalResponses: { 'gapi-bootstrap:200': 1 },
+    externalTransportFailures: { 'gapi-bootstrap': 1 }, external: { 'other-external:other:blocked': 1 }, observed: 6, omitted: 0 });
   expect(JSON.stringify(counters.summary())).not.toContain('private');
   for (let i = 0; i < 4096; i++) counters.response(idp, 200);
-  expect(counters.summary()).toMatchObject({ responses: { 'auth-idp:200': 2047 }, observed: 2048, omitted: 2048 });
+  expect(counters.summary()).toMatchObject({ responses: { 'auth-idp:200': 2043 }, observed: 2048, omitted: 2048 });
 }
 
 function staticBootstrapBudget(onDeny?: (reason: BootstrapDenial) => void) {
@@ -391,6 +437,8 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     // Passive metadata only. No response bodies, console values or handlers
     // for auth state, relay messages or dialogs are installed.
     value.on('response', (response) => network.response(response.url(), response.status()));
+    value.on('request', (request) => network.attempt(request.url()));
+    value.on('requestfailed', (request) => network.transportFailure(request.url()));
     await value.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
