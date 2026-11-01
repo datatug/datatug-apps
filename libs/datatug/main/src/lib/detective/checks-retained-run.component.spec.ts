@@ -330,7 +330,7 @@ describe('Ordinary Check retained evidence before a Case', () => {
       const hint = fixture.nativeElement.querySelector(
         '#check-run-capability-hint',
       );
-      expect(hint?.textContent).toBe(message);
+      expect(hint?.textContent?.trim()).toBe(message);
       expect(hint?.getAttribute('role')).toBe('status');
       expect(action()?.disabled).toBe(true);
       // Ionic forwards live host ARIA attributes to its native shadow button.
