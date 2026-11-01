@@ -15,6 +15,130 @@ const productArgs = ['--auth-host', issuer, '--realm', realm];
 
 type BootstrapDenial = 'budget' | 'body' | 'method' | 'resource' | 'origin' | 'credentials' | 'url' | 'query' | 'path';
 type SignInPhase = 'login-opened' | 'popup-opened' | 'popup-ready' | 'account-selected' | 'expected-identity-ready' | 'popup-cleanup-done';
+type LocalEndpoint = 'auth-idp' | 'auth-lookup' | 'firestore-listen' | 'user-init' | 'other-local';
+type ExternalDependency = 'gapi-bootstrap' | 'gapi-module' | 'widget-style' | 'widget-script' | 'google-fonts' | 'other-external';
+type DiagnosticResource = 'script' | 'stylesheet' | 'document' | 'xhr' | 'fetch' | 'image' | 'font' | 'other';
+
+// Classification never returns any URL, query, header, body or principal value.
+// This observes the existing guard; it grants no additional network permission.
+function localEndpoint(raw: string): LocalEndpoint | undefined {
+  let url: URL;
+  try { url = new URL(raw); } catch { return undefined; }
+  if (!['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1'].includes(url.hostname) ||
+      !['19000', '19001', '19443', '19199', '19180', '19440', '19450', '9150'].includes(url.port)) return undefined;
+  if (url.port === '19199' && url.pathname === '/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp') return 'auth-idp';
+  if (url.port === '19199' && url.pathname === '/identitytoolkit.googleapis.com/v1/accounts:lookup') return 'auth-lookup';
+  if (url.port === '19180' && url.pathname === '/google.firestore.v1.Firestore/Listen/channel') return 'firestore-listen';
+  if (url.port === '19001' && url.pathname === '/v0/users/init_user_record') return 'user-init';
+  return 'other-local';
+}
+
+function externalDependency(raw: string): ExternalDependency {
+  let url: URL;
+  try { url = new URL(raw); } catch { return 'other-external'; }
+  if (url.origin === 'https://apis.google.com') {
+    if (url.pathname === '/js/api.js') return 'gapi-bootstrap';
+    if (url.pathname.startsWith('/_/scs/abc-static/_/js/')) return 'gapi-module';
+  }
+  if (url.origin === 'https://unpkg.com') {
+    if (url.pathname === '/material-components-web@10/dist/material-components-web.min.css') return 'widget-style';
+    if (url.pathname === '/material-components-web@10/dist/material-components-web.min.js') return 'widget-script';
+  }
+  if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') return 'google-fonts';
+  return 'other-external';
+}
+
+function diagnosticResource(value: string): DiagnosticResource {
+  return ['script', 'stylesheet', 'document', 'xhr', 'fetch', 'image', 'font'].includes(value)
+    ? value as DiagnosticResource : 'other';
+}
+
+function networkDiagnostics() {
+  const responses = new Map<string, number>();
+  const external = new Map<string, number>();
+  let observed = 0;
+  let omitted = 0;
+  const count = (counts: Map<string, number>, key: string) => {
+    // Fixed classifier/status keyspaces, and a shared finite event budget.
+    if (observed === 2048) { omitted = Math.min(2048, omitted + 1); return; }
+    observed++;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  return {
+    response(raw: string, status: number) {
+      const endpoint = localEndpoint(raw);
+      if (endpoint && Number.isInteger(status) && status >= 100 && status <= 599) count(responses, `${endpoint}:${status}`);
+    },
+    external(raw: string, resource: string, continued: boolean) {
+      count(external, `${externalDependency(raw)}:${diagnosticResource(resource)}:${continued ? 'continued' : 'blocked'}`);
+    },
+    summary: () => ({ responses: Object.fromEntries(responses), external: Object.fromEntries(external), observed, omitted }),
+  };
+}
+
+async function signInDiagnostics(page: Page, popup: Page | undefined) {
+  const path = new URL(page.url()).pathname;
+  const route = path === '/login' || path === '/login/' ? 'login' : path === '/' || path === '/home' || path === '/home/' ? 'home' : 'other';
+  const [signing, preparing, retry, accountChoice] = await Promise.all([
+    page.getByText('Signing you in…', { exact: true }).isVisible(),
+    page.getByText('Preparing your account…', { exact: true }).isVisible(),
+    page.getByRole('button', { name: 'Retry account setup', exact: true }).isVisible(),
+    page.locator('.account-choice-card').isVisible(),
+  ]);
+  const popupOpen = !!popup && !popup.isClosed();
+  // Read-only counterpart of the pinned emulator's opener.frames matching.
+  // Return bounded counts/flags only; never inspect auth state or relay payloads.
+  let relayUnavailable = false;
+  let relay: { openerPresent: boolean; frames: number; readable: number; matching: number; truncated: boolean } | undefined;
+  try { relay = popupOpen && popup ? await popup.evaluate(() => {
+    const own = new URLSearchParams(location.search);
+    const apiKey = own.get('apiKey'), appName = own.get('appName');
+    let frames = 0, readable = 0, matching = 0;
+    const openerPresent = !!window.opener;
+    let truncated = false;
+    if (openerPresent) {
+      frames = Math.min(32, window.opener.frames.length);
+      truncated = window.opener.frames.length > 32;
+      for (let i = 0; i < frames; i++) {
+        try {
+          const query = new URLSearchParams(window.opener.frames[i].location.search);
+          readable++;
+          if (apiKey && appName && query.get('apiKey') === apiKey && query.get('appName') === appName) matching++;
+        } catch { /* Cross-origin frames are intentionally unreadable. */ }
+      }
+    }
+    return { openerPresent, frames, readable, matching, truncated };
+  }) : undefined; } catch { relayUnavailable = true; }
+  return { route, signing, preparing, retry, accountChoice, popupOpen, relay, relayUnavailable };
+}
+
+function assertDiagnosticControls() {
+  const sentinel = '?token=pd1_private_sentinel&uid=private_principal';
+  const idp = `http://127.0.0.1:19199/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp${sentinel}`;
+  expect(localEndpoint(idp)).toBe('auth-idp');
+  expect(localEndpoint(idp.replace('signInWithIdp', 'lookup'))).toBe('auth-lookup');
+  expect(localEndpoint(`http://localhost:19180/google.firestore.v1.Firestore/Listen/channel${sentinel}`)).toBe('firestore-listen');
+  expect(localEndpoint(`http://127.0.0.1:19001/v0/users/init_user_record${sentinel}`)).toBe('user-init');
+  expect(localEndpoint('http://localhost:19000/private_principal')).toBe('other-local');
+  for (const raw of [idp.replace('127.0.0.1', '127.0.0.1.evil'), idp.replace(':19199', ':19198'), idp.replace('http:', 'file:'), 'invalid-private_sentinel']) expect(localEndpoint(raw)).toBeUndefined();
+  expect(externalDependency(`https://apis.google.com/js/api.js${sentinel}`)).toBe('gapi-bootstrap');
+  expect(externalDependency(`https://apis.google.com/_/scs/abc-static/_/js/private_sentinel${sentinel}`)).toBe('gapi-module');
+  expect(externalDependency('https://unpkg.com/material-components-web@10/dist/material-components-web.min.css')).toBe('widget-style');
+  expect(externalDependency('https://unpkg.com/material-components-web@10/dist/material-components-web.min.js')).toBe('widget-script');
+  expect(externalDependency(`https://fonts.googleapis.com/css2${sentinel}`)).toBe('google-fonts');
+  expect(externalDependency('https://apis.google.com.evil/js/api.js')).toBe('other-external');
+  expect(diagnosticResource('private_sentinel')).toBe('other');
+  const counters = networkDiagnostics();
+  counters.response(idp, 200);
+  counters.response(idp, NaN);
+  counters.response(idp, 700);
+  counters.response(idp, 200.5);
+  counters.external(`https://private_sentinel.invalid/${sentinel}`, 'private_sentinel', false);
+  expect(counters.summary()).toEqual({ responses: { 'auth-idp:200': 1 }, external: { 'other-external:other:blocked': 1 }, observed: 2, omitted: 0 });
+  expect(JSON.stringify(counters.summary())).not.toContain('private');
+  for (let i = 0; i < 4096; i++) counters.response(idp, 200);
+  expect(counters.summary()).toMatchObject({ responses: { 'auth-idp:200': 2047 }, observed: 2048, omitted: 2048 });
+}
 
 function staticBootstrapBudget(onDeny?: (reason: BootstrapDenial) => void) {
   let remaining = 8;
@@ -160,38 +284,55 @@ function cli(args: string[], login = false) {
   return { code, done };
 }
 
-async function googleSignIn(page: Page, email: string, uid: string, progress: (phase: SignInPhase) => void) {
-  await page.goto('/login');
-  progress('login-opened');
-  const popup = page.waitForEvent('popup');
-  await page.getByRole('button', { name: 'Login with Google', exact: true }).click();
-  const google = await popup;
-  progress('popup-opened');
-  // The emulator renders account rows before the bottom inline script attaches
-  // their real click listeners. Popup availability alone does not mean ready.
-  await google.waitForLoadState('domcontentloaded', { timeout: 15_000 });
-  progress('popup-ready');
-  // Actual Firebase Auth Emulator account chooser, using its seeded Google
-  // accounts. No password substitution or Firebase/session-storage injection.
-  await google.locator('.js-reuse-account').filter({ hasText: email }).click();
-  progress('account-selected');
-  const deadline = Date.now() + 15_000;
-  const remaining = () => {
-    const milliseconds = deadline - Date.now();
-    if (milliseconds <= 0) throw new Error('Expected fixture identity readiness budget exhausted');
-    return milliseconds;
-  };
-  const account = page.getByTestId('header-user-menu');
-  await expect(account).toBeVisible({ timeout: remaining() });
-  // c122 imports DisplayName(uid). This checks that expected fixture label;
-  // real server decision and CLI-principal assertions remain independent.
-  await expect(account).toHaveAttribute('aria-label', `Open user menu for ${uid}`, { timeout: remaining() });
-  progress('expected-identity-ready');
-  // Firebase deliberately treats window.close as best-effort. Close only our
-  // remaining owned popup after readiness, without substituting auth state.
-  if (!google.isClosed()) await google.close();
-  expect(google.isClosed()).toBe(true);
-  progress('popup-cleanup-done');
+async function googleSignIn(page: Page, email: string, uid: string, progress: (phase: SignInPhase) => void,
+  diagnose: (snapshot: Awaited<ReturnType<typeof signInDiagnostics>> | { unavailable: true }) => void) {
+  let google: Page | undefined;
+  try {
+    await page.goto('/login');
+    progress('login-opened');
+    const popup = page.waitForEvent('popup');
+    await page.getByRole('button', { name: 'Login with Google', exact: true }).click();
+    google = await popup;
+    progress('popup-opened');
+    // The emulator renders account rows before the bottom inline script attaches
+    // their real click listeners. Popup availability alone does not mean ready.
+    await google.waitForLoadState('domcontentloaded', { timeout: 15_000 });
+    progress('popup-ready');
+    // Actual Firebase Auth Emulator account chooser, using its seeded Google
+    // accounts. No password substitution or Firebase/session-storage injection.
+    await google.locator('.js-reuse-account').filter({ hasText: email }).click();
+    progress('account-selected');
+    const deadline = Date.now() + 15_000;
+    const remaining = () => {
+      const milliseconds = deadline - Date.now();
+      if (milliseconds <= 0) throw new Error('Expected fixture identity readiness budget exhausted');
+      return milliseconds;
+    };
+    const account = page.getByTestId('header-user-menu');
+    await expect(account).toBeVisible({ timeout: remaining() });
+    // c122 imports DisplayName(uid). This checks that expected fixture label;
+    // real server decision and CLI-principal assertions remain independent.
+    await expect(account).toHaveAttribute('aria-label', `Open user menu for ${uid}`, { timeout: remaining() });
+    progress('expected-identity-ready');
+    // Firebase deliberately treats window.close as best-effort. Close only our
+    // remaining owned popup after readiness, without substituting auth state.
+    if (!google.isClosed()) await google.close();
+    expect(google.isClosed()).toBe(true);
+    progress('popup-cleanup-done');
+  } finally {
+    // Observation must not replace the real sign-in result or prevent cleanup.
+    // Only the observation has this small cap; auth readiness keeps its exact
+    // existing budget. A stalled read is abandoned before context teardown.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      diagnose(await Promise.race([
+        signInDiagnostics(page, google),
+        new Promise<{ unavailable: true }>((resolve) => { timer = setTimeout(() => resolve({ unavailable: true }), 1000); }),
+      ]));
+    }
+    catch { diagnose({ unavailable: true }); }
+    finally { if (timer) clearTimeout(timer); }
+  }
 }
 
 async function signOut(page: Page) {
@@ -232,6 +373,8 @@ async function consent(page: Page) {
 test('request, approve, native read, revoke and cold reload', async ({ browser, request }) => {
   const contexts: BrowserContext[] = [];
   const denials = new Map<BootstrapDenial, number>();
+  const network = networkDiagnostics();
+  const signIns: object[] = [];
   // Fixed milestone labels and explicitly selected non-secret evidence permit
   // diagnosis without retaining raw browser/CLI/auth diagnostics.
   const milestones: object[] = [];
@@ -245,14 +388,21 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const value = await browser.newContext();
     contexts.push(value);
     const bootstrap = staticBootstrapBudget((reason) => denials.set(reason, (denials.get(reason) ?? 0) + 1));
+    // Passive metadata only. No response bodies, console values or handlers
+    // for auth state, relay messages or dialogs are installed.
+    value.on('response', (response) => network.response(response.url(), response.status()));
     await value.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
       // Real responses only. Credential-bearing auth/data requests stay local;
       // the narrow static bootstrap is needed by the real emulator popup UI.
       if (['localhost', '127.0.0.1'].includes(url.hostname)) await route.continue();
-      else if (bootstrap(request.url(), request.method(), request.resourceType(), await request.allHeaders(), request.postData() !== null)) await route.continue();
-      else await route.abort('blockedbyclient');
+      else {
+        const continued = bootstrap(request.url(), request.method(), request.resourceType(), await request.allHeaders(), request.postData() !== null);
+        network.external(request.url(), request.resourceType(), continued);
+        if (continued) await route.continue();
+        else await route.abort('blockedbyclient');
+      }
     });
     return value;
   };
@@ -260,6 +410,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
   try {
     record('start');
     assertStaticBootstrapControls();
+    assertDiagnosticControls();
     const response = await request.get('/access-fixture-info');
     expect(response.ok()).toBe(true);
     const scope: { spaceID: string; projectId: string; connectionId: string } = await response.json();
@@ -268,7 +419,8 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const access = `${projectUrl(ref, 'access')}?connectionId=${scope.connectionId}`;
     const ownerContext = await context();
     const owner = await ownerContext.newPage();
-    await googleSignIn(owner, 'access-owner@example.test', 'protected_project_owner', (phase) => record(`owner-${phase}`));
+    await googleSignIn(owner, 'access-owner@example.test', 'protected_project_owner', (phase) => record(`owner-${phase}`),
+      (snapshot) => signIns.push({ attempt: 'owner', ...snapshot }));
     record('owner-signed-in');
     await owner.goto(access);
     await expect(owner.getByRole('button', { name: 'Save access settings', exact: true })).toBeEnabled();
@@ -292,7 +444,8 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await ownerContext.close();
 
     const member = await (await context()).newPage();
-    await googleSignIn(member, 'access-member@example.test', 'protected_project_member', (phase) => record(`member-${phase}`));
+    await googleSignIn(member, 'access-member@example.test', 'protected_project_member', (phase) => record(`member-${phase}`),
+      (snapshot) => signIns.push({ attempt: 'member', ...snapshot }));
     record('member-signed-in');
     await consent(member);
     loggedIn = true;
@@ -324,7 +477,8 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
 
     // A new browser context and real Google login supply fresh owner step-up.
     const reviewer = await (await context()).newPage();
-    await googleSignIn(reviewer, 'access-owner@example.test', 'protected_project_owner', (phase) => record(`reviewer-${phase}`));
+    await googleSignIn(reviewer, 'access-owner@example.test', 'protected_project_owner', (phase) => record(`reviewer-${phase}`),
+      (snapshot) => signIns.push({ attempt: 'reviewer', ...snapshot }));
     record('fresh-owner-step-up');
     await reviewer.goto(durable);
     await reviewer.locator('ion-textarea[label="Decision note (one line)"] textarea').fill('Reviewed controlled onboarding request');
@@ -372,6 +526,6 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     if (loggedIn) await cli(['auth', 'product', 'logout', ...productArgs]).done;
     for (const child of children) child.kill('SIGKILL');
     await Promise.all(contexts.map((value) => value.close()));
-    record('network-guard-summary', { refused: Object.fromEntries(denials) });
+    record('network-guard-summary', { refused: Object.fromEntries(denials), signIns, network: network.summary() });
   }
 });
