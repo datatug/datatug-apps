@@ -2,7 +2,14 @@ import { SneatAuthStateService } from '@sneat/auth-core';
 import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import { TestBed } from '@angular/core/testing';
 import { HttpClient } from '@angular/common/http';
-import { firstValueFrom, of, Subject, throwError } from 'rxjs';
+import {
+  firstValueFrom,
+  from,
+  of,
+  Subject,
+  throwError,
+  Observable,
+} from 'rxjs';
 import { signal } from '@angular/core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { ProjectQueryApiService } from '../project/project-query-api.service';
@@ -26,8 +33,10 @@ describe('DbServerService', () => {
   const getEnvironmentSummary = vi.fn();
   const listDirectory = vi.fn();
   const getRawJson = vi.fn();
-  // Existing nested fixtures have a real listed marker; individual absence and
-  // completeness regressions below provide their own exact child metadata.
+  const definitionFiles = vi.fn();
+  type Entry = { type: string; name: string };
+  // Adapt the existing directory-shaped fixtures to the new metadata port.
+  // Real tree scanning/completeness is exercised by the reader's own fixtures.
   const mockDirectories = (
     read: (
       project: string,
@@ -35,15 +44,53 @@ describe('DbServerService', () => {
       options?: { requireComplete?: boolean },
     ) => unknown,
   ) =>
-    listDirectory.mockImplementation((project, path: string, options) =>
-      path.split('/').length === 3
-        ? of([{ type: 'file', name: '.datatug-dbserver.json' }])
-        : read(project, path, options),
+    definitionFiles.mockImplementation((project: string) =>
+      from(
+        (async () => {
+          const drivers = (
+            await firstValueFrom(
+              read(project, 'dbs', { requireComplete: true }) as Observable<
+                Entry[]
+              >,
+            )
+          ).filter((entry) => entry.type === 'dir');
+          const definitions: { driver: string; id: string; path: string }[] =
+            [];
+          for (const driver of drivers) {
+            const files = await firstValueFrom(
+              read(project, `dbs/${driver.name}`, {
+                requireComplete: true,
+              }) as Observable<Entry[]>,
+            );
+            for (const file of files) {
+              if (file.type === 'dir')
+                definitions.push({
+                  driver: driver.name,
+                  id: file.name,
+                  path: `dbs/${driver.name}/${file.name}/.datatug-dbserver.json`,
+                });
+              else if (
+                file.type === 'file' &&
+                file.name.endsWith('.dbserver.json')
+              )
+                definitions.push({
+                  driver: driver.name,
+                  id: file.name.slice(0, -'.dbserver.json'.length),
+                  path: `dbs/${driver.name}/${file.name}`,
+                });
+            }
+          }
+          return { driverCount: drivers.length, definitions };
+        })(),
+      ),
     );
 
   beforeEach(() => {
     auth = new Subject();
-    listDirectory.mockReturnValue(of([]));
+    listDirectory.mockReset().mockReturnValue(of([]));
+    definitionFiles
+      .mockReset()
+      .mockReturnValue(of({ driverCount: 0, definitions: [] }));
     discovery.mockReset().mockReturnValue(of([]));
     discoveryRefs.mockReset().mockReturnValue(of([]));
     security.set('agent-a');
@@ -89,6 +136,7 @@ describe('DbServerService', () => {
             listEnvironmentIds,
             getEnvironmentSummary,
             listDirectory,
+            listDbServerDefinitionFiles: definitionFiles,
             getRawJson,
           },
         },
@@ -667,30 +715,21 @@ describe('DbServerService', () => {
         }
       },
     );
-    it('skips marker-less directories before budgets while retaining mixed flat and nested archive ownership', async () => {
+    it('uses one metadata inventory without directory probes while retaining mixed flat and nested archive ownership', async () => {
       definitions();
-      const notes = Array.from({ length: 257 }, (_, i) => ({
-        type: 'dir',
-        name: `notes-${i}`,
-      }));
-      listDirectory.mockImplementation((_project, path: string, options) => {
-        expect(options).toEqual({ requireComplete: true });
-        if (path === 'dbs') return of([{ type: 'dir', name: 'postgres' }]);
-        if (path === 'dbs/postgres')
-          return of([
-            ...notes,
-            { type: 'file', name: `${ids[0]}.dbserver.json` },
-            { type: 'dir', name: ids[1] },
-          ]);
-        return of([
-          {
-            type: 'file',
-            name: path.endsWith('/' + ids[1])
-              ? '.datatug-dbserver.json'
-              : 'README.md',
-          },
-        ]);
-      });
+      definitionFiles.mockReturnValue(
+        of({
+          driverCount: 1,
+          definitions: ids.map((id, index) => ({
+            driver: 'postgres',
+            id,
+            path:
+              index === 0
+                ? `dbs/postgres/${id}.dbserver.json`
+                : `dbs/postgres/${id}/.datatug-dbserver.json`,
+          })),
+        }),
+      );
       getRawJson.mockClear();
       const result = await firstValueFrom(
         service.listActiveServerInventory(ref),
@@ -701,29 +740,28 @@ describe('DbServerService', () => {
         'active',
       ]);
       expect(getRawJson).toHaveBeenCalledTimes(2);
-      expect(
-        getRawJson.mock.calls.every(
-          (call) => !String(call[1]).includes('notes-'),
-        ),
-      ).toBe(true);
+      expect(definitionFiles).toHaveBeenCalledOnce();
+      expect(listDirectory).not.toHaveBeenCalled();
       const retained = await firstValueFrom(service.getDbServers(ref));
       expect(
         retained.some((row) => row.lifecycleId === `postgres/${ids[1]}`),
       ).toBe(true);
     });
-    it('refuses a listed marker that disappears or malforms and propagates child metadata auth, transport and incomplete-tree failures', async () => {
+    it('refuses listed bodies that disappear or malform and propagates complete-inventory auth, transport and incompleteness failures', async () => {
       definitions();
       listEnvironmentIds.mockReturnValue(of([]));
-      const id = ids[0];
-      const metadata = (_project: string, path: string) =>
-        of(
-          path === 'dbs'
-            ? [{ type: 'dir', name: 'postgres' }]
-            : path === 'dbs/postgres'
-              ? [{ type: 'dir', name: id }]
-              : [{ type: 'file', name: '.datatug-dbserver.json' }],
-        );
-      listDirectory.mockImplementation(metadata);
+      definitionFiles.mockReturnValue(
+        of({
+          driverCount: 1,
+          definitions: [
+            {
+              driver: 'postgres',
+              id: ids[0],
+              path: `dbs/postgres/${ids[0]}/.datatug-dbserver.json`,
+            },
+          ],
+        }),
+      );
       for (const body of [undefined, { server: null }]) {
         getRawJson.mockReturnValue(of(body));
         await expect(
@@ -735,17 +773,14 @@ describe('DbServerService', () => {
         { status: 500 },
         new Error('Incomplete GitHub tree'),
       ]) {
-        listDirectory.mockImplementation((project, path: string) =>
-          path.split('/').length === 3
-            ? throwError(() => failure)
-            : metadata(project, path),
-        );
+        definitionFiles.mockReturnValue(throwError(() => failure));
         getRawJson.mockClear();
         await expect(
           firstValueFrom(service.listActiveServerInventory(ref)),
         ).rejects.toBe(failure);
         expect(getRawJson).not.toHaveBeenCalled();
       }
+      expect(listDirectory).not.toHaveBeenCalled();
     });
     it('uses bounded authorized identities above the rich256 budget without reading bodies or inventing endpoint metadata', async () => {
       listEnvironmentIds.mockReturnValue(of([]));

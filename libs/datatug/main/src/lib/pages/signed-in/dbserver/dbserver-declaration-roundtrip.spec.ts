@@ -76,15 +76,15 @@ describe('GitHub zero-port list to detail declaration round trip', () => {
                   catalogs: ['saved'],
                 })),
               }),
-            listDirectory: (_project: string, path: string) =>
-              of(
-                path === 'dbs'
-                  ? [{ type: 'dir', name: 'postgres' }]
-                  : ['owned', 'archived'].map((host) => ({
-                      type: 'file',
-                      name: `postgres:${host}.dbserver.json`,
-                    })),
-              ),
+            listDbServerDefinitionFiles: () =>
+              of({
+                driverCount: 1,
+                definitions: ['owned', 'archived'].map((host) => ({
+                  driver: 'postgres',
+                  id: `postgres:${host}`,
+                  path: `dbs/postgres/postgres:${host}.dbserver.json`,
+                })),
+              }),
             getRawJson: (_project: string, path: string) =>
               of({
                 server: {

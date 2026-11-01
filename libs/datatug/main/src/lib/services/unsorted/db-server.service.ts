@@ -535,190 +535,116 @@ export class DbServerService {
     identities: ReadonlySet<string>;
     complete: boolean;
   }> {
-    return this.githubReader
-      .listDirectory(project, 'dbs', { requireComplete: true })
-      .pipe(
-        switchMap((entries) => {
-          const drivers = entries.filter((entry) => entry.type === 'dir');
-          if (drivers.length > 32)
+    return this.githubReader.listDbServerDefinitionFiles(project).pipe(
+      switchMap(({ driverCount, definitions: files }) => {
+        if (driverCount > 32)
+          throw new Error('The native server catalog exceeds its read limit.');
+        const identities = new Set<string>();
+        for (const file of files) {
+          const id = nativeServerLifecycleId(file.driver, file.id);
+          if (!id || identities.has(id))
             throw new Error(
-              'The native server catalog exceeds its read limit.',
+              'A native server identity is invalid or duplicated.',
             );
-          return from(drivers).pipe(
-            mergeMap(
-              (driver) =>
-                this.githubReader
-                  .listDirectory(project, `dbs/${driver.name}`, {
-                    requireComplete: true,
-                  })
-                  .pipe(
-                    switchMap((files) =>
-                      from(
-                        files.filter(
-                          (file) =>
-                            (file.type === 'file' &&
-                              file.name.endsWith('.dbserver.json')) ||
-                            file.type === 'dir',
-                        ),
-                      ).pipe(
-                        // All metadata comes from the complete cached tree. A plain
-                        // notes directory is not a server and consumes no body budget.
-                        mergeMap((file) => {
-                          const candidate = {
-                            driver: driver.name,
-                            id:
-                              file.type === 'dir'
-                                ? file.name
-                                : file.name.slice(0, -'.dbserver.json'.length),
-                            path: `dbs/${driver.name}/${file.name}${file.type === 'dir' ? '/.datatug-dbserver.json' : ''}`,
-                          };
-                          return file.type === 'file'
-                            ? of(candidate)
-                            : this.githubReader
-                                .listDirectory(
-                                  project,
-                                  `dbs/${driver.name}/${file.name}`,
-                                  { requireComplete: true },
-                                )
-                                .pipe(
-                                  map((children) =>
-                                    children.some(
-                                      (child) =>
-                                        child.type === 'file' &&
-                                        child.name === '.datatug-dbserver.json',
-                                    )
-                                      ? candidate
-                                      : undefined,
-                                  ),
-                                );
-                        }, 1),
-                        toArray(),
-                        map((candidates) =>
-                          candidates.filter(
-                            (
-                              candidate,
-                            ): candidate is NonNullable<typeof candidate> =>
-                              candidate !== undefined,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              4,
-            ),
-            toArray(),
+          identities.add(id);
+        }
+        if (files.length > 4096)
+          throw new Error(
+            'The native server identity catalog exceeds its read limit.',
           );
-        }),
-        switchMap((groups) => {
-          const files = groups.flat();
-          const identities = new Set<string>();
-          for (const file of files) {
-            const id = nativeServerLifecycleId(file.driver, file.id);
-            if (!id || identities.has(id))
-              throw new Error(
-                'A native server identity is invalid or duplicated.',
-              );
-            identities.add(id);
-          }
-          if (files.length > 4096)
-            throw new Error(
-              'The native server identity catalog exceeds its read limit.',
-            );
-          if (files.length > 256) {
-            if (allowIdentityOnly)
-              return of({ rows: [], identities, complete: false });
-            throw new Error(
-              'The native server catalog exceeds its read limit.',
-            );
-          }
-          return from(files).pipe(
-            mergeMap(
-              (file) =>
-                this.githubReader.getRawJson<unknown>(project, file.path).pipe(
-                  map((raw) => {
-                    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-                      throw new Error(
-                        'A native server definition is unavailable.',
-                      );
-                    const definition = raw as Record<string, unknown>;
-                    const canonical = definition['server'] !== undefined;
-                    if (
-                      canonical &&
-                      (!definition['server'] ||
-                        typeof definition['server'] !== 'object' ||
-                        Array.isArray(definition['server']) ||
-                        ('id' in definition && definition['id'] !== file.id) ||
-                        (definition['server'] as Record<string, unknown>)[
-                          'driver'
-                        ] !== file.driver)
-                    )
-                      throw new Error('A native server definition is invalid.');
-                    if (canonical)
-                      return nativeDiscoveryRows([
-                        { ...definition, id: file.id, archived: false },
-                      ])[0];
-                    const value = (canonical ? definition['server'] : raw) as {
-                      driver?: unknown;
-                      host?: unknown;
-                      port?: unknown;
-                      path?: unknown;
-                      catalogs?: unknown;
-                    };
-                    const lifecycleId = nativeServerLifecycleId(
-                      file.driver,
-                      file.id,
+        if (files.length > 256) {
+          if (allowIdentityOnly)
+            return of({ rows: [], identities, complete: false });
+          throw new Error('The native server catalog exceeds its read limit.');
+        }
+        return from(files).pipe(
+          mergeMap(
+            (file) =>
+              this.githubReader.getRawJson<unknown>(project, file.path).pipe(
+                map((raw) => {
+                  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+                    throw new Error(
+                      'A native server definition is unavailable.',
                     );
-                    if (
-                      !lifecycleId ||
-                      value.driver !== file.driver ||
-                      (value.host !== undefined &&
-                        (typeof value.host !== 'string' ||
-                          value.host.length > 2048 ||
-                          Array.from(value.host).some(
-                            (char) =>
-                              char.charCodeAt(0) < 32 ||
-                              char.charCodeAt(0) === 127,
-                          ))) ||
-                      (value.port !== undefined &&
-                        (!Number.isInteger(value.port) ||
-                          Number(value.port) < 0 ||
-                          Number(value.port) > 65535)) ||
-                      (value.path !== undefined &&
-                        (typeof value.path !== 'string' ||
-                          value.path.length > 4096 ||
-                          Array.from(value.path).some(
-                            (char) =>
-                              char.charCodeAt(0) < 32 ||
-                              char.charCodeAt(0) === 127,
-                          )))
-                    )
-                      throw new Error('A native server definition is invalid.');
-                    const dbServer: IDbServer = {
-                      driver: file.driver,
-                      host: (value.host as string | undefined) ?? '',
-                      ...(value.port === undefined
-                        ? {}
-                        : { port: value.port as number }),
-                      ...(value.path === undefined
-                        ? {}
-                        : { path: value.path as string }),
-                    };
-                    return {
-                      dbServer,
-                      lifecycleId,
-                      databasesCount: Array.isArray(definition['catalogs'])
-                        ? definition['catalogs'].length
-                        : 0,
-                    };
-                  }),
-                ),
-              4,
-            ),
-            toArray(),
-            map((rows) => ({ rows, identities, complete: true })),
-          );
-        }),
-      );
+                  const definition = raw as Record<string, unknown>;
+                  const canonical = definition['server'] !== undefined;
+                  if (
+                    canonical &&
+                    (!definition['server'] ||
+                      typeof definition['server'] !== 'object' ||
+                      Array.isArray(definition['server']) ||
+                      ('id' in definition && definition['id'] !== file.id) ||
+                      (definition['server'] as Record<string, unknown>)[
+                        'driver'
+                      ] !== file.driver)
+                  )
+                    throw new Error('A native server definition is invalid.');
+                  if (canonical)
+                    return nativeDiscoveryRows([
+                      { ...definition, id: file.id, archived: false },
+                    ])[0];
+                  const value = (canonical ? definition['server'] : raw) as {
+                    driver?: unknown;
+                    host?: unknown;
+                    port?: unknown;
+                    path?: unknown;
+                    catalogs?: unknown;
+                  };
+                  const lifecycleId = nativeServerLifecycleId(
+                    file.driver,
+                    file.id,
+                  );
+                  if (
+                    !lifecycleId ||
+                    value.driver !== file.driver ||
+                    (value.host !== undefined &&
+                      (typeof value.host !== 'string' ||
+                        value.host.length > 2048 ||
+                        Array.from(value.host).some(
+                          (char) =>
+                            char.charCodeAt(0) < 32 ||
+                            char.charCodeAt(0) === 127,
+                        ))) ||
+                    (value.port !== undefined &&
+                      (!Number.isInteger(value.port) ||
+                        Number(value.port) < 0 ||
+                        Number(value.port) > 65535)) ||
+                    (value.path !== undefined &&
+                      (typeof value.path !== 'string' ||
+                        value.path.length > 4096 ||
+                        Array.from(value.path).some(
+                          (char) =>
+                            char.charCodeAt(0) < 32 ||
+                            char.charCodeAt(0) === 127,
+                        )))
+                  )
+                    throw new Error('A native server definition is invalid.');
+                  const dbServer: IDbServer = {
+                    driver: file.driver,
+                    host: (value.host as string | undefined) ?? '',
+                    ...(value.port === undefined
+                      ? {}
+                      : { port: value.port as number }),
+                    ...(value.path === undefined
+                      ? {}
+                      : { path: value.path as string }),
+                  };
+                  return {
+                    dbServer,
+                    lifecycleId,
+                    databasesCount: Array.isArray(definition['catalogs'])
+                      ? definition['catalogs'].length
+                      : 0,
+                  };
+                }),
+              ),
+            4,
+          ),
+          toArray(),
+          map((rows) => ({ rows, identities, complete: true })),
+        );
+      }),
+    );
   }
 }
 
