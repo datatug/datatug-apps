@@ -197,6 +197,49 @@ function feedbackSdkHarness() {
 }
 
 describe('public revision comparison without draft replacement', () => {
+  it('keeps one desktop Cancel with visible Results progress and fences its cancelled completion', async () => {
+    const { controller, fixture, run } = await mounted();
+    const view = fixture.debugElement.query(
+      By.directive(LocalWorkspaceComponent),
+    ).componentInstance as LocalWorkspaceComponent;
+    const held = deferred<QueryDockRunResult>();
+    run.mockImplementationOnce(() => held.promise);
+    view.mobile.set(false);
+    const sql = controller.query().sql;
+    const execution = view.quickRun();
+    await fixture.whenStable();
+    expect(controller.phase()).toBe('initializing');
+    expect(
+      fixture.nativeElement.querySelector('.engine-progress'),
+    ).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('[data-action="cancel-results"]'),
+    ).toBeNull();
+    const cancels = Array.from(
+      fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
+    ).filter((button) => button.textContent?.trim() === 'Cancel');
+    expect(cancels).toHaveLength(1);
+    const generation = controller.executionGeneration;
+    cancels[0].click();
+    await fixture.whenStable();
+    expect(controller.running()).toBeNull();
+    expect(controller.executionGeneration).toBeGreaterThan(generation);
+    expect(controller.query().sql).toBe(sql);
+    held.resolve({
+      engine: 'postgres',
+      engineVersion: '18.6',
+      columns: [],
+      rows: [],
+      durationMs: 1,
+      changes: 0,
+      truncated: false,
+    });
+    await execution;
+    expect(controller.result()).toBeNull();
+    expect(fixture.nativeElement.querySelector('.engine-progress')).toBeNull();
+  });
   it('keeps Cancel reachable in mobile Results during initialization and fences cancelled completion before the next run', async () => {
     const { component, controller, fixture, run } = await mounted();
     const view = fixture.debugElement.query(

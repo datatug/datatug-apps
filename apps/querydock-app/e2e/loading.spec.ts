@@ -10,15 +10,20 @@ test('engine loading: failed download offers an explicit retry with the complete
   context,
 }) => {
   await page.setViewportSize({ width: 390, height: 664 });
+  let denyWasm = true;
   let refused = false;
+  let deniedRequests = 0;
   let recordRefusedAsset!: (url: string) => void;
   const refusedAsset = new Promise<string>((resolve) => {
     recordRefusedAsset = resolve;
   });
   await context.route('**/*.wasm', (route) => {
-    if (!refused) {
-      refused = true;
-      recordRefusedAsset(route.request().url());
+    if (denyWasm) {
+      deniedRequests++;
+      if (!refused) {
+        refused = true;
+        recordRefusedAsset(route.request().url());
+      }
       return route.abort('failed');
     }
     return route.continue();
@@ -38,6 +43,7 @@ test('engine loading: failed download offers an explicit retry with the complete
     exact: true,
   });
   await expect(retry).toBeVisible({ timeout: 65_000 });
+  expect(deniedRequests).toBeGreaterThan(0);
   await expect(page.locator('.results-card')).toContainText(
     'Your SQL and seed data are preserved.',
   );
@@ -50,6 +56,7 @@ test('engine loading: failed download offers an explicit retry with the complete
   await expect(
     navigation.getByRole('tab', { name: 'Results', exact: true }),
   ).toHaveAttribute('aria-selected', 'true');
+  denyWasm = false;
   await retry.click();
   await expect(page.locator('.result-summary')).toContainText('1 rows', {
     timeout: 65_000,

@@ -186,6 +186,17 @@ async function importSnapshot(page: Page, value: unknown) {
     (value as { title: string }).title,
   );
 }
+async function workspacePane(page: Page, pane: 'editors' | 'results') {
+  const navigation = page.locator('.mobile-workspace-navigation');
+  if (await navigation.isVisible()) {
+    const button = navigation.locator(`ion-segment-button[value=${pane}]`);
+    await button.click();
+    await expect(button.getByRole('tab')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  }
+}
 async function editor(page: Page, label: string, sql: string) {
   if (label === 'Schema' || label === 'Seed') {
     await page.locator(`#${label.toLowerCase()}-editor-tab`).click();
@@ -206,8 +217,9 @@ async function editor(page: Page, label: string, sql: string) {
       .click();
 }
 async function run(page: Page, engine: Engine) {
-  await page.getByRole('button', { name: /^Run/ }).click();
-  await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled({
+  const quickRun = page.getByRole('button', { name: 'Quick Run', exact: true });
+  await quickRun.click();
+  await expect(quickRun).toBeEnabled({
     timeout: 65_000,
   });
   await expect(
@@ -221,7 +233,9 @@ async function run(page: Page, engine: Engine) {
     `${engine} ${versions[engine]}`,
     { timeout: 65_000 },
   );
+  await workspacePane(page, 'editors');
   await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled();
+  await workspacePane(page, 'results');
 }
 async function downloadText(
   page: Page,
@@ -475,18 +489,17 @@ for (const width of [390, 1280])
       await run(page, 'sqlite');
       await expect(page.locator('.schema-rail')).toContainText('ports');
       await page
-        .locator('ion-segment-button')
-        .filter({ hasText: 'Chart' })
+        .locator('.results-card ion-segment-button[value=chart]')
         .click();
       await expect(page.locator('.category-bars li')).toHaveCount(2);
       await page
-        .locator('ion-segment-button')
-        .filter({ hasText: 'Results' })
+        .locator('.results-card ion-segment-button[value=results]')
         .click();
       const csv = await downloadText(page, 'Export CSV');
       expect(csv).toContain("'=2+2");
       expect(csv).toContain('"Quote, ""ship"""');
       // CSV import preserves quoted comma/newline and supplies its header mapping.
+      await workspacePane(page, 'editors');
       await page
         .locator('input[type=file]')
         .nth(2)
@@ -505,6 +518,7 @@ for (const width of [390, 1280])
       await expect(
         page.locator('.ag-cell').filter({ hasText: 'Line\none' }),
       ).toBeVisible();
+      await workspacePane(page, 'editors');
       if (locale === 'ru') {
         await page.locator('.workspace-controls ion-select').nth(2).click();
         await page.getByRole('radio', { name: 'Русский', exact: true }).click();
@@ -528,6 +542,7 @@ for (const width of [390, 1280])
       await page.screenshot({
         path: info.outputPath(`workspace-${width}-${locale}.png`),
       });
+      await workspacePane(page, 'results');
       await page.locator('.results-card').scrollIntoViewIfNeeded();
       await page.screenshot({
         path: info.outputPath(`results-${width}-${locale}.png`),
