@@ -685,8 +685,12 @@ function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
 }
 
 /** Strict hosted identity projection. An invalid member refuses the entire read. */
+// The hosted producer admits at most 4096 selected source files before projecting
+// identities. This does not widen the separate rich-definition fetch budgets.
+const HOSTED_SERVER_DISCOVERY_MAX_REFS = 4096;
+
 function hostedActiveServerRefs(value: unknown): ReadonlySet<string> {
-  if (!Array.isArray(value) || value.length > 256)
+  if (!Array.isArray(value) || value.length > HOSTED_SERVER_DISCOVERY_MAX_REFS)
     throw new Error('The active server identity projection is invalid.');
   const ids = new Set<string>();
   for (const item of value) {
