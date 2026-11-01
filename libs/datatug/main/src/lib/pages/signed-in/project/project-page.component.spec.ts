@@ -1250,6 +1250,19 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     expect(doubles.logError).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('keeps Data access reachable in the same Space/project for dedicatedSpace=%s', async (dedicatedSpace) => {
+    const { fixture } = await createSpacePage(undefined, { ...summary, dedicatedSpace });
+    const link = fixture.debugElement.query(By.css('.data-access-link'));
+    expect(link).not.toBeNull();
+    expect(link.nativeElement.textContent).toContain('Data access');
+    const router = TestBed.inject(Router);
+    router.createUrlTree = vi.fn((commands) => new DefaultUrlSerializer().parse(String(commands[0])));
+    link.nativeElement.click();
+    expect(String(vi.mocked(router.navigateByUrl).mock.calls.at(-1)?.[0])).toBe('/space/space-1/store/firestore/project/proj-1/access');
+    expect(fixture.nativeElement.querySelector('ion-segment.overview-tabs')).not.toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.data-access-link')).toHaveLength(1);
+  });
+
   it('hands the Databases tab\'s first database to the intro panel, for this project only', async () => {
     const { fixture } = await createSpacePage();
     const panel = () =>

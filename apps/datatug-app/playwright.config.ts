@@ -61,6 +61,8 @@ export default defineConfig({
     'hosted-cloud-logs.spec.ts',
     // Real datatug-cloud + Auth/Firestore emulators: e2e-first-cloud-project.
     'first-cloud-project-journey.spec.ts',
+    // Owned fixture, CLI/keyring and recording-disabled consent: required e2e-access.
+    'access-connection-journey.spec.ts',
     'showcase-live-measurement.spec.ts',
     'showcase-routing-ab.spec.ts',
     'query-grid-enterprise.spec.ts',
@@ -180,6 +182,7 @@ export default defineConfig({
         'northwind-logs.spec.ts',
         'hosted-cloud-logs.spec.ts',
         'first-cloud-project-journey.spec.ts',
+        'access-connection-journey.spec.ts',
         'showcase-live-measurement.spec.ts',
         'showcase-routing-ab.spec.ts',
         'query-grid-enterprise.spec.ts',
