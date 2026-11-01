@@ -19,6 +19,7 @@ describe('DbServerService', () => {
   const discoveryRefs = vi.fn();
   const archive = vi.fn();
   const security = signal('agent-a');
+  const contextFor = vi.fn();
   const listEnvironmentIds = vi.fn();
   const getEnvironmentSummary = vi.fn();
   const listDirectory = vi.fn();
@@ -29,6 +30,7 @@ describe('DbServerService', () => {
     discovery.mockReset().mockReturnValue(of([]));
     discoveryRefs.mockReset().mockReturnValue(of([]));
     security.set('agent-a');
+    contextFor.mockReset().mockReturnValue({ securityContextId: security });
     archive
       .mockReset()
       .mockReturnValue(
@@ -52,7 +54,7 @@ describe('DbServerService', () => {
         },
         {
           provide: AgentContextService,
-          useValue: { contextFor: () => ({ securityContextId: security }) },
+          useValue: { contextFor },
         },
         {
           provide: HttpClient,
@@ -277,6 +279,7 @@ describe('DbServerService', () => {
     delayed.next([]);
     delayed.complete();
     await expect(result).rejects.toThrow('access changed');
+    expect(contextFor).toHaveBeenCalled();
     expect(archive).not.toHaveBeenCalled();
   });
   it('keeps a GitHub native server hidden after aggregation with environment references and retains its pinned direct definition', async () => {
@@ -397,6 +400,49 @@ describe('DbServerService', () => {
       ).rejects.toBe(failure);
     }
   });
+  it.each([
+    { storeId: 'github', projectId: 'repo@owner@project', branch: 'selected' },
+    {
+      storeId: 'github.com',
+      projectId: 'repo@owner@project',
+      branch: 'selected',
+      projectApi: 'cloud' as const,
+    },
+    { storeId: 'firestore', spaceID: 'space', projectId: 'cloud' },
+  ])(
+    'keeps the selected hosted discovery independent of every local agent context: %s',
+    async (ref) => {
+      const pending = new Subject<unknown>();
+      discoveryRefs.mockReturnValue(pending);
+      archive.mockReturnValue(throwError(() => ({ status: 403 })));
+      listEnvironmentIds.mockReturnValue(of([]));
+      listDirectory.mockImplementation((_project, path) =>
+        of(
+          path === 'dbs'
+            ? [{ type: 'dir', name: 'postgres' }]
+            : [{ type: 'file', name: 'warehouse.dbserver.json' }],
+        ),
+      );
+      getRawJson.mockReturnValue(
+        of({ driver: 'postgres', host: 'warehouse.example', catalogs: [] }),
+      );
+      const read =
+        ref.storeId === 'firestore'
+          ? firstValueFrom(service.listActiveDeclaredServerHeaders(ref))
+          : firstValueFrom(service.listActiveDbServers(ref));
+      expect(contextFor).not.toHaveBeenCalled();
+      security.set('unrelated-local-agent');
+      pending.next([{ kind: 'server', id: 'postgres/warehouse' }]);
+      pending.complete();
+      const rows = await read;
+      expect(rows.map((row) => row.lifecycleId)).toEqual([
+        'postgres/warehouse',
+      ]);
+      expect(discoveryRefs).toHaveBeenCalledWith(ref);
+      expect(contextFor).not.toHaveBeenCalled();
+      expect(archive).not.toHaveBeenCalled();
+    },
+  );
   it('does not call any ordinary or management provider API for the canonical public demo', async () => {
     listEnvironmentIds.mockReturnValue(of([]));
     listDirectory.mockReturnValue(of([]));

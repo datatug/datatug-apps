@@ -20,7 +20,7 @@ import { STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
 import { agentBaseUrl, buildAgentUrl } from '../repo/agent-url';
 import { GITHUB_READ_ONLY_MESSAGE } from '../repo/store-api.service';
 import { GithubProjectReaderService } from '../repo/github/github-project-reader.service';
-import { IProjectRef } from '../../core/project-context';
+import { IProjectRef, isLocalProjectRef } from '../../core/project-context';
 import { GetServerDatabasesRequest } from '../../dto/requests';
 import {
   IDeclaredDbServerHeader,
@@ -327,7 +327,9 @@ export class DbServerService {
 
   private discoveryScope(ref: IProjectRef): string {
     const actor = this.account();
-    const agent = this.injector.get(AgentContextService, null);
+    const agent = isLocalProjectRef(ref)
+      ? this.injector.get(AgentContextService, null)
+      : null;
     return JSON.stringify([
       ref,
       actor?.status,
