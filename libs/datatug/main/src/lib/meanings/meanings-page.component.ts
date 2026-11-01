@@ -3,7 +3,7 @@ import { BusinessClockChipComponent } from '../source-workspace/business-clock-c
 import { isCanonicalPublicDemo } from '../detective/public-scenario-catalog';
 import { NewProjectService } from '../project/new-project/new-project.service';
 import { ProjectMutationService } from '../services/project/project-mutation.service';
-import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
+import { projectItemScope } from '../project/lifecycle/project-item-scope';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -66,9 +66,8 @@ import { PageContentComponent } from '../components/page-content/page-content.co
 import { IRecord } from '@sneat/data';
 import { IEntity } from '../models/definition/metapedia/entity';
 import { isAgentStoreId } from '../nav/nav-models';
-import { EntityService } from '../services/unsorted/entity.service';
 import { projectRefToString } from '../core/project-context';
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom, map, of } from 'rxjs';
 import { projectPageHref } from '../nav/project-page-href';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { ProjectMeaningsService } from './project-meanings.service';
@@ -77,6 +76,7 @@ import {
   activeMeaningEntities,
   activeMeaningFields,
   meaningArchived,
+  archivedMeaningsFromDiscovery,
 } from './meaning-visibility';
 import type {
   MeaningEntity,
@@ -154,7 +154,7 @@ const matchEntityFiles = (
 
 @Component({
   selector: 'sneat-datatug-meanings-page',
-  providers: [NewProjectService, EntityService],
+  providers: [NewProjectService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './meanings-page.component.html',
   styles: [
@@ -228,8 +228,10 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   private readonly router = inject(Router);
   private readonly navContext = inject(DatatugNavContextService);
   private readonly service = inject(ProjectMeaningsService);
-  private readonly visibility = inject(ProjectItemVisibilityService);
-  private readonly entityService = inject(EntityService);
+  private readonly readScope = projectItemScope(
+    () => this.ref(),
+    () => undefined,
+  );
   private readonly project = toSignal(this.navContext.currentProject, {
     initialValue: undefined,
   });
@@ -296,7 +298,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly activeEntityFields = computed(() =>
     activeMeaningFields(this.entity()?.fields ?? [], this.archivedMeanings()),
   );
-  /** Project entity files, read beside the meaning catalog so the list shows every entity of the project. */
+  /** Retained project definitions for matching and direct links, never active-list authority. */
   readonly entityFiles = signal<IRecord<IEntity>[] | undefined>(undefined);
   readonly entityFilesFailed = signal(false);
   readonly sortOptions = [SORT_BY_NAME] as const;
@@ -305,11 +307,9 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly entityFileMatches = computed(() =>
     matchEntityFiles(this.catalog()?.entities ?? [], this.entityFiles() ?? []),
   );
-  /** Meaning entities and project entity files in one list, one row per concept (matched by id or name). */
+  /** Active meanings enriched with matching retained entity definitions. */
   readonly rows = computed<readonly MeaningRow[]>(() => {
-    const files = this.entityFiles() ?? [];
     const matches = this.entityFileMatches();
-    const matched = new Set([...matches.values()].map((file) => file.id));
     const meanings = this.catalog()?.entities ?? [];
     const originals = new Map(
       meanings.map((meaning) => [meaningKey(meaning), meaning]),
@@ -342,19 +342,6 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
         entityFileId: file?.id,
       });
     }
-    for (const file of files) {
-      if (matched.has(file.id)) continue;
-      result.push({
-        key: `f:${file.id}`,
-        title: file.dbo?.title || file.id,
-        id: file.id,
-        properties: uniqueNames(
-          (file.dbo?.fields ?? []).map((field) => field.title || field.id),
-        ),
-        source: 'entity-file',
-        entityFileId: file.id,
-      });
-    }
     return result;
   });
   /** The entity file behind the meaning entity being viewed, so its detail page can link to the entity definition. */
@@ -383,6 +370,13 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     if (catalog.discoveryComplete === false && !reasons.length)
       reasons.push(
         'Some definitions or resource associations could not be verified.',
+      );
+    const matched = new Set(
+      [...this.entityFileMatches().values()].map((file) => file.id),
+    );
+    if ((this.entityFiles() ?? []).some((file) => !matched.has(file.id)))
+      reasons.push(
+        'Additional entity definitions remain available by direct link. Their active status could not be verified for this list.',
       );
     if (this.entityFilesFailed()) reasons.push(ENTITY_FILES_FAILED);
     return reasons;
@@ -500,6 +494,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     this.retryVersion();
     this.mode();
     this.params();
+    const scope = this.readScope();
     this.lifetime++;
     this.catalog.set(undefined);
     this.error.set('');
@@ -512,10 +507,12 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     this.loading.set(true);
     const subscription = this.service.catalog(ref).subscribe({
       next: (catalog) => {
+        if (scope !== this.readScope()) return;
         this.catalog.set(catalog);
         this.loading.set(false);
       },
       error: (failure: unknown) => {
+        if (scope !== this.readScope()) return;
         this.error.set(
           failure instanceof ProjectMeaningsCapacityError
             ? failure.message
@@ -529,25 +526,35 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
 
   /** The owning catalog and direct details remain readable if archive discovery is unavailable. */
   private readonly loadVisibility = effect((onCleanup) => {
-    const ref = this.ref();
+    const ref = this.ref(),
+      complete = this.catalog(),
+      scope = this.readScope();
     this.retryVersion();
     this.mode();
     this.params();
     this.archivedMeanings.set(undefined);
     this.archiveVisibilityError.set('');
-    this.archiveVisibilityLoading.set(!!ref);
-    if (!ref) return;
+    this.archiveVisibilityLoading.set(!!ref && !!complete);
+    if (!ref || !complete) return;
     const source = isCanonicalPublicDemo(ref)
       ? of(new Set<string>())
-      : this.visibility.archived(ref, { required: true });
+      : this.service
+          .discovery(this.service.refForCatalog(ref, complete))
+          .pipe(
+            map((active) => archivedMeaningsFromDiscovery(complete, active)),
+          );
     const subscription = source.subscribe({
       next: (archived) => {
+        if (scope !== this.readScope() || complete !== this.catalog()) return;
         this.archivedMeanings.set(archived);
         this.archiveVisibilityLoading.set(false);
       },
-      error: () => {
+      error: (failure: { status?: number }) => {
+        if (scope !== this.readScope() || complete !== this.catalog()) return;
         this.archiveVisibilityError.set(
-          'Active meaning lists could not be verified. Reload to retry; direct definitions remain available.',
+          [404, 501].includes(failure?.status ?? 0)
+            ? 'Active meaning discovery is unavailable on this server. Update DataTug CLI for a local project, then reload. Direct definitions remain available.'
+            : 'Active meaning lists could not be verified. Reload to retry; direct definitions remain available.',
         );
         this.archiveVisibilityLoading.set(false);
       },
@@ -559,7 +566,8 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   private readonly loadEntityFiles = effect((onCleanup) => {
     const ref = this.ref();
     // Reload (and coming back to the page) reads the files again instead of the cached list.
-    const forceReload = this.retryVersion() > 0;
+    const scope = this.readScope();
+    this.retryVersion();
     untracked(() => {
       this.entityFiles.set(undefined);
       this.entityFilesFailed.set(false);
@@ -570,9 +578,12 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
       return;
     }
     const subscription = untracked(() =>
-      this.entityService.getAllEntities(ref, forceReload).subscribe({
-        next: (entities) => this.entityFiles.set(entities),
+      this.service.entityFiles(ref).subscribe({
+        next: (entities) => {
+          if (scope === this.readScope()) this.entityFiles.set(entities);
+        },
         error: () => {
+          if (scope !== this.readScope()) return;
           this.entityFiles.set([]);
           this.entityFilesFailed.set(true);
         },
@@ -741,6 +752,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   private contextKey(): string {
     return JSON.stringify([
       projectRefToString(this.ref()),
+      this.readScope(),
       this.router.url,
       this.mode(),
       this.params().get('document'),

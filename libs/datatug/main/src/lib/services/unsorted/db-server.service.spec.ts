@@ -1,6 +1,10 @@
+import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import { TestBed } from '@angular/core/testing';
 import { HttpClient } from '@angular/common/http';
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom, of, Subject, throwError } from 'rxjs';
+import { signal } from '@angular/core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { ProjectQueryApiService } from '../project/project-query-api.service';
 
 import { DbServerService } from './db-server.service';
 import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
@@ -11,6 +15,10 @@ import { GithubProjectReaderService } from '../repo/github/github-project-reader
 describe('DbServerService', () => {
   let service: DbServerService;
   const getFull = vi.fn();
+  const discovery = vi.fn();
+  const discoveryRefs = vi.fn();
+  const archive = vi.fn();
+  const security = signal('agent-a');
   const listEnvironmentIds = vi.fn();
   const getEnvironmentSummary = vi.fn();
   const listDirectory = vi.fn();
@@ -18,10 +26,34 @@ describe('DbServerService', () => {
 
   beforeEach(() => {
     listDirectory.mockReturnValue(of([]));
+    discovery.mockReset().mockReturnValue(of([]));
+    discoveryRefs.mockReset().mockReturnValue(of([]));
+    security.set('agent-a');
+    archive
+      .mockReset()
+      .mockReturnValue(
+        of(
+          new Set([JSON.stringify(['server', 'postgres/postgres:db.example'])]),
+        ),
+      );
     TestBed.configureTestingModule({
       providers: [
         DbServerService,
-        { provide: ProjectItemVisibilityService, useValue: { archived: () => of(new Set([JSON.stringify(['server', 'postgres/postgres:db.example'])])) } },
+        {
+          provide: ProjectItemVisibilityService,
+          useValue: { archived: archive },
+        },
+        {
+          provide: ProjectQueryApiService,
+          useValue: {
+            dbServersDiscovery: discovery,
+            dbServersDiscoveryRefs: discoveryRefs,
+          },
+        },
+        {
+          provide: AgentContextService,
+          useValue: { contextFor: () => ({ securityContextId: security }) },
+        },
         {
           provide: HttpClient,
           useValue: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -33,7 +65,12 @@ describe('DbServerService', () => {
         { provide: ProjectService, useValue: { getFull } },
         {
           provide: GithubProjectReaderService,
-          useValue: { listEnvironmentIds, getEnvironmentSummary, listDirectory, getRawJson },
+          useValue: {
+            listEnvironmentIds,
+            getEnvironmentSummary,
+            listDirectory,
+            getRawJson,
+          },
         },
       ],
     });
@@ -45,23 +82,228 @@ describe('DbServerService', () => {
   });
   it('hides an archived native server from normal discovery while direct verification retains the definition and environment references', async () => {
     const server = { driver: 'postgres', host: 'db.example' };
-    getFull.mockReturnValue(of({
-      dbDrivers: [{ id: 'postgres', servers: [{ id: 'postgres:db.example', server, catalogs: [{ id: 'orders' }] }] }],
-      environments: [{ id: 'prod', dbServers: [{ ...server, catalogs: ['orders'] }] }],
-    }));
+    getFull.mockReturnValue(
+      of({
+        dbDrivers: [
+          {
+            id: 'postgres',
+            servers: [
+              {
+                id: 'postgres:db.example',
+                server,
+                catalogs: [{ id: 'orders' }],
+              },
+            ],
+          },
+        ],
+        environments: [
+          { id: 'prod', dbServers: [{ ...server, catalogs: ['orders'] }] },
+        ],
+      }),
+    );
     const ref = { storeId: 'http://agent', projectId: 'demo' };
     expect(await firstValueFrom(service.listActiveDbServers(ref))).toEqual([]);
     const direct = await firstValueFrom(service.getDbServers(ref));
     expect(direct[0].lifecycleId).toBe('postgres/postgres:db.example');
     expect(direct[0].dbServer).toEqual(server);
-    expect(direct[0].environments).toEqual([{ envId: 'prod', databasesCount: 1 }]);
+    expect(direct[0].environments).toEqual([
+      { envId: 'prod', databasesCount: 1 },
+    ]);
+  });
+  it('uses fresh ordinary native discovery for governed readers without consulting the denied management catalog', async () => {
+    const ref = { storeId: 'http://agent', projectId: 'mine' };
+    const server = { driver: 'mysql', host: 'active', port: 3306 };
+    const dto = {
+      id: 'mysql:active:3306',
+      server,
+      catalogs: [{ id: 'orders' }],
+    };
+    getFull.mockReturnValue(
+      of({
+        dbDrivers: [
+          {
+            id: 'mysql',
+            servers: [
+              dto,
+              {
+                id: 'mysql:hidden',
+                server: { driver: 'mysql', host: 'hidden' },
+                catalogs: [],
+              },
+            ],
+          },
+        ],
+        environments: [
+          { id: 'prod', dbServers: [{ ...server, catalogs: ['orders'] }] },
+        ],
+      }),
+    );
+    discovery.mockReturnValue(of([dto]));
+    archive.mockReturnValue(throwError(() => ({ status: 403 })));
+    const rows = await firstValueFrom(service.listActiveDbServers(ref));
+    expect(rows.map((row) => row.lifecycleId)).toEqual([
+      'mysql/mysql:active:3306',
+    ]);
+    expect(rows[0].environments).toEqual([
+      { envId: 'prod', databasesCount: 1 },
+    ]);
+    expect(
+      (await firstValueFrom(service.getDbServers(ref))).map(
+        (row) => row.lifecycleId,
+      ),
+    ).toEqual(['mysql/mysql:active:3306', 'mysql/mysql:hidden']);
+    expect(discovery).toHaveBeenCalledWith(ref);
+    expect(archive).not.toHaveBeenCalled();
+  });
+  it('retains the selected branch for ordinary qualified declarations without inventing environment contributions or reading unqualified full state', async () => {
+    const ref = {
+      storeId: 'http://agent',
+      projectId: 'mine',
+      branch: 'selected',
+      projectApi: 'local' as const,
+    };
+    discovery.mockReturnValue(
+      of([
+        {
+          id: 'mysql:active:3306',
+          server: { driver: 'mysql', host: 'active', port: 3306 },
+          catalogs: [{ id: 'orders' }],
+        },
+      ]),
+    );
+    getFull.mockClear();
+    expect(await firstValueFrom(service.listActiveDbServers(ref))).toEqual([
+      {
+        lifecycleId: 'mysql/mysql:active:3306',
+        dbServer: { driver: 'mysql', host: 'active', port: 3306 },
+        databasesCount: 1,
+      },
+    ]);
+    expect(getFull).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+    expect(discovery).toHaveBeenCalledWith(ref);
+  });
+  it.each([
+    { value: null },
+    {
+      value: [
+        {
+          id: 'foreign',
+          server: { driver: 'mysql', host: 'active' },
+          catalogs: [],
+        },
+      ],
+    },
+    { value: [1] },
+    {
+      value: [
+        {
+          id: 'mysql:active',
+          server: { driver: 'mysql', host: 'active' },
+          catalogs: [null],
+        },
+      ],
+    },
+    {
+      value: [
+        {
+          id: 'mysql:active',
+          server: { driver: 'mysql', host: 'active' },
+          catalogs: [],
+        },
+        {
+          id: 'mysql:active',
+          server: { driver: 'mysql', host: 'active' },
+          catalogs: [],
+        },
+      ],
+    },
+  ])(
+    'rejects an invalid normal server response rather than showing unverified active rows: %s',
+    async ({ value }) => {
+      discovery.mockReturnValue(of(value));
+      await expect(
+        firstValueFrom(
+          service.listActiveDbServers({
+            storeId: 'http://agent',
+            projectId: 'mine',
+            branch: 'selected',
+          }),
+        ),
+      ).rejects.toThrow('invalid');
+      expect(archive).not.toHaveBeenCalled();
+    },
+  );
+  it('rejects an active identity absent from the complete unqualified snapshot instead of presenting foreign definitions', async () => {
+    getFull.mockReturnValue(of({ dbDrivers: [] }));
+    discovery.mockReturnValue(
+      of([
+        {
+          id: 'mysql:foreign',
+          server: { driver: 'mysql', host: 'foreign' },
+          catalogs: [],
+        },
+      ]),
+    );
+    await expect(
+      firstValueFrom(
+        service.listActiveDbServers({
+          storeId: 'http://agent',
+          projectId: 'mine',
+        }),
+      ),
+    ).rejects.toThrow('complete project');
+    expect(archive).not.toHaveBeenCalled();
+  });
+  it('keeps older/denied discovery fail-closed and discards an earlier agent response after its context changes', async () => {
+    const ref = {
+      storeId: 'http://agent',
+      projectId: 'mine',
+      branch: 'selected',
+    };
+    discovery.mockReturnValue(throwError(() => ({ status: 404 })));
+    await expect(
+      firstValueFrom(service.listActiveDbServers(ref)),
+    ).rejects.toThrow('Update DataTug CLI');
+    const denied = { status: 403 };
+    discovery.mockReturnValue(throwError(() => denied));
+    await expect(firstValueFrom(service.listActiveDbServers(ref))).rejects.toBe(
+      denied,
+    );
+    const delayed = new Subject<unknown>();
+    discovery.mockReturnValue(delayed);
+    const result = firstValueFrom(service.listActiveDbServers(ref));
+    security.set('agent-b');
+    delayed.next([]);
+    delayed.complete();
+    await expect(result).rejects.toThrow('access changed');
+    expect(archive).not.toHaveBeenCalled();
   });
   it('keeps a GitHub native server hidden after aggregation with environment references and retains its pinned direct definition', async () => {
-    const ref = { storeId: 'github.com', projectId: 'repo@owner@project', branch: 'feature' };
+    const ref = {
+      storeId: 'github.com',
+      projectId: 'repo@owner@project',
+      branch: 'feature',
+    };
     listEnvironmentIds.mockReturnValue(of(['dev']));
-    getEnvironmentSummary.mockReturnValue(of({ id: 'dev', dbServers: [{ driver: 'postgres', host: 'db.example', catalogs: ['orders'] }] }));
-    listDirectory.mockImplementation((_project, path) => of(path === 'dbs' ? [{ type: 'dir', name: 'postgres' }] : [{ type: 'file', name: 'postgres:db.example.dbserver.json' }]));
-    getRawJson.mockReturnValue(of({ driver: 'postgres', host: 'db.example', catalogs: ['orders'] }));
+    getEnvironmentSummary.mockReturnValue(
+      of({
+        id: 'dev',
+        dbServers: [
+          { driver: 'postgres', host: 'db.example', catalogs: ['orders'] },
+        ],
+      }),
+    );
+    listDirectory.mockImplementation((_project, path) =>
+      of(
+        path === 'dbs'
+          ? [{ type: 'dir', name: 'postgres' }]
+          : [{ type: 'file', name: 'postgres:db.example.dbserver.json' }],
+      ),
+    );
+    getRawJson.mockReturnValue(
+      of({ driver: 'postgres', host: 'db.example', catalogs: ['orders'] }),
+    );
     expect(await firstValueFrom(service.listActiveDbServers(ref))).toEqual([]);
     const rows = await firstValueFrom(service.getDbServers(ref));
     expect(rows[0].lifecycleId).toBe('postgres/postgres:db.example');
@@ -69,6 +311,102 @@ describe('DbServerService', () => {
     expect(getRawJson.mock.calls[0][0]).toContain('feature');
   });
 
+  it('uses hosted ordinary refs to filter raw GitHub native definitions while preserving environment-only references', async () => {
+    const ref = {
+      storeId: 'github.com',
+      projectId: 'repo@owner@project',
+      branch: 'selected',
+    };
+    listEnvironmentIds.mockReturnValue(of(['dev']));
+    getEnvironmentSummary.mockReturnValue(
+      of({
+        id: 'dev',
+        dbServers: [
+          { driver: 'mysql', host: 'environment-only', catalogs: ['orders'] },
+        ],
+      }),
+    );
+    listDirectory.mockImplementation((_project, path) =>
+      of(
+        path === 'dbs'
+          ? [{ type: 'dir', name: 'postgres' }]
+          : ['active', 'archived'].map((id) => ({
+              type: 'file',
+              name: `${id}.dbserver.json`,
+            })),
+      ),
+    );
+    getRawJson.mockImplementation((_project, path) =>
+      of({
+        driver: 'postgres',
+        host: path.includes('/active.') ? 'active.example' : 'archived.example',
+        catalogs: [],
+      }),
+    );
+    discoveryRefs.mockReturnValue(
+      of([{ kind: 'server', id: 'postgres/active' }]),
+    );
+    archive.mockReturnValue(throwError(() => ({ status: 403 })));
+    const rows = await firstValueFrom(service.listActiveDbServers(ref));
+    expect(rows.map((row) => row.lifecycleId)).toEqual([
+      undefined,
+      'postgres/active',
+    ]);
+    expect(rows[0].dbServer.host).toBe('environment-only');
+    expect(discoveryRefs).toHaveBeenCalledWith(ref);
+    expect(archive).not.toHaveBeenCalled();
+    expect(
+      (await firstValueFrom(service.getDbServers(ref))).map(
+        (row) => row.lifecycleId,
+      ),
+    ).toContain('postgres/archived');
+  });
+  it('keeps Cloud identity headers separate from endpoint data and never reads the management catalog or full legacy project', async () => {
+    const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'cloud' };
+    getFull.mockClear();
+    discoveryRefs.mockReturnValue(
+      of([{ kind: 'server', id: 'postgres/warehouse' }]),
+    );
+    archive.mockReturnValue(throwError(() => ({ status: 403 })));
+    expect(
+      await firstValueFrom(service.listActiveDeclaredServerHeaders(ref)),
+    ).toEqual([{ lifecycleId: 'postgres/warehouse' }]);
+    expect(getFull).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+    for (const value of [
+      null,
+      [{}],
+      [{ kind: 'entity', id: 'postgres/warehouse' }],
+      [{ kind: 'server', id: '../warehouse' }],
+      [{ kind: 'server', id: 'postgres/warehouse', host: 'leak' }],
+      [
+        { kind: 'server', id: 'postgres/warehouse' },
+        { kind: 'server', id: 'postgres/warehouse' },
+      ],
+    ]) {
+      discoveryRefs.mockReturnValue(of(value));
+      await expect(
+        firstValueFrom(service.listActiveDeclaredServerHeaders(ref)),
+      ).rejects.toThrow('invalid');
+    }
+    for (const status of [403, 404, 503]) {
+      const failure = { status };
+      discoveryRefs.mockReturnValue(throwError(() => failure));
+      await expect(
+        firstValueFrom(service.listActiveDeclaredServerHeaders(ref)),
+      ).rejects.toBe(failure);
+    }
+  });
+  it('does not call any ordinary or management provider API for the canonical public demo', async () => {
+    listEnvironmentIds.mockReturnValue(of([]));
+    listDirectory.mockReturnValue(of([]));
+    expect(
+      await firstValueFrom(service.listActiveDbServers(DEMO_PROJECT_REF)),
+    ).toEqual([]);
+    expect(discoveryRefs).not.toHaveBeenCalled();
+    expect(discovery).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+  });
   it('discovers servers from the current project_full dbDrivers wire shape', async () => {
     getFull.mockReturnValue(
       of({

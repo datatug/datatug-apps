@@ -71,52 +71,205 @@ describe('ProjectQueryApiService', () => {
     });
   });
   it.each([
-    ['localhost:8989', '//localhost:8989/datatug/projects/capabilities'],
-    ['http-localhost:8989', 'http://localhost:8989/datatug/projects/capabilities'],
-  ])('reads fresh native board admission through %s for the selected project and branch without a version probe', async (storeId, expectedUrl) => {
+    [
+      { storeId: 'http-localhost:8989', projectId: 'mine', branch: 'selected' },
+      'http://localhost:8989/datatug/meanings/discovery',
+      'local',
+      'mine',
+      'selected',
+      undefined,
+    ],
+    [
+      { storeId: 'firestore', projectId: 'mine', spaceID: 'space' },
+      'datatug/meanings/discovery',
+      'firestore',
+      'mine',
+      undefined,
+      'space',
+    ],
+    [
+      { storeId: 'github.com', projectId: 'repo@owner@folder@feature/x' },
+      'datatug/meanings/discovery',
+      'github.com',
+      'repo@owner@folder',
+      'feature/x',
+      undefined,
+    ],
+  ] as const)(
+    'uses only the selected ordinary meanings scope for %s',
+    async (ref, path, storage, project, branch, spaceID) => {
+      const service = TestBed.inject(ProjectQueryApiService);
+      await firstValueFrom(service.meaningsDiscovery(ref));
+      const [url, options] = (
+        storage === 'local' ? http.get : api.get
+      ).mock.calls.at(-1)!;
+      const params =
+        storage === 'local'
+          ? (options as { params: HttpParams }).params
+          : (options as HttpParams);
+      expect(url).toBe(path);
+      expect(params.get('storage')).toBe(storage);
+      expect(params.get('project')).toBe(project);
+      expect(params.get('branch')).toBe(branch ?? null);
+      expect(params.get('spaceID')).toBe(spaceID ?? null);
+      expect(params.keys().sort()).toEqual(
+        [
+          'storage',
+          'project',
+          ...(branch ? ['branch'] : []),
+          ...(spaceID ? ['spaceID'] : []),
+        ].sort(),
+      );
+      expect(storeApi.get).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    { storeId: 'github.com', projectId: 'repo@owner@folder@feature/x' },
+    { storeId: 'firestore', projectId: 'cloud', spaceID: 'space' },
+  ])(
+    'pins hosted full meanings and server refs to the same strict selected scope: %s',
+    async (ref) => {
+      const service = TestBed.inject(ProjectQueryApiService);
+      await firstValueFrom(service.meaningsCatalog(ref));
+      await firstValueFrom(service.dbServersDiscoveryRefs(ref));
+      const [fullURL, fullParams] = api.get.mock.calls[0] as [
+        string,
+        HttpParams,
+      ];
+      const [refsURL, refsParams] = api.get.mock.calls[1] as [
+        string,
+        HttpParams,
+      ];
+      expect(fullURL).toBe('datatug/meanings/catalog');
+      expect(refsURL).toBe('datatug/dbservers/discovery_refs');
+      expect(refsParams.toString()).toBe(fullParams.toString());
+      expect(refsParams.get('branch')).toBe(
+        ref.storeId === 'github.com' ? 'feature/x' : null,
+      );
+      expect(refsParams.get('spaceID')).toBe(
+        ref.storeId === 'firestore' ? 'space' : null,
+      );
+      expect(refsParams.get('project')).toBe(
+        ref.storeId === 'github.com' ? 'repo@owner@folder' : 'cloud',
+      );
+      expect(http.get).not.toHaveBeenCalled();
+    },
+  );
+  it('reads native active server declarations without a management catalog or unqualified fallback', async () => {
     const service = TestBed.inject(ProjectQueryApiService);
-    const ref = {storeId, projectId: 'mine', branch: 'checked-out'};
-    await firstValueFrom(service.capabilities(ref));
-    await firstValueFrom(service.capabilities(ref));
-    expect(http.get).toHaveBeenCalledTimes(2);
-    for (const [url, options] of http.get.mock.calls) {
-      expect(url).toBe(expectedUrl);
-      expect((options as {params: HttpParams}).params.get('storage')).toBe('local');
-      expect((options as {params: HttpParams}).params.get('project')).toBe('mine');
-      expect((options as {params: HttpParams}).params.get('branch')).toBe('checked-out');
-    }
-    expect(storeApi.get).not.toHaveBeenCalled(); expect(api.get).not.toHaveBeenCalled();
+    const ref = {
+      storeId: 'http-localhost:8989',
+      projectId: 'mine',
+      branch: 'selected',
+      projectApi: 'local' as const,
+    };
+    await firstValueFrom(service.dbServersDiscovery(ref));
+    const [url, options] = http.get.mock.calls[0];
+    expect(url).toBe('http://localhost:8989/datatug/dbservers/discovery');
+    const params = (options as { params: HttpParams }).params;
+    expect(params.keys().sort()).toEqual(['branch', 'project', 'storage']);
+    expect(params.get('storage')).toBe('local');
+    expect(params.get('project')).toBe('mine');
+    expect(params.get('branch')).toBe('selected');
+    expect(api.get).not.toHaveBeenCalled();
+    expect(storeApi.get).not.toHaveBeenCalled();
   });
+  it.each([
+    ['localhost:8989', '//localhost:8989/datatug/projects/capabilities'],
+    [
+      'http-localhost:8989',
+      'http://localhost:8989/datatug/projects/capabilities',
+    ],
+  ])(
+    'reads fresh native board admission through %s for the selected project and branch without a version probe',
+    async (storeId, expectedUrl) => {
+      const service = TestBed.inject(ProjectQueryApiService);
+      const ref = { storeId, projectId: 'mine', branch: 'checked-out' };
+      await firstValueFrom(service.capabilities(ref));
+      await firstValueFrom(service.capabilities(ref));
+      expect(http.get).toHaveBeenCalledTimes(2);
+      for (const [url, options] of http.get.mock.calls) {
+        expect(url).toBe(expectedUrl);
+        expect((options as { params: HttpParams }).params.get('storage')).toBe(
+          'local',
+        );
+        expect((options as { params: HttpParams }).params.get('project')).toBe(
+          'mine',
+        );
+        expect((options as { params: HttpParams }).params.get('branch')).toBe(
+          'checked-out',
+        );
+      }
+      expect(storeApi.get).not.toHaveBeenCalled();
+      expect(api.get).not.toHaveBeenCalled();
+    },
+  );
   it('preserves an embedded GitHub branch in lifecycle review and writes', async () => {
     const service = TestBed.inject(ProjectQueryApiService);
-    const ref = {storeId: 'github.com', projectId: 'Repo@Owner@Folder/Nested@feature/x'};
-    const object = {kind: 'board', id: 'overview'};
-    await firstValueFrom(service.lifecycleReview(ref, object, {environment: 'prod'}));
+    const ref = {
+      storeId: 'github.com',
+      projectId: 'Repo@Owner@Folder/Nested@feature/x',
+    };
+    const object = { kind: 'board', id: 'overview' };
+    await firstValueFrom(
+      service.lifecycleReview(ref, object, { environment: 'prod' }),
+    );
     const params = api.get.mock.calls[0][1] as HttpParams;
     expect(api.get.mock.calls[0][0]).toBe('datatug/projects/lifecycle/review');
     expect(params.get('project')).toBe('repo@owner@Folder/Nested');
     expect(params.get('branch')).toBe('feature/x');
     expect(params.get('environment')).toBe('prod');
-    expect(params.get('kind')).toBe('board'); expect(params.get('id')).toBe('overview');
-    await firstValueFrom(service.lifecycleChange(ref, {environment: 'prod', operationId: 'operation1', expectedRevision: 'r1', change: {object, action: 'archive'}}));
-    expect(api.post.mock.calls[0]).toEqual(['datatug/projects/lifecycle/change', {
-      storage: 'github.com', project: 'repo@owner@Folder/Nested', branch: 'feature/x',
-      environment: 'prod',
-      operationId: 'operation1', expectedRevision: 'r1', change: {object, action: 'archive'},
-    }, {retryUnauthorizedOnce: false}]);
+    expect(params.get('kind')).toBe('board');
+    expect(params.get('id')).toBe('overview');
+    await firstValueFrom(
+      service.lifecycleChange(ref, {
+        environment: 'prod',
+        operationId: 'operation1',
+        expectedRevision: 'r1',
+        change: { object, action: 'archive' },
+      }),
+    );
+    expect(api.post.mock.calls[0]).toEqual([
+      'datatug/projects/lifecycle/change',
+      {
+        storage: 'github.com',
+        project: 'repo@owner@Folder/Nested',
+        branch: 'feature/x',
+        environment: 'prod',
+        operationId: 'operation1',
+        expectedRevision: 'r1',
+        change: { object, action: 'archive' },
+      },
+      { retryUnauthorizedOnce: false },
+    ]);
   });
   it('binds the archive catalog to the exact project, branch and permission environment', async () => {
     const service = TestBed.inject(ProjectQueryApiService);
-    await firstValueFrom(service.lifecycleCatalog({storeId: 'github.com', projectId: 'Repo@Owner@Folder/Nested@feature/x'}, true, {environment: 'prod'}));
+    await firstValueFrom(
+      service.lifecycleCatalog(
+        {
+          storeId: 'github.com',
+          projectId: 'Repo@Owner@Folder/Nested@feature/x',
+        },
+        true,
+        { environment: 'prod' },
+      ),
+    );
     const params = api.get.mock.calls[0][1] as HttpParams;
     expect(api.get.mock.calls[0][0]).toBe('datatug/projects/lifecycle/catalog');
     expect(params.get('project')).toBe('repo@owner@Folder/Nested');
     expect(params.get('branch')).toBe('feature/x');
     expect(params.get('environment')).toBe('prod');
     expect(params.get('archived')).toBe('true');
-    await firstValueFrom(service.lifecycleCatalog({storeId: 'firestore', spaceID: 'space', projectId: 'p'}, false));
+    await firstValueFrom(
+      service.lifecycleCatalog(
+        { storeId: 'firestore', spaceID: 'space', projectId: 'p' },
+        false,
+      ),
+    );
     const cloud = api.get.mock.calls[1][1] as HttpParams;
-    expect(cloud.get('spaceID')).toBe('space'); expect(cloud.get('archived')).toBe('false');
+    expect(cloud.get('spaceID')).toBe('space');
+    expect(cloud.get('archived')).toBe('false');
   });
   it('sends the OAuth setup request and status preflight without dropping identity, CI, or repository fields', async () => {
     const service = TestBed.inject(ProjectQueryApiService);
@@ -569,7 +722,12 @@ it('clears private GitHub query scope and requests reconnect only for typed reau
   });
   expect(denied).toEqual([ref]);
   expect(reconnect).toEqual([
-    expect.objectContaining({ ref, requiredScopes: ['repo'], reason: 'expired', operation: expect.any(String) }),
+    expect.objectContaining({
+      ref,
+      requiredScopes: ['repo'],
+      reason: 'expired',
+      operation: expect.any(String),
+    }),
   ]);
 
   get.mockImplementation(() =>
@@ -583,7 +741,12 @@ it('clears private GitHub query scope and requests reconnect only for typed reau
   });
   expect(denied).toEqual([ref]);
   expect(reconnect).toEqual([
-    expect.objectContaining({ ref, requiredScopes: ['repo'], reason: 'expired', operation: expect.any(String) }),
+    expect.objectContaining({
+      ref,
+      requiredScopes: ['repo'],
+      reason: 'expired',
+      operation: expect.any(String),
+    }),
   ]);
 
   // A missing credential has its own code and is not reported as expired.
@@ -596,17 +759,40 @@ it('clears private GitHub query scope and requests reconnect only for typed reau
   await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({
     status: 409,
   });
-  expect(reconnect.at(-1)).toEqual(expect.objectContaining({ ref, requiredScopes: ['repo'], reason: 'not_connected', operation: expect.any(String) }));
+  expect(reconnect.at(-1)).toEqual(
+    expect.objectContaining({
+      ref,
+      requiredScopes: ['repo'],
+      reason: 'not_connected',
+      operation: expect.any(String),
+    }),
+  );
 
   // A bare 403 is an access failure, but does not establish a GitHub grant problem.
   const previousReconnectCount = reconnect.length;
   get.mockImplementation(() => throwError(() => ({ status: 403 })));
-  await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({ status: 403 });
+  await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({
+    status: 403,
+  });
   expect(reconnect).toHaveLength(previousReconnectCount);
   expect(denied.at(-1)).toEqual(ref);
-  get.mockImplementation(() => throwError(() => ({ status: 409, error: { error: { code: 'workflow_scope_required' } } })));
-  await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({ status: 409 });
-  expect(reconnect.at(-1)).toEqual(expect.objectContaining({ ref, requiredScopes: ['repo', 'workflow'], reason: 'scope_required', operation: expect.any(String) }));
+  get.mockImplementation(() =>
+    throwError(() => ({
+      status: 409,
+      error: { error: { code: 'workflow_scope_required' } },
+    })),
+  );
+  await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({
+    status: 409,
+  });
+  expect(reconnect.at(-1)).toEqual(
+    expect.objectContaining({
+      ref,
+      requiredScopes: ['repo', 'workflow'],
+      reason: 'scope_required',
+      operation: expect.any(String),
+    }),
+  );
 });
 
 it('discovers pending GitHub setup operations through the authenticated common API', async () => {
@@ -763,43 +949,81 @@ describe('ProjectQueryApiService DataTug API base URL', () => {
 
 it('does not report a stale GitHub authorization failure after the actor changes', () => {
   TestBed.resetTestingModule();
-  const auth = new BehaviorSubject<{ status: 'authenticated'; user: { uid: string } }>({ status: 'authenticated', user: { uid: 'first' } });
+  const auth = new BehaviorSubject<{
+    status: 'authenticated';
+    user: { uid: string };
+  }>({ status: 'authenticated', user: { uid: 'first' } });
   const response = new Subject<unknown>();
-  TestBed.configureTestingModule({ providers: [
-    ProjectQueryApiService,
-    { provide: SneatAuthStateService, useValue: { authState: auth } },
-    { provide: DatatugApiService, useValue: { get: vi.fn(() => response) } },
-    { provide: HttpClient, useValue: {} },
-  ] });
+  TestBed.configureTestingModule({
+    providers: [
+      ProjectQueryApiService,
+      { provide: SneatAuthStateService, useValue: { authState: auth } },
+      { provide: DatatugApiService, useValue: { get: vi.fn(() => response) } },
+      { provide: HttpClient, useValue: {} },
+    ],
+  });
   const api = TestBed.inject(ProjectQueryApiService);
   const events: unknown[] = [];
-  api.githubReauthorizationRequired.subscribe(event => events.push(event));
-  api.summary({ storeId: 'github.com', projectId: 'repo@owner@folder', projectApi: 'cloud', branch: 'main' }).subscribe({ error: () => undefined });
+  api.githubReauthorizationRequired.subscribe((event) => events.push(event));
+  api
+    .summary({
+      storeId: 'github.com',
+      projectId: 'repo@owner@folder',
+      projectApi: 'cloud',
+      branch: 'main',
+    })
+    .subscribe({ error: () => undefined });
   auth.next({ status: 'authenticated', user: { uid: 'second' } });
-  response.error({ status: 409, error: { error: { code: 'reauthorization_required' } } });
+  response.error({
+    status: 409,
+    error: { error: { code: 'reauthorization_required' } },
+  });
   expect(events).toEqual([]);
 });
 
-
 it('captures the actor for every subscription to a reused read', () => {
   TestBed.resetTestingModule();
-  const auth = new BehaviorSubject({ status: 'authenticated', user: { uid: 'first' } });
+  const auth = new BehaviorSubject({
+    status: 'authenticated',
+    user: { uid: 'first' },
+  });
   const first = new Subject<unknown>();
   const second = new Subject<unknown>();
-  TestBed.configureTestingModule({ providers: [ProjectQueryApiService,
-    { provide: SneatAuthStateService, useValue: { authState: auth } },
-    { provide: DatatugApiService, useValue: { get: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second) } },
-    { provide: HttpClient, useValue: {} },
-  ] });
+  TestBed.configureTestingModule({
+    providers: [
+      ProjectQueryApiService,
+      { provide: SneatAuthStateService, useValue: { authState: auth } },
+      {
+        provide: DatatugApiService,
+        useValue: {
+          get: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second),
+        },
+      },
+      { provide: HttpClient, useValue: {} },
+    ],
+  });
   const api = TestBed.inject(ProjectQueryApiService);
   const events: unknown[] = [];
-  api.githubReauthorizationRequired.subscribe(event => events.push(event));
-  const read = api.summary({ storeId: 'github.com', projectId: 'repo@owner@folder', projectApi: 'cloud', branch: 'main' });
+  api.githubReauthorizationRequired.subscribe((event) => events.push(event));
+  const read = api.summary({
+    storeId: 'github.com',
+    projectId: 'repo@owner@folder',
+    projectApi: 'cloud',
+    branch: 'main',
+  });
   read.subscribe({ error: () => undefined });
   auth.next({ status: 'authenticated', user: { uid: 'second' } });
-  first.error({ status: 409, error: { error: { code: 'reauthorization_required' } } });
+  first.error({
+    status: 409,
+    error: { error: { code: 'reauthorization_required' } },
+  });
   read.subscribe({ error: () => undefined });
-  second.error({ status: 409, error: { error: { code: 'github_not_connected' } } });
+  second.error({
+    status: 409,
+    error: { error: { code: 'github_not_connected' } },
+  });
   expect(events).toHaveLength(1);
-  expect(events[0]).toEqual(expect.objectContaining({ reason: 'not_connected' }));
+  expect(events[0]).toEqual(
+    expect.objectContaining({ reason: 'not_connected' }),
+  );
 });
