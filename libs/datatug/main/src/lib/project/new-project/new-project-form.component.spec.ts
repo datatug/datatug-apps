@@ -1,3 +1,4 @@
+import { GitHubReauthorizationBannerComponent } from './github-reauthorization-banner.component';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { LocalProjectApiService } from '../../services/project/local-project-api.service';
 import type { GithubProjectCopySource } from './github-project-copy-source';
@@ -3201,6 +3202,90 @@ describe('Cloud create acknowledgement ownership', () => {
       expect(sessionStorage.getItem('datatug:new-project:draft')).toBe(saved);
       if (!left)
         expect(h.component['formError']()).toContain('could not be confirmed');
+    },
+  );
+  it('accepts fresh GitHub authorization notices after a cached Cloud retry is refused', async () => {
+    const h = await pendingCreate();
+    const authorization = TestBed.inject(GithubAuthorizationStateService);
+    const retry = new Subject<typeof acknowledgement>();
+    h.createCloud.mockReturnValueOnce(retry);
+    h.component.ionViewWillLeave();
+    expect(h.component.githubRequestFloor()).toBe(Number.MAX_SAFE_INTEGER);
+    authorization.beginRequest();
+    h.router.url = '/new-project?store=github';
+    h.component.ionViewWillEnter();
+    expect(h.component.githubRequestFloor()).toBe(authorization.captureFloor());
+    h.component.create();
+    retry.error({ status: 400 });
+    expect(h.component['isCreateRetryLocked']()).toBe(false);
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pendingSetup], truncated: false }),
+    );
+    h.component.storeChanged('github');
+    await h.fixture.whenStable();
+    const banner = h.fixture.debugElement.query(
+      By.directive(GitHubReauthorizationBannerComponent),
+    ).componentInstance as GitHubReauthorizationBannerComponent;
+    expect(banner.required()).toBe(false);
+    const notice = {
+      ref: h.component['pendingSetupProjectRef'](pendingSetup),
+      requiredScopes: ['repo'] as const,
+      reason: 'access_denied' as const,
+      operation: `setup:status:${pendingSetup.operationID}`,
+      requestID: authorization.beginRequest(),
+    };
+    h.githubReauthorizationRequired.next(notice);
+    await h.fixture.whenStable();
+    expect(banner.required()).toBe(true);
+    expect(h.component['isCreating']()).toBe(false);
+    expect(h.nav.goProject).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['github', 'success'],
+    ['github', 'error'],
+    ['local', 'success'],
+    ['local', 'error'],
+  ] as const)(
+    'settles cached Cloud recovery after entering %s (%s)',
+    async (store, outcome) => {
+      const h = await pendingCreate();
+      const request = h.createCloud.mock.calls[0][0];
+      const retry = new Subject<typeof acknowledgement>();
+      h.createCloud.mockReturnValueOnce(retry);
+      h.component.ionViewWillLeave();
+      h.router.url = `/new-project?store=${store}&agentStore=localhost:1234`;
+      h.component.ionViewWillEnter();
+      expect(h.component.store()).toBe('cloud');
+      expect(h.router.navigate).toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({
+          queryParams: { store: 'cloud', agentStore: null },
+          replaceUrl: true,
+        }),
+      );
+      h.component.create();
+      expect(h.createCloud.mock.calls[1][0]).toEqual(request);
+      h.pending.next(acknowledgement);
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.component['isCreating']()).toBe(true);
+      if (outcome === 'success') retry.next(acknowledgement);
+      else retry.error({ status: 503 });
+      await h.fixture.whenStable();
+      expect(h.component['isCreating']()).toBe(false);
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.local.create).not.toHaveBeenCalled();
+      if (outcome === 'success') expect(h.nav.goProject).toHaveBeenCalledOnce();
+      else {
+        expect(h.nav.goProject).not.toHaveBeenCalled();
+        expect(
+          JSON.parse(sessionStorage.getItem('datatug:new-project:draft')!),
+        ).toMatchObject({
+          cloudCommandID: request.commandID,
+          title: request.title,
+          cloudRetryLocked: true,
+        });
+        expect(h.component['formError']()).toContain('could not confirm');
+      }
     },
   );
   it.each(['github', 'local'])(

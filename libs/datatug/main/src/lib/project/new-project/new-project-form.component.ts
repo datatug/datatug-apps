@@ -690,6 +690,30 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         (store !== this.store() ||
           (store === 'local' && agent !== this.localStore()))
       ) {
+        if (this.store() === 'cloud') {
+          // This cached page is visible again: recover its saved command, not the incoming destination.
+          this.localViewActive.set(true);
+          if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER)
+            this.githubRequestFloor.set(
+              this.githubAuthorization.captureFloor(),
+            );
+          this.formError.set(
+            'A Cloud project request is still unconfirmed. Retry that original request before changing destinations.',
+          );
+          void this.router
+            .navigate([], {
+              relativeTo: this.route,
+              queryParams: { store: 'cloud', agentStore: null },
+              queryParamsHandling: 'merge',
+              replaceUrl: true,
+            })
+            .catch(
+              this.errorLogger.logErrorHandler(
+                'Failed to restore the saved Cloud project destination',
+              ),
+            );
+          return;
+        }
         this.formError.set(
           'An unconfirmed project request belongs to the saved destination. Return to that destination to retry the original request.',
         );
