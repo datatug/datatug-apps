@@ -2304,9 +2304,15 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
     ).toBeVisible();
     record('member-observed-refusal-and-note-without-reload');
     await deniedPreview();
-    await member
-      .getByRole('button', { name: 'Request again', exact: true })
-      .click();
+    // Router navigation is exposed as a native link by Ionic.
+    const requestAgainHref = `${shortNew}&priorGrant=${firstShortGrant.id}`;
+    const requestAgain = member.getByRole('link', {
+      name: 'Request again',
+      exact: true,
+    });
+    await expect(requestAgain).toHaveAttribute('href', requestAgainHref);
+    await requestAgain.click();
+    await expect(member).toHaveURL(`${appOrigin}${requestAgainHref}`);
     await member
       .locator('ion-textarea[label="Why do you need access?"] textarea')
       .fill('Inspect only the bounded owned sample');
