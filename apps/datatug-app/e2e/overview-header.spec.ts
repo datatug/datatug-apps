@@ -47,8 +47,10 @@ for (const width of [390, 1280]) {
       });
       await expect(fork).toBeVisible();
       const geometry = await title.evaluate((node) => {
+        const headerElement = node.closest('ion-header');
+        if (!headerElement) throw new Error('Expected the project header.');
         const title = node.getBoundingClientRect(),
-          header = node.closest('ion-header')!.getBoundingClientRect();
+          header = headerElement.getBoundingClientRect();
         return {
           titleWidth: title.width,
           titleHeight: title.height,
