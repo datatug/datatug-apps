@@ -51,14 +51,12 @@ describe('bounded revision comparison', () => {
       engineVersion: '3.54.1',
       schemaSql: 'CREATE TABLE changed(n INTEGER);',
       seed: { format: 'sql' as const, sql: 'INSERT INTO changed VALUES (1);' },
-      queries: [...SAMPLE_SNAPSHOT.queries]
-        .reverse()
-        .map((query) => ({
-          ...query,
-          name: query.name + ' changed',
-          sql: 'SELECT :number;',
-          parameters: { number: { type: 'number' as const, value: 3 } },
-        })),
+      queries: [...SAMPLE_SNAPSHOT.queries].reverse().map((query) => ({
+        ...query,
+        name: query.name + ' changed',
+        sql: 'SELECT :number;',
+        parameters: { number: { type: 'number' as const, value: 3 } },
+      })),
       activeQueryId: SAMPLE_SNAPSHOT.queries[1].id,
     };
     const diff = revisionDiff(SAMPLE_SNAPSHOT, changed);
