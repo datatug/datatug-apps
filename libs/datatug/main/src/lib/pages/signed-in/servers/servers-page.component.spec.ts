@@ -152,6 +152,9 @@ describe('ServersPage signed-out public GitHub declarations', () => {
           provide: DbServerService,
           useValue: {
             listActiveDbServers: vi.fn(() => of([])),
+            listActiveServerInventory: vi.fn(() =>
+              of({ rows: [], headers: [] }),
+            ),
             deleteDbServer: vi.fn(),
           },
         },
@@ -1437,6 +1440,9 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
           provide: DbServerService,
           useValue: {
             listActiveDbServers: vi.fn(() => of(dbServers)),
+            listActiveServerInventory: vi.fn(() =>
+              of({ rows: dbServers, headers: [] }),
+            ),
             deleteDbServer: vi.fn(),
           },
         },
@@ -1603,6 +1609,9 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
           provide: DbServerService,
           useValue: {
             listActiveDbServers: vi.fn(() => of([])),
+            listActiveServerInventory: vi.fn(() =>
+              of({ rows: [], headers: [] }),
+            ),
             deleteDbServer: vi.fn(),
           },
         },
@@ -1705,94 +1714,109 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
   });
 });
 
-describe('ServersPage ordinary Cloud saved identity headers', () => {
-  it('renders saved active identity text without invented connection data, count or navigation and provides retry on provider refusal', async () => {
-    const target = {
-      storeId: 'firestore',
-      spaceID: 'space',
-      projectId: 'cloud',
-    };
-    const headers = vi.fn(() => of([{ lifecycleId: 'postgres/warehouse' }]));
-    const endpoints = vi.fn();
-    const nav = vi.fn();
-    await TestBed.configureTestingModule({
-      imports: [ServersPageComponent],
-      providers: [
-        provideRouter([]),
-        provideMockErrorLogger(),
-        {
-          provide: ProjectContextService,
-          useValue: { current$: of(target), current: target },
-        },
-        {
-          provide: OvdbConfirmService,
-          useValue: { confirm: vi.fn(async () => true) },
-        },
-        { provide: ModalController, useValue: { create: vi.fn() } },
-        { provide: NavController, useValue: { navigateForward: nav } },
-        {
-          provide: DbServerService,
-          useValue: {
-            listActiveDeclaredServerHeaders: headers,
-            listActiveDbServers: endpoints,
+describe('ServersPage ordinary saved identity headers', () => {
+  it.each(['firestore', 'github.com'])(
+    'renders %s saved active identity text without invented connection data, count or navigation and provides retry on provider refusal',
+    async (storeId) => {
+      const target = {
+        storeId,
+        spaceID: 'space',
+        projectId: 'cloud',
+      };
+      const headers = vi.fn(() => of([{ lifecycleId: 'postgres/warehouse' }]));
+      const endpoints = vi.fn();
+      const inventory = vi.fn(() =>
+        headers().pipe(map((headers) => ({ rows: [], headers }))),
+      );
+      const nav = vi.fn();
+      await TestBed.configureTestingModule({
+        imports: [ServersPageComponent],
+        providers: [
+          provideRouter([]),
+          provideMockErrorLogger(),
+          {
+            provide: ProjectContextService,
+            useValue: { current$: of(target), current: target },
           },
-        },
-        noopEnvironmentServiceProvider,
-        noopProjectServiceProvider,
-        noopProjectQueryApiProvider,
-      ],
-    })
-      .overrideComponent(ServersPageComponent, {
-        set: {
-          imports: [ListCardComponent, ProjectDatabaseSourcesComponent],
-          schemas: [CUSTOM_ELEMENTS_SCHEMA],
-          providers: [],
-        },
+          {
+            provide: OvdbConfirmService,
+            useValue: { confirm: vi.fn(async () => true) },
+          },
+          { provide: ModalController, useValue: { create: vi.fn() } },
+          { provide: NavController, useValue: { navigateForward: nav } },
+          {
+            provide: DbServerService,
+            useValue: {
+              listActiveDeclaredServerHeaders: headers,
+              listActiveDbServers: endpoints,
+              listActiveServerInventory: inventory,
+            },
+          },
+          {
+            provide: GithubProjectReaderService,
+            useValue: { listDirectory: vi.fn(() => of([])) },
+          },
+          noopEnvironmentServiceProvider,
+          noopProjectServiceProvider,
+          noopProjectQueryApiProvider,
+        ],
       })
-      .compileComponents();
-    const fixture = TestBed.createComponent(ServersPageComponent);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const row = fixture.nativeElement.querySelector(
-      '[data-testid="declared-server-header"]',
-    ) as HTMLElement;
-    expect(row).not.toBeNull();
-    const identity = row.querySelector('strong');
-    const limitation = row.querySelector('p');
-    expect(identity).not.toBeNull();
-    expect(limitation).not.toBeNull();
-    expect(row.contains(identity)).toBe(true);
-    expect(identity?.textContent?.trim()).toBe('postgres/warehouse');
-    expect(limitation?.textContent).toContain(
-      'connection details are not available',
-    );
-    expect(row.textContent).not.toMatch(/\b0\b/);
-    expect(row.textContent).not.toContain('archived');
-    expect(row.querySelector('a, ion-button')).toBeNull();
-    row.click();
-    expect(nav).not.toHaveBeenCalled();
-    expect(endpoints).not.toHaveBeenCalled();
-    expect(headers).toHaveBeenCalledWith(target);
-    headers.mockReturnValue(throwError(() => ({ status: 404 })));
-    fixture.componentInstance['retryDbServers']();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(
-      fixture.nativeElement.querySelector(
+        .overrideComponent(ServersPageComponent, {
+          set: {
+            imports: [ListCardComponent, ProjectDatabaseSourcesComponent],
+            schemas: [CUSTOM_ELEMENTS_SCHEMA],
+            providers: [],
+          },
+        })
+        .compileComponents();
+      const fixture = TestBed.createComponent(ServersPageComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const row = fixture.nativeElement.querySelector(
         '[data-testid="declared-server-header"]',
-      ),
-    ).toBeNull();
-    const errorLabel = fixture.nativeElement.querySelector(
-      '[data-testid="server-discovery-error"] ion-label',
-    );
-    expect(errorLabel?.textContent).toContain(
-      'Saved server identities could not be loaded',
-    );
-    const retry = fixture.nativeElement.querySelector(
-      '[data-testid="server-discovery-error"] ion-button',
-    );
-    expect(retry).not.toBeNull();
-    expect(retry.textContent).toContain('Retry servers');
-  });
+      ) as HTMLElement;
+      expect(row).not.toBeNull();
+      const identity = row.querySelector('strong');
+      const limitation = row.querySelector('p');
+      expect(identity).not.toBeNull();
+      expect(limitation).not.toBeNull();
+      expect(row.contains(identity)).toBe(true);
+      expect(identity?.textContent?.trim()).toBe('postgres/warehouse');
+      expect(limitation?.textContent).toContain(
+        'connection details are not available',
+      );
+      expect(row.textContent).not.toMatch(/\b0\b/);
+      expect(row.textContent).not.toContain('archived');
+      expect(row.querySelector('a, ion-button')).toBeNull();
+      row.click();
+      expect(nav).not.toHaveBeenCalled();
+      expect(endpoints).not.toHaveBeenCalled();
+      expect(
+        storeId === 'firestore' ? headers : inventory,
+      ).toHaveBeenCalledWith(target);
+      headers.mockReturnValue(throwError(() => ({ status: 404 })));
+      fixture.componentInstance['retryDbServers']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="declared-server-header"]',
+        ),
+      ).toBeNull();
+      const errorLabel = fixture.nativeElement.querySelector(
+        '[data-testid="server-discovery-error"] ion-label',
+      );
+      expect(errorLabel?.textContent).toContain(
+        storeId === 'firestore'
+          ? 'Saved server identities could not be loaded'
+          : 'Database servers could not be loaded',
+      );
+      const retry = fixture.nativeElement.querySelector(
+        '[data-testid="server-discovery-error"] ion-button',
+      );
+      expect(retry).not.toBeNull();
+      expect(retry.textContent).toContain('Retry servers');
+    },
+  );
 });
