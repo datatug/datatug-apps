@@ -251,7 +251,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly localInitialized = signal(false);
   private localRouteGeneration = 0;
   private localRouteQueue: Promise<void> = Promise.resolve();
-  private localOwnNavigation: string | undefined;
+  private readonly localOwnNavigation = signal<string | undefined>(undefined);
   private readonly localRegistryScope = signal<string | undefined>(undefined);
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
@@ -414,7 +414,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       if (!(event instanceof NavigationStart)) return;
       const target = this.creationRoute(event.url);
       if (!target || (this.store() === 'local' &&
-        event.url !== this.localOwnNavigation &&
+        event.url !== this.localOwnNavigation() &&
         (target.searchParams.get('store') !== 'local' ||
           target.searchParams.get('agentStore') !== this.localStore())))
         this.deactivateLocalView();
@@ -1689,10 +1689,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
           relativeTo: this.route, queryParams: { store: 'local', agentStore: agent },
           queryParamsHandling: 'merge',
         });
-        this.localOwnNavigation = this.router.serializeUrl(target);
+        this.localOwnNavigation.set(this.router.serializeUrl(target));
         try {
           await this.router.navigateByUrl(target, { replaceUrl: true });
-        } finally { this.localOwnNavigation = undefined; }
+        } finally { this.localOwnNavigation.set(undefined); }
       }
       if (current() && this.localRouteMatches(agent)) this.localRouteReady.set(agent);
     }).catch(() => {
