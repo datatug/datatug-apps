@@ -125,8 +125,8 @@ export class EntityEditPageComponent implements OnDestroy {
   readonly createError = signal<string | undefined>(undefined);
   private readonly visible = signal(true);
   private visit = 0;
-  private accountEpoch = 0;
-  private accountKey?: string;
+  private readonly accountEpoch = signal(0);
+  private readonly accountKey = signal<string | undefined>(undefined);
   private readonly intentScope = projectItemScope(
     () => this.project()?.ref,
     () => undefined,
@@ -209,9 +209,9 @@ export class EntityEditPageComponent implements OnDestroy {
   constructor() {
     this.auth?.authState.pipe(takeUntil(this.destroyed)).subscribe((state) => {
       const key = JSON.stringify([state.status, state.user?.uid]);
-      if (key !== this.accountKey) {
-        this.accountKey = key;
-        this.accountEpoch++;
+      if (key !== this.accountKey()) {
+        this.accountKey.set(key);
+        this.accountEpoch.update((epoch) => epoch + 1);
       }
     });
     const route = this.route;
@@ -402,7 +402,7 @@ export class EntityEditPageComponent implements OnDestroy {
   private intentIdentity(): string {
     // Status/UID transitions invalidate an accepted intent synchronously, even
     // if logout/login or A -> B -> A restores the same current identity tuple.
-    return JSON.stringify([this.intentScope(), this.accountEpoch]);
+    return JSON.stringify([this.intentScope(), this.accountEpoch()]);
   }
 
   private intentCurrent(
