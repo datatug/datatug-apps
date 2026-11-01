@@ -13,6 +13,22 @@ const realm = 'demo-datatug-access';
 const children = new Set<ChildProcess>();
 const productArgs = ['--auth-host', issuer, '--realm', realm];
 
+// Only the normal provider wire fields consumed by this acceptance test.
+// Keep application internals out of the Node E2E dependency graph.
+type AccessProtectionRead = {
+  connection: {space: string; id: string}; catalogConnectionId: string;
+  protection: {id: string; readPosture: string}; maxReadSeconds: number;
+  allowSelfApproval: boolean;
+  delegations: readonly {roleId: string; permissions: readonly string[]; maxReadSeconds: number; allowSelfApproval: boolean}[];
+};
+type AccessGrantRead = {
+  id: string; state: string; subject: {id: string}; requestedBy: {id: string};
+  permissions: readonly string[]; scope: {connection: string; requires: readonly string[]};
+  reason: string; expiresAt: string;
+  decision?: {by: {id: string}; at: string; note?: string};
+};
+type AccessGrantListRead = {grants: readonly {grant: AccessGrantRead; effectiveState: string}[]};
+
 type BootstrapDenial = 'budget' | 'body' | 'method' | 'resource' | 'origin' | 'credentials' | 'url' | 'query' | 'path';
 type SignInPhase = 'login-opened' | 'popup-opened' | 'popup-ready' | 'helper-ready' | 'account-selected' | 'expected-identity-ready' | 'popup-cleanup-done';
 type LocalEndpoint = 'auth-idp' | 'auth-lookup' | 'firestore-listen' | 'user-init' | 'other-local';
@@ -694,15 +710,43 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
   const signIns: object[] = [];
   type MutationStage = 'protection' | 'request' | 'approve' | 'revoke';
   let requestJSONFailure: (ReturnType<typeof requestJSONDiagnostic> & { stage: MutationStage }) | undefined;
-  // Begin retrieval on response arrival, before the triggering click settles.
-  // Classify a failure immediately without retaining a private body or error.
-  const captureJSON = (stage: MutationStage) => async (response: Response) => {
+  const apiOrigin = 'http://127.0.0.1:19001';
+  const appOrigin = 'http://localhost:19000';
+  // The browser must acknowledge the original mutation first. Read persisted
+  // state unconditionally through that same observed actor, never as a fallback
+  // for a failed response-body observation or by replaying the mutation.
+  const providerRead = async <T>(stage: MutationStage, page: Page, mutation: Response,
+    mutationPath: string, endpoint: 'protection' | 'requests',
+    scope: {spaceID: string; projectId: string; connectionId: string}): Promise<T> => {
+    let status = 0;
+    let contentType: string | undefined;
     try {
-      return {response, body: await response.json()};
+      const observed = mutation.request();
+      if (observed.method() !== 'POST' || mutation.url() !== `${apiOrigin}/v0/datatug/access/${mutationPath}` ||
+          !mutation.ok() || new URL(page.url()).origin !== appOrigin) throw new Error('Invalid observation scope');
+      const headers = await observed.allHeaders();
+      const authorization = headers['authorization'], origin = headers['origin'];
+      if (!/^Bearer [A-Za-z0-9._-]+$/.test(authorization ?? '') || origin !== appOrigin)
+        throw new Error('Invalid observation identity');
+      const url = new URL(`/v0/datatug/access/${endpoint}`, apiOrigin);
+      url.search = new URLSearchParams({spaceID: scope.spaceID, projectId: scope.projectId, connectionId: scope.connectionId}).toString();
+      const read = await page.request.get(url.href, {headers: {authorization, origin}, maxRedirects: 0});
+      status = read.status(); contentType = read.headers()['content-type'];
+      if (status !== 200) throw new Error('Provider read was not successful');
+      return await read.json() as T;
     } catch (error) {
-      requestJSONFailure = {stage, ...requestJSONDiagnostic(error, response.status(), response.headers()['content-type'])};
-      return {response, body: undefined};
+      // Redact transport/JSON diagnostics; this fails the test, with no fallback.
+      requestJSONFailure = {stage, ...requestJSONDiagnostic(error, status, contentType)};
     }
+    // Preserve the classified cause without retaining the raw auth-bearing error.
+    throw new Error('Normal scoped Access provider read could not be verified', {cause: requestJSONFailure});
+  };
+  const grantFromList = (list: AccessGrantListRead, id: string) => {
+    const matches = list.grants.filter(view => view.grant.id === id);
+    expect(matches.length).toBe(1);
+    const match = matches[0];
+    if (!match) throw new Error('The persisted request is unavailable');
+    return match;
   };
   const pageLifecycle = {
     version: numericBrowserVersion(browser.version()), initiallyConnected: browser.isConnected(),
@@ -812,18 +856,21 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     }
     await expect(ownerApprover).toHaveAttribute('aria-checked', 'true', { timeout: roleRemaining() });
     await owner.keyboard.press('Escape');
-    const configured = owner.waitForResponse((r) => r.url().endsWith('/datatug/access/protection') && r.request().method() === 'POST')
-      .then(captureJSON('protection'));
+    const configured = owner.waitForResponse((r) => r.url() === `${apiOrigin}/v0/datatug/access/protection` && r.request().method() === 'POST');
     await owner.getByRole('button', { name: 'Save access settings', exact: true }).click();
-    const {response: configuredResponse, body: configuredBody} = await configured;
+    const configuredResponse = await configured;
     expect(configuredResponse.ok()).toBe(true);
-    if (requestJSONFailure) throw new Error('Access mutation response JSON could not be read');
+    await expect(owner.getByText('Reading requires approved access.', { exact: true })).toBeVisible();
+    const configuredBody = await providerRead<AccessProtectionRead>('protection', owner, configuredResponse, 'protection', 'protection', scope);
     expect(configuredBody).toMatchObject({
+      connection: {space: scope.spaceID}, catalogConnectionId: scope.connectionId,
       protection: { readPosture: 'none' }, maxReadSeconds: 300,
       allowSelfApproval: false,
       delegations: [{ roleId: 'owner', permissions: ['data.read'], maxReadSeconds: 300, allowSelfApproval: false }],
     });
-    await expect(owner.getByText('Reading requires approved access.', { exact: true })).toBeVisible();
+    const protectionId = configuredBody.protection.id;
+    expect(protectionId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+    expect(configuredBody.connection.id).toBe(protectionId);
     record('require-approved-policy-saved', { scope });
     await signOut(owner);
     await ownerContext.close();
@@ -844,21 +891,38 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     await member.goto(`${projectUrl(ref, ['access', 'new'])}?connectionId=${scope.connectionId}`);
     await member.locator('ion-textarea[label="Why do you need access?"] textarea').fill('Investigate the controlled onboarding sample');
     await select(member, 'Access duration', '5 minutes');
-    const created = member.waitForResponse((r) => r.url().endsWith('/datatug/access/requests') && r.request().method() === 'POST')
-      .then(captureJSON('request'));
+    const created = member.waitForResponse((r) => r.url() === `${apiOrigin}/v0/datatug/access/requests` && r.request().method() === 'POST');
     await member.getByRole('button', { name: 'Submit request', exact: true }).click();
-    const {response: createdResponse, body: requested} = await created;
+    const createdResponse = await created;
     expect(createdResponse.ok()).toBe(true);
-    if (requestJSONFailure) throw new Error('Request response JSON could not be read');
-    expect(requested.grant.requestedBy.id).toBe('protected_project_member');
-    expect(requested.grant.subject.id).toBe('protected_project_member');
-    const grantId: string = requested.grant.id;
-    expect(grantId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
-    const expiry: string = requested.grant.expiresAt;
-    expect(Date.parse(expiry)).toBeGreaterThan(Date.now());
     await expect(member.getByTestId('access-request-state')).toHaveText('requested');
-    record('request-persisted', { grantId, originalExpiresAt: expiry });
+    const detailPrefix = `${projectUrl(ref, 'access')}/`;
+    await expect(member).toHaveURL(url => url.origin === appOrigin && url.pathname.startsWith(detailPrefix) &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(url.pathname.slice(detailPrefix.length)) &&
+      url.pathname.slice(detailPrefix.length) !== 'new' && !url.hash &&
+      [...url.searchParams.entries()].length === 1 && url.searchParams.get('connectionId') === scope.connectionId);
+    const grantId = new URL(member.url()).pathname.slice(detailPrefix.length);
+    expect(grantId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
     const durable = `${projectUrl(ref, ['access', grantId])}?connectionId=${scope.connectionId}`;
+    await expect(member).toHaveURL(`${appOrigin}${durable}`);
+    const submitted = createdResponse.request().postDataJSON();
+    expect(submitted).toEqual({spaceID: scope.spaceID, projectId: scope.projectId, request: {
+      permissions: ['data.read'], scope: {connection: protectionId, requires: []},
+      reason: 'Investigate the controlled onboarding sample', expiresAt: expect.any(String),
+    }});
+    const requested = grantFromList(await providerRead<AccessGrantListRead>('request', member, createdResponse, 'requests', 'requests', scope), grantId);
+    expect(requested).toMatchObject({effectiveState: 'requested', grant: {
+      id: grantId, state: 'requested', requestedBy: {id: 'protected_project_member'}, subject: {id: 'protected_project_member'},
+      permissions: submitted.request.permissions, scope: submitted.request.scope, reason: submitted.request.reason,
+    }});
+    const expiry = requested.grant.expiresAt;
+    // Go may normalize RFC3339 fractional trailing zeros; preserve the instant.
+    expect(Number.isFinite(Date.parse(submitted.request.expiresAt))).toBe(true);
+    expect(Date.parse(expiry)).toBe(Date.parse(submitted.request.expiresAt));
+    expect(Date.parse(expiry)).toBeGreaterThan(Date.now());
+    const originalGrant = {id: grantId, subject: requested.grant.subject, requestedBy: requested.grant.requestedBy,
+      permissions: requested.grant.permissions, scope: requested.grant.scope, reason: requested.grant.reason, expiresAt: expiry};
+    record('request-persisted', { grantId, originalExpiresAt: expiry });
     await member.screenshot({ path: join(required('DATATUG_ACCESS_REPORT_DIR'), 'requested.png') });
 
     // A new browser context and real Google login supply fresh owner step-up.
@@ -868,16 +932,17 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     record('fresh-owner-step-up');
     await reviewer.goto(durable);
     await reviewer.locator('ion-textarea[label="Decision note (one line)"] textarea').fill('Reviewed controlled onboarding request');
-    const approved = reviewer.waitForResponse((r) => r.url().endsWith(`/grants/${grantId}/approve`))
-      .then(captureJSON('approve'));
+    const approvePath = `grants/${grantId}/approve`;
+    const approved = reviewer.waitForResponse((r) => r.url() === `${apiOrigin}/v0/datatug/access/${approvePath}` && r.request().method() === 'POST');
     await reviewer.getByRole('button', { name: 'Approve read access', exact: true }).click();
-    const {response: approvedResponse, body: approvedBody} = await approved;
+    const approvedResponse = await approved;
     expect(approvedResponse.ok()).toBe(true);
-    if (requestJSONFailure) throw new Error('Access mutation response JSON could not be read');
-    expect(approvedBody.grant).toMatchObject({
-      expiresAt: expiry, decision: { by: { id: 'protected_project_owner' } },
-    });
     await expect(reviewer.getByTestId('access-request-state')).toHaveText('approved');
+    await expect(reviewer).toHaveURL(`${appOrigin}${durable}`);
+    const approvedBody = grantFromList(await providerRead<AccessGrantListRead>('approve', reviewer, approvedResponse, approvePath, 'requests', scope), grantId);
+    expect(approvedBody).toMatchObject({effectiveState: 'approved', grant: {
+      ...originalGrant, state: 'approved', decision: { by: { id: 'protected_project_owner' }, note: 'Reviewed controlled onboarding request' },
+    }});
     record('approved-original-expiry-preserved');
     const allowed = await cli(readArgs).done;
     expect(allowed.exit).toBe(0);
@@ -885,15 +950,20 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     record('approved-native-read', { exit: allowed.exit, bytes: Buffer.byteLength(allowed.stdout) });
     await reviewer.screenshot({ path: join(required('DATATUG_ACCESS_REPORT_DIR'), 'approved.png') });
     expect(Date.now()).toBeLessThan(Date.parse(expiry));
-    const revoked = reviewer.waitForResponse((r) => r.url().endsWith(`/grants/${grantId}/revoke`))
-      .then(captureJSON('revoke'));
+    const revokePath = `grants/${grantId}/revoke`;
+    const revoked = reviewer.waitForResponse((r) => r.url() === `${apiOrigin}/v0/datatug/access/${revokePath}` && r.request().method() === 'POST');
     await reviewer.getByRole('button', { name: 'Revoke access', exact: true }).click();
-    const {response: revokedResponse, body: revokedBody} = await revoked;
+    const revokedResponse = await revoked;
     expect(revokedResponse.ok()).toBe(true);
-    if (requestJSONFailure) throw new Error('Access mutation response JSON could not be read');
+    await expect(reviewer.getByTestId('access-request-state')).toHaveText('revoked');
+    await expect(reviewer).toHaveURL(`${appOrigin}${durable}`);
+    const revokedBody = grantFromList(await providerRead<AccessGrantListRead>('revoke', reviewer, revokedResponse, revokePath, 'requests', scope), grantId);
+    expect(revokedBody).toMatchObject({effectiveState: 'revoked', grant: {
+      ...originalGrant, state: 'revoked', decision: { by: { id: 'protected_project_owner' } },
+    }});
     const revokedGrant = revokedBody.grant;
     expect(revokedGrant.expiresAt).toBe(expiry);
-    expect(Date.parse(revokedGrant.decision.at)).toBeLessThan(Date.parse(expiry));
+    expect(Date.parse(revokedGrant.decision?.at ?? '')).toBeLessThan(Date.parse(expiry));
     record('revoked-before-original-expiry');
     const after = await cli(readArgs).done;
     expect({ exit: after.exit, bytes: Buffer.byteLength(after.stdout) }).toEqual({ exit: 5, bytes: 0 });
