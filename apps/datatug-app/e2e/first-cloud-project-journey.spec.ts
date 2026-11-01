@@ -1340,6 +1340,491 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
   expect(log.runQuery, 'the retained query and board execute in the real browser SQLite runtime').toEqual([]);
 });
 
+// This case uses the same real Cloud service, Auth and Firestore emulators as
+// the owner journey above. No Detective or lifecycle response is replaced.
+test('Cloud definitions: create, cold-edit and archive/restore metadata without runtime authority', async ({
+  page,
+}) => {
+  const log = recordRequests(page);
+  const owner = await seedUser(page.request, 'cloud-definitions', 'pro');
+  await signIn(page, owner);
+  const project = await stage1Create(page, log);
+  await stage2AddChinook(page, log);
+  await stage3BrowseRelated(page);
+  await stage4Query(page, log, project, 'Definition reference query');
+  if (!project.queryID)
+    throw new Error('The saved reference query has no identity.');
+  const home = `/space/${project.spaceID}/store/firestore/project/${project.projectID}`;
+  const api = 'http://127.0.0.1:8090/v0/datatug';
+  const scope = new URLSearchParams({
+    storage: 'firestore',
+    spaceID: project.spaceID,
+    project: project.projectID,
+  });
+  const createHeaders = await called(log, 'create_cloud_project').allHeaders();
+  expect(createHeaders['origin']).toBe(appOrigin());
+  expect(/^Bearer \S+$/.test(createHeaders['authorization'] || '')).toBe(true);
+  const authorization = createHeaders['authorization'];
+  const origin = createHeaders['origin'];
+  if (!authorization || origin !== appOrigin())
+    throw new Error(
+      'The owning Cloud request did not carry its expected authenticated origin.',
+    );
+  const headers = { Authorization: authorization, Origin: origin };
+  type Definition = {
+    id: string;
+    title: string;
+    version: number;
+    archived?: boolean;
+    [key: string]: unknown;
+  };
+  type MetadataState = {
+    checks: Definition[];
+    validators: Definition[];
+    scenarios: Definition[];
+    capabilities: { canWrite: boolean; canRun: boolean };
+  };
+  const readState = async (): Promise<MetadataState> => {
+    const response = await page.request.get(`${api}/detective/state?${scope}`, {
+      headers,
+      maxRedirects: 0,
+    });
+    expect(
+      response.status(),
+      'the current owner can read its actual Cloud definitions',
+    ).toBe(200);
+    const state = (await response.json()) as MetadataState;
+    expect(state.capabilities).toMatchObject({ canWrite: true, canRun: false });
+    return state;
+  };
+  const readDefinition = async (
+    collection: 'checks' | 'validators' | 'scenarios',
+    id: string,
+  ) => {
+    const state = await readState();
+    const matches = state[collection].filter((item) => item.id === id);
+    expect(
+      matches,
+      'the owning catalog has exactly one saved definition',
+    ).toHaveLength(1);
+    return matches[0];
+  };
+  const withoutVisibility = (definition: Definition) => {
+    const saved = { ...definition };
+    delete saved.archived;
+    return saved;
+  };
+  const save = async (
+    type: 'save-check' | 'save-validator' | 'save-scenario',
+    buttonName: string,
+    version: number,
+  ) => {
+    const response = page.waitForResponse((response) => {
+      const request = response.request();
+      const url = new URL(request.url());
+      if (
+        url.origin !== 'http://127.0.0.1:8090' ||
+        url.pathname !== '/v0/datatug/detective/action' ||
+        request.method() !== 'POST'
+      )
+        return false;
+      const payload = body(request);
+      return (
+        payload['type'] === type &&
+        payload['storage'] === 'firestore' &&
+        payload['spaceID'] === project.spaceID &&
+        payload['project'] === project.projectID
+      );
+    });
+    await content(page)
+      .getByRole('button', { name: buttonName, exact: true })
+      .click();
+    const answered = await response;
+    expect(answered.status(), 'the original definition write succeeds').toBe(
+      200,
+    );
+    const payload = body(answered.request());
+    expect(payload['ifMatch']).toBe(version);
+    expect(payload['operationId']).toEqual(expect.any(String));
+    return payload;
+  };
+  const checkID = 'customer-definition-check';
+  const checkTitle = 'Customer definition Check';
+  await page.goto(`${home}/checks`);
+  await expect(
+    header(page).getByRole('button', { name: 'New Check', exact: true }),
+  ).toBeEnabled();
+  await header(page)
+    .getByRole('button', { name: 'New Check', exact: true })
+    .click();
+  await content(page)
+    .getByRole('textbox', { name: 'ID', exact: true })
+    .fill(checkID);
+  await content(page)
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(checkTitle);
+  await content(page)
+    .getByRole('button', { name: 'Add query', exact: true })
+    .click();
+  await content(page)
+    .getByRole('textbox', { name: 'Query ID', exact: true })
+    .fill(project.queryID);
+  expect((await save('save-check', 'Save Check', 0))['check']).toMatchObject({
+    id: checkID,
+    version: 0,
+    steps: [{ queryId: project.queryID }],
+  });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${home}/checks/${checkID}`,
+  );
+  await expect(
+    content(page).getByRole('heading', { name: checkTitle, exact: true }),
+  ).toBeVisible();
+  await expect(
+    content(page)
+      .getByTestId('run-check-action')
+      .getByRole('button', { name: 'Run Check', exact: true }),
+  ).toBeDisabled();
+  expect(await readDefinition('checks', checkID)).toMatchObject({
+    title: checkTitle,
+    version: 1,
+  });
+  await page.reload();
+  await content(page)
+    .getByRole('button', { name: 'Edit Check', exact: true })
+    .click();
+  const editedCheckTitle = 'Customer definition Check edited';
+  await content(page)
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(editedCheckTitle);
+  expect((await save('save-check', 'Save Check', 1))['check']).toMatchObject({
+    id: checkID,
+    version: 1,
+  });
+  await expect(
+    content(page).getByRole('heading', { name: editedCheckTitle, exact: true }),
+  ).toBeVisible();
+  const savedCheck = await readDefinition('checks', checkID);
+  expect(savedCheck).toMatchObject({ title: editedCheckTitle, version: 2 });
+  await expect(
+    content(page)
+      .getByTestId('run-check-action')
+      .getByRole('button', { name: 'Run Check', exact: true }),
+  ).toBeDisabled();
+
+  const validatorID = 'customer-required-field';
+  const validatorTitle = 'Customer required field';
+  await page.goto(`${home}/checks`);
+  await content(page)
+    .getByRole('button', { name: 'New Validator', exact: true })
+    .click();
+  // The editor is an ion-card, whose explicit aria-label is its stable owning selector.
+  const validatorForm = content(page).locator('#published-validator-editor');
+  await expect(validatorForm).toBeVisible();
+  await validatorForm
+    .getByRole('textbox', { name: 'ID', exact: true })
+    .fill(validatorID);
+  await validatorForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(validatorTitle);
+  await validatorForm
+    .getByRole('textbox', { name: 'Field', exact: true })
+    .fill('CustomerId');
+  expect(
+    (await save('save-validator', 'Save published Validator', 0))['validator'],
+  ).toMatchObject({
+    id: validatorID,
+    version: 0,
+    validator: { scope: 'row', kind: 'non-null', field: 'CustomerId' },
+  });
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `${home}/checks` &&
+      url.searchParams.get('validator') === validatorID,
+  );
+  const validatorURL = page.url();
+  await page.reload();
+  await expect(
+    content(page).getByRole('link', { name: validatorTitle, exact: true }),
+  ).toBeVisible();
+  expect(await readDefinition('validators', validatorID)).toMatchObject({
+    title: validatorTitle,
+    version: 1,
+  });
+  await content(page)
+    .getByRole('button', { name: 'Edit', exact: true })
+    .click();
+  const editedValidatorTitle = 'Customer required field edited';
+  await validatorForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(editedValidatorTitle);
+  expect(
+    (await save('save-validator', 'Save published Validator', 1))['validator'],
+  ).toMatchObject({ id: validatorID, version: 1 });
+  await expect(
+    content(page).getByRole('link', {
+      name: editedValidatorTitle,
+      exact: true,
+    }),
+  ).toBeVisible();
+  const savedValidator = await readDefinition('validators', validatorID);
+  expect(savedValidator).toMatchObject({
+    title: editedValidatorTitle,
+    version: 2,
+  });
+  await page.goto(`${home}/checks`);
+  await content(page)
+    .getByRole('link', { name: editedValidatorTitle, exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `${home}/checks` &&
+      url.searchParams.get('validator') === validatorID,
+  );
+  await page.reload();
+  await expect(
+    content(page).getByRole('link', {
+      name: editedValidatorTitle,
+      exact: true,
+    }),
+  ).toBeVisible();
+
+  const scenarioID = 'customer-review-scenario';
+  const scenarioTitle = 'Customer review Scenario';
+  await page.goto(`${home}/detective`);
+  await expect(
+    header(page).getByRole('button', { name: 'New Case', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    content(page).getByText(
+      'Case operations and execution are unavailable for this project.',
+      { exact: false },
+    ),
+  ).toBeVisible();
+  await content(page)
+    .getByRole('button', { name: 'New Scenario', exact: true })
+    .click();
+  const scenarioForm = content(page)
+    .locator('[data-testid="scenarios-list"] .editor-block')
+    .first();
+  await scenarioForm
+    .getByRole('textbox', { name: 'ID', exact: true })
+    .fill(scenarioID);
+  await scenarioForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(scenarioTitle);
+  await scenarioForm
+    .getByRole('button', { name: 'Add Check', exact: true })
+    .click();
+  await scenarioForm
+    .getByRole('textbox', { name: 'Check input', exact: true })
+    .fill(checkID);
+  expect(
+    (await save('save-scenario', 'Save Scenario', 0))['scenario'],
+  ).toMatchObject({
+    id: scenarioID,
+    version: 0,
+    steps: [{ kind: 'check', ref: checkID }],
+  });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${home}/detective/scenario/${scenarioID}`,
+  );
+  await expect(
+    content(page).getByRole('heading', { name: scenarioTitle, exact: true }),
+  ).toBeVisible();
+  const scenarioURL = page.url();
+  await page.reload();
+  await content(page)
+    .locator('ion-button')
+    .filter({ hasText: /^Edit Scenario$/ })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `${home}/detective` &&
+      url.searchParams.get('editScenario') === scenarioID,
+  );
+  const coldScenarioForm = content(page)
+    .locator('[data-testid="scenarios-list"] .editor-block')
+    .first();
+  await expect(
+    coldScenarioForm.getByRole('textbox', { name: 'ID', exact: true }),
+  ).toBeDisabled();
+  let editedScenarioTitle = 'Customer review Scenario edited';
+  await coldScenarioForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(editedScenarioTitle);
+  expect(
+    (await save('save-scenario', 'Save Scenario', 1))['scenario'],
+  ).toMatchObject({
+    id: scenarioID,
+    version: 1,
+    steps: [{ kind: 'check', ref: checkID }],
+  });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${home}/detective/scenario/${scenarioID}`,
+  );
+  await expect(
+    content(page).getByRole('heading', {
+      name: editedScenarioTitle,
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(await readDefinition('scenarios', scenarioID)).toMatchObject({
+    title: editedScenarioTitle,
+    version: 2,
+  });
+  // Repeat the same detail-to-editor entry while Ionic retains the prior editor instance.
+  await content(page)
+    .locator('ion-button')
+    .filter({ hasText: /^Edit Scenario$/ })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `${home}/detective` &&
+      url.searchParams.get('editScenario') === scenarioID,
+  );
+  await expect(
+    coldScenarioForm.getByRole('textbox', { name: 'Title', exact: true }),
+  ).toHaveValue(editedScenarioTitle);
+  editedScenarioTitle = 'Customer review Scenario edited again';
+  await coldScenarioForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(editedScenarioTitle);
+  expect(
+    (await save('save-scenario', 'Save Scenario', 2))['scenario'],
+  ).toMatchObject({ id: scenarioID, version: 2 });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${home}/detective/scenario/${scenarioID}`,
+  );
+  await expect(
+    content(page).getByRole('heading', {
+      name: editedScenarioTitle,
+      exact: true,
+    }),
+  ).toBeVisible();
+  const savedScenario = await readDefinition('scenarios', scenarioID);
+  expect(savedScenario).toMatchObject({
+    title: editedScenarioTitle,
+    version: 3,
+  });
+
+  // The Scenario keeps a real reference to the Check while it is hidden from
+  // discovery. Full metadata reads and cold detail routes preserve that reference.
+  const items = [
+    {
+      kind: 'check',
+      collection: 'checks',
+      id: checkID,
+      title: editedCheckTitle,
+      list: `${home}/checks`,
+      detail: `${home}/checks/${checkID}`,
+      saved: savedCheck,
+    },
+    {
+      kind: 'validator',
+      collection: 'validators',
+      id: validatorID,
+      title: editedValidatorTitle,
+      list: `${home}/checks`,
+      detail: validatorURL,
+      saved: savedValidator,
+    },
+    {
+      kind: 'scenario',
+      collection: 'scenarios',
+      id: scenarioID,
+      title: editedScenarioTitle,
+      list: `${home}/detective`,
+      detail: scenarioURL,
+      saved: savedScenario,
+    },
+  ] as const;
+  for (const item of items) {
+    const manage = async (action: 'Archive' | 'Restore') => {
+      await page.goto(`${home}/${action === 'Archive' ? 'items' : 'archived'}`);
+      const catalog = page.locator('sneat-datatug-archived-items-page');
+      await catalog
+        .getByRole('button', {
+          name: `Manage ${item.kind}: ${item.title}`,
+          exact: true,
+        })
+        .click();
+      const modal = page.locator('ion-modal:visible');
+      await modal.getByRole('button', { name: action, exact: true }).click();
+      await modal
+        .getByRole('button', {
+          name: `Confirm ${action.toLowerCase()}`,
+          exact: true,
+        })
+        .click();
+      await expect(modal).toHaveCount(0);
+    };
+    await manage('Archive');
+    await page.goto(item.list);
+    await page.reload();
+    await expect(
+      content(page).getByText(item.title, { exact: true }),
+    ).toHaveCount(0);
+    const archived = await readDefinition(item.collection, item.id);
+    expect(archived.archived).toBe(true);
+    expect(withoutVisibility(archived)).toEqual(withoutVisibility(item.saved));
+    expect(
+      withoutVisibility(await readDefinition('scenarios', scenarioID)),
+    ).toEqual(withoutVisibility(savedScenario));
+    await page.goto(item.detail);
+    await page.reload();
+    await expect(
+      content(page).getByText(item.title, { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      content(page)
+        .getByText(/Archived\./)
+        .first(),
+    ).toBeVisible();
+    await manage('Restore');
+    await page.goto(item.list);
+    await page.reload();
+    await expect(
+      content(page).getByText(item.title, { exact: true }),
+    ).toBeVisible();
+    const restored = await readDefinition(item.collection, item.id);
+    expect(restored.archived === true).toBe(false);
+    expect(withoutVisibility(restored)).toEqual(withoutVisibility(item.saved));
+  }
+  const actions = log.api
+    .filter(
+      (request) =>
+        new URL(request.url()).pathname === '/v0/datatug/detective/action' &&
+        request.method() === 'POST',
+    )
+    .map(body);
+  expect(actions.map((action) => action['type'])).toEqual([
+    'save-check',
+    'save-check',
+    'save-validator',
+    'save-validator',
+    'save-scenario',
+    'save-scenario',
+    'save-scenario',
+  ]);
+  expect(
+    actions.every(
+      (action) =>
+        action['storage'] === 'firestore' &&
+        action['spaceID'] === project.spaceID &&
+        action['project'] === project.projectID,
+    ),
+  ).toBe(true);
+  expect(
+    log.firestoreWrites,
+    'all Cloud metadata writes use the owning service',
+  ).toEqual([]);
+  expect(
+    log.runQuery,
+    'metadata permission does not dispatch hosted execution',
+  ).toEqual([]);
+});
+
 // Browser contract matrix: auth uses the real emulator helpers above; the
 // provider API is a persistent fixture. This proves route/scope/UI semantics,
 // never production-provider authorization or deployed persistence.

@@ -16,6 +16,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -190,13 +191,43 @@ export class CasesPageComponent {
   protected readonly queryParams = toSignal(this.route.queryParamMap, {
     initialValue: this.route.snapshot.queryParamMap,
   });
+  protected readonly caseOperationsAvailable = computed(() =>
+    this.scope.detectiveRoutesOpen(),
+  );
+  private readonly loadedStateIdentity = signal<string | undefined>(undefined);
+  protected readonly hasReadOnlyCases = computed(
+    () =>
+      !this.caseOperationsAvailable() &&
+      !this.loading() &&
+      !!this.state()?.capabilities.canRead &&
+      !!this.state()?.cases.length &&
+      !!this.pageIdentity() &&
+      this.loadedStateIdentity() === this.pageIdentity() &&
+      this.pageIdentity() === this.activeScopeIdentity,
+  );
+  protected currentPageUrl(): string {
+    return this.router.url;
+  }
+  protected readonly scenarioEditId = computed(
+    () => this.queryParams().get('editScenario') || undefined,
+  );
+  private readonly scenarioEditLoadedKey = signal('');
+  private readonly definitionVisit = signal(0);
+  private readonly definitionVisible = signal(true);
+  private readonly definitionSaveToken = signal<symbol | undefined>(undefined);
+  private readonly resumeDefinitionSave = signal<(() => void) | undefined>(
+    undefined,
+  );
+  private enteredOnce = false;
   protected readonly caseId = computed(
     () => this.params().get('caseId') || undefined,
   );
 
   protected readonly pageIdentity = computed(() => {
     const scope = this.scope.identity();
-    return scope ? JSON.stringify([scope, this.caseId()]) : undefined;
+    return scope
+      ? JSON.stringify([scope, this.caseId(), this.scenarioEditId()])
+      : undefined;
   });
   protected readonly state = signal<DetectiveState | undefined>(undefined);
   protected readonly loading = signal(false);
@@ -221,7 +252,8 @@ export class CasesPageComponent {
     if (!draft.title.trim()) return 'Give the Case a title.';
     return '';
   });
-  private readonly saveErrorRef = viewChild<ElementRef<HTMLElement>>('saveError');
+  private readonly saveErrorRef =
+    viewChild<ElementRef<HTMLElement>>('saveError');
   protected readonly scenarioDraft = signal<InvestigationScenario | undefined>(
     undefined,
   );
@@ -299,6 +331,10 @@ export class CasesPageComponent {
     this.activeScopeIdentity = identity;
     this.draftScopeIdentity = '';
     this.scenarioDraftScopeIdentity = '';
+    this.scenarioEditLoadedKey.set('');
+    this.loadedStateIdentity.set(undefined);
+    this.definitionSaveToken.set(undefined);
+    this.resumeDefinitionSave.set(undefined);
     this.knowledgeSaveAttempt = undefined;
     this.state.set(undefined);
     this.draft.set(undefined);
@@ -348,22 +384,78 @@ export class CasesPageComponent {
     this.error.set('');
     this.message.set('');
   });
+  ionViewWillEnter(): void {
+    if (this.enteredOnce) this.definitionVisit.update((visit) => visit + 1);
+    this.enteredOnce = true;
+    this.definitionVisible.set(true);
+    this.resumeDefinitionSave()?.();
+  }
+  ionViewWillLeave(): void {
+    this.definitionVisible.set(false);
+    this.definitionVisit.update((visit) => visit + 1);
+  }
+  private beginDefinitionSave(identity: string | undefined) {
+    const token = Symbol('definition-save');
+    const visit = this.definitionVisit();
+    this.resumeDefinitionSave.set(undefined);
+    this.definitionSaveToken.set(token);
+    const sameAdmission = () =>
+      !this.destroyRef.destroyed && this.isCurrentScope(identity);
+    const current = () =>
+      sameAdmission() &&
+      this.definitionVisible() &&
+      this.definitionVisit() === visit &&
+      this.definitionSaveToken() === token;
+    return {
+      current,
+      accepted: (settleBaseline: () => void) => {
+        if (!sameAdmission() || this.definitionSaveToken() !== token)
+          return false;
+        // An acknowledged write still owns its submitted baseline after the
+        // cached page leaves. Settle only that baseline on explicit re-entry;
+        // never refresh, close the editor, or navigate from the old visit.
+        const resume = () => {
+          if (this.resumeDefinitionSave() !== resume) return;
+          this.resumeDefinitionSave.set(undefined);
+          if (sameAdmission()) settleBaseline();
+        };
+        this.resumeDefinitionSave.set(resume);
+        if (current()) return true;
+        if (this.definitionVisible()) resume();
+        return false;
+      },
+      finish: () => {
+        if (this.destroyRef.destroyed || this.definitionSaveToken() !== token)
+          return;
+        if (current()) this.resumeDefinitionSave()?.();
+        this.definitionSaveToken.set(undefined);
+        if (this.isCurrentScope(identity)) this.busy.set(false);
+      },
+    };
+  }
   private isCurrentScope(identity: string | undefined): boolean {
     return !!identity && identity === this.pageIdentity();
   }
 
   protected readonly cases = computed(() => {
     const search = this.search().trim().toLowerCase();
-    return this.visibility.activeItems(this.state()?.cases).filter(
-      (item) =>
-        !search ||
-        `${item.id} ${item.title} ${item.status}`
-          .toLowerCase()
-          .includes(search),
-    );
+    return this.visibility
+      .activeItems(this.state()?.cases)
+      .filter(
+        (item) =>
+          !search ||
+          `${item.id} ${item.title} ${item.status}`
+            .toLowerCase()
+            .includes(search),
+      );
   });
-  protected readonly scenarios = computed(() => this.visibility.activeItems(this.state()?.scenarios));
-  protected readonly scenarioSortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly scenarios = computed(() =>
+    this.visibility.activeItems(this.state()?.scenarios),
+  );
+  protected readonly scenarioSortOptions = [
+    SORT_BY_NAME,
+    SORT_BY_NEWEST,
+  ] as const;
   protected readonly scenarioFilter = signal('');
   protected readonly scenarioSort = signal<string>(SORT_BY_NAME.id);
   protected readonly scenarioDirection = signal<ListSortDirection>('asc');
@@ -373,7 +465,12 @@ export class CasesPageComponent {
     return sortByNameOrCreatedAt(
       this.scenarios()
         .filter((scenario) =>
-          matchesListFilter(filter, scenario.title, scenario.id, scenario.description),
+          matchesListFilter(
+            filter,
+            scenario.title,
+            scenario.id,
+            scenario.description,
+          ),
         )
         .map((scenario) => ({
           scenario,
@@ -433,15 +530,17 @@ export class CasesPageComponent {
   );
   protected readonly relevantChecks = computed(() => {
     const context = this.draft()?.context || this.current()?.context || {};
-    return this.visibility.activeItems(this.state()?.checks).filter((check) =>
-      compatibleCaseInputs(check.inputs, context),
-    );
+    return this.visibility
+      .activeItems(this.state()?.checks)
+      .filter((check) => compatibleCaseInputs(check.inputs, context));
   });
   protected readonly relevantScenarios = computed(() => {
     const context = this.draft()?.context || this.current()?.context || {};
-    return this.visibility.activeItems(this.state()?.scenarios).filter((scenario) =>
-      compatibleCaseInputs(scenario.inputs || [], context),
-    );
+    return this.visibility
+      .activeItems(this.state()?.scenarios)
+      .filter((scenario) =>
+        compatibleCaseInputs(scenario.inputs || [], context),
+      );
   });
   protected readonly contextEntries = computed(() =>
     Object.entries(this.draft()?.context || this.current()?.context || {}),
@@ -464,6 +563,7 @@ export class CasesPageComponent {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     this.state.set(undefined);
+    this.loadedStateIdentity.set(undefined);
     this.error.set('');
     if (!context || !identity) return;
     this.loading.set(true);
@@ -471,6 +571,7 @@ export class CasesPageComponent {
       next: (state) => {
         if (!this.isCurrentScope(identity)) return;
         this.state.set(state);
+        this.loadedStateIdentity.set(identity);
         this.loading.set(false);
       },
       error: (error: unknown) => {
@@ -498,7 +599,8 @@ export class CasesPageComponent {
     this.knowledgeEvidence.set([]);
     this.knowledgeFindings.set([]);
     this.handoffProposalId.set('');
-    if (!context || !caseId || !identity) return;
+    if (!context || !caseId || !identity || !this.caseOperationsAvailable())
+      return;
     const incidents = this.client.linkedIncidents(context, caseId).subscribe({
       next: (page) => {
         if (
@@ -610,6 +712,7 @@ export class CasesPageComponent {
   }
 
   protected startNew(): void {
+    if (!this.caseOperationsAvailable() || !this.canWriteDefinitions()) return;
     if (this.scope.context()?.kind === 'cloud') {
       void this.router.navigateByUrl(
         projectPageHref(this.scope.ref(), ['work', 'new']) + '?type=case',
@@ -632,7 +735,47 @@ export class CasesPageComponent {
     });
     this.error.set('');
   }
+  private readonly openScenarioEditor = effect(() => {
+    const id = this.scenarioEditId(),
+      state = this.state(),
+      identity = this.pageIdentity(),
+      visit = this.definitionVisit();
+    if (
+      !this.definitionVisible() ||
+      !id ||
+      !state ||
+      !identity ||
+      this.loading()
+    )
+      return;
+    const key = JSON.stringify([identity, id, visit]);
+    if (key === this.scenarioEditLoadedKey() || !this.canWriteDefinitions())
+      return;
+    const item = state.scenarios.find((scenario) => scenario.id === id);
+    if (!item) return;
+    // An explicit cached return admits this entry once. Keep a dirty/pending
+    // editor intact; an arrival while hidden must never consume the entry.
+    if (this.scenarioDraft()) {
+      this.scenarioEditLoadedKey.set(key);
+      return;
+    }
+    untracked(() => {
+      this.editScenario(item);
+      if (this.scenarioDraft()?.id === id) this.scenarioEditLoadedKey.set(key);
+    });
+  });
+  private canWriteDefinitions(): boolean {
+    return (
+      !this.destroyRef.destroyed &&
+      this.definitionVisible() &&
+      !!this.state()?.capabilities?.canWrite &&
+      !this.loading() &&
+      !this.busy() &&
+      this.pageIdentity() === this.activeScopeIdentity
+    );
+  }
   protected startScenario(): void {
+    if (!this.canWriteDefinitions()) return;
     this.scenarioDraftScopeIdentity = this.pageIdentity() || '';
     this.scenarioDraft.set({
       id: '',
@@ -644,6 +787,8 @@ export class CasesPageComponent {
     });
   }
   protected editScenario(item: InvestigationScenario): void {
+    if (!this.canWriteDefinitions() || !this.state()?.scenarios.includes(item))
+      return;
     this.scenarioDraftScopeIdentity = this.pageIdentity() || '';
     this.scenarioDraft.set(structuredClone(item));
   }
@@ -743,7 +888,12 @@ export class CasesPageComponent {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const item = this.scenarioDraft();
-    if (!context || !item || identity !== this.scenarioDraftScopeIdentity)
+    if (
+      !context ||
+      !item ||
+      identity !== this.scenarioDraftScopeIdentity ||
+      !this.canWriteDefinitions()
+    )
       return;
     if (
       !detectiveSlug.test(item.id) ||
@@ -760,18 +910,36 @@ export class CasesPageComponent {
       );
       return;
     }
+    const save = this.beginDefinitionSave(identity);
     this.busy.set(true);
     this.error.set('');
     try {
       const response = await firstValueFrom(
         this.client.action(context, { type: 'save-scenario', scenario: item }),
       );
-      if (!this.isCurrentScope(identity)) return;
-      if (!response.scenario)
+      if (
+        !response.scenario ||
+        response.scenario.id !== item.id ||
+        !Number.isSafeInteger(response.scenario.version) ||
+        response.scenario.version !== item.version + 1
+      )
         throw new Error('The project store did not return the saved Scenario.');
-      await this.refresh();
-      if (!this.isCurrentScope(identity)) return;
+      const acceptedVersion = response.scenario.version;
+      const settleBaseline = () => {
+        const retained = this.scenarioDraft();
+        if (retained?.id === item.id && retained.version === item.version)
+          this.scenarioDraft.set({ ...retained, version: acceptedVersion });
+      };
+      if (!save.accepted(settleBaseline)) return;
+      await this.refresh(save.current);
+      if (!save.current()) return;
       if (this.scenarioDraft() !== item) {
+        const newer = this.scenarioDraft();
+        if (newer?.id === item.id && newer.version === item.version)
+          this.scenarioDraft.set({
+            ...newer,
+            version: response.scenario.version,
+          });
         this.message.set(
           'The earlier Scenario draft was saved; your newer edits remain open.',
         );
@@ -779,20 +947,23 @@ export class CasesPageComponent {
       }
       this.scenarioDraft.set(undefined);
       this.message.set(`Saved Scenario ${response.scenario.id}.`);
+      await this.router.navigateByUrl(this.scenarioUrl(response.scenario.id), {
+        replaceUrl: item.version === 0,
+      });
     } catch (error) {
-      if (!this.isCurrentScope(identity) || this.scenarioDraft() !== item)
-        return;
+      if (!save.current() || this.scenarioDraft() !== item) return;
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
     } finally {
-      if (this.isCurrentScope(identity)) this.busy.set(false);
+      save.finish();
     }
   }
   protected workHref(item: DetectiveCase): string {
     return projectPageHref(this.scope.ref(), ['work', item.workItemId || '']);
   }
   protected startEdit(): void {
+    if (!this.caseOperationsAvailable() || !this.canWriteDefinitions()) return;
     const item = this.current();
     if (item?.workItemId) {
       void this.router.navigateByUrl(this.workHref(item));
@@ -928,6 +1099,7 @@ export class CasesPageComponent {
   }
 
   private async saveDraft(): Promise<void> {
+    if (!this.caseOperationsAvailable() || !this.canWriteDefinitions()) return;
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const item = this.draft();
@@ -1013,7 +1185,13 @@ export class CasesPageComponent {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const item = this.current();
-    if (!context || !item) return false;
+    if (
+      !context ||
+      !item ||
+      !this.caseOperationsAvailable() ||
+      !this.canWriteDefinitions()
+    )
+      return false;
     this.busy.set(true);
     this.error.set('');
     try {
@@ -1065,33 +1243,81 @@ export class CasesPageComponent {
     return this.updateCase({ status: 'active' }, 'Case reopened.');
   }
   protected async manageCase(): Promise<boolean> {
-    const item = this.current(), ref = this.scope.ref(), identity = this.pageIdentity();
-    if (!item || !ref || !identity || identity !== this.activeScopeIdentity || this.busy()) return false;
-    const object = item.workItemId ? {kind: 'work', id: item.workItemId} : {kind: 'case', id: item.id};
+    const item = this.current(),
+      ref = this.scope.ref(),
+      identity = this.pageIdentity();
+    if (
+      !item ||
+      !ref ||
+      !identity ||
+      identity !== this.activeScopeIdentity ||
+      this.busy()
+    )
+      return false;
+    const object = item.workItemId
+      ? { kind: 'work', id: item.workItemId }
+      : { kind: 'case', id: item.id };
     try {
-      const result = await this.injector.get(ProjectLifecycleService).manage(ref, object, item.title,
-        {scopeCurrent: () => !this.destroyRef.destroyed && this.isCurrentScope(identity) && this.caseId() === item.id && this.current()?.workItemId === item.workItemId});
-      if (!result?.refresh || !this.isCurrentScope(identity) || this.caseId() !== item.id) return false;
-      if (result.action === 'delete') await this.router.navigateByUrl(this.casesUrl(), {replaceUrl: true});
+      const result = await this.injector
+        .get(ProjectLifecycleService)
+        .manage(ref, object, item.title, {
+          scopeCurrent: () =>
+            !this.destroyRef.destroyed &&
+            this.isCurrentScope(identity) &&
+            this.caseId() === item.id &&
+            this.current()?.workItemId === item.workItemId,
+        });
+      if (
+        !result?.refresh ||
+        !this.isCurrentScope(identity) ||
+        this.caseId() !== item.id
+      )
+        return false;
+      if (result.action === 'delete')
+        await this.router.navigateByUrl(this.casesUrl(), { replaceUrl: true });
       else await this.refresh();
       return true;
     } catch {
-      if (this.isCurrentScope(identity)) this.error.set('Project usage could not be opened. Try again.');
+      if (this.isCurrentScope(identity))
+        this.error.set('Project usage could not be opened. Try again.');
       return false;
     }
   }
   protected readonly managingScenario = signal<string | undefined>(undefined);
   protected async manageScenario(item: InvestigationScenario): Promise<void> {
-    const ref = this.scope.ref(), identity = this.pageIdentity();
-    if (!ref || !identity || identity !== this.activeScopeIdentity || !this.scenarios().includes(item) || this.busy() || this.loading() || this.managingScenario() || this.scenarioDraft()) return;
-    const current = () => !this.destroyRef.destroyed && this.isCurrentScope(identity) && this.scenarios().includes(item) && !this.busy() && !this.scenarioDraft();
+    const ref = this.scope.ref(),
+      identity = this.pageIdentity();
+    if (
+      !ref ||
+      !identity ||
+      identity !== this.activeScopeIdentity ||
+      !this.scenarios().includes(item) ||
+      this.busy() ||
+      this.loading() ||
+      this.managingScenario() ||
+      this.scenarioDraft()
+    )
+      return;
+    const current = () =>
+      !this.destroyRef.destroyed &&
+      this.isCurrentScope(identity) &&
+      this.scenarios().includes(item) &&
+      !this.busy() &&
+      !this.scenarioDraft();
     this.managingScenario.set(item.id);
     try {
-      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'scenario', id: item.id}, item.title, {scopeCurrent: current});
+      const result = await this.injector
+        .get(ProjectLifecycleService)
+        .manage(ref, { kind: 'scenario', id: item.id }, item.title, {
+          scopeCurrent: current,
+        });
       if (current() && result?.refresh) await this.refresh();
     } catch {
-      if (current()) this.error.set('Project usage could not be opened. Try again.');
-    } finally { this.managingScenario.set(undefined); }
+      if (current())
+        this.error.set('Project usage could not be opened. Try again.');
+    } finally {
+      this.managingScenario.set(undefined);
+    }
   }
   protected async linkIncident(refOverride?: string): Promise<boolean> {
     const item = this.current();
@@ -1735,6 +1961,8 @@ export class CasesPageComponent {
     return this.caseRuns().find((run) => run.id === id);
   }
   protected async loadOlderRuns(): Promise<void> {
+    if (!this.caseOperationsAvailable() || !this.state()?.capabilities?.canRun)
+      return;
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const state = this.state();
@@ -1761,12 +1989,15 @@ export class CasesPageComponent {
     }
   }
 
-  protected async refresh(): Promise<void> {
+  protected async refresh(current: () => boolean = () => true): Promise<void> {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     if (context) {
       const state = await firstValueFrom(this.client.state(context));
-      if (this.isCurrentScope(identity)) this.state.set(state);
+      if (this.isCurrentScope(identity) && current()) {
+        this.state.set(state);
+        this.loadedStateIdentity.set(identity);
+      }
     }
   }
 }
