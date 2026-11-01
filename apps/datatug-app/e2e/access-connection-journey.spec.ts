@@ -596,7 +596,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const ref = { storeId: 'firestore', ...scope };
     const access = `${projectUrl(ref, 'access')}?connectionId=${scope.connectionId}`;
     const ownerContext = await context();
-    let owner: Page;
+    let owner: Page | undefined;
     pageLifecycle.firstPageAttempted = true;
     try {
       owner = await ownerContext.newPage();
@@ -606,8 +606,8 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
       if (pageLifecycle.firstPageFailure === 'protocol') pageLifecycle.firstPageRPC = pageCreationRPC(error);
       pageLifecycle.connectedAtFailure = browser.isConnected();
       pageLifecycle.contextClosedAtFailure = ownerContext.isClosed();
-      throw new Error('Owned browser page creation failed');
     }
+    if (!owner) throw new Error('Owned browser page creation failed');
     await googleSignIn(owner, 'access-owner@example.test', 'protected_project_owner', (phase) => record(`owner-${phase}`),
       (snapshot) => signIns.push({ attempt: 'owner', ...snapshot }));
     record('owner-signed-in');
