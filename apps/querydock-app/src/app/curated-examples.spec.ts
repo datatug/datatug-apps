@@ -66,7 +66,13 @@ function fixture(datasetPatch = {}, queryPatch = {}) {
 
 describe('immutable curated article snapshots', () => {
   it('attaches bounded expected output only to an exact shipped snapshot identity', () => {
-    const pins = new Set(catalogs.flatMap(([, json]) => Object.values(JSON.parse(json).examples).map((entry) => (entry as { snapshotDigest: string }).snapshotDigest)));
+    const pins = new Set(
+      catalogs.flatMap(([, json]) =>
+        Object.values(JSON.parse(json).examples).map(
+          (entry) => (entry as { snapshotDigest: string }).snapshotDigest,
+        ),
+      ),
+    );
     for (const [pin, lesson] of Object.entries(GUIDANCE)) {
       expect(pins.has(pin)).toBe(true);
       expect(lesson.goal.length).toBeGreaterThan(10);
@@ -78,11 +84,22 @@ describe('immutable curated article snapshots', () => {
       expect(lesson.why).not.toContain('Follow the selected columns');
       expect(lesson.rows.length).toBeLessThanOrEqual(3);
       expect(lesson.rows.length).toBeLessThanOrEqual(lesson.rowCount);
-      expect(lesson.rows.every((row) => row.length === lesson.columns.length)).toBe(true);
+      expect(
+        lesson.rows.every((row) => row.length === lesson.columns.length),
+      ).toBe(true);
     }
     expect(Object.keys(GUIDANCE)).toHaveLength(pins.size);
-    for (const field of ['goal', 'why', 'ruGoal', 'ruWhy', 'tryNext', 'ruTryNext'] as const)
-      expect(new Set(Object.values(GUIDANCE).map((lesson) => lesson[field])).size).toBe(pins.size);
+    for (const field of [
+      'goal',
+      'why',
+      'ruGoal',
+      'ruWhy',
+      'tryNext',
+      'ruTryNext',
+    ] as const)
+      expect(
+        new Set(Object.values(GUIDANCE).map((lesson) => lesson[field])).size,
+      ).toBe(pins.size);
   });
   it('validates every retained catalog, dataset, query and complete snapshot with shared canonicalization', async () => {
     expect(catalogs.length).toBeGreaterThan(0);

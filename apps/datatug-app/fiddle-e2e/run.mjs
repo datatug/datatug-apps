@@ -34,17 +34,30 @@ process.once('SIGTERM', stop);
 try {
   if (process.env.DATATUG_FIDDLE_FEEDBACK_LIVE === '1') {
     if (process.env.CI) {
-      const source = (await readFile('dist/apps/querydock-deploy/tested-source-sha.txt', 'utf8')).trim();
+      const source = (
+        await readFile(
+          'dist/apps/querydock-deploy/tested-source-sha.txt',
+          'utf8',
+        )
+      ).trim();
       if (!/^[a-f0-9]{40}$/.test(source) || source !== process.env.GITHUB_SHA)
-        throw new Error('Feedback candidate must be the production package tested at this workflow SHA');
+        throw new Error(
+          'Feedback candidate must be the production package tested at this workflow SHA',
+        );
       // Playwright clears its outputDir on startup. Keep the owner's start/final
       // observations in a sibling directory so its lifecycle cannot erase them.
-      finishTelemetry = await browserTelemetry((process.env.DATATUG_FIDDLE_E2E_ARTIFACTS ?? 'coverage/apps/datatug-fiddle-feedback-e2e/observations') + '-resources');
+      finishTelemetry = await browserTelemetry(
+        (process.env.DATATUG_FIDDLE_E2E_ARTIFACTS ??
+          'coverage/apps/datatug-fiddle-feedback-e2e/observations') +
+          '-resources',
+      );
     }
     querydock = localWorker('dist/apps/querydock-deploy');
   }
   const origin = (await worker.ready).origin;
-  const querydockOrigin = querydock ? (await querydock.ready).origin : undefined;
+  const querydockOrigin = querydock
+    ? (await querydock.ready).origin
+    : undefined;
   const ready = await fetch(origin + '/fiddle/import');
   if (!ready.ok) throw new Error('Fiddle Worker health check failed');
   console.log(
@@ -64,7 +77,9 @@ try {
       env: {
         ...process.env,
         DATATUG_FIDDLE_E2E_ORIGIN: origin,
-        ...(querydockOrigin ? { QUERYDOCK_FEEDBACK_E2E_ORIGIN: querydockOrigin } : {}),
+        ...(querydockOrigin
+          ? { QUERYDOCK_FEEDBACK_E2E_ORIGIN: querydockOrigin }
+          : {}),
         // Bound WebKit's native core-dependent pools without disabling JIT or Wasm.
         WTF_numberOfProcessorCores: '2',
       },

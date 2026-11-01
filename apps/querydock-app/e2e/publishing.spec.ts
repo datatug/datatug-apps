@@ -192,25 +192,57 @@ function canonical(value: unknown): string {
     );
   return JSON.stringify(value);
 }
-test('publishing: two explicit saved revisions compare additions and removals without replacing local SQL', async ({ page, context, baseURL }) => {
+test('publishing: two explicit saved revisions compare additions and removals without replacing local SQL', async ({
+  page,
+  context,
+  baseURL,
+}) => {
   if (!baseURL) throw new Error('Owned candidate origin required');
   const requests = await observe(context, baseURL);
-  const target = { ...snapshot, title: 'Target saved revision', queries: [{ id: 'new', name: 'New published query', sql: 'SELECT 2 AS saved_target;', parameters: {} }], activeQueryId: 'new' };
+  const target = {
+    ...snapshot,
+    title: 'Target saved revision',
+    queries: [
+      {
+        id: 'new',
+        name: 'New published query',
+        sql: 'SELECT 2 AS saved_target;',
+        parameters: {},
+      },
+    ],
+    activeQueryId: 'new',
+  };
   await context.route(`**/api/querydock/fiddles/${id}**`, (route) => {
     const path = new URL(route.request().url()).pathname;
     const revision = path.endsWith('/revisions/1') ? 1 : 2;
     const value = revision === 1 ? snapshot : target;
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id, revision, digest: createHash('sha256').update(canonical(value)).digest('hex'), snapshot: value }) });
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id,
+        revision,
+        digest: createHash('sha256').update(canonical(value)).digest('hex'),
+        snapshot: value,
+      }),
+    });
   });
   await page.goto(`/sql/${id}/1`);
   const query = page.getByRole('textbox', { name: 'Query', exact: true });
   await expect(query).toHaveText(snapshot.queries[0].sql);
   await query.fill('SELECT 999 AS keep_local_draft;');
-  await page.getByRole('button', { name: 'Revision history', exact: true }).click();
-  const panel = page.getByRole('region', { name: 'Revision comparison', exact: true });
+  await page
+    .getByRole('button', { name: 'Revision history', exact: true })
+    .click();
+  const panel = page.getByRole('region', {
+    name: 'Revision comparison',
+    exact: true,
+  });
   await panel.getByLabel('Base revision', { exact: true }).selectOption('1');
   await panel.getByLabel('Target revision', { exact: true }).selectOption('2');
-  await panel.getByRole('button', { name: 'Compare saved revisions', exact: true }).click();
+  await panel
+    .getByRole('button', { name: 'Compare saved revisions', exact: true })
+    .click();
   await expect(panel).toContainText('Revision 1 → Revision 2');
   await expect(panel).toContainText('query one · SQL · removed');
   await expect(panel).toContainText('query new · SQL · added');
@@ -297,7 +329,10 @@ test('publishing: an edited public Clone survives reload as the active complete 
   await page.goto(`/sql/${id}/2`);
   const query = page.getByRole('textbox', { name: 'Query', exact: true });
   await expect(query).toHaveText(snapshot.queries[0].sql);
-  await page.getByTestId('snippet-actions').getByRole('button', { name: 'Clone', exact: true }).click();
+  await page
+    .getByTestId('snippet-actions')
+    .getByRole('button', { name: 'Clone', exact: true })
+    .click();
   await expect(
     page.getByText('Created a local fork. No online write was performed.', {
       exact: true,

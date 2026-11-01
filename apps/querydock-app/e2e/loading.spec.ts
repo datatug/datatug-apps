@@ -5,7 +5,10 @@ const versions = {
   sqlite: '3.54.1',
   duckdb: '1.5.4',
 } as const;
-test('engine loading: failed download offers an explicit retry with the complete SQL draft preserved', async ({ page, context }) => {
+test('engine loading: failed download offers an explicit retry with the complete SQL draft preserved', async ({
+  page,
+  context,
+}) => {
   await page.setViewportSize({ width: 390, height: 664 });
   let refused = false;
   await context.route('**/*.wasm', (route) => {
@@ -20,15 +23,27 @@ test('engine loading: failed download offers an explicit retry with the complete
   const sql = 'SELECT 33 AS preserved_after_download_failure;';
   await query.fill(sql);
   await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
-  const retry = page.getByRole('button', { name: 'Retry engine startup', exact: true });
+  const retry = page.getByRole('button', {
+    name: 'Retry engine startup',
+    exact: true,
+  });
   await expect(retry).toBeVisible({ timeout: 65_000 });
-  await expect(page.locator('.results-card')).toContainText('Your SQL and seed data are preserved.');
+  await expect(page.locator('.results-card')).toContainText(
+    'Your SQL and seed data are preserved.',
+  );
   await page.getByRole('tab', { name: 'Editors', exact: true }).click();
   await expect(query).toHaveText(sql);
-  await page.locator('.mobile-workspace-navigation').getByRole('tab', { name: 'Results', exact: true }).click();
+  await page
+    .locator('.mobile-workspace-navigation')
+    .getByRole('tab', { name: 'Results', exact: true })
+    .click();
   await retry.click();
-  await expect(page.locator('.result-summary')).toContainText('1 rows', { timeout: 65_000 });
-  await expect(page.locator('.ag-cell[col-id=c0]').filter({ hasText: /^33$/ })).toBeVisible();
+  await expect(page.locator('.result-summary')).toContainText('1 rows', {
+    timeout: 65_000,
+  });
+  await expect(
+    page.locator('.ag-cell[col-id=c0]').filter({ hasText: /^33$/ }),
+  ).toBeVisible();
   await expect(retry).toHaveCount(0);
   await page.getByRole('tab', { name: 'Editors', exact: true }).click();
   await expect(query).toHaveText(sql);
@@ -126,9 +141,17 @@ for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
         contentType: 'image/png',
       });
       await page.locator('[data-action=cancel-results]').click();
-      await expect(page.locator('.engine-progress[role=status]')).toHaveCount(0);
+      await expect(page.locator('.engine-progress[role=status]')).toHaveCount(
+        0,
+      );
       await expect(page.locator('.footer-run')).toBeEnabled();
-      await expect(page.getByRole('textbox', { name: ru ? 'Запрос' : 'Query', exact: true, includeHidden: true })).toHaveText(slow);
+      await expect(
+        page.getByRole('textbox', {
+          name: ru ? 'Запрос' : 'Query',
+          exact: true,
+          includeHidden: true,
+        }),
+      ).toHaveText(slow);
       release();
       await page.locator('.footer-run').click();
       await expect(page.locator('.engine-progress[role=status]')).toContainText(
@@ -136,8 +159,11 @@ for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
         { timeout: 65000 },
       );
       await page.keyboard.press('Escape');
-      await expect(page.locator('.engine-progress[role=status]')).toHaveCount(0);
-      if (ru) await page.getByRole('tab', { name: 'Редакторы', exact: true }).click();
+      await expect(page.locator('.engine-progress[role=status]')).toHaveCount(
+        0,
+      );
+      if (ru)
+        await page.getByRole('tab', { name: 'Редакторы', exact: true }).click();
       await page
         .getByRole('textbox', { name: ru ? 'Запрос' : 'Query', exact: true })
         .fill('SELECT 1 AS recovered;');
@@ -148,7 +174,9 @@ for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
           timeout: 65000,
         },
       );
-      await expect(page.locator('.engine-progress[role=status]')).toHaveCount(0);
+      await expect(page.locator('.engine-progress[role=status]')).toHaveCount(
+        0,
+      );
     } finally {
       release();
     }

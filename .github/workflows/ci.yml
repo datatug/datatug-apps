@@ -27,7 +27,13 @@ on:
         description: Also run one conditional lane
         type: choice
         default: none
-        options: [none, github-live-smoke, demo-sqlite-adventureworks, e2e-postgres-ovdb]
+        options:
+          [
+            none,
+            github-live-smoke,
+            demo-sqlite-adventureworks,
+            e2e-postgres-ovdb,
+          ]
 
 permissions:
   actions: read

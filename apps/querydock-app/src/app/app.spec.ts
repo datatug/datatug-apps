@@ -199,18 +199,28 @@ function feedbackSdkHarness() {
 describe('public revision comparison without draft replacement', () => {
   it('keeps Cancel reachable in mobile Results during initialization and fences cancelled completion before the next run', async () => {
     const { component, controller, fixture, run } = await mounted();
-    const view = fixture.debugElement.query(By.directive(LocalWorkspaceComponent)).componentInstance as LocalWorkspaceComponent;
+    const view = fixture.debugElement.query(
+      By.directive(LocalWorkspaceComponent),
+    ).componentInstance as LocalWorkspaceComponent;
     const held = deferred<QueryDockRunResult>();
     run.mockImplementationOnce(() => held.promise);
-    controller.updateQuery((query) => ({ ...query, sql: 'SELECT 88 AS preserved_on_cancel;' }));
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 88 AS preserved_on_cancel;',
+    }));
     await fixture.whenStable();
     view.mobile.set(true);
     const execution = view.quickRun();
     await fixture.whenStable();
     expect(controller.phase()).toBe('initializing');
     expect(view.workspacePane()).toBe('results');
-    expect((fixture.nativeElement.querySelector('.workbench') as HTMLElement).style.display).toBe('none');
-    const cancel = fixture.nativeElement.querySelector('[data-action="cancel-results"]') as HTMLElement;
+    expect(
+      (fixture.nativeElement.querySelector('.workbench') as HTMLElement).style
+        .display,
+    ).toBe('none');
+    const cancel = fixture.nativeElement.querySelector(
+      '[data-action="cancel-results"]',
+    ) as HTMLElement;
     expect(cancel).not.toBeNull();
     const generation = controller.executionGeneration;
     cancel.click();
@@ -219,7 +229,15 @@ describe('public revision comparison without draft replacement', () => {
     expect(controller.executionGeneration).toBeGreaterThan(generation);
     expect(controller.query().sql).toBe('SELECT 88 AS preserved_on_cancel;');
     expect(view.workspacePane()).toBe('results');
-    held.resolve({ engine: 'postgres', engineVersion: '18.6', columns: [], rows: [], durationMs: 1, changes: 0, truncated: false });
+    held.resolve({
+      engine: 'postgres',
+      engineVersion: '18.6',
+      columns: [],
+      rows: [],
+      durationMs: 1,
+      changes: 0,
+      truncated: false,
+    });
     await execution;
     expect(controller.result()).toBeNull();
     await view.quickRun();
@@ -231,7 +249,10 @@ describe('public revision comparison without draft replacement', () => {
   it('opens guided examples locally without running and keeps the preceding draft on return', async () => {
     const { component, controller, fixture, run } = await mounted();
     const original = controller.drafts.workspace().activeFiddleId;
-    controller.updateQuery((query) => ({ ...query, sql: 'SELECT 77 AS keep_my_draft;' }));
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 77 AS keep_my_draft;',
+    }));
     await fixture.whenStable();
     component.openExample('quiet-ports');
     await fixture.whenStable();
@@ -248,19 +269,53 @@ describe('public revision comparison without draft replacement', () => {
     const { component, controller, fixture } = await mounted();
     const id = 'publication_abcdefghijklmnop';
     const digest = await snapshotDigest(SAMPLE_SNAPSHOT);
-    const source = { id, revision: 2, digest, canonicalUrl: `https://querydock.run/sql/${id}/2` };
+    const source = {
+      id,
+      revision: 2,
+      digest,
+      canonicalUrl: `https://querydock.run/sql/${id}/2`,
+    };
     const localId = controller.drafts.workspace().activeFiddleId;
-    component.publication.metadata.set({ [localId]: { source, forkedFrom: { id, revision: 2 }, receipts: {}, attempts: [], deletions: [] } });
-    controller.updateQuery((query) => ({ ...query, sql: 'SELECT 22 AS local_only;' }));
+    component.publication.metadata.set({
+      [localId]: {
+        source,
+        forkedFrom: { id, revision: 2 },
+        receipts: {},
+        attempts: [],
+        deletions: [],
+      },
+    });
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 22 AS local_only;',
+    }));
     await fixture.whenStable();
     const before = exportSnapshot(controller.snapshot());
-    const target = { ...SAMPLE_SNAPSHOT, queries: [{ id: 'published_new', name: 'Published addition', sql: 'SELECT 55 AS published_only;', parameters: {} }], activeQueryId: 'published_new' };
+    const target = {
+      ...SAMPLE_SNAPSHOT,
+      queries: [
+        {
+          id: 'published_new',
+          name: 'Published addition',
+          sql: 'SELECT 55 AS published_only;',
+          parameters: {},
+        },
+      ],
+      activeQueryId: 'published_new',
+    };
     const targetDigest = await snapshotDigest(target);
-    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(init?.method).toBe('GET');
-      const isBase = String(input).endsWith('/revisions/1');
-      return Response.json({ id, revision: isBase ? 1 : 3, digest: isBase ? digest : targetDigest, snapshot: isBase ? SAMPLE_SNAPSHOT : target });
-    });
+    const fetcher = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.method).toBe('GET');
+        const isBase = String(input).endsWith('/revisions/1');
+        return Response.json({
+          id,
+          revision: isBase ? 1 : 3,
+          digest: isBase ? digest : targetDigest,
+          snapshot: isBase ? SAMPLE_SNAPSHOT : target,
+        });
+      },
+    );
     vi.stubGlobal('fetch', fetcher);
     await component.revisionHistory();
     expect(component.revisionNumbers()).toEqual([1, 2, 3]);
@@ -268,17 +323,38 @@ describe('public revision comparison without draft replacement', () => {
     component.selectComparisonRevision('3', 'after');
     await component.revisionHistory(true);
     await fixture.whenStable();
-    expect(component.comparison()?.changes.some((change) => change.after.includes('published_only') && change.kind === 'added')).toBe(true);
-    expect(component.comparison()?.changes.some((change) => change.kind === 'removed')).toBe(true);
+    expect(
+      component
+        .comparison()
+        ?.changes.some(
+          (change) =>
+            change.after.includes('published_only') && change.kind === 'added',
+        ),
+    ).toBe(true);
+    expect(
+      component
+        .comparison()
+        ?.changes.some((change) => change.kind === 'removed'),
+    ).toBe(true);
     expect(JSON.stringify(component.comparison())).not.toContain('local_only');
-    expect(component.comparison()).toMatchObject({ beforeRevision: 1, afterRevision: 3, publicationId: id });
+    expect(component.comparison()).toMatchObject({
+      beforeRevision: 1,
+      afterRevision: 3,
+      publicationId: id,
+    });
     expect(exportSnapshot(controller.snapshot())).toBe(before);
-    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([`/api/querydock/fiddles/${id}`, `/api/querydock/fiddles/${id}/revisions/1`, `/api/querydock/fiddles/${id}/revisions/3`]);
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
+      `/api/querydock/fiddles/${id}`,
+      `/api/querydock/fiddles/${id}/revisions/1`,
+      `/api/querydock/fiddles/${id}/revisions/3`,
+    ]);
     for (const [, init] of fetcher.mock.calls) {
       expect(init).toMatchObject({ method: 'GET', credentials: 'omit' });
       expect(init?.body).toBeUndefined();
     }
-    const anchor = fixture.nativeElement.querySelector('[data-testid="clone-source"] a') as HTMLAnchorElement;
+    const anchor = fixture.nativeElement.querySelector(
+      '[data-testid="clone-source"] a',
+    ) as HTMLAnchorElement;
     expect(anchor.getAttribute('href')).toBe(`/sql/${id}/2`);
     expect(fixture.nativeElement.textContent).toContain('Revision 1');
     expect(fixture.nativeElement.textContent).toContain('Revision 3');
@@ -286,26 +362,52 @@ describe('public revision comparison without draft replacement', () => {
     await component.revisionHistory(true);
     await fixture.whenStable();
     expect(component.comparison()?.changedFields).toBe(0);
-    expect(fixture.nativeElement.textContent).toContain('The saved snapshots are unchanged.');
+    expect(fixture.nativeElement.textContent).toContain(
+      'The saved snapshots are unchanged.',
+    );
     expect(exportSnapshot(controller.snapshot())).toBe(before);
   });
   it('fences a delayed read after an edit and makes missing revisions retryable without data loss', async () => {
     const { component, controller, fixture } = await mounted();
-    const id = 'publication_abcdefghijklmnop', digest = await snapshotDigest(SAMPLE_SNAPSHOT);
+    const id = 'publication_abcdefghijklmnop',
+      digest = await snapshotDigest(SAMPLE_SNAPSHOT);
     const localId = controller.drafts.workspace().activeFiddleId;
-    component.publication.metadata.set({ [localId]: { source: { id, revision: 1, digest, canonicalUrl: `https://querydock.run/sql/${id}/1` }, receipts: {}, attempts: [], deletions: [] } });
+    component.publication.metadata.set({
+      [localId]: {
+        source: {
+          id,
+          revision: 1,
+          digest,
+          canonicalUrl: `https://querydock.run/sql/${id}/1`,
+        },
+        receipts: {},
+        attempts: [],
+        deletions: [],
+      },
+    });
     await fixture.whenStable();
     const pending = deferred<Response>();
-    vi.stubGlobal('fetch', vi.fn(() => pending.promise));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => pending.promise),
+    );
     const read = component.revisionHistory();
-    controller.updateQuery((query) => ({ ...query, sql: 'SELECT 44 AS changed_during_read;' }));
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 44 AS changed_during_read;',
+    }));
     await fixture.whenStable();
-    pending.resolve(Response.json({ id, revision: 1, digest, snapshot: SAMPLE_SNAPSHOT }));
+    pending.resolve(
+      Response.json({ id, revision: 1, digest, snapshot: SAMPLE_SNAPSHOT }),
+    );
     await read;
     expect(component.historyOpen()).toBe(false);
     expect(component.comparison()).toBeNull();
     expect(controller.query().sql).toContain('changed_during_read');
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 404 })),
+    );
     await component.revisionHistory();
     expect(component.historyBusy()).toBe(false);
     expect(component.historyError()).toContain('Revision unavailable');
@@ -313,25 +415,55 @@ describe('public revision comparison without draft replacement', () => {
   });
   it('discards a late target payload after selector or publication context changes', async () => {
     const { component, controller, fixture } = await mounted();
-    const id = 'publication_abcdefghijklmnop', digest = await snapshotDigest(SAMPLE_SNAPSHOT);
+    const id = 'publication_abcdefghijklmnop',
+      digest = await snapshotDigest(SAMPLE_SNAPSHOT);
     const localId = controller.drafts.workspace().activeFiddleId;
-    const metadata = { source: { id, revision: 1, digest, canonicalUrl: `https://querydock.run/sql/${id}/1` }, receipts: {}, attempts: [], deletions: [] };
+    const metadata = {
+      source: {
+        id,
+        revision: 1,
+        digest,
+        canonicalUrl: `https://querydock.run/sql/${id}/1`,
+      },
+      receipts: {},
+      attempts: [],
+      deletions: [],
+    };
     component.publication.metadata.set({ [localId]: metadata });
     await fixture.whenStable();
-    const envelope = (revision: number) => Response.json({ id, revision, digest, snapshot: SAMPLE_SNAPSHOT });
+    const envelope = (revision: number) =>
+      Response.json({ id, revision, digest, snapshot: SAMPLE_SNAPSHOT });
     for (const action of ['selection', 'publication']) {
-      const target = deferred<Response>(), requested = deferred<void>();
-      vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
-        if (String(path).endsWith('/revisions/3')) { requested.resolve(); return target.promise; }
-        return envelope(String(path).endsWith('/revisions/1') ? 1 : 3);
-      }));
+      const target = deferred<Response>(),
+        requested = deferred<void>();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (path: RequestInfo | URL) => {
+          if (String(path).endsWith('/revisions/3')) {
+            requested.resolve();
+            return target.promise;
+          }
+          return envelope(String(path).endsWith('/revisions/1') ? 1 : 3);
+        }),
+      );
       await component.revisionHistory();
       component.selectComparisonRevision('1', 'before');
       component.selectComparisonRevision('3', 'after');
       const comparison = component.revisionHistory(true);
       await requested.promise;
-      if (action === 'selection') component.selectComparisonRevision('2', 'after');
-      else component.publication.metadata.set({ [localId]: { ...metadata, source: { ...metadata.source, revision: 2, canonicalUrl: `https://querydock.run/sql/${id}/2` } } });
+      if (action === 'selection')
+        component.selectComparisonRevision('2', 'after');
+      else
+        component.publication.metadata.set({
+          [localId]: {
+            ...metadata,
+            source: {
+              ...metadata.source,
+              revision: 2,
+              canonicalUrl: `https://querydock.run/sql/${id}/2`,
+            },
+          },
+        });
       target.resolve(envelope(3));
       await comparison;
       expect(component.comparison()).toBeNull();
@@ -1152,7 +1284,9 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
   it('keeps an unchanged curated pin, then moves a durable edited copy to the local reload route', async () => {
     const { fixture, component, controller, repository, run } = await curated();
     // Assert projected DOM, not just the lesson metadata signal.
-    const guidance = fixture.nativeElement.querySelector('.lesson-guidance') as HTMLElement;
+    const guidance = fixture.nativeElement.querySelector(
+      '.lesson-guidance',
+    ) as HTMLElement;
     expect(guidance).not.toBeNull();
     expect(guidance.textContent).toContain('Inspect every match');
     expect(guidance.textContent).toContain('412 rows');

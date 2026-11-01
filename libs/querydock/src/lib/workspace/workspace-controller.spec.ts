@@ -209,7 +209,10 @@ describe('engine initialization presentation phase', () => {
   it('retains the full edited snapshot after startup failure and retries it in a new execution generation', async () => {
     const { controller, requests, pending, disposed } = setup();
     await controller.initialize();
-    controller.updateQuery((query) => ({ ...query, sql: 'SELECT :minimum AS kept;' }));
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT :minimum AS kept;',
+    }));
     const before = exportSnapshot(controller.snapshot());
     const first = controller.run();
     const generation = controller.executionGeneration;

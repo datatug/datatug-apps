@@ -384,7 +384,11 @@ describe('local runtime phase observer', () => {
       expect(onPhase.mock.calls).toEqual([['initializing'], ['preparing']]);
       expect(workers[0].requests[1].op).toBe('run');
       workers[0].emit({ op: 'executing', generation: workers[0].generation });
-      expect(onPhase.mock.calls).toEqual([['initializing'], ['preparing'], ['running']]);
+      expect(onPhase.mock.calls).toEqual([
+        ['initializing'],
+        ['preparing'],
+        ['running'],
+      ]);
       workers[0].complete();
       await pending;
       controller.dispose();

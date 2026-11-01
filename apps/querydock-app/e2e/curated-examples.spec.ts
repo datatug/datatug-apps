@@ -35,7 +35,9 @@ test('curated: immutable article JOIN opens its pinned complete input and execut
   expect(new URL(page.url()).pathname).toBe(path);
   expect(workers).toBe(0);
   await expect(page.locator('.lesson-guidance')).toContainText('412 rows');
-  await expect(page.locator('.lesson-guidance')).toContainText('Inspect every match');
+  await expect(page.locator('.lesson-guidance')).toContainText(
+    'Inspect every match',
+  );
   await page.getByRole('button', { name: /^Run/ }).click();
   await expect(page.locator('sneat-datatug-results-grid')).toContainText(
     'Luís',
@@ -92,7 +94,9 @@ test('curated: an edited parameterized copy survives reload and executes its com
   );
 });
 
-test('curated: the exact pinned JOIN renders its Russian goal, explanation and suggested edit without running', async ({ page }) => {
+test('curated: the exact pinned JOIN renders its Russian goal, explanation and suggested edit without running', async ({
+  page,
+}) => {
   let workers = 0;
   page.on('worker', () => workers++);
   await page.goto(path);
