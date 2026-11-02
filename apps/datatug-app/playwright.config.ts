@@ -48,6 +48,8 @@ export default defineConfig({
     'postmortem.spec.ts',
     'postmortem-origins.spec.ts',
     'postmortem-security.spec.ts',
+    'space-access-real.spec.ts', // Actual Cloud host + native emulator fixture: dedicated e2e-space-access-real.
+    'teams.spec.ts', // Isolated Teams Auth/Firestore and mock API contract journey.
     'watch-cloud.spec.ts', // Own isolated Firebase ports and app build: e2e-watch-cloud.
     'project-ai.spec.ts',
     'checkout-provider.spec.ts',

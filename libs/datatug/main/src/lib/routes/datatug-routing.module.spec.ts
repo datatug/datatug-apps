@@ -21,6 +21,73 @@ import {
 } from '../core/datatug-routing-params';
 
 describe('datatugRoutes', () => {
+  it('registers cold team links and admits cloud project Teams pages', async () => {
+    expect(
+      datatugRoutes.find((route) => route.path === 'teams')?.loadComponent,
+    ).toBeTruthy();
+    expect(
+      datatugRoutes.find((route) => route.path === 'team/:teamId')
+        ?.loadComponent,
+    ).toBeTruthy();
+    const route = datatugRoutes.find(
+      (candidate) =>
+        candidate.path === 'space/:spaceId/store/:storeId/project/:projectId',
+    );
+    const guard = route?.canMatch?.[0] as (
+      route: Route | undefined,
+      segments: UrlSegment[],
+    ) => boolean;
+    expect(
+      guard(
+        route,
+        [
+          'space',
+          'owning_space',
+          'store',
+          'firestore',
+          'project',
+          'p',
+          'teams',
+        ].map((part) => new UrlSegment(part, {})),
+      ),
+    ).toBe(true);
+    expect(
+      guard(
+        route,
+        [
+          'space',
+          'owning_space',
+          'store',
+          'firestore',
+          'project',
+          'p',
+          'menu',
+        ].map((part) => new UrlSegment(part, {})),
+      ),
+    ).toBe(true);
+    expect(
+      guard(
+        route,
+        [
+          'space',
+          'owning_space',
+          'store',
+          'firestore',
+          'project',
+          'p',
+          'menu',
+          'teams',
+          'access',
+        ].map((part) => new UrlSegment(part, {})),
+      ),
+    ).toBe(true);
+    expect(
+      route?.children?.find((child) => child.path === 'teams')?.redirectTo,
+    ).toBe('menu');
+    expect(
+      route?.children?.find((child) => child.path === 'menu')?.loadComponent,
+    ).toBeTruthy();
+  });
   it('uses one composed auth-then-access guard for hosted Cloud Logging', async () => {
     const route = datatugRoutes.find(
       (candidate) => candidate.path === 'my/cloud-logs',
@@ -126,6 +193,10 @@ describe('datatugRoutes', () => {
       '',
       'overview',
       'environments',
+      'teams/access',
+      'teams',
+      'menu/teams/access',
+      'menu',
       'share',
       'sources/:sourceId',
       'shipping',

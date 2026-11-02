@@ -73,6 +73,18 @@ describe('ProjectContextMenuComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('has no project Teams destination and preserves a cloud project owning Space in its target', () => {
+    component.project = {
+      ref: { storeId: 'firestore', projectId: 'p', spaceID: 'owner_space' },
+    };
+    expect(
+      component.projTopLevelPages.some((page) => (page.path as string) === 'teams'),
+    ).toBe(false);
+    expect(component.projectPageUrl('menu')).toBe(
+      '/space/owner_space/store/firestore/project/p/menu',
+    );
+  });
+
   it.each([
     [
       { storeId: 'localhost:8989', projectId: 'p1' },

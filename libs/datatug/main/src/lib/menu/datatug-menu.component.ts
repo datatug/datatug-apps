@@ -1,9 +1,16 @@
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
-import { NavigationEnd, Router } from '@angular/router';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { AnalyticsService, ErrorLogger, IErrorLogger } from '@sneat/core';
 import { Subject } from 'rxjs';
 import { filter, takeUntil } from 'rxjs/operators';
-import { IonButton, IonCard } from '@ionic/angular';
+import {
+  IonButton,
+  IonCard,
+  IonItem,
+  IonItemDivider,
+  IonLabel,
+  IonMenuToggle,
+} from '@ionic/angular';
 import { AppVersionComponent } from '@sneat/components';
 import {
   ImproveItFeedbackTrigger,
@@ -34,6 +41,11 @@ import { DatatugAuthMenuItemComponent } from './datatug-auth-menu-item.component
   imports: [
     IonButton,
     IonCard,
+    IonItemDivider,
+    IonLabel,
+    IonItem,
+    IonMenuToggle,
+    RouterLink,
     DatatugAuthMenuItemComponent,
     DatatugCoreModule,
     DatatugServicesStoreModule,
