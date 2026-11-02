@@ -82,9 +82,11 @@
         />
       }
       <sneat-datatug-project-share-action [projectRef]="project()?.ref" />
+      <!-- A DataTug Cloud project has Manage access on each row of its Databases tab; other Space projects list none. -->
       @if (
         sectionHref().access &&
         spaceOverview() &&
+        !cloudProject() &&
         metadataState() === 'available'
       ) {
         <ion-button

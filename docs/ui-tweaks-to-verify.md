@@ -14,7 +14,9 @@ Temporary checklist for the `ui-tweaks-home-overview` branch; delete it before l
 
 ## Project overview
 
-- [ ] One wrapping row holds the Store and Branch badges, Share, Data access, Public data lookup and the CodeGrapher button; none takes a whole line.
+- [ ] One wrapping row holds the Store and Branch badges, Share, Public data lookup and the CodeGrapher button; none takes a whole line.
+- [ ] Each row on the Databases tab of a DataTug Cloud project has Manage access, which opens Data access with that connection selected and does not open the tables.
+- [ ] Space projects without a Databases list (`dedicatedSpace` false) keep a Data access button in the action row.
 - [ ] Share is no longer pinned to the right edge.
 - [ ] CodeGrapher's follow-up content (Download, messages, publish form) still lays out properly in that row after opening a graph.
 - [ ] Space badge is gone; the Access badge sits beside the title in the header. Check a long title on a phone.

@@ -59,8 +59,8 @@ export const WALKTHROUGH_SESSION_HOST_LOADER = new InjectionToken<
 >('WALKTHROUGH_SESSION_HOST_LOADER', {
   providedIn: 'root',
   factory: () => () =>
-    import('@sneat/datatug-main/app-runtime').then(
-      (module) => module.loadWalkthroughSessionHost(),
+    import('@sneat/datatug-main/app-runtime').then((module) =>
+      module.loadWalkthroughSessionHost(),
     ),
 });
 

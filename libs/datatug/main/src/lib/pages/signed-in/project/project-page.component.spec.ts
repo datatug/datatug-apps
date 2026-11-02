@@ -1363,7 +1363,12 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     expect(doubles.logError).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])(
+  it('moves Data access to the database rows of a DataTug Cloud project', async () => {
+    const { fixture } = await createSpacePage();
+    expect(fixture.nativeElement.querySelector('.data-access-link')).toBeNull();
+  });
+
+  it.each([false])(
     'keeps Data access reachable in the same Space/project for dedicatedSpace=%s',
     async (dedicatedSpace) => {
       const { fixture } = await createSpacePage(undefined, {
