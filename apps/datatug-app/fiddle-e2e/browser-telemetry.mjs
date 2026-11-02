@@ -1,6 +1,7 @@
 /** Cgroup observations for the owned Linux CI browser phase; no process control or daemon. */
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { linuxPressure, assertNoPressure } from './linux-pressure.mjs';
 
 export async function browserTelemetry(directory) {
   await mkdir(directory, { recursive: true });
@@ -10,22 +11,14 @@ export async function browserTelemetry(directory) {
     last,
     error,
     count = 0;
+  const monitor = await linuxPressure();
   const sample = async (event) => {
-    const cgroup = {};
-    for (const name of [
-      'memory.events',
-      'pids.events',
-      'memory.current',
-      'memory.peak',
-      'pids.current',
-      'pids.peak',
-    ])
-      cgroup[name] = (await readFile('/sys/fs/cgroup/' + name, 'utf8')).trim();
+    const pressure = await monitor.sample();
     const record = {
       event,
       utc: new Date().toISOString(),
       monotonicNs: process.hrtime.bigint().toString(),
-      cgroup,
+      pressure,
       sequence: count++,
     };
     first ??= record;
@@ -46,24 +39,6 @@ export async function browserTelemetry(directory) {
     await pending;
     await sample(exitCode === 0 ? 'normal-exit' : 'failed-exit');
     if (error) throw error;
-    for (const name of ['memory.events', 'pids.events']) {
-      const counters = (record) =>
-        Object.fromEntries(
-          record.cgroup[name].split('\n').map((line) => {
-            const match = /^([a-z_]+) (\d+)$/.exec(line);
-            if (!match) throw new Error('Malformed resource counter');
-            return [match[1], Number(match[2])];
-          }),
-        );
-      const before = counters(first),
-        after = counters(last);
-      for (const key of name === 'memory.events'
-        ? ['max', 'oom', 'oom_kill', 'oom_group_kill']
-        : ['max'])
-        if ((after[key] ?? 0) !== (before[key] ?? 0))
-          throw new Error(
-            'Browser phase resource pressure: ' + name + '/' + key,
-          );
-    }
+    assertNoPressure(first.pressure, last.pressure);
   };
 }
