@@ -115,6 +115,13 @@
         "command": "tsc -p apps/querydock-app/tsconfig.e2e.json"
       }
     },
+    "e2e-query-graph": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node node_modules/@playwright/test/cli.js test -c apps/querydock-app/graph-acceptance/playwright.config.ts"
+      }
+    },
     "package-deploy": {
       "executor": "nx:run-commands",
       "dependsOn": ["build"],

@@ -903,6 +903,13 @@
           </div>
         </div>
       </div>
+      @if (c.workspace.ready()) {
+        <datatug-query-graph-panel
+          [analysisInput]="graphInput()"
+          [locale]="c.locale()"
+          [theme]="graphTheme()"
+        />
+      }
       <ion-card
         #resultsCard
         class="results-card"

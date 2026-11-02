@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { localWorker } from './local.mjs';
-test('feedback CSP allows only the widget script and frame on ordinary documents', async () => {
+test('document CSP admits the widget and exact graph receiver while embeds stay isolated', async () => {
   const { createHandler } = await import('./serve.mjs');
   const handler = createHandler();
   const env = { ASSETS: { fetch: async () => new Response('<html></html>') } };
@@ -18,6 +18,7 @@ test('feedback CSP allows only the widget script and frame on ordinary documents
       /frame-src 'self' https:\/\/auth.sneat.co https:\/\/improveit.now/,
     );
     assert.doesNotMatch(policy, /connect-src [^;]*improveit/);
+    assert.match(policy, /frame-src [^;]* https:\/\/codegrapher\.dev;/);
     assert.doesNotMatch(policy, /https:\/\/\*|['"]unsafe-eval['"]/);
   }
   const embed = await handler.fetch(
@@ -26,7 +27,7 @@ test('feedback CSP allows only the widget script and frame on ordinary documents
   );
   assert.doesNotMatch(
     embed.headers.get('Content-Security-Policy'),
-    /improveit/,
+    /improveit|codegrapher/,
   );
   assert.match(
     embed.headers.get('Content-Security-Policy'),
