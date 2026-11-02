@@ -31,9 +31,11 @@ async function harness(options: {
   archived?: boolean;
   folder?: unknown;
   environmentCount?: number | null;
+  githubRegistered?: boolean;
 }) {
   let folder: unknown = options.folder ?? null;
   const projects = {
+    setGithubProjectArchived: vi.fn(() => of(undefined)),
     deleteCloudProject: vi.fn(() => of(undefined)),
     setCloudProjectArchived: vi.fn(() => of(undefined)),
   };
@@ -43,6 +45,7 @@ async function harness(options: {
     record: {
       datatug: {
         stores: {
+          ...(options.githubRegistered ? { 'github.com': { projects: { 'repo@org@datatug': { title: 'GitHub project', archived: options.archived } } } } : {}),
           firestore: {
             projects: { p1: { title: 'Sales', archived: options.archived } },
           },
@@ -127,6 +130,16 @@ async function harness(options: {
 }
 
 describe('CloudProjectActionsComponent', () => {
+  it('archives only the registered DataTug GitHub entry, without a repository mutation or delete action', async () => {
+    const ref = { storeId: 'github.com', projectId: 'repo@org@datatug' };
+    const h = await harness({ ref, githubRegistered: true });
+    expect(await h.open()).toEqual(['Archive project', 'Cancel']);
+    h.press(h.sheets.at(-1) ?? [], 'Archive project');
+    expect(h.projects.setGithubProjectArchived).toHaveBeenCalledWith(ref, true);
+    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+    expect(h.queries.getQueriesFolder).not.toHaveBeenCalled();
+  });
+
   it('renders nothing for a GitHub, Space or project-API project', async () => {
     for (const ref of [
       { storeId: 'github.com', projectId: 'repo@org@datatug' },
@@ -258,7 +271,7 @@ describe('CloudProjectActionsComponent', () => {
     expect(h.router.navigateByUrl).not.toHaveBeenCalled();
   });
 
-  it('archives, then shows the badge and Unarchive once the brief says so', async () => {
+  it('archives, then shows the badge and Restore once the brief says so', async () => {
     const h = await harness({ folder: null });
     await h.open();
     h.press(h.sheets[0], 'Archive project');
@@ -279,8 +292,8 @@ describe('CloudProjectActionsComponent', () => {
         '[data-testid="project-archived-badge"]',
       ),
     ).not.toBeNull();
-    expect((await h.open())[0]).toBe('Unarchive project');
-    h.press(h.sheets.at(-1) ?? [], 'Unarchive project');
+    expect((await h.open())[0]).toBe('Restore project');
+    h.press(h.sheets.at(-1) ?? [], 'Restore project');
     expect(h.projects.setCloudProjectArchived).toHaveBeenLastCalledWith(
       'p1',
       false,
@@ -343,6 +356,7 @@ async function spaceHarness(
   briefSpaceID = 'S1',
 ) {
   const projects = {
+    setGithubProjectArchived: vi.fn(() => of(undefined)),
     deleteCloudProject: vi.fn(() => of(undefined)),
     setCloudProjectArchived: vi.fn(() => of(undefined)),
     setSpaceProjectArchived: vi.fn(() => of(undefined)),
@@ -461,7 +475,7 @@ describe('CloudProjectActionsComponent for a Space project', () => {
     }
   });
 
-  it('archives with the Space method, then shows the badge and Unarchive', async () => {
+  it('archives with the Space method, then shows the badge and Restore', async () => {
     const h = await spaceHarness({ role: 'owner' });
     await h.open();
     h.press(h.sheets[0], 'Archive project');
@@ -488,8 +502,8 @@ describe('CloudProjectActionsComponent for a Space project', () => {
         '[data-testid="project-archived-badge"]',
       ),
     ).not.toBeNull();
-    expect((await h.open())[0]).toBe('Unarchive project');
-    h.press(h.sheets.at(-1) ?? [], 'Unarchive project');
+    expect((await h.open())[0]).toBe('Restore project');
+    h.press(h.sheets.at(-1) ?? [], 'Restore project');
     expect(h.projects.setSpaceProjectArchived).toHaveBeenLastCalledWith(
       'S1',
       'p1',
@@ -552,4 +566,59 @@ describe('CloudProjectActionsComponent for a Space project', () => {
     );
     expect(h.logger.logError).not.toHaveBeenCalled();
   });
+});
+
+describe('project action scope admission', () => {
+  it('refuses a personal project sheet after a synchronous project switch', async () => {
+    const h = await harness({}); await h.open();
+    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    h.press(h.sheets[0], 'Archive project'); h.press(h.sheets[0], 'Delete project');
+    expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
+    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled(); expect(h.alerts).toHaveLength(0);
+  });
+  it('refuses a personal project sheet after an account change', async () => {
+    const h = await harness({}); await h.open();
+    h.user$.next({...h.user$.value, user: {uid: 'other'}} as typeof h.user$.value);
+    h.press(h.sheets[0], 'Archive project');
+    expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
+  });
+  it('binds permanent deletion confirmation to the reviewed project', async () => {
+    const h = await harness({}); await h.open(); h.press(h.sheets[0], 'Delete project');
+    await h.fixture.whenStable();
+    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    h.press(h.alerts[0].buttons, 'Delete'); expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+  });
+  it('does not navigate or toast a late delete result in another project', async () => {
+    const h = await harness({}); const result = new Subject<undefined>();
+    h.projects.deleteCloudProject.mockReturnValueOnce(result);
+    await h.fixture.componentInstance.delete();
+    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    result.next(undefined);
+    expect(h.router.navigateByUrl).not.toHaveBeenCalled(); expect(h.toasts.create).not.toHaveBeenCalled();
+  });
+  it('does not reuse an Archive-instead offer after the project changes', async () => {
+    const h = await harness({});
+    h.projects.deleteCloudProject.mockReturnValueOnce(throwError(() => new HttpErrorResponse({status: 409, error: {error: {code: 'project_not_empty'}}})));
+    await h.fixture.componentInstance.delete(); await h.fixture.whenStable();
+    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    h.press(h.alerts[0].buttons, 'Archive'); expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
+  });
+  it('binds Space project menus to the exact owning Space and actor', async () => {
+    const h = await spaceHarness({role: 'owner'}); await h.open();
+    h.fixture.componentRef.setInput('projectRef', {...spaceRef, spaceID: 'S2'});
+    h.user$.next(spaceUser({role: 'owner'}, 'S2'));
+    h.press(h.sheets[0], 'Archive project'); expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
+  });
+});
+
+it('does not present a late emptiness result for a different personal project', async () => {
+  const h = await harness({});
+  const folder = new Subject<unknown>();
+  h.queries.getQueriesFolder.mockReturnValueOnce(folder);
+  const opening = (h.fixture.componentInstance as unknown as {openActions(): Promise<void>}).openActions();
+  h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+  folder.next({id: '~', items: [], folders: []});
+  await opening;
+  expect(h.sheets).toHaveLength(0);
+  expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
 });

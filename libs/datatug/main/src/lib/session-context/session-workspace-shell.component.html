@@ -29,6 +29,7 @@
     </ion-buttons>
   </div>
   @if (workspace.session(); as session) {
+    <ion-button fill="clear" color="medium" aria-label="Manage session" [title]="sessionManagementUnavailable() || 'Manage session'" [disabled]="!canManageSession() || managing()" (click)="manageSession()"><ion-icon slot="icon-only" [icon]="manageIcon" aria-hidden="true" /></ion-button>
     <ion-button id="workspace-session-actions" aria-label="Session actions" title="Session actions" fill="clear">•••</ion-button>
     <ion-popover trigger="workspace-session-actions" [dismissOnSelect]="true">
       <ng-template><div class="session-secondary-actions">
@@ -45,15 +46,14 @@
           <ion-button (click)="workspace.transition('stop')" [disabled]="workspace.busy()">Stop</ion-button>
         } @else if (session.state === 'stopped') {
           <ion-button (click)="workspace.transition('start')" [disabled]="workspace.busy()">Resume</ion-button>
-          <ion-button (click)="workspace.transition('archive')" [disabled]="workspace.busy()">Archive</ion-button>
-        } @else if (session.state === 'archived') {
-          <ion-button (click)="workspace.transition('restore')" [disabled]="workspace.busy()">Restore</ion-button>
         }
-        <ion-button color="danger" (click)="deleteOpen.set(true)" [disabled]="workspace.busy() || (session.pendingRunCount || 0) > 0" [title]="(session.pendingRunCount || 0) > 0 ? 'Accepted work is unresolved; settle its receipt before deleting.' : 'Delete session'">Delete</ion-button>
       </div></ng-template>
     </ion-popover>
   }
   </div>
+  @if (sessionManagementUnavailable() || managementError()) {
+    <ion-item lines="none"><ion-label [color]="managementError() ? 'danger' : 'medium'" [attr.role]="managementError() ? 'alert' : 'status'">{{ managementError() || sessionManagementUnavailable() }}</ion-label></ion-item>
+  }
   @if (workspace.agentReconnectRequired()) {
     <ion-item color="warning" role="status"><ion-label>Reconnect to the local agent to view saved sessions.</ion-label><ion-button slot="end" (click)="chooserOpen.set(true)">Reconnect</ion-button></ion-item>
   } @else if (workspace.authRequired()) {
@@ -287,7 +287,6 @@
   </ng-template>
 </ion-modal>
 <ion-alert [isOpen]="clearOpen()" (didDismiss)="clearOpen.set(false)" header="Clear context?" [message]="'Empty ' + (workspace.selectedBag()?.title || 'this bag') + '? Its applied binding and unsent attachments are removed. Other bags and saved history are retained.'" [buttons]="clearButtons" />
-<ion-alert [isOpen]="deleteOpen()" (didDismiss)="deleteOpen.set(false)" header="Delete session?" message="This hides the session. Referenced evidence and retained history follow the server retention policy." [buttons]="deleteButtons" />
 <ion-alert [isOpen]="attachAllOpen()" (didDismiss)="attachAllOpen.set(false)" header="Attach all entries?" [message]="'Attach all ' + workspace.selectedEntries().length + ' entries from this bag to the composer? This is independent of the session context master.'" [buttons]="attachAllButtons" />
 <ion-alert [isOpen]="outcomeUnknownConfirmOpen()" (didDismiss)="outcomeUnknownConfirmOpen.set(false)" header="Acknowledge unknown outcome?" message="This records that the browser cannot confirm the accepted run's outcome. Another tab may still be running it. This does not cancel the run or rerun its query. The run remains in session history." [buttons]="outcomeUnknownButtons" />
 }

@@ -61,7 +61,9 @@ import {
   AccessGrantView,
   AccessProject,
   AccessProtectionView,
+  AccessScope,
 } from './data-access.models';
+import { accessScopeKey, accessScopeLabel } from './data-access-scope';
 
 interface CatalogChoice {
   readonly id: string;
@@ -132,7 +134,9 @@ export class DataAccessPageComponent {
   private readonly revision = signal(0);
   private actions = new AbortController();
   private reads = new AbortController();
+  private refresh = new AbortController();
   private readonly draftOwner = signal<string | undefined>(undefined);
+  private readonly scopeRestored = signal(false);
   private clockReceivedAt = 0;
   private clockServerTime = 0;
 
@@ -200,7 +204,13 @@ export class DataAccessPageComponent {
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly submitted = signal(false);
+  protected readonly scopeKey = accessScopeKey;
+  protected readonly scopeLabel = accessScopeLabel;
   protected readonly form = new FormGroup({
+    scope: new FormControl('connection', {
+      nonNullable: true,
+      validators: [Validators.required],
+    }),
     reason: new FormControl('', {
       nonNullable: true,
       validators: [
@@ -231,7 +241,10 @@ export class DataAccessPageComponent {
 
   constructor() {
     const destroy = inject(DestroyRef);
-    destroy.onDestroy(() => this.actions.abort());
+    destroy.onDestroy(() => {
+      this.actions.abort();
+      this.refresh.abort();
+    });
     // Cancel synchronously, before a pending auth bridge can resolve a token
     // for the replacement principal. An Angular effect alone runs too late.
     merge(
@@ -244,6 +257,7 @@ export class DataAccessPageComponent {
       .subscribe(() => {
         this.actions.abort();
         this.reads.abort();
+        this.refresh.abort();
         const owner = JSON.stringify([
           this.auth()?.user?.uid,
           this.ref(),
@@ -253,7 +267,8 @@ export class DataAccessPageComponent {
           this.priorGrantId(),
         ]);
         if (this.draftOwner() !== owner) {
-          this.form.reset({ reason: '', duration: 0 });
+          this.form.reset({ reason: '', duration: 0, scope: 'connection' });
+          this.scopeRestored.set(false);
           this.note.reset('');
           this.configuration.reset({
             readPosture: 'all',
@@ -291,9 +306,76 @@ export class DataAccessPageComponent {
         );
       }
     });
+    effect((onCleanup) => {
+      const key = this.identity();
+      const view = this.selected();
+      const protection = this.protection();
+      const connectionId = this.connectionId();
+      if (
+        this.loading() ||
+        this.busy() ||
+        !this.signedIn() ||
+        !protection ||
+        !view ||
+        !['requested', 'approved'].includes(view.effectiveState)
+      )
+        return;
+      const scope = this.scope();
+      const controller = new AbortController();
+      this.refresh = controller;
+      // The deadline only schedules a server read. The server alone decides
+      // whether the grant has expired, and retains its original expiry.
+      const remaining = Date.parse(view.grant.expiresAt) - this.serverNow();
+      const delay =
+        remaining > 0 ? Math.min(5000, Math.max(250, remaining)) : 5000;
+      const timer = setTimeout(() => {
+        if (controller.signal.aborted || key !== this.identity()) return;
+        void this.pending.run(() =>
+          this.refreshRequests(
+            scope,
+            connectionId,
+            protection.connection.id,
+            key,
+            controller.signal,
+          ),
+        );
+      }, delay);
+      onCleanup(() => {
+        clearTimeout(timer);
+        controller.abort();
+      });
+    });
+  }
+
+  private async refreshRequests(
+    scope: AccessProject,
+    connectionId: string,
+    protectionId: string,
+    key: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      const requests = await this.api.requests(
+        scope,
+        connectionId,
+        protectionId,
+        signal,
+      );
+      if (signal.aborted || key !== this.identity() || this.busy()) return;
+      this.clockReceivedAt = performance.now();
+      this.clockServerTime = Date.parse(requests.serverTime);
+      this.requests.set(requests);
+    } catch (error) {
+      if (signal.aborted || key !== this.identity() || this.busy()) return;
+      // Remove stale decision capabilities when their current state cannot
+      // be checked. The existing Refresh action can retry the full load.
+      this.requests.set(undefined);
+      this.error.set(accessError(error));
+    }
   }
 
   protected reload(): void {
+    this.refresh.abort();
     this.revision.update((value) => value + 1);
   }
 
@@ -367,7 +449,7 @@ export class DataAccessPageComponent {
   protected async submit(): Promise<void> {
     this.submitted.set(true);
     const protection = this.protection();
-    const { reason, duration } = this.form.getRawValue();
+    const { reason, duration, scope: selection } = this.form.getRawValue();
     if (
       this.busy() ||
       this.loading() ||
@@ -376,6 +458,16 @@ export class DataAccessPageComponent {
       !protection.durationChoicesSeconds.includes(duration)
     )
       return;
+    const scope: AccessScope | undefined =
+      selection === 'connection'
+        ? { connection: protection.connection.id, requires: [] }
+        : protection.objectScopes?.find(
+            (scope) => accessScopeKey(scope) === selection,
+          );
+    if (!scope) {
+      this.error.set('Choose an available access scope before submitting.');
+      return;
+    }
     const priorGrant = this.priorGrantId();
     if (
       priorGrant &&
@@ -397,7 +489,7 @@ export class DataAccessPageComponent {
         this.scope(),
         {
           permissions: ['data.read'],
-          scope: { connection: protection.connection.id, requires: [] },
+          scope: structuredClone(scope),
           reason: reason.trim(),
           expiresAt: new Date(this.serverNow() + duration * 1000).toISOString(),
           ...(priorGrant ? { priorGrant } : {}),
@@ -508,6 +600,24 @@ export class DataAccessPageComponent {
       );
       this.protection.set(protection);
       this.requests.set(requests);
+      if (this.creating() && !this.scopeRestored()) {
+        const prior = requests?.grants.find(
+          (view) => view.grant.id === this.priorGrantId(),
+        );
+        if (prior?.grant.scope.objects?.length) {
+          const key = accessScopeKey(prior.grant.scope);
+          this.form.controls.scope.setValue(key);
+          if (
+            !protection.objectScopes?.some(
+              (scope) => accessScopeKey(scope) === key,
+            )
+          )
+            this.error.set(
+              'The earlier access scope is unavailable. Choose a scope explicitly.',
+            );
+        }
+        this.scopeRestored.set(true);
+      }
       this.configuration.setValue({
         readPosture: protection.protection.readPosture,
         maxReadSeconds: protection.maxReadSeconds,

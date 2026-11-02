@@ -208,6 +208,8 @@ describe('the routes as registered', () => {
       'meanings/entity',
       'meanings/new-field',
       'meanings/field',
+      'items',
+      'archived',
       '',
       'overview',
       'environments',

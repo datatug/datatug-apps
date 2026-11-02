@@ -1,3 +1,6 @@
+import { DemoMutationActionsComponent } from '../../../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { isReadOnlyDemoProject } from '../../../services/project/project-mutation-policy';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -11,6 +14,8 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { projectPageHref } from '../../../nav/project-page-href';
 import {
   IonBackButton,
   IonButton,
@@ -37,6 +42,7 @@ import {
   arrowUpOutline,
   arrowDownOutline,
   listOutline,
+  ellipsisHorizontalOutline,
   warningOutline,
 } from 'ionicons/icons';
 import { combineLatest, firstValueFrom, of, timeout } from 'rxjs';
@@ -58,6 +64,7 @@ import {
 import { equalProjectRef } from '../../../core/project-context';
 import { environmentPresentation } from '../../../models/definition/environment-presentation';
 import { IEnvironmentFull } from '../../../models/definition/environments';
+import { reorderVisibleEnvironmentSlots } from '../../../models/definition/environment-order';
 import {
   EnvironmentState,
   EnvironmentOperationResult,
@@ -94,7 +101,9 @@ const ORDER_SORT: ListSortOption = {
   styleUrl: './environments-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     FormsModule,
+    RouterLink,
     IonBackButton,
     IonButton,
     IonButtons,
@@ -131,6 +140,9 @@ export class EnvironmentsPageComponent {
   private readonly destroyRef = inject(DestroyRef);
   private projectContext?: IProjectContext;
   private generation = 0;
+  // Discovery metadata belongs to this loaded project/actor view. Owning
+  // state reads after a write stay complete and must not re-show hidden rows.
+  private archivedEnvironmentIds: ReadonlySet<string> = new Set();
   protected readonly state = signal<EnvironmentState | undefined>(undefined);
   protected readonly environments = signal<
     readonly IEnvironmentFull[] | undefined
@@ -143,6 +155,7 @@ export class EnvironmentsPageComponent {
   );
   protected readonly presentation = environmentPresentation;
   protected readonly warningIcon = warningOutline;
+  protected readonly manageIcon = ellipsisHorizontalOutline;
   protected readonly upIcon = arrowUpOutline;
   protected readonly downIcon = arrowDownOutline;
   protected readonly sortOptions: readonly ListSortOption[] = [
@@ -232,7 +245,7 @@ export class EnvironmentsPageComponent {
         this.creating.set(true);
       } else {
         this.draft.set(
-          operation.request.environmentOrder.map(
+          operation.request.environmentOrder.filter(id => !this.archivedEnvironmentIds.has(id)).map(
             (id) =>
               operation.before.environments.find((row) => row.id === id) || {
                 id,
@@ -289,6 +302,7 @@ export class EnvironmentsPageComponent {
           this.pending = undefined;
           this.rejected.set(false);
           this.state.set(undefined);
+          this.archivedEnvironmentIds = new Set();
           this.environments.set(undefined);
           this.loadError.set(false);
           this.reason.set('');
@@ -320,13 +334,41 @@ export class EnvironmentsPageComponent {
       .subscribe((view) => {
         if (!view) return;
         this.state.set('state' in view ? view.state : undefined);
-        this.environments.set(view.items);
+        this.applyEnvironmentView(view.items);
         this.reason.set(('reason' in view && view.reason) || '');
         if ('state' in view && view.state)
           void this.restore(view.state, this.generation);
       });
   }
 
+  private applyEnvironmentView(items: readonly IEnvironmentFull[]): void {
+    this.archivedEnvironmentIds = new Set(items.filter(item => item.archived === true).map(item => item.id));
+    this.environments.set(this.activeEnvironmentRows(items));
+  }
+  private activeEnvironmentRows(items: readonly IEnvironmentFull[]): IEnvironmentFull[] {
+    return items.filter(item => item.archived !== true && !this.archivedEnvironmentIds.has(item.id));
+  }
+  protected async manageEnvironment(environment: IEnvironmentFull): Promise<void> {
+    const ref = this.projectContext?.ref, generation = this.generation;
+    if (!ref || !this.environments()?.includes(environment) || this.busy() || this.editing() || this.creating() || this.pending) return;
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'environment', id: environment.id}, environmentPresentation(environment).label,
+        {scopeCurrent: () => generation === this.generation && !!this.environments()?.includes(environment) && !this.editing() && !this.creating() && !this.pending});
+      if (!result?.refresh || generation !== this.generation) return;
+      const view = await firstValueFrom(this.service.view(ref, () => this.assets.legacyEnvironments(ref)));
+      if (generation !== this.generation) return;
+      this.state.set(view.state);
+      this.applyEnvironmentView(view.items);
+      this.reason.set(view.reason || '');
+      this.service.changed(ref);
+    } catch {
+      if (generation === this.generation) this.message.set('Project usage could not be opened or refreshed. Try again.');
+    }
+  }
+  protected environmentHref(environment: IEnvironmentFull): string {
+    return projectPageHref(this.projectContext?.ref, ['env', environment.id]);
+  }
+  protected isReadOnlyDemo(): boolean { return isReadOnlyDemoProject(this.projectContext?.ref); }
   protected goEnvironment(environment: IEnvironmentFull): void {
     if (this.projectContext && !this.editing())
       this.nav.goEnvironment(this.projectContext, environment);
@@ -438,6 +480,19 @@ export class EnvironmentsPageComponent {
       );
       return;
     }
+    let environmentOrder: string[] = [];
+    if (kind === 'order') {
+      try {
+        environmentOrder = reorderVisibleEnvironmentSlots(
+          state.order,
+          (this.environments() || []).map(row => row.id),
+          this.draft().map(row => row.id),
+        );
+      } catch {
+        this.message.set('The environment list changed. Reload it before saving the order.');
+        return;
+      }
+    }
     this.rejected.set(false);
     const generation = this.generation;
     const operation: PendingEnvironmentOperation = {
@@ -451,7 +506,7 @@ export class EnvironmentsPageComponent {
           ? { ...this.service.mutation(state), name }
           : {
               ...this.service.mutation(state),
-              environmentOrder: this.draft().map((row) => row.id),
+              environmentOrder,
             },
     };
     this.busy.set(true);
@@ -570,7 +625,7 @@ export class EnvironmentsPageComponent {
       await this.recovery.remove(operation);
       if (!this.current(operation, generation)) return;
       this.state.set(state);
-      this.environments.set(state.environments);
+      this.environments.set(this.activeEnvironmentRows(state.environments));
       this.service.changed(operation.project);
       this.busy.set(false);
       this.confirm(
@@ -596,7 +651,7 @@ export class EnvironmentsPageComponent {
       await this.recovery.remove(operation);
       if (!this.current(operation, generation)) return;
       this.state.set(state);
-      this.environments.set(state.environments);
+      this.environments.set(this.activeEnvironmentRows(state.environments));
       this.pending = undefined;
       this.rejected.set(false);
       this.busy.set(false);

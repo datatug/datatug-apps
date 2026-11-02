@@ -5,6 +5,8 @@ describe('Space-qualified metadata addresses', () => {
   it.each([
     '',
     'overview',
+    'archived',
+    'items',
     'queries',
     'shipping',
     'sources/dataset-copy',

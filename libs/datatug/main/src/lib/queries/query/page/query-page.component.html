@@ -60,10 +60,13 @@
     <!-- Save progress is announced from outside the button (button content is presentational). -->
     <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap" role="status" aria-live="polite" data-testid="query-save-announcement">{{ saveAnnouncement() }}</span>
     }
+  @if (demoProjectQuery()) { <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions [projectRef]="project?.ref" primary="" edit="Edit query" remove="Delete query" /></ion-buttons> }
+  @if (canManageQuery()) { <ion-buttons slot="end"><ion-button class="query-action" fill="clear" color="medium" aria-label="Manage query" title="Manage query" [disabled]="isChanged || queryState.isSaving || semanticSaving()" (click)="manageQuery()"><ion-icon slot="icon-only" name="ellipsis-horizontal-outline" /></ion-button></ion-buttons> }
   </ion-toolbar>
 </ion-header>
 
 <ion-content color="light">
+  @if (managementError()) { <p class="ion-padding" role="alert">{{ managementError() }}</p> }
   @if (saveDisabledReason(); as reason) {
     <!-- A changed query whose Save is disabled says why, right under Save. -->
     <p class="ion-padding-horizontal" role="status" data-testid="query-save-blocked-reason">
@@ -109,7 +112,7 @@
     </ion-card>
   }
   @if (project?.ref; as projectRef) {
-    <sneat-datatug-github-reauthorization-banner [projectRef]="projectRef" [requestFloor]="githubRequestFloor()" [publicRepository]="project?.brief?.access === 'public' || project?.summary?.access === 'public'" />
+    <sneat-datatug-github-reauthorization-banner [projectRef]="projectRef" [requestFloor]="githubRequestFloor()" [publicRepository]="project.brief?.access === 'public' || project.summary?.access === 'public'" />
   }
   @if (savedResultBanner(); as savedResult) {
     <sneat-datatug-saved-result-banner

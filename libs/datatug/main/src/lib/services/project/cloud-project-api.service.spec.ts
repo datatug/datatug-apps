@@ -34,7 +34,9 @@ function setup(response: unknown = {}) {
     },
   );
   TestBed.configureTestingModule({
-    providers: [{ provide: DatatugApiService, useValue: { post, getResponse } }],
+    providers: [
+      { provide: DatatugApiService, useValue: { post, getResponse } },
+    ],
   });
   return {
     service: TestBed.inject(CloudProjectApiService),
@@ -67,6 +69,48 @@ describe('CloudProjectApiService', () => {
       'datatug/projects/create_cloud_project',
       { commandID: 'cmd-1', title: 'My first project' },
     );
+  });
+
+  it('sends the exact pinned source and preserves server-derived commit/version provenance', async () => {
+    const source = {
+      kind: 'github-project' as const,
+      repositoryID: 12,
+      owner: 'datatug',
+      name: 'datatug-demo-project',
+      folder: 'demo-project-1',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+    };
+    const cloneSource = {
+      ...source,
+      version: '1.2.3',
+      versionStatus: 'declared',
+    };
+    const h = setup({
+      spaceID: 'space-1',
+      projectID: 'proj-1',
+      environmentID: 'dev',
+      cloneSource,
+    });
+    const created = await firstValueFrom(
+      h.service.createCloudProject({
+        commandID: 'copy-1',
+        title: 'My demo',
+        source,
+      }),
+    );
+    expect(h.post).toHaveBeenCalledWith(
+      'datatug/projects/create_cloud_project',
+      { commandID: 'copy-1', title: 'My demo', source },
+    );
+    expect(created.cloneSource).toEqual(cloneSource);
+  });
+
+  it('refuses a copied project response without matching persisted provenance', async () => {
+    const source = { kind: 'github-project' as const, repositoryID: 12, owner: 'datatug', name: 'datatug-demo-project', folder: 'demo-project-1', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
+    const h = setup({ spaceID: 'space-1', projectID: 'proj-1' });
+    await expect(firstValueFrom(h.service.createCloudProject({ commandID: 'copy-1', title: 'My demo', source }))).rejects.toThrow('did not confirm the copied source revision');
   });
 
   it('refuses a create response without a usable project address', async () => {
@@ -168,11 +212,17 @@ describe('CloudProjectApiService', () => {
     const h = setup();
     const seen: unknown[] = [];
     h.service.connectionsChanged.subscribe((value) => seen.push(value));
-    const request = { demoDb: 'chinook', operationId: 'op-1', ifMatch: '3' } as const;
+    const request = {
+      demoDb: 'chinook',
+      operationId: 'op-1',
+      ifMatch: '3',
+    } as const;
     await firstValueFrom(h.service.saveDemoConnection(ref, request));
     expect(seen).toEqual([ref]);
     h.post.mockReturnValueOnce(throwError(() => new Error('refused')));
-    await expect(firstValueFrom(h.service.saveDemoConnection(ref, request))).rejects.toThrow('refused');
+    await expect(
+      firstValueFrom(h.service.saveDemoConnection(ref, request)),
+    ).rejects.toThrow('refused');
     expect(seen).toEqual([ref]);
   });
 

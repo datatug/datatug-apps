@@ -53,7 +53,7 @@ export function agentBaseUrl(storeId: string): string {
  * | `/projects/projects_summary`         | `GET /projects/projects_summary`        | `datatug-store.service.ts` (`DatatugStoreService.getProjects`) |
  * | `/projects/project_summary`          | `GET /projects/project_summary`         | `project.service.ts` (`ProjectService.getProjectSummaryRequest`) |
  * | `/projects/project_full`             | `GET /projects/project_full`            | `project.service.ts` (`ProjectService.getFull`) |
- * | `/projects/create_project`           | `POST /projects/create_project`         | not called directly — `ProjectService.createNewProject` posts to the Firestore-backed Sneat API path instead (`/v0/datatug/...`, served by `datatug/datatug-cloud`, not `sneat-go`) (separate, pre-existing bug; out of this fix's scope) |
+ * | `/projects/create_project`           | `POST /projects/create_project`         | `LocalProjectApiService.create` (operator-approved projects root, id/title/operationId only) |
  * | `/projects/delete_project`           | `DELETE /projects/delete_project`       | not currently called by the client |
  * | `/folders/create_folder`             | `PUT /folders/create_folder`            | not currently called by the client |
  * | `/folders/delete_folder`             | `DELETE /folders/delete_folder`         | not currently called by the client |

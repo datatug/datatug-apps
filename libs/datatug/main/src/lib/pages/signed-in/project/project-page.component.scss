@@ -55,8 +55,9 @@
   > :empty {
     display: none;
   }
+  align-items: start;
   ::ng-deep ion-card {
-    margin-inline: 0;
+    margin: 8px 0 16px;
   }
 
   @media (min-width: 992px) {
@@ -89,11 +90,12 @@
 }
 
 .project-title {
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: 0;
   font-size: clamp(1rem, 4vw, 1.3rem);
   font-weight: 600;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .project-context-meta {
@@ -125,4 +127,13 @@
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
+}
+.feedback-entry {
+  min-height: 44px;
+  white-space: normal;
+}
+
+.project-toolbar ion-title {
+  min-width: 0;
+  padding-inline: 8px;
 }

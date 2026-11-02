@@ -68,7 +68,8 @@ export function useDetectivePageContext() {
   const projectKind = computed(() => projectKindOf(project()));
   /**
    * Detective, Shipping, Work and Watch may be called: false on a DataTug Cloud project (datatug-cloud refuses them)
-   * and while a Space project's summary has not said which kind it is. See {@link detectiveRoutesOpen}.
+   * and while a Space project's summary has not said which kind it is. Definition metadata reads/writes
+   * use context() plus the server-returned CanWrite separately. See {@link detectiveRoutesOpen}.
    */
   const routesOpen = computed(() => detectiveRoutesOpen(project()));
   /** Client-side fence only; the server remains the authority for access. */

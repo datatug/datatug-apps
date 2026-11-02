@@ -1,3 +1,4 @@
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -70,6 +71,7 @@ const SAMPLES = {
   selector: 'sneat-public-demo-investigation-preview',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     RouterLink,
     NgTemplateOutlet,
     IonBackButton,

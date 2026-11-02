@@ -23,6 +23,8 @@ import { APIRequestContext, Browser, Page, Request } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { expect, test } from './helpers/demodb-guard';
 import { SIGN_IN_BUTTON } from './helpers/sign-in-button';
+import { installFakeGithub } from './helpers/fake-github';
+import { readGithubPins } from './helpers/github-pins';
 
 const authOrigin = 'http://127.0.0.1:9099';
 const firestoreOrigin = 'http://127.0.0.1:8180';
@@ -562,8 +564,8 @@ async function stage3BrowseRelated(page: Page) {
 }
 
 /** Stage 4: Query this table -> TugQL draft -> Preview SQL -> Run (browser-sqlite) -> Save as Customers. */
-async function stage4Query(page: Page, log: RequestLog, project: OwnerProject) {
-  await content(page).getByTestId('project-browser-query').click();
+async function stage4Query(page: Page, log: RequestLog, project: OwnerProject, title = 'Customers') {
+  await header(page).getByRole('button', { name: 'New query', exact: true }).click();
   await expect(page).toHaveURL(/\/query\?/);
   const source = content(page).getByRole('textbox', {
     name: 'TugQL YAML source',
@@ -586,7 +588,7 @@ async function stage4Query(page: Page, log: RequestLog, project: OwnerProject) {
   const results = content(page).getByRole('region', { name: 'Query results' });
   await expect(results).toContainText('59 rows', { timeout: 30_000 });
   await shot(page, '04-query-run');
-  await content(page).getByRole('textbox', { name: 'Title' }).fill('Customers');
+  await content(page).getByRole('textbox', { name: 'Title' }).fill(title);
   await header(page).getByRole('button', { name: 'Save changes' }).click();
   await expect(
     header(page).getByRole('status').filter({ hasText: 'Saved' }),
@@ -597,12 +599,13 @@ async function stage4Query(page: Page, log: RequestLog, project: OwnerProject) {
     spaceID: project.spaceID,
     project: project.projectID,
     query: {
-      title: 'Customers',
+      title,
       type: 'TugQL',
       connectionId: 'chinook-sqlite',
     },
   });
   project.queryID = (save['query'] as { id: string }).id;
+  await expect(page).toHaveURL(url => url.searchParams.get('id') === project.queryID && !url.searchParams.has('demoDraft') && !url.searchParams.has('draft'));
   expect(log.runQuery, 'no queries/run_query: Run is browser-sqlite').toEqual(
     [],
   );
@@ -1231,3 +1234,713 @@ test('Invite sign-in: an expired invite record is swept at app start, away from 
     await page.evaluate(() => localStorage.getItem('datatug.join.live')),
   ).not.toBeNull();
 });
+
+test('Demo to Cloud: pinned provenance survives reload, referenced query execution and project archive/restore', async ({ page }) => {
+  const pin = readGithubPins().find(entry => entry.id === 'demo-cloud-copy');
+  if (!pin) throw new Error('The canonical Cloud-copy source pin is missing.');
+  // Only browser GitHub reads are checkout-backed. Every DataTug request below
+  // goes to the real Cloud service and emulators; its source reader is real too.
+  await installFakeGithub(page, [{ fullName: pin.repo, dir: pin.dir, sha: pin.sha, refs: ['HEAD', 'main'], repositoryID: 330379815 }]);
+  const log = recordRequests(page);
+  const owner = await seedUser(page.request, 'demo-copy', 'pro');
+  await signIn(page, owner);
+  await page.goto('/project/github.com/datatug/datatug-demo-project/demo-project-1/-/overview');
+  await content(page).getByRole('button', { name: 'Make my own cloud copy', exact: true }).click();
+  await expect(page).toHaveURL(/\/new-project\?/);
+  const title = 'My copied demo';
+  await page.locator('ion-input[label="Title"] input').fill(title);
+  await page.getByTestId('new-project-submit').click();
+  await expect(page).toHaveURL(/\/space\/[^/]+\/store\/firestore\/project\/[^/]+\/overview$/, { timeout: 60_000 });
+  const [, , spaceID, , , , projectID] = new URL(page.url()).pathname.split('/');
+  const project: OwnerProject = { spaceID, projectID };
+  const home = `/space/${spaceID}/store/firestore/project/${projectID}`;
+  const create = called(log, 'create_cloud_project');
+  expect(body(create)).toMatchObject({ title, source: { repositoryID: 330379815, owner: 'datatug', name: 'datatug-demo-project', folder: 'demo-project-1', commit: pin.sha, tree: 'd6817c06088cd7bf358585aabd5619f780084a99' } });
+  expect(body(create)['source']).not.toHaveProperty('version');
+  const authorization = (await create.allHeaders())['authorization'];
+  if (!authorization) throw new Error('The real Cloud create request has no authenticated actor.');
+  const headers = { Authorization: authorization, Origin: appOrigin() };
+  const scope = new URLSearchParams({ storage: 'firestore', spaceID, project: projectID });
+  const api = 'http://127.0.0.1:8090/v0/datatug';
+  const expectedSource = { repositoryID: 330379815, owner: 'datatug', name: 'datatug-demo-project', folder: 'demo-project-1', branch: 'main', commit: pin.sha, tree: 'd6817c06088cd7bf358585aabd5619f780084a99', version: '0.1.0', versionStatus: 'declared' };
+  await page.reload();
+  const provenance = content(page).getByTestId('project-clone-source');
+  await expect(provenance).toContainText(pin.sha);
+  await expect(provenance).toContainText('Version: 0.1.0');
+  const summary = await page.request.get(`${api}/projects/project_summary?${scope}`, { headers });
+  expect(summary.ok(), await summary.text()).toBe(true);
+  expect((await summary.json())['cloneSource']).toEqual(expectedSource);
+
+  // Use the copied connection, rather than inserting a replacement catalog.
+  await openOverviewTab(page, 'Databases');
+  await content(page).locator('a[href*="/browser-db/chinook-sqlite"]').first().click();
+  await stage3BrowseRelated(page);
+  const queryTitle = 'Copy reference query';
+  await stage4Query(page, log, project, queryTitle);
+  const queryUrl = page.url();
+  const rows = (await content(page).getByRole('region', { name: 'Query results' }).innerText()).match(/\b\d+ rows\b/)?.[0];
+  if (!rows) throw new Error('The initial real SQLite execution did not report its row count.');
+  if (!project.queryID) throw new Error('The owning query save did not return its identity.');
+  await stage5Dashboard(page, log, project);
+  const boardUrl = page.url();
+  const queryReadUrl = `${api}/queries/query_revision?${scope}&id=${encodeURIComponent(project.queryID)}`;
+  const originalRead = await page.request.get(queryReadUrl, { headers });
+  expect(originalRead.ok(), await originalRead.text()).toBe(true);
+  const originalDefinition = (await originalRead.json())['query'];
+  expect(originalDefinition).toMatchObject({ id: project.queryID, title: queryTitle });
+  const manageQuery = async (action: 'Archive' | 'Restore') => {
+    await page.goto(`${home}/${action === 'Archive' ? 'items' : 'archived'}`);
+    const catalog = page.locator('sneat-datatug-archived-items-page');
+    await catalog.getByRole('button', { name: `Manage query: ${queryTitle}`, exact: true }).click();
+    const modal = page.locator('ion-modal:visible');
+    await modal.getByRole('button', { name: action, exact: true }).click();
+    await modal.getByRole('button', { name: `Confirm ${action.toLowerCase()}`, exact: true }).click();
+    await expect(modal).toHaveCount(0);
+  };
+  await manageQuery('Archive');
+  await page.goto(`${home}/queries`);
+  await page.reload();
+  await expect(content(page).getByText(queryTitle, { exact: true })).toHaveCount(0);
+  const archivedRead = await page.request.get(queryReadUrl, { headers });
+  expect(archivedRead.ok(), await archivedRead.text()).toBe(true);
+  expect((await archivedRead.json())['query']).toEqual(originalDefinition);
+  await page.goto(queryUrl);
+  await content(page).getByRole('button', { name: 'Run query', exact: true }).click();
+  await expect(content(page).getByRole('region', { name: 'Query results' })).toContainText(rows, { timeout: 30_000 });
+  await page.goto(boardUrl);
+  await page.reload();
+  await expect(content(page).getByText('Luís', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await manageQuery('Restore');
+  await page.goto(`${home}/queries`);
+  await page.reload();
+  await expect(content(page).getByText(queryTitle, { exact: true })).toBeVisible();
+
+  await page.goto(`${home}/overview`);
+  await header(page).getByTestId('project-actions').click();
+  await page.locator('ion-action-sheet').getByRole('button', { name: 'Archive project', exact: true }).click();
+  await expect(header(page).getByTestId('project-archived-badge')).toBeVisible();
+  await page.goto('/store/firestore');
+  await page.reload();
+  await expect(content(page).getByText(title, { exact: true })).toHaveCount(0);
+  await content(page).getByTestId('archived-projects-toggle').click();
+  await content(page).getByText(title, { exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/space/${spaceID}/store/firestore/project/${projectID}`));
+  // The archived project still admits the board and its retained query reference.
+  await page.goto(boardUrl);
+  await page.reload();
+  await expect(content(page).getByText('Luís', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await page.goto(`${home}/overview`);
+  await header(page).getByTestId('project-actions').click();
+  await page.locator('ion-action-sheet').getByRole('button', { name: 'Restore project', exact: true }).click();
+  await expect(header(page).getByTestId('project-archived-badge')).toHaveCount(0);
+  await page.goto('/store/firestore');
+  await page.reload();
+  await expect(content(page).getByText(title, { exact: true })).toBeVisible();
+  expect(log.firestoreWrites, 'the browser never writes Cloud project state directly').toEqual([]);
+  expect(log.runQuery, 'the retained query and board execute in the real browser SQLite runtime').toEqual([]);
+});
+
+// This case uses the same real Cloud service, Auth and Firestore emulators as
+// the owner journey above. No Detective or lifecycle response is replaced.
+test('Cloud definitions: create, cold-edit and archive/restore metadata without runtime authority', async ({
+  page,
+}) => {
+  const log = recordRequests(page);
+  const owner = await seedUser(page.request, 'cloud-definitions', 'pro');
+  await signIn(page, owner);
+  const project = await stage1Create(page, log);
+  await stage2AddChinook(page, log);
+  await stage3BrowseRelated(page);
+  await stage4Query(page, log, project, 'Definition reference query');
+  if (!project.queryID)
+    throw new Error('The saved reference query has no identity.');
+  const home = `/space/${project.spaceID}/store/firestore/project/${project.projectID}`;
+  const api = 'http://127.0.0.1:8090/v0/datatug';
+  const scope = new URLSearchParams({
+    storage: 'firestore',
+    spaceID: project.spaceID,
+    project: project.projectID,
+  });
+  const createHeaders = await called(log, 'create_cloud_project').allHeaders();
+  expect(createHeaders['origin']).toBe(appOrigin());
+  expect(/^Bearer \S+$/.test(createHeaders['authorization'] || '')).toBe(true);
+  const authorization = createHeaders['authorization'];
+  const origin = createHeaders['origin'];
+  if (!authorization || origin !== appOrigin())
+    throw new Error(
+      'The owning Cloud request did not carry its expected authenticated origin.',
+    );
+  const headers = { Authorization: authorization, Origin: origin };
+  type Definition = {
+    id: string;
+    title: string;
+    version: number;
+    archived?: boolean;
+    [key: string]: unknown;
+  };
+  type MetadataState = {
+    checks: Definition[];
+    validators: Definition[];
+    scenarios: Definition[];
+    capabilities: { canWrite: boolean; canRun: boolean };
+  };
+  const readState = async (): Promise<MetadataState> => {
+    const response = await page.request.get(`${api}/detective/state?${scope}`, {
+      headers,
+      maxRedirects: 0,
+    });
+    expect(
+      response.status(),
+      'the current owner can read its actual Cloud definitions',
+    ).toBe(200);
+    const state = (await response.json()) as MetadataState;
+    expect(state.capabilities).toMatchObject({ canWrite: true, canRun: false });
+    return state;
+  };
+  const readDefinition = async (
+    collection: 'checks' | 'validators' | 'scenarios',
+    id: string,
+  ) => {
+    const state = await readState();
+    const matches = state[collection].filter((item) => item.id === id);
+    expect(
+      matches,
+      'the owning catalog has exactly one saved definition',
+    ).toHaveLength(1);
+    return matches[0];
+  };
+  const withoutVisibility = (definition: Definition) => {
+    const saved = { ...definition };
+    delete saved.archived;
+    return saved;
+  };
+  const save = async (
+    type: 'save-check' | 'save-validator' | 'save-scenario',
+    buttonName: string,
+    version: number,
+  ) => {
+    const response = page.waitForResponse((response) => {
+      const request = response.request();
+      const url = new URL(request.url());
+      if (
+        url.origin !== 'http://127.0.0.1:8090' ||
+        url.pathname !== '/v0/datatug/detective/action' ||
+        request.method() !== 'POST'
+      )
+        return false;
+      const payload = body(request);
+      return (
+        payload['type'] === type &&
+        payload['storage'] === 'firestore' &&
+        payload['spaceID'] === project.spaceID &&
+        payload['project'] === project.projectID
+      );
+    });
+    await content(page)
+      .getByRole('button', { name: buttonName, exact: true })
+      .click();
+    const answered = await response;
+    expect(answered.status(), 'the original definition write succeeds').toBe(
+      200,
+    );
+    const payload = body(answered.request());
+    expect(payload['ifMatch']).toBe(version);
+    expect(payload['operationId']).toEqual(expect.any(String));
+    return payload;
+  };
+  const checkID = 'customer-definition-check';
+  const checkTitle = 'Customer definition Check';
+  await page.goto(`${home}/checks`);
+  await expect(
+    header(page).getByRole('button', { name: 'New Check', exact: true }),
+  ).toBeEnabled();
+  await header(page)
+    .getByRole('button', { name: 'New Check', exact: true })
+    .click();
+  await content(page)
+    .getByRole('textbox', { name: 'ID', exact: true })
+    .fill(checkID);
+  await content(page)
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(checkTitle);
+  await content(page)
+    .getByRole('button', { name: 'Add query', exact: true })
+    .click();
+  await content(page)
+    .getByRole('textbox', { name: 'Query ID', exact: true })
+    .fill(project.queryID);
+  expect((await save('save-check', 'Save Check', 0))['check']).toMatchObject({
+    id: checkID,
+    version: 0,
+    steps: [{ queryId: project.queryID }],
+  });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${home}/checks/${checkID}`,
+  );
+  await expect(
+    content(page).getByRole('heading', { name: checkTitle, exact: true }),
+  ).toBeVisible();
+  await expect(
+    content(page)
+      .getByTestId('run-check-action')
+      .getByRole('button', { name: 'Run Check', exact: true }),
+  ).toBeDisabled();
+  expect(await readDefinition('checks', checkID)).toMatchObject({
+    title: checkTitle,
+    version: 1,
+  });
+  await page.reload();
+  await content(page)
+    .getByRole('button', { name: 'Edit Check', exact: true })
+    .click();
+  const editedCheckTitle = 'Customer definition Check edited';
+  await content(page)
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(editedCheckTitle);
+  expect((await save('save-check', 'Save Check', 1))['check']).toMatchObject({
+    id: checkID,
+    version: 1,
+  });
+  await expect(
+    content(page).getByRole('heading', { name: editedCheckTitle, exact: true }),
+  ).toBeVisible();
+  const savedCheck = await readDefinition('checks', checkID);
+  expect(savedCheck).toMatchObject({ title: editedCheckTitle, version: 2 });
+  await expect(
+    content(page)
+      .getByTestId('run-check-action')
+      .getByRole('button', { name: 'Run Check', exact: true }),
+  ).toBeDisabled();
+
+  const validatorID = 'customer-required-field';
+  const validatorTitle = 'Customer required field';
+  await page.goto(`${home}/checks`);
+  await content(page)
+    .getByRole('button', { name: 'New Validator', exact: true })
+    .click();
+  // The editor is an ion-card, whose explicit aria-label is its stable owning selector.
+  const validatorForm = content(page).locator('#published-validator-editor');
+  await expect(validatorForm).toBeVisible();
+  await validatorForm
+    .getByRole('textbox', { name: 'ID', exact: true })
+    .fill(validatorID);
+  await validatorForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(validatorTitle);
+  await validatorForm
+    .getByRole('textbox', { name: 'Field', exact: true })
+    .fill('CustomerId');
+  expect(
+    (await save('save-validator', 'Save published Validator', 0))['validator'],
+  ).toMatchObject({
+    id: validatorID,
+    version: 0,
+    validator: { scope: 'row', kind: 'non-null', field: 'CustomerId' },
+  });
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `${home}/checks` &&
+      url.searchParams.get('validator') === validatorID,
+  );
+  const validatorURL = page.url();
+  await page.reload();
+  await expect(
+    content(page).getByRole('link', { name: validatorTitle, exact: true }),
+  ).toBeVisible();
+  expect(await readDefinition('validators', validatorID)).toMatchObject({
+    title: validatorTitle,
+    version: 1,
+  });
+  await content(page)
+    .getByRole('button', { name: 'Edit', exact: true })
+    .click();
+  const editedValidatorTitle = 'Customer required field edited';
+  await validatorForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(editedValidatorTitle);
+  expect(
+    (await save('save-validator', 'Save published Validator', 1))['validator'],
+  ).toMatchObject({ id: validatorID, version: 1 });
+  await expect(
+    content(page).getByRole('link', {
+      name: editedValidatorTitle,
+      exact: true,
+    }),
+  ).toBeVisible();
+  const savedValidator = await readDefinition('validators', validatorID);
+  expect(savedValidator).toMatchObject({
+    title: editedValidatorTitle,
+    version: 2,
+  });
+  await page.goto(`${home}/checks`);
+  await content(page)
+    .getByRole('link', { name: editedValidatorTitle, exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `${home}/checks` &&
+      url.searchParams.get('validator') === validatorID,
+  );
+  await page.reload();
+  await expect(
+    content(page).getByRole('link', {
+      name: editedValidatorTitle,
+      exact: true,
+    }),
+  ).toBeVisible();
+
+  const scenarioID = 'customer-review-scenario';
+  const scenarioTitle = 'Customer review Scenario';
+  await page.goto(`${home}/detective`);
+  await expect(
+    header(page).getByRole('button', { name: 'New Case', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    content(page).getByText(
+      'Case operations and execution are unavailable for this project.',
+      { exact: false },
+    ),
+  ).toBeVisible();
+  await content(page)
+    .getByRole('button', { name: 'New Scenario', exact: true })
+    .click();
+  const scenarioForm = content(page)
+    .locator('[data-testid="scenarios-list"] .editor-block')
+    .first();
+  await scenarioForm
+    .getByRole('textbox', { name: 'ID', exact: true })
+    .fill(scenarioID);
+  await scenarioForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(scenarioTitle);
+  await scenarioForm
+    .getByRole('button', { name: 'Add Check', exact: true })
+    .click();
+  await scenarioForm
+    .getByRole('textbox', { name: 'Check input', exact: true })
+    .fill(checkID);
+  expect(
+    (await save('save-scenario', 'Save Scenario', 0))['scenario'],
+  ).toMatchObject({
+    id: scenarioID,
+    version: 0,
+    steps: [{ kind: 'check', ref: checkID }],
+  });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${home}/detective/scenario/${scenarioID}`,
+  );
+  await expect(
+    content(page).getByRole('heading', { name: scenarioTitle, exact: true }),
+  ).toBeVisible();
+  const scenarioURL = page.url();
+  await page.reload();
+  await content(page)
+    .locator('ion-button')
+    .filter({ hasText: /^Edit Scenario$/ })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `${home}/detective` &&
+      url.searchParams.get('editScenario') === scenarioID,
+  );
+  const coldScenarioForm = content(page)
+    .locator('[data-testid="scenarios-list"] .editor-block')
+    .first();
+  await expect(
+    coldScenarioForm.getByRole('textbox', { name: 'ID', exact: true }),
+  ).toBeDisabled();
+  let editedScenarioTitle = 'Customer review Scenario edited';
+  await coldScenarioForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(editedScenarioTitle);
+  expect(
+    (await save('save-scenario', 'Save Scenario', 1))['scenario'],
+  ).toMatchObject({
+    id: scenarioID,
+    version: 1,
+    steps: [{ kind: 'check', ref: checkID }],
+  });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${home}/detective/scenario/${scenarioID}`,
+  );
+  await expect(
+    content(page).getByRole('heading', {
+      name: editedScenarioTitle,
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(await readDefinition('scenarios', scenarioID)).toMatchObject({
+    title: editedScenarioTitle,
+    version: 2,
+  });
+  // Repeat the same detail-to-editor entry while Ionic retains the prior editor instance.
+  await content(page)
+    .locator('ion-button')
+    .filter({ hasText: /^Edit Scenario$/ })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `${home}/detective` &&
+      url.searchParams.get('editScenario') === scenarioID,
+  );
+  await expect(
+    coldScenarioForm.getByRole('textbox', { name: 'Title', exact: true }),
+  ).toHaveValue(editedScenarioTitle);
+  editedScenarioTitle = 'Customer review Scenario edited again';
+  await coldScenarioForm
+    .getByRole('textbox', { name: 'Title', exact: true })
+    .fill(editedScenarioTitle);
+  expect(
+    (await save('save-scenario', 'Save Scenario', 2))['scenario'],
+  ).toMatchObject({ id: scenarioID, version: 2 });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${home}/detective/scenario/${scenarioID}`,
+  );
+  await expect(
+    content(page).getByRole('heading', {
+      name: editedScenarioTitle,
+      exact: true,
+    }),
+  ).toBeVisible();
+  const savedScenario = await readDefinition('scenarios', scenarioID);
+  expect(savedScenario).toMatchObject({
+    title: editedScenarioTitle,
+    version: 3,
+  });
+
+  // The Scenario keeps a real reference to the Check while it is hidden from
+  // discovery. Full metadata reads and cold detail routes preserve that reference.
+  const items = [
+    {
+      kind: 'check',
+      collection: 'checks',
+      id: checkID,
+      title: editedCheckTitle,
+      list: `${home}/checks`,
+      detail: `${home}/checks/${checkID}`,
+      saved: savedCheck,
+    },
+    {
+      kind: 'validator',
+      collection: 'validators',
+      id: validatorID,
+      title: editedValidatorTitle,
+      list: `${home}/checks`,
+      detail: validatorURL,
+      saved: savedValidator,
+    },
+    {
+      kind: 'scenario',
+      collection: 'scenarios',
+      id: scenarioID,
+      title: editedScenarioTitle,
+      list: `${home}/detective`,
+      detail: scenarioURL,
+      saved: savedScenario,
+    },
+  ] as const;
+  for (const item of items) {
+    const manage = async (action: 'Archive' | 'Restore') => {
+      await page.goto(`${home}/${action === 'Archive' ? 'items' : 'archived'}`);
+      const catalog = page.locator('sneat-datatug-archived-items-page');
+      await catalog
+        .getByRole('button', {
+          name: `Manage ${item.kind}: ${item.title}`,
+          exact: true,
+        })
+        .click();
+      const modal = page.locator('ion-modal:visible');
+      await modal.getByRole('button', { name: action, exact: true }).click();
+      await modal
+        .getByRole('button', {
+          name: `Confirm ${action.toLowerCase()}`,
+          exact: true,
+        })
+        .click();
+      await expect(modal).toHaveCount(0);
+    };
+    await manage('Archive');
+    await page.goto(item.list);
+    await page.reload();
+    await expect(
+      content(page).getByText(item.title, { exact: true }),
+    ).toHaveCount(0);
+    const archived = await readDefinition(item.collection, item.id);
+    expect(archived.archived).toBe(true);
+    expect(withoutVisibility(archived)).toEqual(withoutVisibility(item.saved));
+    expect(
+      withoutVisibility(await readDefinition('scenarios', scenarioID)),
+    ).toEqual(withoutVisibility(savedScenario));
+    await page.goto(item.detail);
+    await page.reload();
+    await expect(
+      content(page).getByText(item.title, { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      content(page)
+        .getByText(/Archived\./)
+        .first(),
+    ).toBeVisible();
+    await manage('Restore');
+    await page.goto(item.list);
+    await page.reload();
+    await expect(
+      content(page).getByText(item.title, { exact: true }),
+    ).toBeVisible();
+    const restored = await readDefinition(item.collection, item.id);
+    expect(restored.archived === true).toBe(false);
+    expect(withoutVisibility(restored)).toEqual(withoutVisibility(item.saved));
+  }
+  const actions = log.api
+    .filter(
+      (request) =>
+        new URL(request.url()).pathname === '/v0/datatug/detective/action' &&
+        request.method() === 'POST',
+    )
+    .map(body);
+  expect(actions.map((action) => action['type'])).toEqual([
+    'save-check',
+    'save-check',
+    'save-validator',
+    'save-validator',
+    'save-scenario',
+    'save-scenario',
+    'save-scenario',
+  ]);
+  expect(
+    actions.every(
+      (action) =>
+        action['storage'] === 'firestore' &&
+        action['spaceID'] === project.spaceID &&
+        action['project'] === project.projectID,
+    ),
+  ).toBe(true);
+  expect(
+    log.firestoreWrites,
+    'all Cloud metadata writes use the owning service',
+  ).toEqual([]);
+  expect(
+    log.runQuery,
+    'metadata permission does not dispatch hosted execution',
+  ).toEqual([]);
+});
+
+// Browser contract matrix: auth uses the real emulator helpers above; the
+// provider API is a persistent fixture. This proves route/scope/UI semantics,
+// never production-provider authorization or deployed persistence.
+for (const provider of ['cloud', 'github', 'local'] as const) {
+  for (const kind of ['query', 'board'] as const) {
+    test(`lifecycle contract ${provider} ${kind}: create, archive, cold reload and restore`, async ({ page }) => {
+      const owner = await seedUser(page.request, 'lifecycle', 'free');
+      await signIn(page, owner);
+      const object = { kind, id: 'lifecycle-item' };
+      const title = `Lifecycle ${kind}`;
+      const base = provider === 'cloud'
+        ? '/space/lifecycle-space/store/firestore/project/lifecycle-project'
+        : provider === 'github'
+          ? '/project/github.com/lifecycle/repository/project'
+          : '/store/http-localhost:8879/project/lifecycle-project';
+      const suffix = provider === 'github' ? '/-/' : '/';
+      const cloudBoard = provider === 'cloud' && kind === 'board';
+      const query = provider === 'github' ? '?projectApi=cloud&branch=main&env=dev' : cloudBoard ? '?environment=dev' : '?env=dev';
+      if (cloudBoard) {
+        // Private Cloud summaries first consult rules-readable metadata. As in
+        // real Cloud projects, the private document delegates the read to the
+        // owning project_summary endpoint, served by this contract fixture.
+        await seedDocument(page.request, 'spaces/lifecycle-space/ext/datatug/projects/lifecycle-project', {
+          title: 'Lifecycle project', access: 'private', dedicatedSpace: true,
+        });
+      }
+      const href = (screen: string) => `${base}${suffix}${screen}${query}`;
+      const api = provider === 'local' ? 'http://localhost:8879/datatug' : 'http://127.0.0.1:8090/v0/datatug';
+      let stored: { archived: boolean; definition: Record<string, unknown> } | undefined;
+      let revision = 1;
+      const writes: Record<string, unknown>[] = [];
+      const fixture = async (route: import('@playwright/test').Route) => {
+        const request = route.request(), url = new URL(request.url()), path = url.pathname;
+        let json: unknown;
+        const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' };
+        if (request.method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
+        if (path.endsWith('/save_query') || path.endsWith('/save_board')) {
+          const body = request.postDataJSON();
+          stored = { archived: false, definition: body[kind] };
+          json = { operationId: body.operationId, query: stored.definition, board: stored.definition, revision: String(revision), receipt: body.operationId };
+        } else if (path.endsWith('/lifecycle/catalog')) {
+          const archived = url.searchParams.get('archived') === 'true';
+          json = { revision: String(revision), complete: false, archiveSupported: true, items: stored && stored.archived === archived ? [{ ref: object, title, archived }] : [] };
+        } else if (path.endsWith('/lifecycle/review')) {
+          json = { revision: String(revision), complete: false, archiveSupported: true, target: { ref: object, title, archived: stored?.archived }, incoming: [], canArchive: !stored?.archived, canRestore: !!stored?.archived, canDelete: false };
+        } else if (path.endsWith('/lifecycle/change')) {
+          const body = request.postDataJSON();
+          expect(body.expectedRevision).toBe(String(revision));
+          expect(body.change.object).toEqual(object);
+          expect(body.storage).toBe(provider === 'cloud' ? 'firestore' : provider === 'github' ? 'github.com' : 'local');
+          if (provider === 'cloud') expect(body.spaceID).toBe('lifecycle-space');
+          if (provider === 'github') expect(body.branch).toBe('main');
+          writes.push(body);
+          if (!stored) throw new Error('Cannot archive an item that was never created');
+          stored.archived = body.change.action === 'archive'; revision++;
+          json = { operationId: body.operationId, revision: String(revision), change: body.change };
+        } else if (path.endsWith('/all_queries')) json = { id: '~', folders: [], items: kind === 'query' && stored && !stored.archived ? [stored.definition] : [] };
+        else if (path.endsWith('/all_boards')) json = kind === 'board' && stored && !stored.archived ? [stored.definition] : [];
+        else if (path.endsWith('/query_revision')) json = { query: stored?.definition, revision: String(revision), saveSupported: true };
+        else if (path.endsWith('/board')) json = stored?.definition;
+        else if (path.endsWith('/project_summary') || path.endsWith('/project_full')) json = { id: 'lifecycle-project', title: 'Lifecycle project', access: 'private', dedicatedSpace: provider === 'cloud', environments: [{ id: 'dev', title: 'Development' }], boards: kind === 'board' && stored && !stored.archived ? [stored.definition] : [] };
+        else if (path.endsWith('/environments/state')) {
+          if (!cloudBoard) { await route.fulfill({ status: 426, headers, json: {} }); return; }
+          json = {
+            contract: 'environment-state/1',
+            scope: { storeId: 'firestore', spaceID: 'lifecycle-space', projectId: 'lifecycle-project', authorityId: 'lifecycle-fixture' },
+            scopeBinding: 'a'.repeat(64), revision: String(revision),
+            environments: [{ id: 'dev', title: 'Development' }],
+            savedOrder: ['dev'], order: ['dev'], needsRepair: false,
+            capabilities: { canReadOrder: true, canWriteOrder: false, canCreateEnvironment: false },
+          };
+        }
+        else if (path.endsWith('/agent-info')) json = { version: '0.140.0' };
+        else if (path.endsWith('/all_environments')) json = [{ id: 'dev', title: 'Development' }];
+        else if (path.endsWith('/environment-summary')) json = { id: 'dev', title: 'Development', connections: {} };
+        else if (path.endsWith('/capabilities')) json = { queryRead: true, querySave: true, branches: false, branchMerge: false, reviewedCommit: false, pullCurrent: false, pushCurrent: false };
+        else if (path.endsWith('/all_entities') || path.endsWith('/all_cards')) json = [];
+        else if (path.endsWith('/connection_catalog')) json = { connections: [], connectionsRevision: 1 };
+        else { await route.fulfill({ status: 404, headers, json: {} }); return; }
+        await route.fulfill({ status: 200, headers, json });
+      };
+      if (provider === 'local') await page.route('http://localhost:8879/**', fixture);
+      else await page.route('**/v0/datatug/**', fixture);
+      // Exercise the provider create contract before the UI discovers the item.
+      const definition = kind === 'query'
+        ? { id: object.id, title, folderPath: '~', type: 'SQL', text: 'SELECT 1' }
+        : { id: object.id, title, cards: [] };
+      expect(await page.evaluate(async ({ endpoint, definition, kind }) => {
+        const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationId: 'create-lifecycle-item', [kind]: definition }) });
+        return response.ok;
+      }, { endpoint: `${api}/${kind === 'query' ? 'queries/save_query' : 'boards/save_board'}`, definition, kind })).toBe(true);
+      const normal = kind === 'query' ? 'queries' : 'boards';
+      await page.goto(href(normal));
+      await expect(page.locator('ion-content').getByText(title, { exact: true }).first()).toBeVisible();
+      await page.goto(href('items'));
+      const catalog = page.locator('sneat-datatug-archived-items-page');
+      await catalog.getByRole('button', { name: `Manage ${kind}: ${title}`, exact: true }).click();
+      let modal = page.locator('ion-modal:visible');
+      await modal.getByRole('button', { name: 'Archive', exact: true }).click();
+      await modal.getByRole('button', { name: 'Confirm archive', exact: true }).click();
+      await expect(modal).toHaveCount(0);
+      await page.goto(href(normal)); await page.reload();
+      await expect(page.locator('ion-content').getByText(title, { exact: true })).toHaveCount(0);
+      // Archive preserves direct reads and the exact original definition.
+      const direct = await page.evaluate(async endpoint => (await fetch(endpoint)).json(), `${api}/${kind === 'query' ? 'queries/query_revision' : 'boards/board'}?id=${object.id}`);
+      expect(kind === 'query' ? direct.query : direct).toEqual(definition);
+      await page.goto(href('archived')); await page.reload();
+      await catalog.getByRole('button', { name: `Manage ${kind}: ${title}`, exact: true }).click();
+      modal = page.locator('ion-modal:visible');
+      await modal.getByRole('button', { name: 'Restore', exact: true }).click();
+      await modal.getByRole('button', { name: 'Confirm restore', exact: true }).click();
+      await expect(modal).toHaveCount(0);
+      await page.goto(href(normal)); await page.reload();
+      await expect(page.locator('ion-content').getByText(title, { exact: true }).first()).toBeVisible();
+      expect(writes.map(write => (write['change'] as { action: string }).action)).toEqual(['archive', 'restore']);
+      expect(stored?.archived).toBe(false);
+    });
+  }
+}

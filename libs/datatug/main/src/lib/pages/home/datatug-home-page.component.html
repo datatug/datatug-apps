@@ -77,7 +77,7 @@
     <ion-card-content>
       <div class="incident-copy">
         <p>
-          Sign in to set up a private project, then create an Incident first.
+          Set up a private project, then create an Incident first.
           Start a separate Detective Case when you are ready to investigate. No
           local agent or purchase is needed.
         </p>
@@ -98,6 +98,20 @@
   drops its copy on home), with the DALgo credit presented as a trailing badge.
 -->
   <footer class="home-footer">
+    @if (feedback.available()) {
+      <ion-button
+        class="feedback-entry"
+        data-testid="home-feedback"
+        type="button"
+        fill="clear"
+        color="medium"
+        aria-haspopup="dialog"
+        [attr.aria-disabled]="feedback.loading() || null"
+        [attr.aria-busy]="feedback.loading()"
+        (click)="feedback.open($event)"
+        >{{ feedback.label() }}</ion-button
+      >
+    }
     <sneat-app-version />
     <div class="home-theme-row">
       <span class="home-theme-label">Theme</span>

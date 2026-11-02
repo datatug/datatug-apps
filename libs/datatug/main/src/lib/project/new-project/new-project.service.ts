@@ -10,17 +10,19 @@ export class NewProjectService {
   private readonly router = inject(Router);
 
   public navigateToNewProjectPage(
-    store?: 'github',
+    store?: 'cloud' | 'github' | 'local',
     returnUrl = this.router.url,
     continuation?: BusinessGithubContinuation,
     source?: GithubProjectCopySource,
     demoContinuation?: string,
+    agentStore?: string,
   ): void {
     const safeReturnUrl = safeNewProjectReturnUrl(returnUrl);
     void this.router
       .navigate(['/new-project'], {
         queryParams: {
           ...(store ? { store } : {}),
+          ...(agentStore ? { agentStore } : {}),
           ...(demoContinuation ? { demoContinuation } : {}),
           ...(source ? { source: JSON.stringify(source) } : {}),
           // These values are request intent only. The creation endpoint still
@@ -41,7 +43,9 @@ export class NewProjectService {
       );
   }
 
-  public returnFromGithubOAuth(result: 'success' | 'denied' | 'actor-changed'): void {
+  public returnFromGithubOAuth(
+    result: 'success' | 'denied' | 'actor-changed',
+  ): void {
     void this.router
       .navigate(['/new-project'], {
         queryParams: { store: 'github', oauthResult: result },

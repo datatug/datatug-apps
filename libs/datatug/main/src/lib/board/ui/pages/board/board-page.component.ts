@@ -1,3 +1,6 @@
+import { DemoMutationActionsComponent } from '../../../../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
+import { isReadOnlyDemoProject } from '../../../../services/project/project-mutation-policy';
 import { githubRefQuery } from '@datatug/project-address';
 import { ChartSourceEditorComponent } from '../../components/chart-source-editor/chart-source-editor.component';
 import type { ChartSourceEdit } from '@datatug/board-models';
@@ -186,7 +189,8 @@ function boardParameterScalar(
   selector: 'sneat-datatug-board-page',
   templateUrl: './board-page.component.html',
   styleUrl: './board-page.component.scss',
-  imports: [ChartSourceEditorComponent,
+  imports: [
+    DemoMutationActionsComponent,ChartSourceEditorComponent,
     ErrorStateComponent,
     // `DatatugNavContextService` (injected below) needs `AppContextService`
     // (`DatatugCoreModule`), `EnvironmentService`
@@ -414,6 +418,22 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     this.choices.read(this.projectRef(), this.boardId() || undefined),
   );
   private readonly reloadBoard = new BehaviorSubject(0);
+  readonly canManageBoard = computed(() => !!this.boardDef() && !this.loading() && !this.tutorialActive() && !isReadOnlyDemoProject(this.projectRef()));
+  async manageBoard(): Promise<void> {
+    const ref = this.projectRef(), board = this.boardDef();
+    if (!ref || !board || !this.canManageBoard()) return;
+    let current = true;
+    const subscription = this.destroyed$.subscribe(() => {current = false;});
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'board', id: board.id}, board.title || board.id,
+        {scopeCurrent: () => current && this.projectRef() === ref && this.boardDef() === board && !this.tutorialActive()});
+      if (!current || !result?.refresh || this.projectRef() !== ref || this.boardDef() !== board) return;
+      if (result.action === 'delete') await this.router?.navigateByUrl(this.boardsHref(), {replaceUrl: true});
+      else this.retryLoad();
+    } catch {
+      if (current && this.projectRef() === ref && this.boardDef() === board) this.loadError.set('Project usage could not be opened. Try again.');
+    } finally {subscription.unsubscribe();}
+  }
   retryLoad(): void {
     this.reloadBoard.next(this.reloadBoard.value + 1);
   }

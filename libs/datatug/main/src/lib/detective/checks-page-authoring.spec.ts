@@ -4,10 +4,11 @@ import {
   ActivatedRoute,
   convertToParamMap,
   provideRouter,
+  Router,
 } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ChecksPageComponent } from './checks-page.component';
 import { DetectiveClientService } from './detective-client.service';
@@ -57,6 +58,8 @@ interface AuthoringPage {
   readonly draft: () => CheckDefinition | undefined;
   readonly queryValidatorDraft: () => QueryValidators | undefined;
   readonly validatorDraft: () => PublishedValidator | undefined;
+  ionViewWillEnter(): void;
+  ionViewWillLeave(): void;
   startNew(): void;
   updateDraft(patch: Partial<CheckDefinition>): void;
   addStep(kind: CheckStep['kind']): void;
@@ -78,14 +81,27 @@ interface AuthoringPage {
   setQueryExpected(index: number, raw: string): void;
   saveQueryValidators(): Promise<void>;
   editPublished(validator: PublishedValidator): void;
+  updatePublished(patch: Partial<PublishedValidator>): void;
   updatePublishedDefinition(patch: Partial<ValidatorDefinition>): void;
   setPublishedExpected(raw: string): void;
   savePublished(): Promise<void>;
+  startNewPublished(): void;
+  run(): Promise<void>;
+  runQueryValidators(): Promise<void>;
+  refresh(): Promise<void>;
+  currentPublished(): PublishedValidator | undefined;
+  displayedPublishedValidators(): PublishedValidator[];
 }
 
 interface Harness {
   readonly fixture: ComponentFixture<ChecksPageComponent>;
   readonly page: AuthoringPage;
+  readonly authState: BehaviorSubject<{
+    status: string;
+    user: { uid: string };
+  }>;
+  readonly params: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
+  readonly router: Router;
   readonly client: {
     state: ReturnType<typeof vi.fn>;
     action: ReturnType<typeof vi.fn>;
@@ -97,50 +113,61 @@ interface Harness {
 
 function responseFor(request: SaveRequest): Record<string, unknown> {
   switch (request['type']) {
-    case 'save-check':
+    case 'save-check': {
+      const check = request['check'] as CheckDefinition;
       return {
         receipt: 'op-1',
-        check: {
-          id: 'row-count-check',
-          title: 'Row count',
-          version: 1,
-          inputs: [],
-          steps: [],
-        },
+        check: { ...check, version: check.version + 1 },
       };
+    }
     case 'save-query-validators':
       return {
         receipt: 'op-1',
         queryValidators: { queryId: 'orders', version: 1, validators: [] },
       };
-    case 'save-validator':
+    case 'save-validator': {
+      const validator = request['validator'] as PublishedValidator;
       return {
         receipt: 'op-1',
-        validator: {
-          id: 'row-count',
-          title: 'Row count',
-          version: 1,
-          validator: {
-            id: 'v',
-            scope: 'set',
-            kind: 'row-count',
-            severity: 'error',
-          },
-        },
+        validator: { ...validator, version: validator.version + 1 },
       };
+    }
     default:
       return { receipt: 'op-1' };
   }
 }
 
 describe('Check authoring expected values', () => {
-  async function mount(): Promise<Harness> {
+  async function mount(
+    validators: PublishedValidator[] = [],
+    options: {
+      cloud?: boolean;
+      canWrite?: boolean;
+      canRun?: boolean;
+      check?: CheckDefinition;
+      params?: Record<string, string>;
+    } = {},
+  ): Promise<Harness> {
     const authState = new BehaviorSubject({
       status: 'authenticated',
       user: { uid: 'sarah' },
     });
+    const params = new BehaviorSubject(
+      convertToParamMap(options.params ?? { query: 'orders' }),
+    );
     const client = {
-      state: vi.fn(() => of(state)),
+      state: vi.fn(() =>
+        of({
+          ...state,
+          validators,
+          checks: options.check ? [options.check] : [],
+          capabilities: {
+            ...state.capabilities,
+            canWrite: options.canWrite ?? true,
+            canRun: options.canRun ?? true,
+          },
+        }),
+      ),
       action: vi.fn((_context: unknown, request: SaveRequest) =>
         of(responseFor(request)),
       ),
@@ -155,23 +182,36 @@ describe('Check authoring expected values', () => {
           useValue: {
             snapshot: {
               paramMap: convertToParamMap({}),
-              queryParamMap: convertToParamMap({ query: 'orders' }),
+              queryParamMap: params.value,
             },
-            paramMap: new BehaviorSubject(convertToParamMap({})),
-            queryParamMap: new BehaviorSubject(
-              convertToParamMap({ query: 'orders' }),
+            paramMap: new BehaviorSubject(
+              convertToParamMap(
+                options.check ? { checkId: options.check.id } : {},
+              ),
             ),
+            queryParamMap: params,
           },
         },
         { provide: DetectiveClientService, useValue: client },
         { provide: ProjectService, useValue: {} },
-        { provide: QueriesService, useValue: { getQuery: vi.fn() } },
+        {
+          provide: QueriesService,
+          useValue: { getQuery: vi.fn(() => of(null)) },
+        },
         { provide: SessionContextApiService, useValue: {} },
         { provide: RetainedEvidenceApiService, useValue: { read: vi.fn() } },
         {
           provide: DatatugNavContextService,
           useValue: {
-            currentProject: of({ ref }),
+            currentProject: of({
+              ref,
+              summary: {
+                id: ref.projectId,
+                title: 'Project',
+                access: 'private',
+                dedicatedSpace: options.cloud === true,
+              },
+            }),
             currentEnv: of({ id: 'demo' }),
           },
         },
@@ -179,11 +219,16 @@ describe('Check authoring expected values', () => {
         { provide: AgentContextService, useValue: {} },
       ],
     }).compileComponents();
+    const router = TestBed.inject(Router);
+    vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
     const fixture = TestBed.createComponent(ChecksPageComponent);
     fixture.detectChanges();
     await fixture.whenStable();
     return {
       fixture,
+      authState,
+      params,
+      router,
       page: fixture.componentInstance as unknown as AuthoringPage,
       client,
       lastRequest: () =>
@@ -381,9 +426,30 @@ describe('Check authoring expected values', () => {
     harness.fixture.destroy();
   });
 
+  it('rejects a published validator that is not the exact current state definition', async () => {
+    const validator: PublishedValidator = {
+      id: 'row-count',
+      title: 'Row count',
+      version: 1,
+      validator: {
+        id: 'v',
+        scope: 'set',
+        kind: 'row-count',
+        severity: 'error',
+      },
+    };
+    const harness = await mount([validator]);
+    harness.page.editPublished(structuredClone(validator));
+    expect(harness.page.validatorDraft()).toBeUndefined();
+    await harness.page.savePublished();
+    expect(harness.client.action).not.toHaveBeenCalled();
+    harness.page.editPublished(validator);
+    expect(harness.page.validatorDraft()).toEqual(validator);
+    harness.fixture.destroy();
+  });
+
   it('saves a published row-count expectation as an integer TypedValue', async () => {
-    const harness = await mount();
-    harness.page.editPublished({
+    const publishedValidator: PublishedValidator = {
       id: 'row-count',
       title: 'Row count',
       version: 0,
@@ -393,7 +459,9 @@ describe('Check authoring expected values', () => {
         kind: 'row-count',
         severity: 'error',
       },
-    });
+    };
+    const harness = await mount([publishedValidator]);
+    harness.page.editPublished(publishedValidator);
     harness.page.setPublishedExpected('4');
     expect(harness.page.error()).toBe('');
 
@@ -413,8 +481,7 @@ describe('Check authoring expected values', () => {
   });
 
   it('rejects an invalid published row count before the save request', async () => {
-    const harness = await mount();
-    harness.page.editPublished({
+    const publishedValidator: PublishedValidator = {
       id: 'row-count',
       title: 'Row count',
       version: 0,
@@ -424,7 +491,9 @@ describe('Check authoring expected values', () => {
         kind: 'row-count',
         severity: 'error',
       },
-    });
+    };
+    const harness = await mount([publishedValidator]);
+    harness.page.editPublished(publishedValidator);
 
     harness.page.setPublishedExpected('4');
     expect(harness.page.validatorDraft()?.validator.expected).toEqual({
@@ -553,8 +622,7 @@ describe('Check authoring expected values', () => {
   });
 
   it('refuses to convert an unsafe reused published expectation on a row-count switch', async () => {
-    const harness = await mount();
-    harness.page.editPublished({
+    const publishedValidator: PublishedValidator = {
       id: 'row-count',
       title: 'Row count',
       version: 0,
@@ -565,7 +633,9 @@ describe('Check authoring expected values', () => {
         severity: 'error',
         expected: { type: 'number', value: 9007199254740992 },
       },
-    });
+    };
+    const harness = await mount([publishedValidator]);
+    harness.page.editPublished(publishedValidator);
 
     harness.page.updatePublishedDefinition({ kind: 'row-count' });
 
@@ -594,8 +664,7 @@ describe('Check authoring expected values', () => {
   });
 
   it('converts a reused published expectation when the assertion becomes row-count', async () => {
-    const harness = await mount();
-    harness.page.editPublished({
+    const publishedValidator: PublishedValidator = {
       id: 'row-count',
       title: 'Row count',
       version: 0,
@@ -606,7 +675,9 @@ describe('Check authoring expected values', () => {
         severity: 'error',
         expected: { type: 'number', value: 6 },
       },
-    });
+    };
+    const harness = await mount([publishedValidator]);
+    harness.page.editPublished(publishedValidator);
 
     harness.page.updatePublishedDefinition({ kind: 'row-count' });
 
@@ -641,7 +712,9 @@ describe('Check authoring expected values', () => {
   });
 
   describe('Save Check in the rendered editor', () => {
-    function saveButton(root: HTMLElement): HTMLElement & { disabled: boolean } {
+    function saveButton(
+      root: HTMLElement,
+    ): HTMLElement & { disabled: boolean } {
       const button = Array.from(root.querySelectorAll('ion-button')).find(
         (node) => node.textContent?.trim() === 'Save Check',
       );
@@ -696,5 +769,319 @@ describe('Check authoring expected values', () => {
         HTMLElement.prototype.scrollIntoView = original;
       }
     });
+  });
+  async function cloudDefinitionEditor(kind: 'check' | 'validator') {
+    const h = await mount([], { cloud: true, canRun: false, params: {} });
+    if (kind === 'check') {
+      h.page.startNew();
+      h.page.updateDraft({
+        id: 'row-count-check',
+        title: 'Original Check',
+        version: 0,
+        inputs: [],
+        steps: [{ id: 'rows', kind: 'query', queryId: 'orders' }],
+      });
+    } else {
+      h.page.startNewPublished();
+      h.page.updatePublished({ id: 'row-count', title: 'Original Validator' });
+      h.page.updatePublishedDefinition({ field: 'CustomerId' });
+    }
+    return {
+      h,
+      draft: () =>
+        kind === 'check' ? h.page.draft() : h.page.validatorDraft(),
+      update: (patch: { id?: string; title?: string; version?: number }) =>
+        kind === 'check'
+          ? h.page.updateDraft(patch)
+          : h.page.updatePublished(patch),
+      save: () => (kind === 'check' ? h.page.save() : h.page.savePublished()),
+    };
+  }
+
+  for (const kind of ['check', 'validator'] as const) {
+    it.each(['leave', 'destroy'] as const)(
+      `keeps the ${kind} draft and suppresses a late save exit after %s`,
+      async (transition) => {
+        const editor = await cloudDefinitionEditor(kind);
+        const original = editor.draft();
+        const pending = new Subject<Record<string, unknown>>();
+        editor.h.client.action.mockReturnValueOnce(pending);
+        const saving = editor.save();
+        const request = editor.h.lastRequest();
+        if (!request) throw new Error('The save was not dispatched.');
+        const reads = editor.h.client.state.mock.calls.length;
+        if (transition === 'destroy') editor.h.fixture.destroy();
+        else {
+          editor.h.page.ionViewWillLeave();
+        }
+        pending.next(responseFor(request));
+        pending.complete();
+        await saving;
+        expect(editor.h.client.state.mock.calls).toHaveLength(reads);
+        expect(editor.draft()).toBe(original);
+        expect(editor.h.router.navigateByUrl).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['before-reentry', 'after-reentry'] as const)(
+      `settles only the accepted ${kind} baseline on explicit cached re-entry when the acknowledgement arrives %s`,
+      async (timing) => {
+        const editor = await cloudDefinitionEditor(kind);
+        const pending = new Subject<Record<string, unknown>>();
+        editor.h.client.action.mockReturnValueOnce(pending);
+        const saving = editor.save();
+        const request = editor.h.lastRequest();
+        if (!request) throw new Error('The save was not dispatched.');
+        const originalPayload = structuredClone(request);
+        editor.update({ title: 'Retained edits across cached return' });
+        editor.h.page.ionViewWillLeave();
+        if (timing === 'after-reentry') editor.h.page.ionViewWillEnter();
+        pending.next(responseFor(request));
+        pending.complete();
+        await saving;
+        expect(editor.h.router.navigateByUrl).not.toHaveBeenCalled();
+        if (timing === 'before-reentry') {
+          expect(editor.draft()?.version).toBe(0);
+          editor.h.page.ionViewWillEnter();
+        }
+        expect(editor.draft()).toMatchObject({
+          title: 'Retained edits across cached return',
+          version: 1,
+        });
+        expect(request).toEqual(originalPayload);
+        await editor.save();
+        expect(editor.h.lastRequest()?.[kind]).toMatchObject({
+          title: 'Retained edits across cached return',
+          version: 1,
+        });
+        expect(editor.h.router.navigateByUrl).toHaveBeenCalled();
+      },
+    );
+
+    it(`rejects a ${kind} refresh that finishes after the visible visit leaves`, async () => {
+      const editor = await cloudDefinitionEditor(kind);
+      const original = editor.draft();
+      const refresh = new Subject<DetectiveState>();
+      editor.h.client.state.mockReturnValueOnce(refresh);
+      const saving = editor.save();
+      await Promise.resolve();
+      editor.h.page.ionViewWillLeave();
+      refresh.next({
+        ...state,
+        capabilities: { ...state.capabilities, canRun: false },
+      });
+      refresh.complete();
+      await saving;
+      expect(editor.draft()).toBe(original);
+      expect(editor.h.router.navigateByUrl).not.toHaveBeenCalled();
+    });
+
+    it(`publishes a deferred ${kind} save within its current visit`, async () => {
+      const editor = await cloudDefinitionEditor(kind);
+      const pending = new Subject<Record<string, unknown>>();
+      editor.h.client.action.mockReturnValueOnce(pending);
+      const saving = editor.save();
+      const request = editor.h.lastRequest();
+      if (!request) throw new Error('The save was not dispatched.');
+      pending.next(responseFor(request));
+      pending.complete();
+      await saving;
+      expect(editor.draft()).toBeUndefined();
+      const navigation = vi
+        .mocked(editor.h.router.navigateByUrl)
+        .mock.calls.at(-1);
+      expect(String(navigation?.[0])).toContain(
+        kind === 'check' ? '/checks/row-count-check' : 'validator=row-count',
+      );
+      expect(navigation?.[1]).toEqual({ replaceUrl: true });
+    });
+
+    it(`retains the confirmed ${kind} baseline when its follow-up read fails`, async () => {
+      const editor = await cloudDefinitionEditor(kind);
+      editor.h.client.state.mockReturnValueOnce(
+        throwError(() => new Error('The refresh was unavailable.')),
+      );
+      await editor.save();
+      expect(editor.draft()?.version).toBe(1);
+      expect(editor.h.router.navigateByUrl).not.toHaveBeenCalled();
+      await editor.save();
+      expect(editor.h.lastRequest()?.[kind]).toMatchObject({ version: 1 });
+      expect(editor.h.router.navigateByUrl).toHaveBeenCalled();
+    });
+
+    it(`advances only the saved ${kind} baseline while preserving edits typed during a create`, async () => {
+      const editor = await cloudDefinitionEditor(kind);
+      const pending = new Subject<Record<string, unknown>>();
+      editor.h.client.action.mockReturnValueOnce(pending);
+      const saving = editor.save();
+      const request = editor.h.lastRequest();
+      if (!request) throw new Error('The save was not dispatched.');
+      const originalPayload = structuredClone(request);
+      editor.update({ title: 'Typed while Save was pending' });
+      pending.next(responseFor(request));
+      pending.complete();
+      await saving;
+      expect(editor.draft()).toMatchObject({
+        title: 'Typed while Save was pending',
+        version: 1,
+      });
+      expect(request).toEqual(originalPayload);
+      expect(editor.h.router.navigateByUrl).not.toHaveBeenCalled();
+      await editor.save();
+      expect(editor.h.lastRequest()?.[kind]).toMatchObject({
+        title: 'Typed while Save was pending',
+        version: 1,
+      });
+      expect(editor.h.router.navigateByUrl).toHaveBeenCalled();
+    });
+
+    it.each([{ id: 'another-definition' }, { version: 9 }])(
+      `does not adopt the old ${kind} acknowledgement into a changed identity or newer baseline: %j`,
+      async (patch) => {
+        const editor = await cloudDefinitionEditor(kind);
+        const pending = new Subject<Record<string, unknown>>();
+        editor.h.client.action.mockReturnValueOnce(pending);
+        const saving = editor.save();
+        const request = editor.h.lastRequest();
+        if (!request) throw new Error('The save was not dispatched.');
+        editor.update(patch);
+        const newer = structuredClone(editor.draft());
+        pending.next(responseFor(request));
+        pending.complete();
+        await saving;
+        expect(editor.draft()).toEqual(newer);
+        expect(editor.h.router.navigateByUrl).not.toHaveBeenCalled();
+      },
+    );
+  }
+
+  it('authors a Cloud Check with metadata permission while refusing runtime dispatch', async () => {
+    const check: CheckDefinition = {
+      id: 'row-count-check',
+      title: 'Rows',
+      version: 1,
+      inputs: [],
+      steps: [{ id: 'rows', kind: 'query', queryId: 'orders' }],
+    };
+    const h = await mount([], {
+      cloud: true,
+      canRun: false,
+      check,
+      params: {},
+    });
+    await h.page.run();
+    expect(h.client.action).not.toHaveBeenCalled();
+    h.page.startNew();
+    h.page.updateDraft({ ...check, version: 0 });
+    await h.page.save();
+    expect(h.lastRequest()).toMatchObject({
+      type: 'save-check',
+      check: { id: check.id, version: 0 },
+    });
+    expect(h.client.action.mock.calls[0]?.[0]).toMatchObject({
+      kind: 'cloud',
+      spaceID: ref.spaceID,
+      project: ref.projectId,
+      principal: 'sarah',
+    });
+    expect(h.router.navigateByUrl).toHaveBeenCalledWith(
+      expect.stringContaining(`/checks/${check.id}`),
+      { replaceUrl: true },
+    );
+  });
+
+  it('cold-loads the selected Cloud Validator, including archived definitions, and saves its exact version to a canonical URL', async () => {
+    const validator: PublishedValidator = {
+      id: 'published-row-count',
+      title: 'Expected rows',
+      version: 2,
+      archived: true,
+      validator: {
+        id: 'count',
+        scope: 'set',
+        kind: 'row-count',
+        severity: 'error',
+        expected: { type: 'integer', value: '1' },
+      },
+    };
+    const h = await mount([validator], {
+      cloud: true,
+      canRun: false,
+      params: { validator: validator.id },
+    });
+    expect(h.page.currentPublished()).toBe(validator);
+    expect(h.page.displayedPublishedValidators()).toEqual([validator]);
+    const link = [
+      ...(h.fixture.nativeElement as HTMLElement).querySelectorAll('a'),
+    ].find((link) => link.textContent?.trim() === validator.title);
+    if (!link?.getAttribute('href'))
+      throw new Error('The selected Validator has no rendered entry link.');
+    const target = new URL(
+      link.getAttribute('href') || '',
+      'https://navigation.test',
+    );
+    expect(target.pathname).toBe(
+      '/space/fixture-space/store/firestore/project/fixture-project/checks',
+    );
+    expect(target.searchParams.get('validator')).toBe(validator.id);
+    h.page.editPublished(validator);
+    h.page.setPublishedExpected('2');
+    await h.page.savePublished();
+    expect(h.lastRequest()).toMatchObject({
+      type: 'save-validator',
+      validator: { id: validator.id, version: 2 },
+    });
+    const navigation = vi.mocked(h.router.navigateByUrl).mock.calls.at(-1);
+    expect(String(navigation?.[0])).toContain(`validator=${validator.id}`);
+    expect(navigation?.[1]).toEqual({ replaceUrl: false });
+  });
+
+  it('refuses Cloud definition writes when CanWrite is denied', async () => {
+    const h = await mount([], { cloud: true, canWrite: false, canRun: false });
+    h.page.startNew();
+    h.page.startNewPublished();
+    expect(h.page.draft()).toBeUndefined();
+    expect(h.page.validatorDraft()).toBeUndefined();
+    await h.page.saveQueryValidators();
+    expect(h.client.action).not.toHaveBeenCalled();
+  });
+
+  it('does not save a Cloud draft under a replacement actor', async () => {
+    const h = await mount([], { cloud: true, canRun: false });
+    h.page.startNew();
+    h.page.updateDraft({
+      id: 'row-count-check',
+      title: 'Rows',
+      inputs: [],
+      steps: [{ id: 'rows', kind: 'query', queryId: 'orders' }],
+    });
+    h.authState.next({
+      status: 'authenticated',
+      user: { uid: 'another-actor' },
+    });
+    await h.page.save();
+    expect(h.client.action).not.toHaveBeenCalled();
+    expect(h.router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('keeps a draft but refuses Save after Cloud metadata write permission is revoked', async () => {
+    const h = await mount([], { cloud: true, canRun: false });
+    h.page.startNew();
+    h.page.updateDraft({
+      id: 'row-count-check',
+      title: 'Rows',
+      inputs: [],
+      steps: [{ id: 'rows', kind: 'query', queryId: 'orders' }],
+    });
+    h.client.state.mockReturnValueOnce(
+      of({
+        ...state,
+        capabilities: { ...state.capabilities, canWrite: false, canRun: false },
+      }),
+    );
+    await h.page.refresh();
+    await h.page.save();
+    expect(h.page.draft()?.id).toBe('row-count-check');
+    expect(h.client.action).not.toHaveBeenCalled();
   });
 });

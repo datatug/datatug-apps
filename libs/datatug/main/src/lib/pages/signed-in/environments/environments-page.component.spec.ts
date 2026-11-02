@@ -27,17 +27,25 @@ import {
   EnvironmentState,
   EnvironmentOperationResult,
 } from '../../../models/definition/environment-state';
-import { EnvironmentWrite } from '../../../models/definition/environment-receipt';
+import {
+  EnvironmentWrite,
+  environmentPayloadDigest,
+  environmentAfterDigest,
+} from '../../../models/definition/environment-receipt';
 import { IEnvironmentFull } from '../../../models/definition/environments';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 
 interface EnvironmentPageTestPort {
   recoveryReady(): boolean;
   editing(): boolean;
   message(): string;
-  draft: { set(environments: readonly IEnvironmentFull[]): void };
+  draft: { (): readonly IEnvironmentFull[]; set(environments: readonly IEnvironmentFull[]): void };
+  state(): EnvironmentState | undefined;
   manage(): void;
+  move(index: number, delta: number): void;
   submit(kind: 'create' | 'order'): Promise<void>;
   retry(): Promise<void>;
+  reloadLatest(): Promise<void>;
   name: string;
   readonly unresolved: boolean;
 }
@@ -166,6 +174,20 @@ describe('Environments management', () => {
       })
       .compileComponents();
   });
+  it('requires the current environment row and fences its management when the list is replaced', async () => {
+    const manage = vi.spyOn(TestBed.inject(ProjectLifecycleService), 'manage').mockResolvedValue(undefined);
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    fixture.detectChanges(); response.next({state, items: state.environments}); await fixture.whenStable();
+    const page = fixture.componentInstance as unknown as {manageEnvironment(environment: IEnvironmentFull): Promise<void>};
+    const environment = state.environments[0];
+    await page.manageEnvironment(environment);
+    const guard = manage.mock.calls[0][3]?.scopeCurrent;
+    expect(guard?.()).toBe(true);
+    response.next({state, items: state.environments.map(item => ({...item}))});
+    expect(guard?.()).toBe(false); manage.mockClear();
+    await page.manageEnvironment(environment);
+    expect(manage).not.toHaveBeenCalled();
+  });
   it('focuses the inline creation input after Angular render and Ionic native-input readiness', async () => {
     await TestBed.overrideComponent(EnvironmentsPageComponent, {
       set: {
@@ -283,6 +305,114 @@ describe('Environments management', () => {
       expect.objectContaining({ id: 'prod', title: 'prod' }),
     );
   });
+  it.each([false, true])('preserves hidden environment slots in the complete saved order (all archived: %s)', async (allArchived) => {
+    const ids = ['dev', 'staging', 'prod'];
+    const before: EnvironmentState = {
+      ...state,
+      scope: { ...state.scope, authorityId: 'registered-project-root' },
+      scopeBinding: 'b'.repeat(64), revision: 'archive-r1',
+      environments: ids.map(id => ({ id, title: id })),
+      savedOrder: ids, order: ids,
+    };
+    const expectedOrder = allArchived ? ids : ['prod', 'staging', 'dev'];
+    const request = {
+      scope: before.scope, ifRevision: before.revision,
+      operationId: `${before.scopeBinding}.visible-order`, environmentOrder: expectedOrder,
+    };
+    const after: EnvironmentState = {
+      ...before, revision: 'archive-r2', savedOrder: expectedOrder, order: expectedOrder,
+      environments: expectedOrder.map(id => ({ id, title: id })),
+    };
+    const receipt: EnvironmentOperationResult = {
+      operationId: request.operationId, kind: 'save-environment-order',
+      payloadDigest: await environmentPayloadDigest(request),
+      afterStateDigest: await environmentAfterDigest(before, request),
+      acceptedAt: '2026-10-31T12:00:00Z', replayUntil: '2026-11-01T12:00:00Z',
+      environmentOrder: expectedOrder, status: 'committed',
+    };
+    api.mutation.mockReturnValue(request);
+    api.read.mockReturnValue(of(before));
+    api.save.mockImplementation(() => {
+      api.read.mockReturnValue(of(after));
+      return of(receipt);
+    });
+    api.status.mockReturnValue(of(receipt));
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    const page = fixture.componentInstance as unknown as EnvironmentPageTestPort;
+    fixture.detectChanges();
+    response.next({ state: before, items: before.environments.map(item => ({
+      ...item, archived: allArchived || item.id === 'staging',
+    })) });
+    await fixture.whenStable();
+    await vi.waitFor(() => expect(page.recoveryReady()).toBe(true));
+    expect(fixture.nativeElement.textContent).not.toContain('staging');
+    expect(page.state()).toBe(before);
+    page.manage();
+    expect(page.draft().map(item => item.id)).toEqual(allArchived ? [] : ['dev', 'prod']);
+    if (!allArchived) page.move(1, -1);
+    await page.submit('order');
+    await fixture.whenStable();
+    expect(api.save).toHaveBeenCalledExactlyOnceWith(ref, request);
+    expect(recovery.reserve.mock.calls[0][0].before).toBe(before);
+    expect(before.order).toEqual(ids);
+    expect(before.environments.map(item => item.id)).toEqual(ids);
+    expect(page.state()?.order).toEqual(expectedOrder);
+    expect(page.state()?.environments).toHaveLength(3);
+    expect(page.message()).toBe('Order saved.');
+    expect(page.editing()).toBe(false);
+    const rows = [...fixture.nativeElement.querySelectorAll('[data-testid="environment-list-item"]')] as HTMLElement[];
+    expect(rows).toHaveLength(allArchived ? 0 : 2);
+    if (!allArchived) {
+      expect(rows[0].textContent).toContain('prod');
+      expect(rows[1].textContent).toContain('dev');
+    }
+    expect(fixture.nativeElement.textContent).not.toContain('staging');
+    expect(nav.goEnvironment).not.toHaveBeenCalled();
+  });
+
+  it('keeps archived rows out of a recovered order draft and a rejected-operation reload', async () => {
+    const ids = ['dev', 'staging', 'prod'];
+    const before: EnvironmentState = {
+      ...state, environments: ids.map(id => ({ id, title: id })), savedOrder: ids, order: ids,
+    };
+    const request = {
+      scope: before.scope, ifRevision: before.revision,
+      operationId: `${before.scopeBinding}.recovered-order`, environmentOrder: ['prod', 'staging', 'dev'],
+    };
+    stored = { version: 1, actor: before.scopeBinding, project: ref, before, request, attempts: 1, definitiveRejection: true };
+    api.read.mockReturnValue(of(before));
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    const page = fixture.componentInstance as unknown as EnvironmentPageTestPort;
+    fixture.detectChanges();
+    response.next({state: before, items: before.environments.map(item => ({...item, archived: item.id === 'staging'}))});
+    await fixture.whenStable();
+    expect(page.unresolved).toBe(true);
+    expect(page.draft().map(item => item.id)).toEqual(['prod', 'dev']);
+    expect(stored?.request).toBe(request);
+    expect(request.environmentOrder).toEqual(['prod', 'staging', 'dev']);
+    await page.reloadLatest();
+    await fixture.whenStable();
+    expect(page.state()).toBe(before);
+    expect(page.state()?.environments).toHaveLength(3);
+    expect(fixture.nativeElement.textContent).not.toContain('staging');
+    expect(page.draft().map(item => item.id)).toEqual(['prod', 'dev']);
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it('refuses an incomplete visible draft before reserving or sending an order write', async () => {
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    const page = fixture.componentInstance as unknown as EnvironmentPageTestPort;
+    response.next({state, items: state.environments});
+    await vi.waitFor(() => expect(page.recoveryReady()).toBe(true));
+    page.manage();
+    page.draft.set([state.environments[0]]);
+    await page.submit('order');
+    expect(page.message()).toContain('environment list changed');
+    expect(recovery.reserve).not.toHaveBeenCalled();
+    expect(api.save).not.toHaveBeenCalled();
+    expect(page.state()).toBe(state);
+  });
+
   it('retains the exact operation after a lost save response and verifies real Go proof before closing', async () => {
     const golden = requiredGolden('save-environment-order');
     const fixture = TestBed.createComponent(EnvironmentsPageComponent);

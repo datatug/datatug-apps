@@ -1,16 +1,21 @@
+@let view = state();
 <ion-header>
   <ion-toolbar>
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button />
     </ion-buttons>
-    <ion-title>Data models</ion-title>
+    <ion-title>{{
+      view.kind === 'detail' ? view.model.title : 'Data models'
+    }}</ion-title>
+    <ion-buttons slot="end"
+      ><sneat-datatug-demo-mutation-actions primary="Add data model"
+    /></ion-buttons>
   </ion-toolbar>
 </ion-header>
 
 <ion-content color="light">
   <sneat-datatug-page-content>
-    @let view = state();
     @if (!configured) {
       <sneat-datatug-notice-card
         cardTitle="Data model catalog not configured"

@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
 import { ProjectItemNotFoundError } from '../../core/project-item-not-found.error';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
 import { resolveEnvironmentOrder } from '../../models/definition/environment-order';
@@ -85,6 +86,7 @@ function safeEnvironmentPresentation(
 @Injectable({ providedIn: 'root' })
 export class ProjectAssetsReadService {
   private readonly api = inject(ProjectQueryApiService);
+  private readonly visibility = inject(ProjectItemVisibilityService);
   private readonly environmentState = inject(ProjectEnvironmentStateService);
   private readonly hosted = inject(ProjectAssetsApiService);
   private readonly project = inject(ProjectService);
@@ -155,6 +157,27 @@ export class ProjectAssetsReadService {
   }
 
   boards(ref: IProjectRef, environment?: string): Observable<IProjBoard[]> {
+    const source = this.readBoards(ref, environment);
+    return !ref.projectApi &&
+      (ref.storeId === 'github' ||
+        ref.storeId === 'github.com' ||
+        !['firestore'].includes(ref.storeId))
+      ? this.visibility.active(ref, 'board', source)
+      : source;
+  }
+
+  /** Full/reference consumers bypass discovery overlays; this does not authorize writes. */
+  retainedBoards(
+    ref: IProjectRef,
+    environment?: string,
+  ): Observable<IProjBoard[]> {
+    return this.readBoards(ref, environment);
+  }
+
+  private readBoards(
+    ref: IProjectRef,
+    environment?: string,
+  ): Observable<IProjBoard[]> {
     if (isSharedProjectRef(ref))
       return this.hosted.boards(ref, environment || '');
     const invalid = this.invalidTransport(ref);
@@ -196,14 +219,46 @@ export class ProjectAssetsReadService {
     return this.api.boards<IProjBoard[]>(ref);
   }
 
-  boardModificationDates(ref: IProjectRef, boards: readonly IProjBoard[]): Observable<Record<string, string>> {
-    if (!ref.projectApi && (ref.storeId === 'github' || ref.storeId === 'github.com')) {
-      return this.githubProject(ref).pipe(switchMap(project => from(boards).pipe(
-        mergeMap(board => this.github.getFileModifiedAt(project, `boards/${board.id}/board.json`).pipe(map(date => [board.id, date] as const)), 4),
-        toArray(), map(entries => Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => !!entry[1]))),
-      )));
+  boardModificationDates(
+    ref: IProjectRef,
+    boards: readonly IProjBoard[],
+  ): Observable<Record<string, string>> {
+    if (
+      !ref.projectApi &&
+      (ref.storeId === 'github' || ref.storeId === 'github.com')
+    ) {
+      return this.githubProject(ref).pipe(
+        switchMap((project) =>
+          from(boards).pipe(
+            mergeMap(
+              (board) =>
+                this.github
+                  .getFileModifiedAt(project, `boards/${board.id}/board.json`)
+                  .pipe(map((date) => [board.id, date] as const)),
+              4,
+            ),
+            toArray(),
+            map((entries) =>
+              Object.fromEntries(
+                entries.filter(
+                  (entry): entry is readonly [string, string] => !!entry[1],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
     }
-    return of(Object.fromEntries(boards.filter(board => !!board.updatedAt && Number.isFinite(Date.parse(board.updatedAt))).map(board => [board.id, board.updatedAt as string])));
+    return of(
+      Object.fromEntries(
+        boards
+          .filter(
+            (board) =>
+              !!board.updatedAt && Number.isFinite(Date.parse(board.updatedAt)),
+          )
+          .map((board) => [board.id, board.updatedAt as string]),
+      ),
+    );
   }
 
   board(
@@ -250,6 +305,21 @@ export class ProjectAssetsReadService {
   }
 
   entities(ref: IProjectRef): Observable<ProjectEntityBrief[]> {
+    const source = this.readEntities(ref);
+    return !ref.projectApi &&
+      (ref.storeId === 'github' ||
+        ref.storeId === 'github.com' ||
+        !['firestore'].includes(ref.storeId))
+      ? this.visibility.active(ref, 'entity', source)
+      : source;
+  }
+
+  /** Full/reference consumers use the owning read contract without management inventory. */
+  retainedEntities(ref: IProjectRef): Observable<ProjectEntityBrief[]> {
+    return this.readEntities(ref);
+  }
+
+  private readEntities(ref: IProjectRef): Observable<ProjectEntityBrief[]> {
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
     if (isPersonalCloudProjectRef(ref)) return of([]);
@@ -313,10 +383,26 @@ export class ProjectAssetsReadService {
     if (isPersonalCloudProjectRef(ref)) return of([]);
     return this.environmentState
       .watch(ref, () => this.legacyEnvironments(ref))
-      .pipe(map((view) => view.items));
+      .pipe(
+        map((view) =>
+          view.items.filter((environment) => !environment.archived),
+        ),
+      );
   }
 
   legacyEnvironments(ref: IProjectRef): Observable<IEnvironmentFull[]> {
+    const source = this.readLegacyEnvironments(ref);
+    return !ref.projectApi &&
+      (ref.storeId === 'github' ||
+        ref.storeId === 'github.com' ||
+        !['firestore'].includes(ref.storeId))
+      ? this.visibility.active(ref, 'environment', source)
+      : source;
+  }
+
+  private readLegacyEnvironments(
+    ref: IProjectRef,
+  ): Observable<IEnvironmentFull[]> {
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
     if (isPersonalCloudProjectRef(ref)) return of([]);

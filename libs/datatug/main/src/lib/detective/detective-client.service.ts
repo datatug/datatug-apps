@@ -192,6 +192,15 @@ export function normalizeDetectiveState(
 export const detectiveOperationId = (): string =>
   `operation-${crypto.randomUUID()}`;
 
+/** Called only on cloned mutation DTOs; user Case context remains untouched. */
+function stripCaseArchiveMetadata(item: DetectiveActionRequest['case']): void {
+  if (!item) return;
+  delete (item as { archived?: boolean }).archived;
+  for (const application of item.scenarioApplications ?? []) {
+    if (application.snapshot) delete (application.snapshot as { archived?: boolean }).archived;
+  }
+}
+
 /** Mutations use the selected server boundary; the browser never writes project records directly. */
 @Injectable({ providedIn: 'root' })
 export class DetectiveClientService {
@@ -242,6 +251,12 @@ export class DetectiveClientService {
     intent?: { operationId?: string; signal?: AbortSignal },
   ): Observable<DetectiveActionResponse> {
     action = structuredClone(action);
+    // HTTP state carries discovery-only metadata. Editors clone these DTOs, so
+    // strip annotations from owned resource roots before strict mutation decode.
+    for (const item of [action.check, action.validator, action.queryValidators, action.scenario]) {
+      if (item) delete (item as { archived?: boolean }).archived;
+    }
+    stripCaseArchiveMetadata(action.case);
     const key = JSON.stringify(['action', context, action, ifMatch]);
     const operationId =
       intent?.operationId ?? this.pendingOperations.get(key) ?? detectiveOperationId();
@@ -400,6 +415,7 @@ export class DetectiveClientService {
     signal?: AbortSignal,
   ): Observable<HostedIncidentResponse> {
     action = structuredClone(action);
+    if (action.type === 'start-case') stripCaseArchiveMetadata(action.case);
     if (action.type === 'resolve') {
       if (context.kind !== 'cloud' || !isHostedResolveAction(action)) return throwError(() => new Error('Invalid hosted Resolve intent.'));
       try { validateHostedResolveScope(action, context); } catch (error) { return throwError(() => error); }

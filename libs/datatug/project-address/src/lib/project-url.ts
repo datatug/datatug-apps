@@ -96,6 +96,8 @@ function sharedQueryPage(rest: string): boolean {
   return (
     rest === '' ||
     rest === '/overview' ||
+    rest === '/archived' ||
+    rest === '/items' ||
     rest === '/quick-search' ||
     rest === '/tags' ||
     /^\/search-schema\/[A-Za-z0-9_-]+$/.test(rest) ||
@@ -279,6 +281,7 @@ function pageSegmentsOf(
  * The datatug-main route table is checked against this list by a spec, so a new page cannot be missed.
  */
 export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
+  'archived',
   'board',
   'boards',
   'browser-db',
@@ -303,6 +306,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'incidents',
   'invoice-explorer',
   'invoice-overview',
+  'items',
   'meanings',
   'new-entity',
   'overview',

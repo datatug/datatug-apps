@@ -12,8 +12,10 @@ import { DataAccessApiService } from './data-access-api.service';
 import { DataAccessPageComponent } from './data-access-page.component';
 import {
   accessGrantFixture,
+  accessObjectScopeFixture,
   accessProtectionFixture,
 } from './data-access.spec-helper';
+import { accessScopeKey } from './data-access-scope';
 
 describe('Data access page', () => {
   const params = new BehaviorSubject(
@@ -47,6 +49,10 @@ describe('Data access page', () => {
       data: Record<string, boolean>;
     };
   };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   beforeEach(() => {
     params.next(
@@ -166,6 +172,183 @@ describe('Data access page', () => {
     expect(api.requests).not.toHaveBeenCalled();
   });
 
+  async function automaticDetail() {
+    const polls: { run: () => void; delay: number }[] = [];
+    const schedule = globalThis.setTimeout.bind(globalThis);
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(
+      (handler, timeout, ...args) => {
+        if (timeout === 5000 || timeout === 1000) {
+          polls.push({
+            run: () => {
+              if (typeof handler === 'function') handler(...args);
+            },
+            delay: timeout,
+          });
+          return 0 as unknown as ReturnType<typeof setTimeout>;
+        }
+        return schedule(handler, timeout, ...args);
+      },
+    );
+    params.next(
+      convertToParamMap({
+        spaceId: 'space1',
+        storeId: 'firestore',
+        projectId: 'project1',
+        accessGrantId: 'request1',
+      }),
+    );
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+    catalog.complete();
+    await fixture.whenStable();
+    return { fixture, polls };
+  }
+
+  it.each(['approved', 'refused'] as const)(
+    'automatically paints a server %s decision without resetting the note',
+    async (effectiveState) => {
+      const { fixture, polls } = await automaticDetail();
+      fixture.componentInstance['note'].setValue('Keep this draft');
+      api.requests.mockResolvedValue({
+        grants: [{ ...accessGrantFixture(), effectiveState }],
+        serverTime: '2026-10-30T14:00:05Z',
+      });
+      expect(polls).toHaveLength(1);
+      polls[0].run();
+      await fixture.whenStable();
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="access-request-state"]',
+        ).textContent,
+      ).toContain(effectiveState);
+      expect(fixture.componentInstance['note'].value).toBe('Keep this draft');
+      expect(api.protection).toHaveBeenCalledTimes(1);
+      expect(polls).toHaveLength(effectiveState === 'approved' ? 2 : 1);
+    },
+  );
+
+  it('checks the original deadline with the server instead of locally declaring expiry', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const grant = accessGrantFixture();
+    const approved = {
+      ...grant,
+      grant: {
+        ...grant.grant,
+        state: 'approved' as const,
+        expiresAt: '2026-10-30T14:00:01Z',
+      },
+      effectiveState: 'approved' as const,
+      canRevoke: true,
+    };
+    api.requests.mockResolvedValueOnce({
+      grants: [approved],
+      serverTime: '2026-10-30T14:00:00Z',
+    });
+    const { fixture, polls } = await automaticDetail();
+    expect(polls[0].delay).toBe(1000);
+    let finish: (value: unknown) => void = () => undefined;
+    api.requests.mockImplementation(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    polls[0].run();
+    expect(api.requests).toHaveBeenCalledTimes(2);
+    expect(fixture.componentInstance['selected']()?.effectiveState).toBe(
+      'approved',
+    );
+    expect(polls).toHaveLength(1);
+    finish({
+      grants: [{ ...approved, effectiveState: 'expired', canRevoke: false }],
+      serverTime: '2026-10-30T14:00:01Z',
+    });
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="access-request-state"]',
+      ).textContent,
+    ).toContain('expired');
+    expect(fixture.componentInstance['selected']()?.grant.expiresAt).toBe(
+      approved.grant.expiresAt,
+    );
+    expect(polls).toHaveLength(1);
+  });
+
+  it.each(['identity', 'route', 'reload', 'destroy'] as const)(
+    'cancels a background read immediately on %s change and ignores its late response',
+    async (change) => {
+      const { fixture, polls } = await automaticDetail();
+      let finish: (value: unknown) => void = () => undefined;
+      api.requests.mockImplementation(
+        () => new Promise((resolve) => (finish = resolve)),
+      );
+      polls[0].run();
+      const signal = api.requests.mock.calls[1][3] as AbortSignal;
+      if (change === 'identity')
+        auth.next({ status: 'unauthenticated', user: { uid: '' } });
+      else if (change === 'route')
+        query.next(convertToParamMap({ connectionId: 'source2' }));
+      else if (change === 'reload') fixture.componentInstance['reload']();
+      else fixture.destroy();
+      expect(signal.aborted).toBe(true);
+      finish({
+        grants: [{ ...accessGrantFixture(), effectiveState: 'approved' }],
+        serverTime: '2026-10-30T14:00:05Z',
+      });
+      await fixture.whenStable();
+      expect(fixture.componentInstance['selected']()?.effectiveState).not.toBe(
+        'approved',
+      );
+      const calls = api.requests.mock.calls.length;
+      polls[0].run();
+      expect(api.requests).toHaveBeenCalledTimes(calls);
+    },
+  );
+
+  it('does not replace the selected grant with a background response during a decision', async () => {
+    api.requests.mockResolvedValue({
+      grants: [{ ...accessGrantFixture(), canApprove: true }],
+      serverTime: '2026-10-30T14:00:00Z',
+    });
+    const { fixture, polls } = await automaticDetail();
+    let finishRead: (value: unknown) => void = () => undefined;
+    let finishDecision: (value: unknown) => void = () => undefined;
+    api.requests.mockImplementation(
+      () => new Promise((resolve) => (finishRead = resolve)),
+    );
+    api.decide.mockImplementation(
+      () => new Promise((resolve) => (finishDecision = resolve)),
+    );
+    polls[0].run();
+    const decision = fixture.componentInstance['decide']('approve');
+    expect(fixture.componentInstance['busy']()).toBe(true);
+    finishRead({
+      grants: [{ ...accessGrantFixture(), effectiveState: 'refused' }],
+      serverTime: '2026-10-30T14:00:05Z',
+    });
+    await Promise.resolve();
+    expect(fixture.componentInstance['selected']()?.effectiveState).toBe(
+      'requested',
+    );
+    finishDecision(accessGrantFixture());
+    await decision;
+    await fixture.whenStable();
+    expect(api.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes stale decision capabilities after a failed background check', async () => {
+    const { fixture, polls } = await automaticDetail();
+    api.requests.mockRejectedValue({ status: 503 });
+    polls[0].run();
+    await fixture.whenStable();
+    expect(fixture.componentInstance['selected']()).toBeUndefined();
+    expect(
+      fixture.nativeElement.querySelector('[role="alert"]').textContent,
+    ).toContain('Access requests are unavailable');
+    expect(polls).toHaveLength(1);
+    await fixture.componentInstance['decide']('approve');
+    expect(api.decide).not.toHaveBeenCalled();
+  });
+
   it('submits a source-bound read request and replaces the form with its real returned detail address', async () => {
     route.snapshot.data = { newAccessRequest: true };
     const router = TestBed.inject(Router);
@@ -191,6 +374,143 @@ describe('Data access page', () => {
         replaceUrl: true,
       },
     );
+  });
+
+  it('submits a detached copy of the exact server-provided object scope', async () => {
+    route.snapshot.data = { newAccessRequest: true };
+    const scope = accessObjectScopeFixture();
+    api.protection.mockResolvedValue({
+      ...accessProtectionFixture(),
+      objectScopes: [scope],
+    });
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+    catalog.complete();
+    await fixture.whenStable();
+    fixture.componentInstance['form'].controls.reason.setValue(
+      'Inspect this table',
+    );
+    fixture.componentInstance['form'].controls.scope.setValue(
+      accessScopeKey(scope),
+    );
+    await fixture.componentInstance['submit']();
+    expect(api.request.mock.calls[0][1].scope).toEqual(scope);
+    expect(api.request.mock.calls[0][1].scope).not.toBe(scope);
+  });
+
+  it('refuses a selected table that disappeared instead of submitting the whole connection', async () => {
+    route.snapshot.data = { newAccessRequest: true };
+    const scope = accessObjectScopeFixture();
+    api.protection.mockResolvedValue({
+      ...accessProtectionFixture(),
+      objectScopes: [scope],
+    });
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+    catalog.complete();
+    await fixture.whenStable();
+    fixture.componentInstance['form'].controls.reason.setValue(
+      'Inspect this table',
+    );
+    fixture.componentInstance['form'].controls.scope.setValue(
+      accessScopeKey(scope),
+    );
+    fixture.componentInstance['protection'].set(accessProtectionFixture());
+    await fixture.componentInstance['submit']();
+    await fixture.whenStable();
+    expect(api.request).not.toHaveBeenCalled();
+    expect(
+      fixture.nativeElement.querySelector('[role="alert"]').textContent,
+    ).toContain('Choose an available access scope');
+  });
+
+  it.each([true, false])(
+    'preserves exact scope on re-request, including when its choice is unavailable (%s)',
+    async (available) => {
+      route.snapshot.data = { newAccessRequest: true };
+      query.next(
+        convertToParamMap({ connectionId: 'source1', priorGrant: 'request1' }),
+      );
+      const scope = accessObjectScopeFixture();
+      const grant = accessGrantFixture();
+      api.protection.mockResolvedValue({
+        ...accessProtectionFixture(),
+        ...(available ? { objectScopes: [scope] } : {}),
+      });
+      api.requests.mockResolvedValue({
+        grants: [
+          {
+            ...grant,
+            grant: { ...grant.grant, scope },
+            effectiveState: 'refused',
+            canRequestAgain: true,
+          },
+        ],
+        serverTime: '2026-10-30T14:00:00Z',
+      });
+      vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const fixture = TestBed.createComponent(DataAccessPageComponent);
+      fixture.detectChanges();
+      catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+      catalog.complete();
+      await fixture.whenStable();
+      expect(fixture.componentInstance['form'].controls.scope.value).toBe(
+        accessScopeKey(scope),
+      );
+      fixture.componentInstance['form'].controls.reason.setValue(
+        'Narrower follow-up',
+      );
+      await fixture.componentInstance['submit']();
+      if (available)
+        expect(api.request.mock.calls[0][1]).toMatchObject({
+          scope,
+          priorGrant: 'request1',
+        });
+      else {
+        expect(api.request).not.toHaveBeenCalled();
+        expect(
+          fixture.nativeElement.querySelector(
+            'ion-select[label="Access scope"]',
+          ),
+        ).not.toBeNull();
+      }
+    },
+  );
+
+  it('shows the same canonical table scope before an owner decides', async () => {
+    params.next(
+      convertToParamMap({
+        spaceId: 'space1',
+        storeId: 'firestore',
+        projectId: 'project1',
+        accessGrantId: 'request1',
+      }),
+    );
+    const grant = accessGrantFixture();
+    api.requests.mockResolvedValue({
+      grants: [
+        {
+          ...grant,
+          grant: { ...grant.grant, scope: accessObjectScopeFixture() },
+          canApprove: true,
+        },
+      ],
+      serverTime: '2026-10-30T14:00:00Z',
+    });
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+    catalog.complete();
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement
+        .querySelector('[data-testid="access-request-scope"]')
+        .textContent.trim(),
+    ).toBe('Only "main"."Customers"');
+    expect(fixture.nativeElement.textContent).toContain('Approve read access');
   });
 
   it('shows a revision conflict without navigating or pretending a decision succeeded', async () => {

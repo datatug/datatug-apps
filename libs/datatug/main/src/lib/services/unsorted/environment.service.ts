@@ -4,8 +4,9 @@ import { Observable, of, throwError } from 'rxjs';
 
 import { DatatugApiService } from '../base/datatug-api.service';
 import { STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
-import { startWith, tap } from 'rxjs/operators';
-import { IProjectRef } from '../../core/project-context';
+import { tap } from 'rxjs/operators';
+import { IProjectRef, isLocalProjectRef } from '../../core/project-context';
+import { formatGithubProjectId, isValidGithubRef, readGithubProjectId } from '@datatug/project-address';
 import { CreateNamedRequest } from '../../dto/requests';
 import { IOptionallyTitled } from '../../models/core';
 import {
@@ -22,6 +23,7 @@ import { GithubProjectReaderService } from '../repo/github/github-project-reader
 
 const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
+export const ENVIRONMENT_DETAILS_UNAVAILABLE = 'Environment connection details are unavailable for this connection or branch. Return to Environments to choose a supported project connection.';
 
 /** A project that lives on DataTug Cloud (Firestore store, a Space or the cloud project API), never behind the local agent. */
 const isHostedProject = (projectRef: IProjectRef): boolean =>
@@ -92,16 +94,24 @@ export class EnvironmentService {
     if (isHostedProject(projectRef)) {
       return of({ id: env, title: env });
     }
+    const github = isGithubStoreId(projectRef.storeId);
+    if (projectRef.projectApi !== undefined || projectRef.spaceID !== undefined || (!github && (!isLocalProjectRef(projectRef) || projectRef.branch !== undefined)))
+      return throwError(() => new Error(ENVIRONMENT_DETAILS_UNAVAILABLE));
+    let githubProjectId = projectRef.projectId;
+    if (github && projectRef.branch) {
+      const address = readGithubProjectId(projectRef.projectId);
+      if (!address.ok || !isValidGithubRef(projectRef.branch) || (address.id.ref && address.id.ref !== projectRef.branch))
+        return throwError(() => new Error('The selected GitHub branch could not be verified. Reopen the project with one branch.'));
+      githubProjectId = formatGithubProjectId({...address.id, ref: projectRef.branch});
+    }
     const cacheKey = getEnvCacheKey(projectRef, env);
     const cached = envSummaryCache[cacheKey];
     if (cached && !forceReload) {
       return of(cached);
     }
-    const request$: Observable<IEnvironmentSummary> = isGithubStoreId(
-      projectRef.storeId,
-    )
+    const request$: Observable<IEnvironmentSummary> = github
       ? (this.githubReader.getEnvironmentSummary(
-          projectRef.projectId,
+          githubProjectId,
           env,
         ) as unknown as Observable<IEnvironmentSummary>)
       : this.storeApiService.get<IEnvironmentSummary>(
@@ -119,7 +129,9 @@ export class EnvironmentService {
         envSummaryCache[cacheKey] = envSummary;
       }),
     );
-    return cached ? result.pipe(startWith(cached)) : result;
+    // A forced read is an authority boundary for item management and refresh.
+    // Never prime it with a summary cached under an older account/session.
+    return result;
   }
 
   /**

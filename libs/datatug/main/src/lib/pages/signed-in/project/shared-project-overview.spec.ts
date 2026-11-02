@@ -21,6 +21,7 @@ import { EnvironmentState } from '../../../models/definition/environment-state';
 import { SchemaService } from '../../../services/unsorted/schema.service';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 import { DatatugUserService } from '../../../services/base/datatug-user-service';
+import { ProjectLifecycleCatalog } from '../../../project/lifecycle/project-lifecycle-contract';
 
 const { docMock, reads } = vi.hoisted(() => ({
   docMock: vi.fn((...args: unknown[]) => ({ path: args[1] })),
@@ -53,6 +54,13 @@ describe('real cold shared overview route and metadata read', () => {
   const api = { get: vi.fn(), post: vi.fn(), put: vi.fn(), getResponse: vi.fn() };
   /** Environment-state answers by Space; the Overview tabs' own reads (boards, queries, catalog) answer empty. */
   let environmentStates: Record<string, Subject<EnvironmentState>> = {};
+  let archiveCatalogs: Record<string, Subject<ProjectLifecycleCatalog>> = {};
+  const emptyArchive = (revision: string): ProjectLifecycleCatalog => ({
+    revision,
+    complete: false,
+    archiveSupported: true,
+    items: [],
+  });
   const storeFactory = { getDatatugStoreService: vi.fn() };
   beforeEach(() => {
     docMock.mockClear();
@@ -61,6 +69,7 @@ describe('real cold shared overview route and metadata read', () => {
     Object.values(api).forEach((v) => v.mockClear());
     storeFactory.getDatatugStoreService.mockClear();
     environmentStates = {};
+    archiveCatalogs = {};
     api.getResponse.mockImplementation(() =>
       of(new HttpResponse({ body: { connections: [] } })),
     );
@@ -70,6 +79,11 @@ describe('real cold shared overview route and metadata read', () => {
         return throwError(() => ({ status: 403 }));
       if (endpoint === 'datatug/queries/all_queries')
         return of({ id: '~', items: [], folders: [] });
+      if (endpoint === 'datatug/projects/lifecycle/catalog') {
+        expect(params.get('archived')).toBe('true');
+        const space = params.get('spaceID') ?? '';
+        return archiveCatalogs[space] ?? of(emptyArchive(`archive-${space}`));
+      }
       expect(endpoint).toBe('datatug/environments/state');
       const pending = environmentStates[params.get('spaceID') ?? ''];
       if (pending) return pending;
@@ -172,7 +186,10 @@ describe('real cold shared overview route and metadata read', () => {
   it('cold-loads actual metadata, clears A on B navigation, and ignores late A without unsupported calls', async () => {
     const firstEnvironments = new Subject<EnvironmentState>();
     const secondEnvironments = new Subject<EnvironmentState>();
+    const firstArchive = new Subject<ProjectLifecycleCatalog>();
+    const secondArchive = new Subject<ProjectLifecycleCatalog>();
     environmentStates = { S1: firstEnvironments, S2: secondEnvironments };
+    archiveCatalogs = { S1: firstArchive, S2: secondArchive };
     const h = await RouterTestingHarness.create();
     await h.navigateByUrl(url('S1'), ProjectPageComponent);
     const first = requiredRead(path('S1'));
@@ -217,6 +234,12 @@ describe('real cold shared overview route and metadata read', () => {
           project: () => { summary?: { environments?: { id: string }[] } };
         }
       ).project().summary?.environments;
+    // An admitted environment inventory is still pending discovery until the
+    // same Space's archive metadata has answered. Metadata/title remain usable.
+    expect(currentEnvironments()).toBeUndefined();
+    expect(title(h)).toBe('First title');
+    firstArchive.next(emptyArchive('archive-a'));
+    await settle(h);
     expect(currentEnvironments()?.map((item) => item.id)).toEqual(['a-only']);
     await h.navigateByUrl(url('S2'), ProjectPageComponent);
     expect(title(h)).not.toBe('First title');
@@ -225,6 +248,7 @@ describe('real cold shared overview route and metadata read', () => {
     expect(currentEnvironments()).toBeUndefined();
     first.next(metadata('Late first title'));
     firstEnvironments.next({ ...firstState, revision: 'late-a' });
+    firstArchive.next(emptyArchive('late-archive-a'));
     await settle(h);
     expect(currentEnvironments()).toBeUndefined();
     secondEnvironments.next({
@@ -235,6 +259,9 @@ describe('real cold shared overview route and metadata read', () => {
       savedOrder: [],
       order: [],
     });
+    await settle(h);
+    expect(currentEnvironments()).toBeUndefined();
+    secondArchive.next(emptyArchive('archive-b'));
     await settle(h);
     expect(currentEnvironments()).toEqual([]);
     expect(title(h)).toBe('Second title');
@@ -251,10 +278,18 @@ describe('real cold shared overview route and metadata read', () => {
         .filter((call) => call[0] === 'datatug/environments/state')
         .map((call) => (call[1] as HttpParams).get('spaceID')),
     ).toEqual(['S1', 'S2']);
-    // A legacy Space project (no dedicatedSpace mark) reads no DataTug Cloud catalog or dev boards.
+    expect(
+      api.get.mock.calls
+        .filter((call) => call[0] === 'datatug/projects/lifecycle/catalog')
+        .map((call) => (call[1] as HttpParams).get('spaceID')),
+    ).toEqual(['S1', 'S2']);
+    // A legacy Space project (no dedicatedSpace mark) reads no connection catalog or dev boards.
     expect(
       [...new Set(api.get.mock.calls.map((call) => call[0]))].sort(),
-    ).toEqual(['datatug/environments/state']);
+    ).toEqual([
+      'datatug/environments/state',
+      'datatug/projects/lifecycle/catalog',
+    ]);
     expect(api.getResponse).not.toHaveBeenCalled();
     expect(storeFactory.getDatatugStoreService).not.toHaveBeenCalled();
   });

@@ -1,3 +1,4 @@
+import { activeProjectSummaryItems } from '../../../project/lifecycle/project-summary-discovery';
 import { AsyncPipe } from '@angular/common';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, UrlTree } from '@angular/router';
@@ -50,6 +51,8 @@ import {
 import { addIcons } from 'ionicons';
 import {
   briefcaseOutline,
+  archiveOutline,
+  listOutline,
   chatbubblesOutline,
   idCardOutline,
   playCircleOutline,
@@ -57,6 +60,8 @@ import {
 } from 'ionicons/icons';
 
 addIcons({
+  archiveOutline,
+  listOutline,
   briefcaseOutline,
   chatbubblesOutline,
   idCardOutline,
@@ -173,7 +178,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       path: 'dbmodels',
       title: 'DB models',
       icon: 'layers-outline',
-      count: (proj) => proj?.dbModels?.length,
+      count: (proj) => activeProjectSummaryItems(proj, proj?.dbModels).length,
     },
     {
       path: 'tags',
@@ -197,6 +202,8 @@ export class ProjectMenuTopComponent implements OnDestroy {
       icon: 'home-outline',
     },
     ...ProjectMenuTopComponent.sortProjectPages([
+      { path: 'items', title: 'Project items', icon: 'list-outline' },
+      { path: 'archived', title: 'Archived items', icon: 'archive-outline' },
       { path: 'quick-search', title: 'Quick Search', icon: 'search-outline' },
       { path: 'data-models', title: 'Data models', icon: 'layers-outline' },
       { path: 'watch', title: 'Watch', icon: 'eye-outline' },
@@ -385,6 +392,8 @@ export class ProjectMenuTopComponent implements OnDestroy {
       (this.metadataOnly() &&
         ![
           'overview',
+          'items',
+          'archived',
           'quick-search',
           'queries',
           'checks',

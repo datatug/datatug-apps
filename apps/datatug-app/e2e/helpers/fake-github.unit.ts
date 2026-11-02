@@ -99,3 +99,13 @@ test('repos/{o}/{r} and contents', () => {
 test('only reads: a write is unpinned', () => {
   assert.ok(fake.answer('PUT', new URL('https://api.github.com/repos/owner/repo/contents/README.md')).unpinned);
 });
+
+
+test('an explicit provider repository identity does not alter existing default identities', () => {
+  const canonical = new GithubCheckouts([{ fullName: 'datatug/datatug-demo-project', dir, sha: first, repositoryID: 330379815 }]);
+  const answer = canonical.answer('GET', new URL('https://api.github.com/repos/datatug/datatug-demo-project'));
+  assert.equal(JSON.parse(answer.body.toString('utf8')).id, 330379815);
+  const original = JSON.parse(text('https://api.github.com/repos/owner/repo'));
+  assert.ok(Number.isSafeInteger(original.id) && original.id > 0);
+  assert.notEqual(original.id, 330379815);
+});

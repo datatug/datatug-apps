@@ -1,5 +1,8 @@
 import { IProjectRef, isSharedProjectRef } from '../../core/project-context';
-import { IProjectSummary } from '../../models/definition/project';
+import {
+  IProjectSummary,
+  readProjectCloneSource,
+} from '../../models/definition/project';
 import { IDatatugStoreService } from './datatug-store.service.interface';
 import { Observable, throwError } from 'rxjs';
 import { DocumentReference, doc, Firestore } from 'firebase/firestore';
@@ -77,6 +80,9 @@ export class DatatugStoreFirestoreService implements IDatatugStoreService {
           id: projectId,
           title: project.title,
           access: project.access,
+          ...(readProjectCloneSource(project.cloneSource)
+            ? { cloneSource: readProjectCloneSource(project.cloneSource) }
+            : {}),
           ...(project.dedicatedSpace === true ? { dedicatedSpace: true } : {}),
           ...(coordination
             ? {

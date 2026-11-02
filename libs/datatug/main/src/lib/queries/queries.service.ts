@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import { validateQueryComparison } from './query-comparison';
 import { DevicePersonalQueries, isDevicePersonalQuery } from './device-personal-queries';
 import {
@@ -13,7 +14,8 @@ import { Injectable, Injector, inject } from '@angular/core';
 import { Observable, throwError, of, switchMap, startWith, from, tap } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
-import { IProjectRef, isSharedProjectRef } from '../core/project-context';
+import { IProjectRef, isSharedProjectRef, isLocalProjectRef } from '../core/project-context';
+import { StoreApiService } from '../services/repo/store-api.service';
 import { IParameterDef } from '../models/definition/parameter';
 import { IRecordsetDef } from '../models/definition/recordset';
 import {
@@ -262,11 +264,19 @@ export class QueriesService {
       if (rootFolder === 'personal') {
         return throwError(() => new Error(GITHUB_PERSONAL_QUERIES_MESSAGE));
       }
-      return this.githubReader
+      return this.injector.get(ProjectItemVisibilityService).archived(projRef).pipe(switchMap(archived => this.githubReader
         .getQueriesFolder(projRef.projectId)
-        .pipe(
-          map((folder) => toQueryFolder(folder as unknown as IWireQueryFolder)),
-        );
+        .pipe(map(folder => {
+          const active = (node: IQueryFolder, parent = ''): IQueryFolder => ({
+            ...node,
+            items: node.items?.filter(item => !archived.has(JSON.stringify(['query', [parent, item.id].filter(Boolean).join('/')]))),
+            folders: node.folders?.flatMap(child => {
+              const path = [parent, child.id].filter(Boolean).join('/');
+              return archived.has(JSON.stringify(['query-folder', path])) ? [] : [active(child, path)];
+            }),
+          });
+          return active(toQueryFolder(folder as unknown as IWireQueryFolder));
+        }))));
     }
     const root = rootFolder === 'personal' ? 'personal' : undefined;
     return this.projItemService
@@ -333,14 +343,11 @@ export class QueriesService {
     path: string,
     id: string,
   ): Observable<IQueryFolder> {
-    return this.projItemService.createProjItem(
-      projRef,
-      {
-        path,
-        id,
-      } as unknown as IQueryDef,
-      'folder',
-    ) as unknown as Observable<IQueryFolder>;
+    if (!isLocalProjectRef(projRef)) return throwError(() => new Error('This project provider does not support creating query folders.'));
+    return this.injector.get(StoreApiService).put<unknown,IQueryFolder>(projRef.storeId, '/queries/create_folder', {
+      storage: 'local', project: projRef.projectId, path, name: id,
+      ...(projRef.branch ? {branch: projRef.branch} : {}),
+    }, {params: {storage: 'local', project: projRef.projectId}});
   }
 
   public createQuery(

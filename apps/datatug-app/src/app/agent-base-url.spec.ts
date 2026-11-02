@@ -129,3 +129,28 @@ describe('explicitAgentOriginOfPath', () => {
     expect(explicitAgentOriginOfPath(path, search)).toBe(origin);
   });
 });
+
+
+describe('new project explicit agent selection', () => {
+  it.each([
+    ['/new-project', '?store=local&agentStore=http-127.0.0.1:9000', 'http://127.0.0.1:9000'],
+    ['/new-project/', '?agentStore=https-localhost:8989&store=local', 'https://localhost:8989'],
+    ['/new-project', '?store=local&agentStore=http-%5B::1%5D:8989', 'http://[::1]:8989'],
+    ['/new-project', '?store=cloud&agentStore=http-localhost:8989', undefined],
+    ['/new-project', '?store=github&agentStore=http-localhost:8989', undefined],
+    ['/new-project', '?store=local', undefined],
+    ['/new-project', '?agentStore=http-localhost:8989', undefined],
+    ['/new-project', '?store=local&store=cloud&agentStore=http-localhost:8989', undefined],
+    ['/new-project', '?store=local&agentStore=http-localhost:8989&agentStore=http-127.0.0.1:9000', undefined],
+    ['/new-project', '?store=local&agentStore=https-example.com', undefined],
+    ['/new-project', '?store=local&agentStore=http-user:pass%40localhost:8989', undefined],
+    ['/new-project', '?store=local&agentStore=http-localhost:8989/datatuɡ', undefined],
+    ['/new-project', '?store=local&agentStore=http-localhost:8989%3Fx=1', undefined],
+    ['/new-project', '?store=local&agentStore=http-localhost:8989%23x', undefined],
+    ['/new-project/child', '?store=local&agentStore=http-localhost:8989', undefined],
+    ['/NEW-PROJECT', '?store=local&agentStore=http-localhost:8989', undefined],
+    ['/new-project;mode=local', '?store=local&agentStore=http-localhost:8989', undefined],
+  ])('%s%s selects only an unambiguous explicit loopback destination', (path, query, expected) => {
+    expect(explicitAgentOriginOfPath(path, query)).toBe(expected);
+  });
+});

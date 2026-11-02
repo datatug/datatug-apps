@@ -41,6 +41,8 @@ describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
       'chinook-demo@datatug@',
       '/chat',
     ],
+    ['Archived root', '/project/github.com/o/r/archived', 'r@o@', '/archived'],
+    ['a folder named archived', '/project/github.com/o/r/archived/-', 'r@o@archived', ''],
     ['Work root', '/project/github.com/o/r/work', 'r@o@', '/work'],
     ['Work create', '/project/github.com/o/r/work/new', 'r@o@', '/work/new'],
     ['Work details', '/project/github.com/o/r/work/w1', 'r@o@', '/work/w1'],
@@ -81,6 +83,18 @@ describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
       '/project/github.com/o/r/demo-project-1/-/chat',
       'r@o@demo-project-1',
       '/chat',
+    ],
+    [
+      'the project item management page at the repository root',
+      '/project/github.com/o/r/items',
+      'r@o@',
+      '/items',
+    ],
+    [
+      'a project directory named items stays addressable with the page separator',
+      '/project/github.com/o/r/items/-/queries',
+      'r@o@items',
+      '/queries',
     ],
     [
       'a directory named like a page',

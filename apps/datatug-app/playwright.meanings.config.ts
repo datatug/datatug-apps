@@ -17,14 +17,17 @@ export default defineConfig({
     baseURL: `http://datatug.localhost:${port}`,
     ...devices['Desktop Chrome'],
     launchOptions: demodbChromiumLaunch,
-    trace: 'off',
+    trace: 'retain-on-failure',
     actionTimeout: 10000,
   },
   webServer: {
-    command: `pnpm nx run datatug-app:serve:development --host 127.0.0.1 --port ${port} --allowed-hosts datatug.localhost`,
+    // Reuse CI's exact optimized bundle, matching the other offline native
+    // journeys. Local runs build it once when no prebuilt artifact is supplied.
+    command: `${process.env['DATATUG_E2E_PREBUILT'] ? '' : 'pnpm nx run datatug-app:build:e2e-optimized && '}node tools/serve-datatug-preview.mjs`,
+    cwd: '../..',
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,
-    env: demodbServerEnv,
+    env: { ...demodbServerEnv, DATATUG_E2E_PORT: port },
     timeout: 180_000,
   },
 });

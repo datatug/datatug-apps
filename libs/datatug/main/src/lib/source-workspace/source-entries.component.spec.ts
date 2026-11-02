@@ -11,6 +11,31 @@ vi.mock('../detective/detective-page-context', () => ({
 }));
 
 describe('neutral source discovery lifetime', () => {
+  it('does not render an empty Source actions heading without an authenticated source context', async () => {
+    const discover = vi.fn();
+    context.page = {
+      ref: () => ({ storeId: 'firestore', spaceID: 'S1', projectId: 'p' }),
+      identity: () => undefined,
+      context: () => undefined,
+      currentEnvironment: () => undefined,
+      detectiveRoutesOpen: () => true,
+      scopeChanges$: new Subject(),
+    };
+    TestBed.configureTestingModule({
+      imports: [SourceEntriesComponent],
+      providers: [provideRouter([]), {
+        provide: SOURCE_ADAPTER_REGISTRATIONS,
+        useValue: [{sourceId: 'dataset-copy', discover}],
+      }],
+    });
+    const fixture = TestBed.createComponent(SourceEntriesComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('section')).toBeNull();
+    expect(discover).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
   it('rejects ignored-abort discovery from the old actor and clears links immediately on scope replacement', async () => {
     const actor = signal('actor-a'),
       changes = new Subject<string | undefined>(),

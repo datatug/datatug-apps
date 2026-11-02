@@ -9,6 +9,8 @@ import { AgentContextService } from '@sneat/datatug-semantic';
 import type { IBoardContext } from '../models/definition/board/board';
 import { agentBaseUrl } from '../services/repo/agent-url';
 import { ProjectCardsService } from './project-cards.service';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { of } from 'rxjs';
 
 /** Where and as whom a card's saved queries run, the way a board page decides it. */
 export function cardRunContext(
@@ -43,6 +45,8 @@ export function cardRunContext(
 export interface CardsContext {
   readonly project: Signal<IProjectContext | undefined>;
   readonly ref: Signal<IProjectRef | undefined>;
+  /** Client read fence; provider authorization remains authoritative. */
+  readonly readIdentity: Signal<string>;
   /** The environment cards are read and written in; required for shared (hosted) projects. */
   readonly environment: Signal<string | undefined>;
   readonly hosted: Signal<boolean>;
@@ -67,6 +71,8 @@ export function injectCardsContext(): CardsContext {
   const router = inject(Router);
   const cards = inject(ProjectCardsService);
   const agent = inject(AgentContextService, { optional: true });
+  const auth = inject(SneatAuthStateService, {optional: true});
+  const account = toSignal(auth?.authState ?? of(undefined), {initialValue: undefined});
   const project = toSignal(nav.currentProject, { initialValue: undefined });
   const currentEnv = toSignal(nav.currentEnv, { initialValue: undefined });
   const query = toSignal(route.queryParamMap, {
@@ -83,6 +89,12 @@ export function injectCardsContext(): CardsContext {
   return {
     project,
     ref,
+    readIdentity: computed(() => {
+      const projectRef = ref();
+      const security = projectRef && !['github', 'github.com', 'firestore'].includes(projectRef.storeId)
+        ? agent?.contextFor?.(agentBaseUrl(projectRef.storeId))?.securityContextId() : undefined;
+      return JSON.stringify([projectRef, environment(), account()?.user?.uid, account()?.status, security]);
+    }),
     environment,
     hosted,
     runContext: computed(() => cardRunContext(ref(), environment(), agent)),

@@ -9,10 +9,7 @@ import { BehaviorSubject, Subject, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { CardPageComponent } from './card-page.component';
 import type { ParameterLookupPick } from '../components/parameters/parameter-lookup-button.component';
-import {
-  configureCardsPage,
-  demoRef,
-} from './cards-test-harness.spec-helper';
+import { configureCardsPage, demoRef } from './cards-test-harness.spec-helper';
 import { ProductActivityService } from '../services/product-activity.service';
 import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../services/repo/github/github-user-token';
 import { coercePreviewValue } from './card-model';
@@ -32,6 +29,7 @@ const saved: ProjectCard = {
     { id: 'customerId', type: 'string', isRequired: true },
     { id: 'limit', type: 'integer' },
     { id: 'active', type: 'boolean' },
+    { id: 'bitActive', type: 'bit', defaultValue: 0 },
     { id: 'payload', type: 'record' },
   ],
   widget: {
@@ -50,6 +48,8 @@ const saved: ProjectCard = {
 
 interface CardActivityProbe {
   readonly previewCard: WritableSignal<ProjectCard | undefined>;
+  previewValues(): Record<string, unknown>;
+  onJson(text: string): void;
   previewValuesEntered(values: Record<string, unknown>): void;
   previewLookupPicked(id: string, pick: ParameterLookupPick): void;
   setPreviewText(id: string, text: string, commit?: boolean): void;
@@ -68,10 +68,13 @@ function replaceGithubAuthority(): void {
 }
 
 describe('CardPage product activity publications', () => {
-  async function mount(options: {
-    readonly getCard?: () => unknown;
-    readonly authState?: BehaviorSubject<TestAuthState>;
-  } = {}): Promise<{
+  async function mount(
+    options: {
+      readonly getCard?: () => unknown;
+      readonly isNew?: boolean;
+      readonly authState?: BehaviorSubject<TestAuthState>;
+    } = {},
+  ): Promise<{
     probe: CardActivityProbe;
     seen: WalkthroughActivity[];
     project: BehaviorSubject<unknown>;
@@ -90,7 +93,8 @@ describe('CardPage product activity publications', () => {
         user: { uid: 'sarah' },
       });
     const harness = configureCardsPage(CardPageComponent, {
-      params: { cardId: saved.id },
+      params: options.isNew ? {} : { cardId: saved.id },
+      data: { newCard: options.isNew === true },
       service: { getCard: vi.fn(options.getCard ?? (() => of(saved))) },
       extraProviders: [
         {
@@ -99,7 +103,9 @@ describe('CardPage product activity publications', () => {
         },
         {
           provide: AlertController,
-          useValue: { create: vi.fn(() => Promise.resolve({ present: vi.fn() })) },
+          useValue: {
+            create: vi.fn(() => Promise.resolve({ present: vi.fn() })),
+          },
         },
         { provide: SneatAuthStateService, useValue: { authState } },
       ],
@@ -113,7 +119,7 @@ describe('CardPage product activity publications', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const probe = fixture.componentInstance as unknown as CardActivityProbe;
-    if (options.getCard === undefined) {
+    if (options.getCard === undefined && !options.isNew) {
       // The preview follows the debounced form; the card is already valid.
       await vi.waitFor(() => expect(probe.previewCard()).toBeTruthy());
       // The debounce timer sets the preview signal before the zoneless
@@ -137,6 +143,165 @@ describe('CardPage product activity publications', () => {
     };
   }
 
+  it.each([
+    ['boolean', 'credential'],
+    ['bit', 'credential'],
+    ['boolean', 'first-read'],
+    ['bit', 'first-read'],
+    ['boolean', 'draft-id'],
+    ['bit', 'draft-id'],
+  ])(
+    'keeps fresh saved-route %s preview local after %s without saved activity',
+    async (type, change) => {
+      const card: ProjectCard = {
+        ...saved,
+        parameters: [
+          {
+            id: 'active',
+            type,
+            isRequired: true,
+            defaultValue: type === 'bit' ? 1 : true,
+          },
+        ],
+      };
+      const pending = new Subject<ProjectCard>();
+      const h = await mount({
+        getCard: () => (change === 'first-read' ? pending : of(card)),
+      });
+      if (change === 'first-read') {
+        h.authState.next({ status: 'authenticated', user: { uid: 'sarah' } });
+        pending.next(card);
+      }
+      await vi.waitFor(() => expect(h.probe.previewCard()?.id).toBe(saved.id));
+      await h.fixture.whenStable();
+      if (change === 'credential') {
+        const old = h.fixture.nativeElement.querySelector(
+          'ion-select[data-preview="active"]',
+        ) as HTMLElement & { value: unknown };
+        old.dispatchEvent(new Event('pointerdown'));
+        h.authState.next({ status: 'authenticated', user: { uid: 'sarah' } });
+        await h.fixture.whenStable();
+        expect(old.isConnected).toBe(false);
+        old.value = 'false';
+        old.dispatchEvent(
+          new CustomEvent('ionChange', { detail: { value: 'false' } }),
+        );
+        expect(h.probe.previewValues()).not.toHaveProperty('active');
+      } else if (change === 'draft-id') {
+        h.probe.onJson(JSON.stringify({ ...card, id: 'editable-draft' }));
+        await vi.waitFor(() =>
+          expect(h.probe.previewCard()?.id).toBe('editable-draft'),
+        );
+        await h.fixture.whenStable();
+      }
+      h.seen.length = 0;
+      const select = h.fixture.nativeElement.querySelector(
+        'ion-select[data-preview="active"]',
+      ) as HTMLElement & { value: unknown };
+      expect(select.textContent).toContain(
+        type === 'bit' ? 'Use default: 1' : 'Use default: true',
+      );
+      select.dispatchEvent(new Event('pointerdown'));
+      select.dispatchEvent(
+        new CustomEvent('ionChange', { detail: { value: 'false' } }),
+      );
+      await h.fixture.whenStable();
+      expect(h.probe.previewValues()['active']).toBe(false);
+      expect(select.value).toBe('false');
+      expect(h.seen).toEqual([]);
+      h.unmount();
+    },
+  );
+
+  it.each(['actor', 'ref', 'route'])(
+    'refuses a fresh Boolean gesture while its %s replacement read is unsettled',
+    async (change) => {
+      const card: ProjectCard = {
+        ...saved,
+        parameters: [
+          {
+            id: 'active',
+            type: 'boolean',
+            isRequired: true,
+            defaultValue: true,
+          },
+        ],
+      };
+      const pending = new Subject<ProjectCard>();
+      let settled = true;
+      const h = await mount({ getCard: () => (settled ? of(card) : pending) });
+      await vi.waitFor(() => expect(h.probe.previewCard()?.id).toBe(saved.id));
+      await h.fixture.whenStable();
+      settled = false;
+      h.seen.length = 0;
+      if (change === 'actor')
+        h.authState.next({
+          status: 'authenticated',
+          user: { uid: 'other-actor' },
+        });
+      else if (change === 'ref') h.project.next({ ref: otherRef });
+      else h.route.paramMap.next(convertToParamMap({ cardId: 'other-card' }));
+      await h.fixture.whenStable();
+      const fresh = h.fixture.nativeElement.querySelector(
+        'ion-select[data-preview="active"]',
+      ) as HTMLElement | null;
+      if (fresh) {
+        fresh.dispatchEvent(new Event('pointerdown'));
+        fresh.dispatchEvent(
+          new CustomEvent('ionChange', { detail: { value: 'false' } }),
+        );
+        await h.fixture.whenStable();
+      }
+      expect(h.probe.previewValues()).not.toHaveProperty('active');
+      expect(h.seen).toEqual([]);
+      h.unmount();
+    },
+  );
+
+  it.each(['boolean', 'bit'])(
+    'keeps unsaved new-card %s preview choices local and publishes no saved-card activity',
+    async (type) => {
+      const { probe, fixture, seen, route } = await mount({ isNew: true });
+      expect(fixture.componentInstance.isNew).toBe(true);
+      expect(
+        (route.paramMap.value as { get(name: string): string | null }).get(
+          'cardId',
+        ),
+      ).toBeNull();
+      const idField = fixture.nativeElement.querySelector(
+        '[data-field="id"]',
+      ) as HTMLElement;
+      idField.dispatchEvent(
+        new CustomEvent('ionInput', { detail: { value: 'unsaved-choice' } }),
+      );
+      await fixture.whenStable();
+      probe.onJson(
+        JSON.stringify({
+          ...saved,
+          id: 'unsaved-choice',
+          parameters: [{ id: 'active', type, isRequired: true }],
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(
+          fixture.nativeElement.querySelector(
+            'ion-select[data-preview="active"]',
+          ),
+        ).not.toBeNull(),
+      );
+      await fixture.whenStable();
+      const select = fixture.nativeElement.querySelector(
+        'ion-select[data-preview="active"]',
+      ) as HTMLElement;
+      select.dispatchEvent(new Event('pointerdown'));
+      select.dispatchEvent(
+        new CustomEvent('ionChange', { detail: { value: 'false' } }),
+      );
+      await fixture.whenStable();
+      expect(probe.previewValues()['active']).toBe(false);
+      expect(seen).toEqual([]);
+    },
+  );
   it('publishes route.loaded once after the saved card data settles', async () => {
     const { seen } = await mount();
     expect(seen).toEqual([
@@ -153,9 +318,7 @@ describe('CardPage product activity publications', () => {
     fixture: ReturnType<typeof TestBed.createComponent<CardPageComponent>>,
     id: string,
   ): HTMLElement {
-    const input = fixture.nativeElement.querySelector(
-      `[data-preview="${id}"]`,
-    );
+    const input = fixture.nativeElement.querySelector(`[data-preview="${id}"]`);
     if (!input) throw new Error(`The mounted preview control ${id} is missing`);
     return input as HTMLElement;
   }
@@ -199,11 +362,11 @@ describe('CardPage product activity publications', () => {
     await draft(harness, 'customerId', 'C-');
     await draft(harness, 'customerId', 'C-1');
     await draft(harness, 'limit', '0');
-    await draft(harness, 'active', 'false');
     expect(seen).toEqual([]);
     expect(
-      (harness.probe as unknown as { previewText(): Record<string, string> })
-        .previewText()['customerId'],
+      (
+        harness.probe as unknown as { previewText(): Record<string, string> }
+      ).previewText()['customerId'],
     ).toBe('C-1');
 
     const previewBefore = (
@@ -213,13 +376,22 @@ describe('CardPage product activity publications', () => {
     ).previewText();
     await commit(harness, 'customerId', 'C-1');
     await commit(harness, 'limit', '0');
-    await commit(harness, 'active', 'false');
 
-    // A genuine commit never calls setPreviewText again/native preview work.
+    // Text inputs already applied their draft; ionChange only publishes it.
     expect(
-      (harness.probe as unknown as { previewText(): Record<string, string> })
-        .previewText(),
+      (
+        harness.probe as unknown as { previewText(): Record<string, string> }
+      ).previewText(),
     ).toBe(previewBefore);
+    // A select has one native ionChange: apply its draft and commit it atomically.
+    expect(control(harness.fixture, 'active').tagName).toBe('ION-SELECT');
+    control(harness.fixture, 'active').dispatchEvent(new Event('pointerdown'));
+    await commit(harness, 'active', 'false');
+    expect(
+      (
+        harness.probe as unknown as { previewText(): Record<string, string> }
+      ).previewText(),
+    ).toEqual({ ...previewBefore, active: 'false' });
     expect(seen).toEqual([
       {
         signal: 'parameter.set',
@@ -247,6 +419,111 @@ describe('CardPage product activity publications', () => {
       },
     ]);
   });
+
+  it.each(
+    ['active', 'bitActive'].flatMap((id) =>
+      ['pointerdown', 'keydown', 'click'].map((gesture) => ({ id, gesture })),
+    ),
+  )(
+    'publishes one Boolean fact for $id from an atomic $gesture selection and rejects invalid or unsolicited changes',
+    async ({ id, gesture }) => {
+      const harness = await mount();
+      harness.seen.length = 0;
+      const node = control(harness.fixture, id);
+      const text = () =>
+        (
+          harness.probe as unknown as { previewText(): Record<string, string> }
+        ).previewText();
+      const initial = text();
+      await commit(harness, id, 'false');
+      expect(text()).toBe(initial);
+      expect(harness.seen).toEqual([]);
+      for (const [value, expected] of [
+        ['false', false],
+        ['true', true],
+      ] as const) {
+        node.dispatchEvent(
+          gesture === 'keydown'
+            ? new KeyboardEvent('keydown', { key: 'Enter' })
+            : new Event(gesture),
+        );
+        await commit(harness, id, value);
+        expect(text()[id]).toBe(value);
+        expect(harness.seen.at(-1)).toMatchObject({
+          signal: 'parameter.set',
+          name: id,
+          value: { kind: 'boolean', value: expected },
+        });
+      }
+      expect(harness.seen).toHaveLength(2);
+      const applied = text();
+      await commit(harness, id, 'false');
+      expect(text()).toBe(applied);
+      node.dispatchEvent(new Event('pointerdown'));
+      await commit(harness, id, 'invalid');
+      expect(text()).toBe(applied);
+      for (const value of [undefined, null, false, 0, {}, ['false']]) {
+        node.dispatchEvent(new Event('pointerdown'));
+        node.dispatchEvent(new CustomEvent('ionChange', { detail: { value } }));
+        await harness.fixture.whenStable();
+        expect(text()).toBe(applied);
+      }
+      node.dispatchEvent(new Event('pointerdown'));
+      node.dispatchEvent(new Event('ionCancel'));
+      await commit(harness, id, 'false');
+      expect(text()).toBe(applied);
+      expect(harness.seen).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    'reload',
+    'project',
+    'authority',
+    'leave-reenter',
+    'destroy',
+    'old-node',
+  ])(
+    'rejects an old select overlay after %s before applying its draft',
+    async (change) => {
+      const harness = await mount();
+      harness.seen.length = 0;
+      const node = control(harness.fixture, 'active');
+      node.dispatchEvent(new Event('pointerdown'));
+      if (change === 'reload')
+        (harness.probe as unknown as { adopt(card: ProjectCard): void }).adopt({
+          ...saved,
+        });
+      if (change === 'project')
+        harness.project.next({ ref: { ...demoRef, projectId: 'other' } });
+      if (change === 'authority') replaceGithubAuthority();
+      if (change === 'leave-reenter') {
+        harness.probe.ionViewWillLeave();
+        harness.probe.ionViewWillEnter();
+      }
+      if (change === 'destroy') harness.unmount();
+      if (change === 'old-node')
+        harness.route.paramMap.next(convertToParamMap({ cardId: 'other' }));
+      if (change !== 'destroy') await harness.fixture.whenStable();
+      const before = (
+        harness.probe as unknown as { previewText(): Record<string, string> }
+      ).previewText();
+      // The click following the original opening gesture cannot restamp a new context.
+      node.dispatchEvent(new Event('click'));
+      node.dispatchEvent(
+        new CustomEvent('ionChange', { detail: { value: 'false' } }),
+      );
+      if (change !== 'destroy') await harness.fixture.whenStable();
+      expect(
+        (
+          harness.probe as unknown as { previewText(): Record<string, string> }
+        ).previewText(),
+      ).toBe(before);
+      expect(harness.seen.filter((e) => e.signal === 'parameter.set')).toEqual(
+        [],
+      );
+    },
+  );
 
   it('does not publish invalid numeric/record input or a cleared value from the real template', async () => {
     const harness = await mount();
@@ -331,9 +608,9 @@ describe('CardPage product activity publications', () => {
     expect(seen).toEqual([]);
     // Ordinary native application is unchanged: the preview text is the string.
     expect(
-      (probe as unknown as { previewText(): Record<string, string> }).previewText()[
-        'customerId'
-      ],
+      (
+        probe as unknown as { previewText(): Record<string, string> }
+      ).previewText()['customerId'],
     ).toBe('42');
   });
 
@@ -580,9 +857,9 @@ describe('CardPage product activity publications', () => {
     await draft(harness, 'limit', '5');
 
     // The native owner adopts a fresh card object/load generation.
-    (
-      harness.probe as unknown as { adopt(card: ProjectCard): void }
-    ).adopt({ ...saved });
+    (harness.probe as unknown as { adopt(card: ProjectCard): void }).adopt({
+      ...saved,
+    });
     (
       harness.probe as unknown as {
         onPreviewCommit(id: string, text: string): void;

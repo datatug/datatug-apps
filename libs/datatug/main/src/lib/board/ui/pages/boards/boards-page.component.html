@@ -1,11 +1,12 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-back-button [defaultHref]="defaultHref" />
       <ion-menu-button />
     </ion-buttons>
     <!--			<ion-icon name="easel-outline" class="ion-padding-end"></ion-icon>-->
     <sneat-datatug-page-title pageTitle="Boards" />
+    <ion-buttons slot="end"><ion-button class="datatug-primary-action" aria-label="+ New board" [disabled]="!canCreateBoard()" (click)="newBoard()"><ion-icon name="add-outline" slot="start" aria-hidden="true" /><span class="action-label">New board</span><span class="action-label-short" aria-hidden="true">New</span></ion-button></ion-buttons>
     <!--		<ion-segment value="boards">-->
     <!--			<ion-segment-button value="boards">Databoards</ion-segment-button>-->
     <!--		</ion-segment>-->
@@ -59,7 +60,7 @@
                 />
                 <ion-label><h2>{{ board.title || board.id }}</h2>
                   @if (board.tags?.length) {
-                    <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
+                    <p class="board-row-tags">@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
                   }
                 </ion-label></ion-item
               >
@@ -67,6 +68,7 @@
           </ion-list>
         </ion-card>
       }
+      @if (mutationError()) { <p role="alert" class="ion-padding">{{ mutationError() }}</p> }
       <sneat-datatug-list-card
         cardTitle="Boards"
         filterNoun="boards"
@@ -82,9 +84,9 @@
         [(sort)]="sort"
         [(direction)]="direction"
       >
-        <ion-button listActions size="small" fill="outline" (click)="newBoard()">+ New board</ion-button>
+
         @if (tagItems().length) {
-          <sneat-datatug-selectable-chips groupLabel="Filter boards by tag" [items]="tagItems()" [(selected)]="selectedTags" />
+          <sneat-datatug-selectable-chips class="board-tags" groupLabel="Filter boards by tag" [items]="tagItems()" [(selected)]="selectedTags" />
         }
         @if (sort() === 'newest') {
           @if (modificationLoading()) { <p class="ion-padding-horizontal" role="status">Loading modification dates…</p> }
@@ -108,9 +110,10 @@
                 <ion-label><h2>{{ board.title || board.id }}</h2>
                   @if (sort() === 'newest' && modificationDates()[board.id]; as date) { <p>Modified {{ date | date:'mediumDate' }}</p> }
                   @if (board.tags?.length) {
-                    <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
+                    <p class="board-row-tags">@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
                   }
-                </ion-label></ion-item
+                </ion-label>
+                @if (canRemove()) { <ion-button slot="end" fill="clear" [attr.aria-label]="'Manage board ' + (board.title || board.id)" [disabled]="!!removing()" (click)="$event.preventDefault(); $event.stopPropagation(); removeBoard(board)"><ion-icon slot="icon-only" [icon]="manageIcon" /></ion-button> }</ion-item
               >
             } @empty {
               <ion-item lines="none"

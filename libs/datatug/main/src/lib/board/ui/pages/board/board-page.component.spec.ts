@@ -16,6 +16,7 @@ import { Board } from '@datatug/board-models';
 import { IProjectContext } from '../../../../nav/nav-models';
 import { QualifiedLocalReadVersionError } from '../../../../services/project/project-query-api.service';
 import { provideMockErrorLogger } from '../../../../testing/error-logger.spec-helper';
+import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
 
 describe('BoardPage', () => {
   let component: BoardPageComponent;
@@ -27,6 +28,7 @@ describe('BoardPage', () => {
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         provideMockErrorLogger(),
+        {provide: ProjectLifecycleService, useValue: {manage: vi.fn()}},
         { provide: ProjectAssetsReadService, useValue: { board: vi.fn() } },
         {
           provide: ActivatedRoute,
@@ -66,6 +68,31 @@ describe('BoardPage', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+  it('reviews a saved board and reloads it after an acknowledged archive', async () => {
+    const ref = {storeId: 'local', projectId: 'project', branch: 'feature/board'};
+    component.projectRef.set(ref);
+    component.boardDef.set({id: 'board-1', title: 'Saved board'});
+    component.loading.set(false);
+    const manage = vi.mocked(TestBed.inject(ProjectLifecycleService).manage);
+    manage.mockResolvedValue({refresh: true, action: 'archive'});
+    const reload = vi.spyOn(component, 'retryLoad');
+    await component.manageBoard();
+    expect(manage).toHaveBeenCalledWith(ref, {kind: 'board', id: 'board-1'}, 'Saved board', expect.objectContaining({scopeCurrent: expect.any(Function)}));
+    expect(reload).toHaveBeenCalledOnce();
+  });
+  it('does not refresh a replacement board after a pending usage review', async () => {
+    component.projectRef.set({storeId: 'local', projectId: 'project'});
+    component.boardDef.set({id: 'board-1', title: 'Saved board'});
+    component.loading.set(false);
+    let finish: (value: {refresh: boolean; action: 'archive'}) => void = () => undefined;
+    vi.mocked(TestBed.inject(ProjectLifecycleService).manage).mockReturnValue(new Promise(resolve => {finish = resolve;}));
+    const reload = vi.spyOn(component, 'retryLoad');
+    const pending = component.manageBoard();
+    component.boardDef.set({id: 'board-2', title: 'Next board'});
+    finish({refresh: true, action: 'archive'});
+    await pending;
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 

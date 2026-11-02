@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light" class="project-toolbar">
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button
@@ -11,10 +11,20 @@
       />
     </ion-buttons>
     <ion-title
-      ><h1 class="project-title">{{ projectTitle() }}</h1>
+      ><h1 class="project-title" [title]="projectTitle()">
+        {{ projectTitle() }}
+      </h1>
       <sneat-datatug-business-clock
     /></ion-title>
     <ion-buttons slot="end">
+      <sneat-datatug-project-fork-button
+        [projectRef]="project()?.ref"
+        [compactOnMobile]="true"
+      />
+      <sneat-datatug-local-project-actions
+        [projectRef]="project()?.ref"
+        [projectTitle]="actionsProjectTitle()"
+      />
       <sneat-datatug-cloud-project-actions
         [projectRef]="project()?.ref"
         [projectTitle]="actionsProjectTitle()"
@@ -26,8 +36,41 @@
 
 <ion-content color="light">
   <sneat-datatug-page-content>
+    @if (sandboxHref()) {
+      <sneat-datatug-copy-to-cloud-button />
+    }
+    @if (project()?.summary?.archiveDiscoveryStatus === 'pending') {
+      <p role="status" class="ion-padding-horizontal">
+        Checking active project items…
+      </p>
+    } @else if (project()?.summary?.archiveDiscoveryStatus === 'unavailable') {
+      <p role="alert" class="ion-padding-horizontal">
+        Active project items could not be verified. Saved item links remain
+        available.
+        <ion-button fill="clear" (click)="retryMetadata()"
+          >Retry active items</ion-button
+        >
+      </p>
+    }
+    <sneat-datatug-project-clone-source
+      [source]="project()?.summary?.cloneSource"
+    />
     <sneat-datatug-graph-actions [projectRef]="project()?.ref" />
     <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
+    @if (feedback.available()) {
+      <ion-button
+        class="feedback-entry"
+        data-testid="project-feedback"
+        type="button"
+        fill="clear"
+        color="medium"
+        aria-haspopup="dialog"
+        [attr.aria-disabled]="feedback.loading() || null"
+        [attr.aria-busy]="feedback.loading()"
+        (click)="feedback.open($event)"
+        >{{ feedback.label() }}</ion-button
+      >
+    }
     <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
     <sneat-datatug-project-quick-search-box
       class="overview-quick-search"
@@ -331,7 +374,9 @@
               data-testid="overview-boards-stale"
               what="the boards"
               [error]="boardFailure()"
-              [hint]="boardErrorMessage() || 'The boards could not be refreshed.'"
+              [hint]="
+                boardErrorMessage() || 'The boards could not be refreshed.'
+              "
               (retry)="retryBoards()"
             />
           }

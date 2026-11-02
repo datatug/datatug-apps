@@ -37,6 +37,11 @@
   }
 
   @if (entityLoadState() === 'ready') {
+    @if (entity()?.readOnly) {
+      <p class="ion-padding-horizontal" role="status" data-testid="entity-read-only">
+        This entity is read-only because the current editor cannot preserve all source fields. Its definition and references remain available.
+      </p>
+    }
     <ion-card>
       <ion-item>
         <ion-label color="medium"> Fields</ion-label>

@@ -21,7 +21,10 @@ import {
 } from '@ionic/angular';
 import { AppVersionComponent } from '@sneat/components';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { PRODUCT_PROFILE } from '@datatug/product-profiles';
+import {
+  ImproveItFeedbackTrigger,
+  PRODUCT_PROFILE,
+} from '@datatug/product-profiles';
 import { NewProjectService } from '../../project/new-project/new-project.service';
 import { DatatugServicesNavModule } from '../../services/nav/datatug-services-nav.module';
 import { DatatugServicesStoreModule } from '../../services/repo/datatug-services-store.module';
@@ -69,6 +72,7 @@ import { DetectiveDemoStarterComponent } from '../../detective/detective-demo-st
   providers: [NewProjectService],
 })
 export class DatatugHomePageComponent {
+  protected readonly feedback = inject(ImproveItFeedbackTrigger);
   // Resolved once at bootstrap (or overridden in a test) — read only for its
   // declarative motto/showPoweredByDalgo fields, never branched on by identity
   // (REQ:profile-config-is-declarative).

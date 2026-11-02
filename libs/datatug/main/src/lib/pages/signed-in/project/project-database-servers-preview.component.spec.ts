@@ -13,7 +13,7 @@ describe('project database connections preview', () => {
       imports: [ProjectDatabaseServersPreviewComponent],
       providers: [
         provideRouter([]),
-        { provide: DbServerService, useValue: { getDbServers } },
+        { provide: DbServerService, useValue: { listActiveDbServers: getDbServers } },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(

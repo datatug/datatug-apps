@@ -12,6 +12,7 @@ import {
   AccessRequest,
   AccessResolution,
 } from './data-access.models';
+import { accessScopeKey, supportedAccessScope } from './data-access-scope';
 
 @Injectable({ providedIn: 'root' })
 export class DataAccessApiService {
@@ -80,6 +81,21 @@ export class DataAccessApiService {
         'The access settings did not match this connection. Refresh and try again.',
       );
     }
+    if (value.objectScopes !== undefined) {
+      const scopes = value.objectScopes;
+      if (
+        !Array.isArray(scopes) ||
+        scopes.length === 0 ||
+        scopes.length > 128 ||
+        scopes.some(
+          (scope) =>
+            !supportedAccessScope(scope, value.connection.id) ||
+            scope.objects?.length !== 1,
+        ) ||
+        new Set(scopes.map(accessScopeKey)).size !== scopes.length
+      )
+        throw new Error('The available access scopes are unsupported.');
+    }
     return value;
   }
 
@@ -109,12 +125,18 @@ export class DataAccessApiService {
     request: AccessRequest,
     signal: AbortSignal,
   ): Promise<AccessGrantView> {
+    const expectedScope = structuredClone(request.scope);
     const value = await this.post<AccessGrantView>(
       'requests',
       { ...project, request },
       signal,
     );
-    return this.grant(value, request.scope.connection);
+    const checked = this.grant(value, expectedScope.connection);
+    if (accessScopeKey(checked.grant.scope) !== accessScopeKey(expectedScope))
+      throw new Error(
+        'The returned access scope changed. Refresh this request.',
+      );
+    return checked;
   }
 
   async decide(
@@ -126,6 +148,8 @@ export class DataAccessApiService {
   ): Promise<AccessGrantView> {
     if (!isSharedProjectIdentifier(view.grant.id))
       throw new Error('Invalid access request.');
+    const expectedId = view.grant.id;
+    const expectedScope = structuredClone(view.grant.scope);
     const value = await this.post<AccessGrantView>(
       `grants/${view.grant.id}/${action}`,
       {
@@ -135,9 +159,13 @@ export class DataAccessApiService {
       },
       signal,
     );
-    const checked = this.grant(value, view.grant.scope.connection);
-    if (checked.grant.id !== view.grant.id)
+    const checked = this.grant(value, expectedScope.connection);
+    if (checked.grant.id !== expectedId)
       throw new Error('The decision returned another request.');
+    if (accessScopeKey(checked.grant.scope) !== accessScopeKey(expectedScope))
+      throw new Error(
+        'The decision changed the access scope. Refresh this request.',
+      );
     return checked;
   }
 
@@ -167,11 +195,16 @@ export class DataAccessApiService {
     if (
       !view?.grant ||
       view.grant.scope?.connection !== protectionId ||
+      !supportedAccessScope(view.grant.scope, protectionId) ||
       typeof view.canApprove !== 'boolean' ||
       typeof view.canRevoke !== 'boolean' ||
       typeof view.canRequestAgain !== 'boolean' ||
+      !Array.isArray(view.grant.permissions) ||
+      view.grant.permissions.length !== 1 ||
+      view.grant.permissions[0] !== 'data.read' ||
       !isSharedProjectIdentifier(view.grant.id) ||
       !Number.isSafeInteger(view.grant.revision) ||
+      view.grant.revision <= 0 ||
       !Number.isFinite(Date.parse(view.grant.expiresAt)) ||
       ![
         'requested',

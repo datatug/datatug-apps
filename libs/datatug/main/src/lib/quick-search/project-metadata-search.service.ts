@@ -1,10 +1,11 @@
-import { inject, Injectable } from '@angular/core';
+import { activeProjectSummaryItems } from '../project/lifecycle/project-summary-discovery';
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
+import { inject, Injectable, Injector } from '@angular/core';
 import {
   Observable,
   ReplaySubject,
   catchError,
   combineLatest,
-  defer,
   distinctUntilChanged,
   filter,
   firstValueFrom,
@@ -151,10 +152,11 @@ export function summaryItems(
   const brief = (
     kind: 'board' | 'entity' | 'database' | 'source',
     page: string,
-    list: readonly { id: string; title?: string }[] | undefined,
+    list:
+      readonly { id: string; title?: string; archived?: boolean }[] | undefined,
     context?: (item: { id: string; title?: string }) => string | undefined,
   ): MetadataItem[] =>
-    (list || []).map((item) => ({
+    activeProjectSummaryItems(summary, list).map((item) => ({
       kind,
       id: item.id,
       title: item.title || item.id,
@@ -220,6 +222,7 @@ const asSource = (items$: Observable<MetadataItem[]>) =>
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectMetadataSearchService {
+  private readonly injector = inject(Injector);
   private readonly projects = inject(ProjectService);
   private readonly queries = inject(QueriesService);
   private readonly github = inject(GithubProjectReaderService);
@@ -239,9 +242,14 @@ export class ProjectMetadataSearchService {
           ? undefined
           : JSON.stringify([auth.status, auth.user?.uid]),
       ),
-      filter((viewer): viewer is string => viewer !== undefined),
       distinctUntilChanged(),
       switchMap((viewer) => {
+        if (viewer === undefined) {
+          // Replace prior-viewer rows immediately. Keep the last settled identity
+          // and active column intent so a same-viewer refresh can read afresh.
+          this.cache.clear();
+          return of<ProjectMetadataState>({ items: [], loading: true });
+        }
         if (viewer !== this.viewer) {
           this.viewer = viewer;
           this.cache.clear();
@@ -285,12 +293,21 @@ export class ProjectMetadataSearchService {
     key: string,
   ): Observable<ProjectMetadataState> {
     const summary$ = this.projects.watchProjectSummary(ref).pipe(
-      filter((summary): summary is IProjectSummary => !!summary),
+      filter(
+        (summary): summary is IProjectSummary =>
+          !!summary && summary.archiveDiscoveryStatus !== 'pending',
+      ),
       take(1),
       shareReplay(1),
     );
     const summarySource = asSource(
-      summary$.pipe(map((summary) => summaryItems(ref, summary))),
+      summary$.pipe(
+        map((summary) => {
+          if (summary.archiveDiscoveryStatus === 'unavailable')
+            throw new Error('Active project items are unavailable');
+          return summaryItems(ref, summary);
+        }),
+      ),
     );
     const querySource = asSource(
       this.queries
@@ -357,45 +374,57 @@ export class ProjectMetadataSearchService {
           entries.filter((e) => e.type === 'dir').map((e) => e.name),
         ),
       );
-    return defer(() => dirs('dbmodels')).pipe(
-      switchMap((models) =>
-        models.length
-          ? forkJoin(
-              models.map((dbModel) =>
-                dirs(`dbmodels/${dbModel}`).pipe(
-                  switchMap((schemas) =>
-                    schemas.length
-                      ? forkJoin(
-                          schemas.map((schema) =>
-                            forkJoin([
-                              dirs(`dbmodels/${dbModel}/${schema}/tables`),
-                              dirs(`dbmodels/${dbModel}/${schema}/views`),
-                            ]).pipe(
-                              map(([tables, views]) => [
-                                ...tables.map((name) => ({
-                                  dbModel,
-                                  schema,
-                                  name,
-                                  view: false,
-                                })),
-                                ...views.map((name) => ({
-                                  dbModel,
-                                  schema,
-                                  name,
-                                  view: true,
-                                })),
-                              ]),
+    return this.injector
+      .get(ProjectItemVisibilityService)
+      .archived(ref)
+      .pipe(
+        switchMap((archived) =>
+          dirs('dbmodels').pipe(
+            map((models) =>
+              models.filter(
+                (id) => !archived.has(JSON.stringify(['data-model', id])),
+              ),
+            ),
+          ),
+        ),
+        switchMap((models) =>
+          models.length
+            ? forkJoin(
+                models.map((dbModel) =>
+                  dirs(`dbmodels/${dbModel}`).pipe(
+                    switchMap((schemas) =>
+                      schemas.length
+                        ? forkJoin(
+                            schemas.map((schema) =>
+                              forkJoin([
+                                dirs(`dbmodels/${dbModel}/${schema}/tables`),
+                                dirs(`dbmodels/${dbModel}/${schema}/views`),
+                              ]).pipe(
+                                map(([tables, views]) => [
+                                  ...tables.map((name) => ({
+                                    dbModel,
+                                    schema,
+                                    name,
+                                    view: false,
+                                  })),
+                                  ...views.map((name) => ({
+                                    dbModel,
+                                    schema,
+                                    name,
+                                    view: true,
+                                  })),
+                                ]),
+                              ),
                             ),
-                          ),
-                        ).pipe(map((all) => all.flat()))
-                      : of([]),
+                          ).pipe(map((all) => all.flat()))
+                        : of([]),
+                    ),
                   ),
                 ),
-              ),
-            ).pipe(map((all) => all.flat()))
-          : of([]),
-      ),
-    );
+              ).pipe(map((all) => all.flat()))
+            : of([]),
+        ),
+      );
   }
 
   /** Column names from each table's columns file (file host or mirror, not the GitHub API). */
@@ -420,27 +449,25 @@ export class ProjectMetadataSearchService {
           // One unreadable or malformed file drops that table's columns, never the whole group.
           return [];
         }
-        return columns.map(
-          (column): MetadataItem => ({
+        return columns.map((column): MetadataItem => ({
+          kind: 'column',
+          id: [t.dbModel, t.schema, t.name, column.name].join('/'),
+          title: column.name,
+          context: `${t.name} · ${t.dbModel}`,
+          tags: column.tags || [],
+          href: searchItemHref(ref, {
             kind: 'column',
-            id: [t.dbModel, t.schema, t.name, column.name].join('/'),
-            title: column.name,
-            context: `${t.name} · ${t.dbModel}`,
-            tags: column.tags || [],
-            href: searchItemHref(ref, {
-              kind: 'column',
-              id: column.name,
-              name: column.name,
-              tags: [],
-              reference: {
-                dbModelId: t.dbModel,
-                schema: t.schema,
-                table: t.name,
-                column: column.name,
-              },
-            }),
+            id: column.name,
+            name: column.name,
+            tags: [],
+            reference: {
+              dbModelId: t.dbModel,
+              schema: t.schema,
+              table: t.name,
+              column: column.name,
+            },
           }),
-        );
+        }));
       }, 4),
       toArray(),
       map((all) => all.flat()),

@@ -1,6 +1,8 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
+  effect,
   Injector,
   computed,
   inject,
@@ -35,8 +37,15 @@ import { IProjectBrief } from '../models/interfaces';
 import { QueriesService } from '../queries/queries.service';
 import { DatatugUserService } from '../services/base/datatug-user-service';
 import { ProjectService } from '../services/project/project.service';
+import {
+  formatGithubProjectApiKey,
+  readGithubProjectId,
+} from '@datatug/project-address';
 
-/** A personal DataTug cloud project: Firestore, no Space. Only these can be deleted or archived here. */
+const isGithub = (ref: IProjectRef | undefined): boolean =>
+  !!ref && ['github', 'github.com'].includes(ref.storeId);
+
+/** A personal DataTug cloud project: Firestore, no Space. */
 const isPersonalCloud = (ref: IProjectRef | undefined): ref is IProjectRef =>
   ref?.storeId === 'firestore' &&
   ref.spaceID === undefined &&
@@ -63,11 +72,11 @@ const isNotEmptyRefusal = (error: unknown): boolean =>
   errorCode(error) === 'project_not_empty';
 
 /**
- * The project's ⋯ menu for a personal cloud project: Archive (or Unarchive) always, Delete only while the project
+ * The project's ⋯ menu for a personal cloud project: Archive (or Restore) always, Delete only while the project
  * holds nothing. The server re-checks emptiness; a project that gained content in the meantime is offered Archive.
  *
  * For a Space-backed cloud project the menu shows only to the project's owner (the role on the user's brief):
- * Archive (or Unarchive) only. Deleting a Space project is postponed: the Space it lives in cannot be deleted until
+ * Archive (or Restore) only. Deleting a Space project is postponed: the Space it lives in cannot be deleted until
  * every sneat.app module that may hold data in it can clean that data up.
  */
 @Component({
@@ -108,6 +117,7 @@ export class CloudProjectActionsComponent {
   // Resolved only for a cloud project (personal or Space): constructing these touches Firestore.
   private readonly injector = inject(Injector);
   private readonly router = inject(Router);
+  private readonly destroy = inject(DestroyRef);
   private readonly actionSheets = inject(ActionSheetController);
   private readonly alerts = inject(AlertController);
   private readonly toasts = inject(ToastController);
@@ -119,9 +129,13 @@ export class CloudProjectActionsComponent {
   protected readonly space = computed(() => isSpaceCloud(this.projectRef()));
   protected readonly busy = signal(false);
 
-  /** Only a cloud project (personal or Space) reads the user's project list; other projects never touch it. */
+  /** Cloud and GitHub menus use the authenticated user's registered project brief. */
   private readonly user = toSignal(
-    toObservable(computed(() => this.personal() || this.space())).pipe(
+    toObservable(
+      computed(
+        () => this.personal() || this.space() || isGithub(this.projectRef()),
+      ),
+    ).pipe(
       switchMap((cloud) =>
         cloud
           ? this.injector.get(DatatugUserService).datatugUserState
@@ -134,14 +148,35 @@ export class CloudProjectActionsComponent {
   private readonly brief = computed((): IProjectBrief | undefined => {
     const ref = this.projectRef();
     if (!ref) return undefined;
-    const key = isSpaceCloud(ref)
+    let key = isSpaceCloud(ref)
       ? spaceProjectBriefKey(ref.spaceID, ref.projectId)
       : ref.projectId;
-    return this.user()?.record?.datatug?.stores?.[ref.storeId]?.projects?.[key];
+    if (isGithub(ref)) {
+      const address = readGithubProjectId(ref.projectId);
+      if (!address.ok) return undefined;
+      key = formatGithubProjectApiKey({
+        repo: address.id.repo,
+        org: address.id.org,
+        folder: address.id.folder,
+      });
+    }
+    return this.user()?.record?.datatug?.stores?.[
+      isGithub(ref) ? 'github.com' : ref.storeId
+    ]?.projects?.[key];
   });
 
   /** From the user's own project list, so it flips as soon as the API updates the brief. */
   readonly archived = computed(() => !!this.brief()?.archived);
+
+  private readonly actionScope = computed(() => JSON.stringify([
+    this.projectRef(), this.user()?.status, this.user()?.user?.uid,
+    this.brief()?.role, this.archived(),
+  ]));
+
+  private captureScope(): () => boolean {
+    const scope = this.actionScope();
+    return () => !this.destroy.destroyed && scope === this.actionScope();
+  }
 
   /** Only the owner of a Space project may archive it; a member, or a user with no brief, sees no menu. */
   protected readonly spaceOwner = computed(
@@ -149,7 +184,10 @@ export class CloudProjectActionsComponent {
   );
 
   protected readonly showActions = computed(
-    () => this.personal() || this.spaceOwner(),
+    () =>
+      this.personal() ||
+      this.spaceOwner() ||
+      (isGithub(this.projectRef()) && !!this.brief()),
   );
 
   /** The Space menu's header: the page's title, or the brief's snapshot from create or join time while the page has none. */
@@ -190,43 +228,68 @@ export class CloudProjectActionsComponent {
 
   constructor() {
     addIcons({ ellipsisVertical });
+    effect(() => { this.actionScope(); this.busy.set(false); });
   }
 
   protected async openActions(): Promise<void> {
+    const current = this.captureScope();
+    if (isGithub(this.projectRef()) && this.brief()) {
+      if (this.busy()) return;
+      const archived = this.archived();
+      const sheet = await this.actionSheets.create({
+        header: this.projectTitle() || 'Project',
+        subHeader:
+          'Archive hides this project from your active DataTug list. The GitHub repository, references, access and execution stay unchanged. Restore returns it to your active list.',
+        buttons: [
+          {
+            text: archived ? 'Restore project' : 'Archive project',
+            handler: () => {
+              if (current() && this.showActions())
+                void this.setArchived(!archived, current);
+            },
+          },
+          { text: 'Cancel', role: 'cancel' },
+        ],
+      });
+      if (current()) await sheet.present();
+      return;
+    }
     if (this.spaceOwner()) {
       await this.openSpaceActions();
       return;
     }
     const ref = this.projectRef();
-    if (!isPersonalCloud(ref) || this.busy()) return;
+    if (!current() || !isPersonalCloud(ref) || this.busy()) return;
     this.busy.set(true);
     const empty =
       this.environmentCount() === 0 && (await this.projectIsEmpty(ref));
+    if (!current()) return;
     this.busy.set(false);
     const archived = this.archived();
     const sheet = await this.actionSheets.create({
       header: this.projectTitle() || 'Project',
       buttons: [
         {
-          text: archived ? 'Unarchive project' : 'Archive project',
-          handler: () => void this.setArchived(!archived),
+          text: archived ? 'Restore project' : 'Archive project',
+          handler: () => { if (current()) void this.setArchived(!archived, current); },
         },
         ...(empty
           ? [
               {
                 text: 'Delete project',
                 role: 'destructive',
-                handler: () => void this.confirmDelete(),
+                handler: () => { if (current()) void this.confirmDelete(current); },
               },
             ]
           : []),
         { text: 'Cancel', role: 'cancel' },
       ],
     });
-    await sheet.present();
+    if (current()) await sheet.present();
   }
 
-  async confirmDelete(): Promise<void> {
+  async confirmDelete(current = this.captureScope()): Promise<void> {
+    if (!current()) return;
     const alert = await this.alerts.create({
       header: `Delete "${this.projectTitle() || 'this project'}"?`,
       message: 'It will be removed permanently. This cannot be undone.',
@@ -235,27 +298,29 @@ export class CloudProjectActionsComponent {
         {
           text: 'Delete',
           role: 'destructive',
-          handler: () => void this.delete(),
+          handler: () => { if (current()) void this.delete(current); },
         },
       ],
     });
-    await alert.present();
+    if (current()) await alert.present();
   }
 
-  async delete(): Promise<void> {
+  async delete(current = this.captureScope()): Promise<void> {
     const ref = this.projectRef();
-    if (!isPersonalCloud(ref) || this.busy()) return;
+    if (!current() || !isPersonalCloud(ref) || this.busy()) return;
     this.busy.set(true);
     this.projects.deleteCloudProject(ref.projectId).subscribe({
       next: () => {
+        if (!current()) return;
         this.busy.set(false);
         void this.toast('Project deleted.');
         void this.router.navigateByUrl('/', { replaceUrl: true });
       },
       error: (error: unknown) => {
+        if (!current()) return;
         this.busy.set(false);
         if (isNotEmptyRefusal(error)) {
-          void this.offerArchiveInstead();
+          void this.offerArchiveInstead(current);
           return;
         }
         if (error instanceof HttpErrorResponse && error.status === 404) {
@@ -270,6 +335,7 @@ export class CloudProjectActionsComponent {
   }
 
   private async openSpaceActions(): Promise<void> {
+    const current = this.captureScope();
     if (this.busy()) return;
     const archived = this.archived();
     const sheet = await this.actionSheets.create({
@@ -279,18 +345,18 @@ export class CloudProjectActionsComponent {
         : "Archive hides it from every member's lists. Members keep access, and you can restore it.",
       buttons: [
         {
-          text: archived ? 'Unarchive project' : 'Archive project',
-          handler: () => void this.setArchived(!archived),
+          text: archived ? 'Restore project' : 'Archive project',
+          handler: () => { if (current()) void this.setArchived(!archived, current); },
         },
         { text: 'Cancel', role: 'cancel' },
       ],
     });
-    await sheet.present();
+    if (current()) await sheet.present();
   }
 
-  async setArchived(archived: boolean): Promise<void> {
+  async setArchived(archived: boolean, current = this.captureScope()): Promise<void> {
     const ref = this.projectRef();
-    if (this.busy()) return;
+    if (!current() || this.busy()) return;
     let request: Observable<void>;
     const space = isSpaceCloud(ref);
     if (isSpaceCloud(ref)) {
@@ -300,6 +366,8 @@ export class CloudProjectActionsComponent {
         ref.projectId,
         archived,
       );
+    } else if (ref && isGithub(ref) && this.brief()) {
+      request = this.projects.setGithubProjectArchived(ref, archived);
     } else if (isPersonalCloud(ref)) {
       request = this.projects.setCloudProjectArchived(ref.projectId, archived);
     } else {
@@ -308,6 +376,7 @@ export class CloudProjectActionsComponent {
     this.busy.set(true);
     request.subscribe({
       next: () => {
+        if (!current()) return;
         this.busy.set(false);
         void this.toast(
           archived
@@ -316,6 +385,7 @@ export class CloudProjectActionsComponent {
         );
       },
       error: (error: unknown) => {
+        if (!current()) return;
         this.busy.set(false);
         if (space && this.notOwnerRefusal(error)) return;
         this.errorLogger.logError(
@@ -328,17 +398,18 @@ export class CloudProjectActionsComponent {
     });
   }
 
-  private async offerArchiveInstead(): Promise<void> {
+  private async offerArchiveInstead(current: () => boolean): Promise<void> {
+    if (!current()) return;
     const alert = await this.alerts.create({
       header: 'This project is not empty',
       message:
         'It has saved content, so it cannot be deleted. Archive it instead to set it aside and keep everything.',
       buttons: [
         { text: 'Cancel', role: 'cancel' },
-        { text: 'Archive', handler: () => void this.setArchived(true) },
+        { text: 'Archive', handler: () => { if (current()) void this.setArchived(true, current); } },
       ],
     });
-    await alert.present();
+    if (current()) await alert.present();
   }
 
   private async toast(message: string): Promise<void> {

@@ -1,9 +1,12 @@
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {
   ChangeDetectionStrategy,
   Component,
   computed,
   effect,
   inject,
+  Injector,
   signal,
   untracked,
 } from '@angular/core';
@@ -26,7 +29,7 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
-import { addOutline, idCardOutline } from 'ionicons/icons';
+import { addOutline, idCardOutline, ellipsisHorizontalOutline } from 'ionicons/icons';
 import type { ProjectCardBrief } from '@datatug/board-models';
 import { ErrorStateComponent } from '../components/error-state/error-state.component';
 import { ListCardComponent } from '../components/list-card/list-card.component';
@@ -49,7 +52,7 @@ import { injectCardsContext } from './cards-context';
 import { displayLabel, parameterChips } from './card-model';
 import { ProjectCardsService } from './project-cards.service';
 
-addIcons({ addOutline, idCardOutline });
+addIcons({ addOutline, idCardOutline, ellipsisHorizontalOutline });
 
 interface CardRow {
   readonly card: ProjectCardBrief;
@@ -66,7 +69,9 @@ interface CardRow {
 @Component({
   selector: 'sneat-datatug-cards-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `.card-link { color: inherit; text-decoration: none; display: flex; align-items: center; min-height: 44px; box-sizing: border-box; padding-block: 8px; }`,
   imports: [
+    DemoMutationActionsComponent,
     DatatugCoreModule,
     DatatugServicesNavModule,
     DatatugServicesProjectModule,
@@ -96,7 +101,7 @@ interface CardRow {
   ],
   template: `
     <ion-header>
-      <ion-toolbar>
+      <ion-toolbar color="light">
         <ion-buttons slot="start">
           <ion-back-button [defaultHref]="ctx.href('overview')" />
           <ion-menu-button />
@@ -110,7 +115,8 @@ interface CardRow {
             </ion-button>
           </ion-buttons>
         }
-      </ion-toolbar>
+      <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions [projectRef]="ctx.ref()" primary="New card" /></ion-buttons>
+  </ion-toolbar>
     </ion-header>
 
     <ion-content color="light">
@@ -159,10 +165,7 @@ interface CardRow {
               <ion-list listRows aria-label="Project cards">
                 @for (row of visible(); track row.card.id) {
                   <ion-item
-                    button
-                    detail
                     [lines]="$last ? 'none' : undefined"
-                    [routerLink]="ctx.url(['card', row.card.id])"
                   >
                     <ion-icon
                       slot="start"
@@ -172,7 +175,7 @@ interface CardRow {
                     />
                     <ion-label>
                       <h2>
-                        <strong>{{ row.card.title || row.card.id }}</strong>
+                        <a class="card-link" [routerLink]="ctx.url(['card', row.card.id])"><strong>{{ row.card.title || row.card.id }}</strong></a>
                       </h2>
                       @if (row.card.description) {
                         <p>{{ row.card.description }}</p>
@@ -188,6 +191,7 @@ interface CardRow {
                     <ion-badge slot="end" color="medium">{{
                       row.display
                     }}</ion-badge>
+                    <ion-buttons slot="end"><ion-button fill="clear" color="medium" [attr.aria-label]="'Manage card ' + (row.card.title || row.card.id)" title="Manage card" (click)="manageCard(row.card)"><ion-icon slot="icon-only" name="ellipsis-horizontal-outline" /></ion-button></ion-buttons>
                   </ion-item>
                 } @empty {
                   <ion-item lines="none" data-testid="cards-empty">
@@ -228,6 +232,7 @@ interface CardRow {
 })
 export class CardsPageComponent {
   private readonly cards = inject(ProjectCardsService);
+  private readonly injector = inject(Injector);
   protected readonly ctx = injectCardsContext();
 
   protected readonly briefs = signal<ProjectCardBrief[] | undefined>(undefined);
@@ -238,6 +243,20 @@ export class CardsPageComponent {
   protected readonly direction = signal<ListSortDirection>('asc');
   private readonly reloads = signal(0);
   private forceReload = false;
+  private readonly loadedScope = signal<(() => boolean) | undefined>(undefined);
+  protected async manageCard(card: ProjectCardBrief): Promise<void> {
+    const loaded = this.loadedScope();
+    const ref = this.ctx.ref(), environment = this.ctx.environment();
+    if (!loaded?.() || !ref || this.ctx.needsEnvironment() || !this.briefs()?.includes(card)) return;
+    const current = () => loaded === this.loadedScope() && loaded() && this.ctx.ref() === ref && this.ctx.environment() === environment && !!this.briefs()?.includes(card);
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'card', id: card.id}, card.title || card.id, {environment,
+        scopeCurrent: current});
+      if (result?.refresh && current()) this.reload();
+    } catch {
+      if (current()) this.error.set(new Error('Project usage could not be opened. Try again.'));
+    }
+  }
 
   protected readonly rows = computed<CardRow[] | undefined>(() =>
     this.briefs()?.map((card) => ({
@@ -272,8 +291,10 @@ export class CardsPageComponent {
     effect((onCleanup) => {
       const ref = this.ctx.ref();
       const environment = this.ctx.environment();
+      const readIdentity = this.ctx.readIdentity();
       const blocked = this.ctx.needsEnvironment();
       this.reloads();
+      this.loadedScope.set(undefined);
       untracked(() => {
         this.briefs.set(undefined);
         this.error.set(undefined);
@@ -281,13 +302,15 @@ export class CardsPageComponent {
       if (!ref || blocked) return;
       const force = this.forceReload;
       this.forceReload = false;
+      let active = true;
+      const current = () => active && this.ctx.readIdentity() === readIdentity && this.ctx.ref() === ref && this.ctx.environment() === environment && !this.ctx.needsEnvironment();
       const subscription = this.cards
         .listCards(ref, environment, force)
         .subscribe({
-          next: (briefs) => this.briefs.set(briefs),
-          error: (err: unknown) => this.error.set(err ?? new Error()),
+          next: (briefs) => { if (current()) { this.loadedScope.set(current); this.briefs.set(briefs); } },
+          error: (err: unknown) => { if (current()) this.error.set(err ?? new Error()); },
         });
-      onCleanup(() => subscription.unsubscribe());
+      onCleanup(() => { active = false; subscription.unsubscribe(); });
     });
   }
 

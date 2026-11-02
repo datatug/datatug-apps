@@ -1,118 +1,117 @@
-import { ProjectContextService } from '../../../services/project/project-context.service';
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing';
 import { ModalController } from '@ionic/angular';
-import { Subject } from 'rxjs';
-
 import { AddDbServerComponent } from './add-db-server.component';
 import { DbServerService } from '../../../services/unsorted/db-server.service';
-import { IDbServerSummary } from '../../../models/definition/apis/database';
+import { ProjectContextService } from '../../../services/project/project-context.service';
+import { ProjectMutationService } from '../../../services/project/project-mutation.service';
+import { IProjectRef } from '../../../core/project-context';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
-describe('AddDbServerComponent', () => {
-  let component: AddDbServerComponent;
-  let fixture: ComponentFixture<AddDbServerComponent>;
-
-  beforeEach(async () => {
-    await TestBed.configureTestingModule({
+describe('Database server creator is honestly unavailable until a safe create contract is wired', () => {
+  const local: IProjectRef = { storeId: 'localhost:8989', projectId: 'p' };
+  let current: { current?: IProjectRef };
+  let add: ReturnType<typeof vi.fn>;
+  let dismiss: ReturnType<typeof vi.fn>;
+  let mutations: {
+    isDemo: ReturnType<typeof vi.fn>;
+    fork: ReturnType<typeof vi.fn>;
+  };
+  beforeEach(() => {
+    current = { current: local };
+    add = vi.fn();
+    dismiss = vi.fn().mockResolvedValue(true);
+    mutations = {
+      isDemo: vi.fn(() => false),
+      fork: vi.fn().mockResolvedValue(undefined),
+    };
+    TestBed.configureTestingModule({
       imports: [AddDbServerComponent],
-      schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },
-        {
-          provide: ModalController,
-          useValue: { create: vi.fn(), dismiss: vi.fn() },
-        },
-        { provide: DbServerService, useValue: { addDbServer: vi.fn() } },
+        provideHttpClient(),
+        provideHttpClientTesting(),
         provideMockErrorLogger(),
+        { provide: ProjectContextService, useValue: current },
+        { provide: ProjectMutationService, useValue: mutations },
+        { provide: ModalController, useValue: { dismiss } },
+        { provide: DbServerService, useValue: { addDbServer: add } },
       ],
-    })
-      .overrideComponent(AddDbServerComponent, {
-        set: {
-          imports: [],
-          template: '',
-          schemas: [CUSTOM_ELEMENTS_SCHEMA],
-          providers: [
-        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },],
-        },
-      })
-      .compileComponents();
-
-    fixture = TestBed.createComponent(AddDbServerComponent);
-    component = fixture.componentInstance;
+    });
   });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-});
-
-/**
- * Regression for the zoneless bug class this repo hit in
- * pages/signed-in/project/project-page.component.ts (PR #95) and is now
- * guarded fleet-wide by tools/check-zoneless-fields.mjs: `submitting` used to
- * be a plain field, set back to `false` from inside the `.subscribe()`
- * error callback in `submit()`. This app runs
- * `provideZonelessChangeDetection()` (apps/datatug-app/src/main.ts), so a
- * plain-field write from an async callback never schedules a repaint on its
- * own — the "Add to project" button would stay disabled forever after a
- * failed submit, with no user-triggered event to mask the gap (there is no
- * unrelated click here the way there was in J1's dropdown workaround).
- *
- * Uses a `Subject`, not `throwError(...)`, so the error arrives strictly
- * after the initial render/click — matching real HTTP timing — and never
- * calls `fixture.detectChanges()` again after the click, relying only on
- * `fixture.whenStable()` to prove the signal write alone re-renders the
- * button with no manual intervention.
- */
-describe('AddDbServerComponent re-enables the submit button after a failed submit (zoneless)', () => {
-  let component: AddDbServerComponent;
-  let fixture: ComponentFixture<AddDbServerComponent>;
-  let addDbServer$: Subject<IDbServerSummary>;
-
-  beforeEach(async () => {
-    addDbServer$ = new Subject<IDbServerSummary>();
-
-    await TestBed.configureTestingModule({
-      imports: [AddDbServerComponent],
-      schemas: [CUSTOM_ELEMENTS_SCHEMA],
-      providers: [
-        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },
-        {
-          provide: ModalController,
-          useValue: { create: vi.fn(), dismiss: vi.fn() },
-        },
-        {
-          provide: DbServerService,
-          useValue: { addDbServer: vi.fn(() => addDbServer$.asObservable()) },
-        },
-        provideMockErrorLogger(),
-      ],
-    }).compileComponents();
-
-    fixture = TestBed.createComponent(AddDbServerComponent);
-    component = fixture.componentInstance;
-  });
-
-  function findHostInput(): HTMLElement & { disabled?: boolean } {
-    return fixture.nativeElement.querySelector(
-      'ion-input',
-    ) as HTMLElement & { disabled?: boolean };
-  }
-
-  it('re-enables the Host name input once the failed request completes, with no explicit detectChanges()', async () => {
-    fixture.detectChanges(); // initial render — not submitting yet
-    expect(findHostInput().disabled).toBeFalsy();
-
-    component.submit();
+  afterEach(() => TestBed.inject(HttpTestingController).verify());
+  it.each([
+    undefined,
+    local,
+    { ...local, branch: 'main' },
+    { ...local, branch: 'main', projectApi: 'local' as const },
+    { storeId: 'firestore', projectId: 'p' },
+    { storeId: 'firestore', projectId: 'p', spaceID: 'space' },
+    {
+      storeId: 'github.com',
+      projectId: 'r@o@folder',
+      branch: 'main',
+      projectApi: 'cloud' as const,
+    },
+  ])(
+    'never dispatches a mutation even for a stale submit at %o',
+    async (ref) => {
+      current.current = ref;
+      const fixture = TestBed.createComponent(AddDbServerComponent);
+      fixture.detectChanges();
+      const page = fixture.componentInstance;
+      expect(page.readonlyConnection()).toBe(true);
+      const element = fixture.nativeElement as HTMLElement;
+      expect(
+        element.querySelector('[data-testid="server-create-unavailable"]')
+          ?.textContent,
+      ).toContain('creation is not available');
+      expect(element.querySelector('ion-input,ion-select')).toBeNull();
+      expect(element.textContent).not.toContain('Choose a local project');
+      expect(element.textContent).not.toContain('Add to project');
+      // After the page has rendered, a stale imperative submit remains safe and
+      // publishes a signal-backed explanation without an extra detectChanges().
+      page.submit();
+      await fixture.whenStable();
+      expect(element.querySelector('[role="alert"]')?.textContent).toContain(
+        'creation is not available',
+      );
+      expect(add).not.toHaveBeenCalled();
+      TestBed.inject(HttpTestingController).expectNone(() => true);
+    },
+  );
+  it('keeps closing available without submitting or changing the project', async () => {
+    const fixture = TestBed.createComponent(AddDbServerComponent);
+    fixture.detectChanges();
+    fixture.componentInstance.close();
     await fixture.whenStable();
-    expect(findHostInput().disabled).toBe(true);
-
-    // The error arrives strictly after the click — no detectChanges() call
-    // between this and the assertion below; only whenStable().
-    addDbServer$.error(new Error('boom'));
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(add).not.toHaveBeenCalled();
+    expect(current.current).toBe(local);
+  });
+  it('opens existing repository files without guessing a default branch or an unverified mutation URL', () => {
+    current.current = { storeId: 'github.com', projectId: 'repo@owner@folder' };
+    const page =
+      TestBed.createComponent(AddDbServerComponent).componentInstance;
+    expect(page.repositoryHref()).toBe('https://github.com/owner/repo');
+    page.projectRef = { ...current.current, branch: 'feature/test' };
+    expect(page.repositoryHref()).toBe(
+      'https://github.com/owner/repo/tree/feature%2Ftest/folder',
+    );
+    expect(add).not.toHaveBeenCalled();
+  });
+  it('explains that copying the demo does not enable this missing creator', async () => {
+    mutations.isDemo.mockReturnValue(true);
+    const fixture = TestBed.createComponent(AddDbServerComponent);
+    fixture.detectChanges();
+    const text = (fixture.nativeElement as HTMLElement).textContent;
+    expect(text).toContain('including for a copied project');
+    fixture.componentInstance.submit();
     await fixture.whenStable();
-
-    expect(findHostInput().disabled).toBe(false);
+    expect(add).not.toHaveBeenCalled();
+    expect(mutations.fork).not.toHaveBeenCalled();
   });
 });

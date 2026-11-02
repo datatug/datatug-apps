@@ -1,4 +1,5 @@
 import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { DemoTableDraftService } from '../../demo-table-draft.service';
 import { createHostedDemoDbQuery, withHostedDemoDbSource } from '../../hosted-demo-db-query';
@@ -93,6 +94,7 @@ describe('SqlEditorPage', () => {
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         { provide: ProjectMeaningsService, useValue: {} },
+        { provide: ProjectLifecycleService, useValue: {manage: vi.fn()} },
         {
           provide: GitHubProjectActivityService,
           useValue: githubProjectActivityStub(),
@@ -295,6 +297,27 @@ describe('SqlEditorPage', () => {
 
   // G-A1c: where the back button goes with no history: the project's queries (its address is the one
   // `projectUrl()` writes), in the folder of this query.
+  it('reviews saved query lifecycle and preserves pending drafts and scope', async () => {
+    const ref = {storeId: 'local', projectId: 'project', branch: 'feature/query'};
+    component.project = {ref};
+    component.queryState = {...component.queryState, id: 'folder/query', isNew: false};
+    component.queryDef.set({id: 'folder/query', request: {queryType: QueryType.SQL, text: 'select 1'}} as IQueryDef);
+    const dirty = vi.spyOn(component, 'isChanged', 'get').mockReturnValue(true);
+    const manage = vi.mocked(TestBed.inject(ProjectLifecycleService).manage), reload = vi.spyOn(component, 'retryQueryLoad');
+    await component.manageQuery();
+    expect(manage).not.toHaveBeenCalled();
+    dirty.mockReturnValue(false);
+    let finish: (value: {refresh: boolean; action: 'archive'}) => void = () => undefined;
+    manage.mockReturnValue(new Promise(resolve => {finish = resolve;}));
+    const pending = component.manageQuery();
+    expect(manage).toHaveBeenCalledWith(ref, {kind: 'query', id: 'folder/query'}, expect.any(String), expect.objectContaining({scopeCurrent: expect.any(Function)}));
+    component.project = {ref: {...ref, projectId: 'another'}};
+    finish({refresh: true, action: 'archive'});
+    await pending;
+    expect(reload).not.toHaveBeenCalled();
+    expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       'an agent project',
@@ -3564,11 +3587,16 @@ select (
       browserFixture: { url: '/assets/showcase/chinook.sqlite', bytes: 1007616 } };
     const customers: IQueryDef = { id: 'Customers', title: 'Customers', connectionId: 'chinook-sqlite',
       request: { queryType: QueryType.TugQL, text: 'from:\n  name: "Customer"\nlimit: 100\n' } as ITextQueryRequest };
-    const rows = { recordset: { columns: [{ name: 'CustomerId', type: 'integer' }], rows: [[{ type: 'integer', value: '1' }]] },
+    const rows: FederatedQueryResult = { recordset: { columns: [{ name: 'CustomerId', type: 'integer' }], rows: [[{ type: 'integer', value: '1' }]] },
       limitations: [], bindingsApplied: [], truncated: false, hasMore: false,
       provenance: { source: 'chinook', queryId: 'Customers', mode: 'snapshot', observedAt: '2026-10-29T00:00:00Z' } };
-    async function open(definition: IQueryDef, isNew = false, catalog: readonly object[] | Promise<readonly object[]> = [chinook]) {
-      component = await createComponent({}, definition, '<p></p>', { project: of({ ref }),
+    async function open(
+      definition: IQueryDef,
+      isNew = false,
+      catalog: readonly object[] | Promise<readonly object[]> = [chinook],
+      project: Observable<IProjectContext | undefined> = of({ ref }),
+    ) {
+      component = await createComponent({}, definition, '<p></p>', { project,
         queries: { capabilities: vi.fn(() => of({ querySave: true })) } });
       const dispatch = TestBed.inject(QueryDispatchService) as unknown as ReturnType<typeof queryDispatchTestStub>;
       dispatch.connectionCatalog.mockImplementation(async () => (await catalog) as never);
@@ -3595,6 +3623,60 @@ select (
       expect(fx.dispatchStart).toHaveBeenCalledTimes(1);
       expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({ queryId: 'Customers', target: { kind: 'browser-sqlite' } }));
       expect(TestBed.inject(DetectiveClientService).runHostedQuery).not.toHaveBeenCalled();
+    });
+
+    it('publishes a deferred browser result when a late summary repeats the same project identity in a different property order', async () => {
+      const project = new BehaviorSubject<IProjectContext | undefined>({ ref });
+      await open(customers, false, [chinook], project);
+      await vi.waitFor(() => expect(component.usesBrowserFixture()).toBe(true));
+      component.envId = 'dev';
+      let finishRun!: (result: FederatedQueryResult) => void;
+      fx.dispatchBrowserResponse.mockImplementation(() => new Promise((resolve) => { finishRun = resolve; }));
+      component.runQuery();
+      expect(component.running()).toBe(true);
+      expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({
+        projectRef: ref, environment: 'dev', target: { kind: 'browser-sqlite' },
+      }));
+
+      // The route and navigation summary construct these same fields in different orders.
+      const summaryRef: IProjectRef = { projectId: ref.projectId, storeId: ref.storeId, spaceID: ref.spaceID };
+      project.next({ ref: summaryRef, summary: {
+        id: ref.projectId, title: 'My copied demo', access: 'private', environments: [{ id: 'dev' }],
+      } });
+      expect(component.project?.ref).toBe(summaryRef);
+      finishRun(rows);
+      await runFixture.whenStable();
+
+      expect(component.running()).toBe(false);
+      expect(component.runError()).toBeUndefined();
+      expect(component.runResult()?.recordset).toEqual(rows.recordset);
+      expect(component.committedRun()).toBeDefined();
+    });
+
+    it.each([
+      ['Space', { ...ref, spaceID: 'another-space' }, 'dev'],
+      ['API', { ...ref, projectApi: 'cloud' as const }, 'dev'],
+      ['branch', { ...ref, branch: 'another-branch' }, 'dev'],
+      ['environment', ref, 'prod'],
+    ] as const)('discards a deferred browser result after its %s changes', async (_field, nextRef, environment) => {
+      await open(customers);
+      await vi.waitFor(() => expect(component.usesBrowserFixture()).toBe(true));
+      component.envId = 'dev';
+      let finishRun!: (result: FederatedQueryResult) => void;
+      fx.dispatchBrowserResponse.mockImplementation(() => new Promise((resolve) => { finishRun = resolve; }));
+      component.runQuery();
+      expect(component.running()).toBe(true);
+      expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({
+        projectRef: ref, environment: 'dev', target: { kind: 'browser-sqlite' },
+      }));
+      component.project = { ref: nextRef };
+      component.envId = environment;
+      finishRun(rows);
+      await runFixture.whenStable();
+
+      expect(component.running()).toBe(false);
+      expect(component.runResult()).toBeUndefined();
+      expect(component.committedRun()).toBeUndefined();
     });
 
     it('lets a connected browser database run a Cloud project query, which has no hosted run rights', async () => {

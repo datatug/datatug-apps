@@ -1,3 +1,6 @@
+import { isSharedProjectRef } from '../../../../core/project-context';
+import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
+import { projectItemScope } from '../../../../project/lifecycle/project-item-scope';
 import { ProjectFavoritesService } from '../../../../services/project/project-favorites.service';
 import { IonIcon } from '@ionic/angular';
 import { star, starOutline } from 'ionicons/icons';
@@ -102,6 +105,7 @@ interface QueryFolder {
     >
     <header class="board-heading">
       <h1>{{ isNew() ? 'New board' : draft()?.title || 'Board' }}</h1>
+      @if (!isNew()) { <ion-buttons><ion-button fill="clear" color="medium" title="Manage board" aria-label="Manage board" style="min-width:44px;min-height:44px" [disabled]="!canManage()" (click)="manageBoard()"><ion-icon slot="icon-only" name="ellipsis-horizontal-outline" /></ion-button></ion-buttons> }
       @if (favoriteReady()) {
         <ion-button fill="clear" [attr.aria-label]="isFavorite() ? 'Remove from favorites' : 'Add to favorites'" [disabled]="favoriteState()?.status !== 'ready' || favoriteState()?.saving" (click)="toggleFavorite()"><ion-icon slot="icon-only" [icon]="isFavorite() ? favoriteIcon : favoriteOutline" /></ion-button>
       }
@@ -113,6 +117,7 @@ interface QueryFolder {
         >
       }
     </header>
+    @if (managementError()) { <p role="alert">{{ managementError() }}</p> }
     @if (favoriteState()?.error) { <p role="alert">{{ favoriteState()?.error }} <ion-button fill="clear" size="small" (click)="favorites.load(scope.page.ref(), true)">Retry favorites</ion-button></p> }
     <ion-item
       ><ion-label>Environment</ion-label
@@ -525,6 +530,37 @@ export class HostedBoardWorkspaceComponent {
   readonly isFavorite = computed(() => { const ref = this.scope.page.ref(); const board = this.draft(); return this.favoriteReady() && !!ref && !!board && this.favorites.contains(ref, 'board', board.id); });
   toggleFavorite(): void { const ref = this.scope.page.ref(), board = this.draft(); if (ref && board && this.favoriteReady()) void this.favorites.set(ref, 'board', board.id, !this.isFavorite()); }
   readonly scope = inject(HostedBoardScope);
+  private readonly managementScope = projectItemScope(() => this.scope.page.ref(), () => [this.scope.environment(), this.boardId()]);
+  private readonly loadedManagementIdentity = signal<string | undefined>(undefined);
+  readonly managing = signal(false);
+  readonly managementError = signal('');
+  canManage(): boolean {
+    const ref = this.scope.page.ref(), saved = this.savedDefinition();
+    return !this.destroyRef.destroyed && !!ref && isSharedProjectRef(ref) && this.scope.admitted() &&
+      !this.isNew() && !!saved && saved.id === this.boardId() && this.draft() === saved &&
+      this.loadedKey() === this.key() && this.loadedManagementIdentity() === this.managementScope() &&
+      !this.loading() && !this.scope.loading() && !this.scope.error() && !this.error() &&
+      !this.editing() && !this.saving() && !this.pending() && !this.savingCardId() && !this.managing();
+  }
+  async manageBoard(): Promise<void> {
+    if (!this.canManage()) return;
+    const ref = this.scope.page.ref(), saved = this.savedDefinition(), key = this.key(), generation = this.generation;
+    if (!saved) return;
+    const identity = this.managementScope();
+    const current = () => this.active(key, generation) && identity === this.managementScope() &&
+      this.loadedKey() === key && this.loadedManagementIdentity() === identity && this.savedDefinition() === saved && this.draft() === saved &&
+      !this.editing() && !this.saving() && !this.pending() && !this.savingCardId() && !this.error();
+    this.managing.set(true); this.managementError.set('');
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'board', id: saved.id}, saved.title || saved.id,
+        {environment: this.scope.environment(), scopeCurrent: current});
+      if (current() && result?.refresh) {
+        if (result.action === 'delete' || result.action === 'archive') await this.router.navigateByUrl(withQuery(this.listHref(), 'environment=' + encodeURIComponent(this.scope.environment())), {replaceUrl: true});
+        else this.reload();
+      }
+    } catch { if (current()) this.managementError.set('Board usage could not be opened. Try again.'); }
+    finally { if (!this.destroyRef.destroyed) this.managing.set(false); }
+  }
   private readonly api = inject(ProjectAssetsApiService);
   private readonly queryApi = inject(ProjectQueryApiService);
   private readonly route = inject(ActivatedRoute);
@@ -706,11 +742,14 @@ export class HostedBoardWorkspaceComponent {
     });
     effect((onCleanup) => {
       const key = this.key();
+      this.managementScope();
       const admitted = this.scope.admitted();
       this.refresh();
       let cancelled = false;
       const generation = ++this.generation;
       this.loadedKey.set(undefined);
+      this.loadedManagementIdentity.set(undefined);
+      this.managementError.set('');
       this.draft.set(undefined);
       this.savedDefinition.set(undefined);
       this.editingKey.set(undefined);
@@ -794,6 +833,7 @@ export class HostedBoardWorkspaceComponent {
   ) {
     const ref = this.scope.page.ref();
     if (!ref) return;
+    const managementIdentity = this.managementScope();
     this.loading.set(true);
     try {
       const folder = await firstValueFrom(
@@ -842,6 +882,7 @@ export class HostedBoardWorkspaceComponent {
           });
       if (cancelled() || !this.active(key, generation)) return;
       this.loadedKey.set(key);
+      if (managementIdentity === this.managementScope()) this.loadedManagementIdentity.set(managementIdentity);
       this.queries.set(choices);
       this.revision.set(held?.revision);
       this.pending.set(pending);
@@ -871,6 +912,7 @@ export class HostedBoardWorkspaceComponent {
     return projectPageHref(this.scope.page.ref(), 'boards');
   }
   reload() {
+    this.loadedManagementIdentity.set(undefined);
     this.refresh.update((n) => n + 1);
   }
   editSource(cardId: string, edit: ChartSourceEdit): void { this.edit({ ...edit, cardId }); }

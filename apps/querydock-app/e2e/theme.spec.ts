@@ -1,5 +1,41 @@
 import { test, expect } from '@playwright/test';
 
+for (const route of ['/', '/sql/']) {
+  test(`Safari: native header keyboard selection keeps Dark focused and visible on ${route}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto(route);
+    const system = page.getByRole('tab', { name: 'System', exact: true });
+    const dark = page.getByRole('tab', { name: 'Dark', exact: true });
+    await expect(system).toHaveAttribute('aria-selected', 'true');
+    for (
+      let tabs = 0;
+      tabs < 32 && !(await system.and(page.locator(':focus')).count());
+      tabs++
+    )
+      await page.keyboard.press('Tab');
+    await expect(system).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(dark).toBeFocused();
+    await expect(system).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(dark).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('html')).toHaveClass(/ion-palette-dark/);
+    await expect(dark).toBeFocused();
+    await expect(dark).toBeInViewport();
+    const heading = await page.locator('.workspace-heading').boundingBox();
+    const theme = await page.locator('.workspace-appearance').boundingBox();
+    if (!heading || !theme)
+      throw new Error('Visible header rectangles required');
+    expect(
+      Math.abs(theme.x + theme.width / 2 - (heading.x + heading.width / 2)),
+    ).toBeLessThanOrEqual(2);
+    await expect(page.locator('.result-summary')).toHaveCount(0);
+  });
+}
+
 for (const route of ['/en/', '/sql/']) {
   test(`Safari: theme follows System and remembers explicit choice on ${route}`, async ({
     page,

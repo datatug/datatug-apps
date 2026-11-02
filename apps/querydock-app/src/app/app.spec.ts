@@ -195,6 +195,326 @@ function feedbackSdkHarness() {
     },
   };
 }
+
+describe('public revision comparison without draft replacement', () => {
+  it('keeps one desktop Cancel with visible Results progress and fences its cancelled completion', async () => {
+    const { controller, fixture, run } = await mounted();
+    const view = fixture.debugElement.query(
+      By.directive(LocalWorkspaceComponent),
+    ).componentInstance as LocalWorkspaceComponent;
+    const held = deferred<QueryDockRunResult>();
+    run.mockImplementationOnce(() => held.promise);
+    view.mobile.set(false);
+    const sql = controller.query().sql;
+    const execution = view.quickRun();
+    await fixture.whenStable();
+    expect(controller.phase()).toBe('initializing');
+    expect(
+      fixture.nativeElement.querySelector('.engine-progress'),
+    ).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('[data-action="cancel-results"]'),
+    ).toBeNull();
+    const cancels = Array.from(
+      fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
+    ).filter((button) => button.textContent?.trim() === 'Cancel');
+    expect(cancels).toHaveLength(1);
+    const generation = controller.executionGeneration;
+    cancels[0].click();
+    await fixture.whenStable();
+    expect(controller.running()).toBeNull();
+    expect(controller.executionGeneration).toBeGreaterThan(generation);
+    expect(controller.query().sql).toBe(sql);
+    held.resolve({
+      engine: 'postgres',
+      engineVersion: '18.6',
+      columns: [],
+      rows: [],
+      durationMs: 1,
+      changes: 0,
+      truncated: false,
+    });
+    await execution;
+    expect(controller.result()).toBeNull();
+    expect(fixture.nativeElement.querySelector('.engine-progress')).toBeNull();
+  });
+  it('keeps Cancel reachable in mobile Results during initialization and fences cancelled completion before the next run', async () => {
+    const { component, controller, fixture, run } = await mounted();
+    const view = fixture.debugElement.query(
+      By.directive(LocalWorkspaceComponent),
+    ).componentInstance as LocalWorkspaceComponent;
+    const held = deferred<QueryDockRunResult>();
+    run.mockImplementationOnce(() => held.promise);
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 88 AS preserved_on_cancel;',
+    }));
+    await fixture.whenStable();
+    view.mobile.set(true);
+    const execution = view.quickRun();
+    await fixture.whenStable();
+    expect(controller.phase()).toBe('initializing');
+    expect(view.workspacePane()).toBe('results');
+    expect(
+      (fixture.nativeElement.querySelector('.workbench') as HTMLElement).style
+        .display,
+    ).toBe('none');
+    const cancel = fixture.nativeElement.querySelector(
+      '[data-action="cancel-results"]',
+    ) as HTMLElement;
+    expect(cancel).not.toBeNull();
+    const generation = controller.executionGeneration;
+    cancel.click();
+    await fixture.whenStable();
+    expect(controller.running()).toBeNull();
+    expect(controller.executionGeneration).toBeGreaterThan(generation);
+    expect(controller.query().sql).toBe('SELECT 88 AS preserved_on_cancel;');
+    expect(view.workspacePane()).toBe('results');
+    held.resolve({
+      engine: 'postgres',
+      engineVersion: '18.6',
+      columns: [],
+      rows: [],
+      durationMs: 1,
+      changes: 0,
+      truncated: false,
+    });
+    await execution;
+    expect(controller.result()).toBeNull();
+    await view.quickRun();
+    await fixture.whenStable();
+    expect(controller.result()?.rows).toEqual([['Actual worker reply']]);
+    expect(controller.query().sql).toBe('SELECT 88 AS preserved_on_cancel;');
+    expect(component.workspace.failedPhase()).toBeNull();
+  });
+  it('opens guided examples locally without running and keeps the preceding draft on return', async () => {
+    const { component, controller, fixture, run } = await mounted();
+    const original = controller.drafts.workspace().activeFiddleId;
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 77 AS keep_my_draft;',
+    }));
+    await fixture.whenStable();
+    component.openExample('quiet-ports');
+    await fixture.whenStable();
+    expect(component.lesson()?.why).toContain('COUNT(v.port_id)');
+    expect(component.lesson()?.expected).toContain('Dover: 0');
+    expect(fixture.nativeElement.textContent).toContain('Example walkthrough');
+    expect(run).not.toHaveBeenCalled();
+    component.selectFiddle(original);
+    await fixture.whenStable();
+    expect(controller.query().sql).toBe('SELECT 77 AS keep_my_draft;');
+    expect(component.lesson()).toBeUndefined();
+  });
+  it('compares two selected saved revisions, shows clone ancestry and preserves a different edited local draft', async () => {
+    const { component, controller, fixture } = await mounted();
+    const id = 'publication_abcdefghijklmnop';
+    const digest = await snapshotDigest(SAMPLE_SNAPSHOT);
+    const source = {
+      id,
+      revision: 2,
+      digest,
+      canonicalUrl: `https://querydock.run/sql/${id}/2`,
+    };
+    const localId = controller.drafts.workspace().activeFiddleId;
+    component.publication.metadata.set({
+      [localId]: {
+        source,
+        forkedFrom: { id, revision: 2 },
+        receipts: {},
+        attempts: [],
+        deletions: [],
+      },
+    });
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 22 AS local_only;',
+    }));
+    await fixture.whenStable();
+    const before = exportSnapshot(controller.snapshot());
+    const target = {
+      ...SAMPLE_SNAPSHOT,
+      queries: [
+        {
+          id: 'published_new',
+          name: 'Published addition',
+          sql: 'SELECT 55 AS published_only;',
+          parameters: {},
+        },
+      ],
+      activeQueryId: 'published_new',
+    };
+    const targetDigest = await snapshotDigest(target);
+    const fetcher = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.method).toBe('GET');
+        const isBase = String(input).endsWith('/revisions/1');
+        return Response.json({
+          id,
+          revision: isBase ? 1 : 3,
+          digest: isBase ? digest : targetDigest,
+          snapshot: isBase ? SAMPLE_SNAPSHOT : target,
+        });
+      },
+    );
+    vi.stubGlobal('fetch', fetcher);
+    await component.revisionHistory();
+    expect(component.revisionNumbers()).toEqual([1, 2, 3]);
+    component.selectComparisonRevision('1', 'before');
+    component.selectComparisonRevision('3', 'after');
+    await component.revisionHistory(true);
+    await fixture.whenStable();
+    expect(
+      component
+        .comparison()
+        ?.changes.some(
+          (change) =>
+            change.after.includes('published_only') && change.kind === 'added',
+        ),
+    ).toBe(true);
+    expect(
+      component
+        .comparison()
+        ?.changes.some((change) => change.kind === 'removed'),
+    ).toBe(true);
+    expect(JSON.stringify(component.comparison())).not.toContain('local_only');
+    expect(component.comparison()).toMatchObject({
+      beforeRevision: 1,
+      afterRevision: 3,
+      publicationId: id,
+    });
+    expect(exportSnapshot(controller.snapshot())).toBe(before);
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
+      `/api/querydock/fiddles/${id}`,
+      `/api/querydock/fiddles/${id}/revisions/1`,
+      `/api/querydock/fiddles/${id}/revisions/3`,
+    ]);
+    for (const [, init] of fetcher.mock.calls) {
+      expect(init).toMatchObject({ method: 'GET', credentials: 'omit' });
+      expect(init?.body).toBeUndefined();
+    }
+    const anchor = fixture.nativeElement.querySelector(
+      '[data-testid="clone-source"] a',
+    ) as HTMLAnchorElement;
+    expect(anchor.getAttribute('href')).toBe(`/sql/${id}/2`);
+    expect(fixture.nativeElement.textContent).toContain('Revision 1');
+    expect(fixture.nativeElement.textContent).toContain('Revision 3');
+    component.selectComparisonRevision('1', 'after');
+    await component.revisionHistory(true);
+    await fixture.whenStable();
+    expect(component.comparison()?.changedFields).toBe(0);
+    expect(fixture.nativeElement.textContent).toContain(
+      'The saved snapshots are unchanged.',
+    );
+    expect(exportSnapshot(controller.snapshot())).toBe(before);
+  });
+  it('fences a delayed read after an edit and makes missing revisions retryable without data loss', async () => {
+    const { component, controller, fixture } = await mounted();
+    const id = 'publication_abcdefghijklmnop',
+      digest = await snapshotDigest(SAMPLE_SNAPSHOT);
+    const localId = controller.drafts.workspace().activeFiddleId;
+    component.publication.metadata.set({
+      [localId]: {
+        source: {
+          id,
+          revision: 1,
+          digest,
+          canonicalUrl: `https://querydock.run/sql/${id}/1`,
+        },
+        receipts: {},
+        attempts: [],
+        deletions: [],
+      },
+    });
+    await fixture.whenStable();
+    const pending = deferred<Response>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => pending.promise),
+    );
+    const read = component.revisionHistory();
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 44 AS changed_during_read;',
+    }));
+    await fixture.whenStable();
+    pending.resolve(
+      Response.json({ id, revision: 1, digest, snapshot: SAMPLE_SNAPSHOT }),
+    );
+    await read;
+    expect(component.historyOpen()).toBe(false);
+    expect(component.comparison()).toBeNull();
+    expect(controller.query().sql).toContain('changed_during_read');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 404 })),
+    );
+    await component.revisionHistory();
+    expect(component.historyBusy()).toBe(false);
+    expect(component.historyError()).toContain('Revision unavailable');
+    expect(controller.query().sql).toContain('changed_during_read');
+  });
+  it('discards a late target payload after selector or publication context changes', async () => {
+    const { component, controller, fixture } = await mounted();
+    const id = 'publication_abcdefghijklmnop',
+      digest = await snapshotDigest(SAMPLE_SNAPSHOT);
+    const localId = controller.drafts.workspace().activeFiddleId;
+    const metadata = {
+      source: {
+        id,
+        revision: 1,
+        digest,
+        canonicalUrl: `https://querydock.run/sql/${id}/1`,
+      },
+      receipts: {},
+      attempts: [],
+      deletions: [],
+    };
+    component.publication.metadata.set({ [localId]: metadata });
+    await fixture.whenStable();
+    const envelope = (revision: number) =>
+      Response.json({ id, revision, digest, snapshot: SAMPLE_SNAPSHOT });
+    for (const action of ['selection', 'publication']) {
+      const target = deferred<Response>(),
+        requested = deferred<void>();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (path: RequestInfo | URL) => {
+          if (String(path).endsWith('/revisions/3')) {
+            requested.resolve();
+            return target.promise;
+          }
+          return envelope(String(path).endsWith('/revisions/1') ? 1 : 3);
+        }),
+      );
+      await component.revisionHistory();
+      component.selectComparisonRevision('1', 'before');
+      component.selectComparisonRevision('3', 'after');
+      const comparison = component.revisionHistory(true);
+      await requested.promise;
+      if (action === 'selection')
+        component.selectComparisonRevision('2', 'after');
+      else
+        component.publication.metadata.set({
+          [localId]: {
+            ...metadata,
+            source: {
+              ...metadata.source,
+              revision: 2,
+              canonicalUrl: `https://querydock.run/sql/${id}/2`,
+            },
+          },
+        });
+      target.resolve(envelope(3));
+      await comparison;
+      expect(component.comparison()).toBeNull();
+      expect(component.historyBusy()).toBe(false);
+      if (action === 'publication') expect(component.historyOpen()).toBe(false);
+    }
+  });
+});
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
   it('uses root English home with a retained internal alias and locale-safe navigation', async () => {
     history.replaceState(null, '', '/en/');
@@ -382,21 +702,89 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
       sdk.close();
     }
   });
-  it.each([
-    'complete',
-    'cancel',
-    'replace',
-    'edit',
-    'wheel',
-    'destroy',
-  ] as const)(
-    'reconciles completed Results growth only for the owned footer action (%s)',
+  for (const initiallyVisible of [false, true]) {
+    it.each([
+      'complete',
+      'cancel',
+      'replace',
+      'edit',
+      'query',
+      'editors',
+      'wheel',
+      'destroy',
+    ] as const)(
+      `reconciles completed Results growth only for the owned footer action (initiallyVisible=${initiallyVisible}, %s)`,
+      async (action) => {
+        const { fixture, controller, run } = await mounted();
+        const pending = deferred<QueryDockRunResult>();
+        const reply = await run();
+        run.mockClear();
+        run.mockReturnValueOnce(pending.promise);
+        const content = fixture.nativeElement.querySelector(
+          'ion-content',
+        ) as HTMLElement;
+        const results = fixture.nativeElement.querySelector(
+          '.results-card',
+        ) as HTMLElement;
+        vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(0, 56, 600, 544),
+        );
+        let bounds = new DOMRect(0, initiallyVisible ? 350 : 900, 600, 180);
+        vi.spyOn(results, 'getBoundingClientRect').mockImplementation(
+          () => bounds,
+        );
+        const reveal = vi.fn(() => {
+          bounds = new DOMRect(0, 350, 600, 180);
+        });
+        Object.defineProperty(results, 'scrollIntoView', { value: reveal });
+        const view = fixture.debugElement.query(
+          By.directive(LocalWorkspaceComponent),
+        ).componentInstance as LocalWorkspaceComponent;
+        const actionDone = view.quickRun();
+        await fixture.whenStable();
+        const initialReveals = initiallyVisible ? 0 : 1;
+        expect(reveal).toHaveBeenCalledTimes(initialReveals);
+        bounds = new DOMRect(0, 350, 600, 500);
+        if (action === 'cancel') controller.cancel();
+        else if (action === 'replace') {
+          controller.cancel();
+          await controller.run();
+        } else if (action === 'edit')
+          controller.update((value) => ({
+            ...value,
+            title: 'Another snapshot',
+          }));
+        else if (action === 'query')
+          controller.mutate((drafts) => drafts.selectQuery('count'));
+        else if (action === 'editors') view.selectWorkspacePane('editors');
+        else if (action === 'wheel')
+          content.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+        else if (action === 'destroy') fixture.destroy();
+        pending.resolve(reply);
+        await actionDone;
+        if (action === 'destroy') {
+          await Promise.resolve();
+          await Promise.resolve();
+        } else await fixture.whenStable();
+        expect(reveal).toHaveBeenCalledTimes(
+          initialReveals + (action === 'complete' ? 1 : 0),
+        );
+        expect(run).toHaveBeenCalledTimes(action === 'replace' ? 2 : 1);
+        if (action !== 'destroy') fixture.destroy();
+      },
+    );
+  }
+  it.each(['reveal', 'editors', 'wheel', 'edit', 'query', 'destroy'] as const)(
+    'manual mobile Results reveal preserves the retained result and respects later intent (%s)',
     async (action) => {
-      const { fixture, controller, run } = await mounted();
-      const pending = deferred<QueryDockRunResult>();
-      const reply = await run();
-      run.mockClear();
-      run.mockReturnValueOnce(pending.promise);
+      const { fixture, controller } = await mounted();
+      await controller.run();
+      await fixture.whenStable();
+      const result = controller.result();
+      const view = fixture.debugElement.query(
+        By.directive(LocalWorkspaceComponent),
+      ).componentInstance as LocalWorkspaceComponent;
+      view.mobile.set(true);
       const content = fixture.nativeElement.querySelector(
         'ion-content',
       ) as HTMLElement;
@@ -404,40 +792,26 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
         '.results-card',
       ) as HTMLElement;
       vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(
-        new DOMRect(0, 56, 600, 544),
+        new DOMRect(0, 56, 390, 470),
       );
-      let bounds = new DOMRect(0, 900, 600, 180);
-      vi.spyOn(results, 'getBoundingClientRect').mockImplementation(
-        () => bounds,
+      vi.spyOn(results, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 340, 390, 600),
       );
-      const reveal = vi.fn(() => {
-        bounds = new DOMRect(0, 350, 600, 180);
-      });
+      const reveal = vi.fn();
       Object.defineProperty(results, 'scrollIntoView', { value: reveal });
-      const view = fixture.debugElement.query(
-        By.directive(LocalWorkspaceComponent),
-      ).componentInstance as LocalWorkspaceComponent;
-      const actionDone = view.quickRun();
-      await fixture.whenStable();
-      expect(reveal).toHaveBeenCalledOnce();
-      bounds = new DOMRect(0, 350, 600, 500);
-      if (action === 'cancel') controller.cancel();
-      else if (action === 'replace') {
-        controller.cancel();
-        await controller.run();
-      } else if (action === 'edit')
-        controller.update((value) => ({ ...value, title: 'Another snapshot' }));
+      view.selectWorkspacePane('results');
+      if (action === 'editors') view.selectWorkspacePane('editors');
       else if (action === 'wheel')
         content.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      else if (action === 'edit')
+        controller.update((snapshot) => ({ ...snapshot, title: 'Later edit' }));
+      else if (action === 'query')
+        controller.mutate((drafts) => drafts.selectQuery('count'));
       else if (action === 'destroy') fixture.destroy();
-      pending.resolve(reply);
-      await actionDone;
-      if (action === 'destroy') {
-        await Promise.resolve();
-        await Promise.resolve();
-      } else await fixture.whenStable();
-      expect(reveal).toHaveBeenCalledTimes(action === 'complete' ? 2 : 1);
-      expect(run).toHaveBeenCalledTimes(action === 'replace' ? 2 : 1);
+      if (action === 'destroy') await Promise.resolve();
+      else await fixture.whenStable();
+      expect(reveal).toHaveBeenCalledTimes(action === 'reveal' ? 1 : 0);
+      if (action === 'reveal') expect(controller.result()).toBe(result);
       if (action !== 'destroy') fixture.destroy();
     },
   );
@@ -1006,6 +1380,20 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
 
   it('keeps an unchanged curated pin, then moves a durable edited copy to the local reload route', async () => {
     const { fixture, component, controller, repository, run } = await curated();
+    // Assert projected DOM, not just the lesson metadata signal.
+    const guidance = fixture.nativeElement.querySelector(
+      '.lesson-guidance',
+    ) as HTMLElement;
+    expect(guidance).not.toBeNull();
+    expect(guidance.textContent).toContain('Inspect every match');
+    expect(guidance.textContent).toContain('412 rows');
+    component.setLocale('ru');
+    await fixture.whenStable();
+    expect(guidance.textContent).toContain('Какие покупатели имеют счета');
+    expect(guidance.textContent).toContain('INNER JOIN');
+    expect(guidance.textContent).toContain('Добавьте WHERE c.CustomerId = 1');
+    component.setLocale('en');
+    await fixture.whenStable();
     component.setQuery('SELECT :customerId AS kept');
     component.setParameterType('customerId', 'number');
     component.setParameterValue('customerId', '1');

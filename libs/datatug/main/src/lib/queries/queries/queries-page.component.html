@@ -5,8 +5,8 @@
     </ion-buttons>
     <sneat-datatug-page-title pageTitle="Queries" />
     <ion-buttons slot="end">
-      <ion-button (click)="newQuery()" [disabled]="!currentProjectRef()" title="New query">
-        <ion-icon slot="start" name="add-outline" aria-hidden="true" />New query
+      <ion-button class="datatug-primary-action" aria-label="New query" (click)="newQuery()" [disabled]="!currentProjectRef()" title="New query">
+        <ion-icon slot="start" name="add-outline" aria-hidden="true" /><span class="action-label">New query</span><span class="action-label-short" aria-hidden="true">New</span>
       </ion-button>
     </ion-buttons>
   </ion-toolbar>

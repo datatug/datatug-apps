@@ -7,6 +7,8 @@ import {
   output,
   signal,
   computed,
+  effect,
+  untracked,
   viewChild,
   ElementRef,
   inject,
@@ -37,11 +39,13 @@ import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { ThemeSwitcherComponent } from '@datatug/query-ui/theme';
 import { LocalWorkspaceController } from './local-workspace-controller';
 import { WorkspaceFooterComponent } from './workspace-footer.component';
+import { WorkspacePaneNavigationComponent } from './workspace-pane-navigation.component';
 @Component({
   selector: 'datatug-local-workspace',
   imports: [
     NgTemplateOutlet,
     WorkspaceFooterComponent,
+    WorkspacePaneNavigationComponent,
     ThemeSwitcherComponent,
     IonApp,
     IonButton,
@@ -69,6 +73,14 @@ import { WorkspaceFooterComponent } from './workspace-footer.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LocalWorkspaceComponent {
+  constructor() {
+    effect(() => {
+      const c = this.controller();
+      void c.workspace.drafts.workspace().activeFiddleId;
+      void c.snapshot().activeQueryId;
+      untracked(() => this.workspacePane.set('editors'));
+    });
+  }
   readonly themeLabels = computed(() =>
     this.controller().locale() === 'ru'
       ? {
@@ -101,6 +113,7 @@ export class LocalWorkspaceComponent {
     )
       return;
     this.footer()?.closeDetailsWithoutFocus();
+    this.workspacePane.set('results');
     const snapshot = c.snapshot();
     const completion = c.run();
     const generation = c.workspace.executionGeneration;
@@ -139,13 +152,15 @@ export class LocalWorkspaceComponent {
     const current = () =>
       !abandoned &&
       !stopped &&
+      this.workspacePane() === 'results' &&
       this.controller() === c &&
       c.snapshot() === snapshot &&
       c.workspace.executionGeneration === generation;
     afterNextRender(
       () => {
         if (!current()) return stop();
-        reconcileCompletion = this.revealResults() && !!c.workspace.running();
+        this.revealResults();
+        reconcileCompletion = !!c.workspace.running();
         if (!reconcileCompletion) stop();
       },
       { injector: this.injector },
@@ -205,6 +220,51 @@ export class LocalWorkspaceComponent {
     typeof matchMedia !== 'undefined' &&
       matchMedia('(max-width: 720px)').matches,
   );
+  readonly workspacePane = signal<'editors' | 'results'>('editors');
+  selectWorkspacePane(value: unknown): void {
+    if (value !== 'editors' && value !== 'results') return;
+    if (value === this.workspacePane()) return;
+    this.workspacePane.set(value);
+    if (value !== 'results' || !this.mobile()) return;
+    const c = this.controller(),
+      snapshot = c.snapshot(),
+      generation = c.workspace.executionGeneration;
+    let abandoned = false;
+    const onIntent = () => {
+      abandoned = true;
+    };
+    const intents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const stop = () => {
+      for (const event of intents)
+        document.removeEventListener(event, onIntent, true);
+      unregister();
+    };
+    for (const event of intents)
+      document.addEventListener(event, onIntent, {
+        capture: true,
+        passive: true,
+      });
+    const unregister = this.destroyRef.onDestroy(stop);
+    afterNextRender(
+      () => {
+        try {
+          if (
+            !abandoned &&
+            !this.destroyRef.destroyed &&
+            this.mobile() &&
+            this.workspacePane() === 'results' &&
+            this.controller() === c &&
+            c.snapshot() === snapshot &&
+            c.workspace.executionGeneration === generation
+          )
+            this.revealResults();
+        } finally {
+          stop();
+        }
+      },
+      { injector: this.injector },
+    );
+  }
   @HostListener('window:resize') updateViewport(): void {
     this.mobile.set(matchMedia('(max-width: 720px)').matches);
     if (!this.mobile()) this.mobileOpen.set(false);
@@ -257,6 +317,11 @@ export class LocalWorkspaceComponent {
   @HostListener('document:keydown', ['$event']) onKey(
     event: KeyboardEvent,
   ): void {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void this.quickRun();
+      return;
+    }
     if (event.key === 'Escape' && this.footer()?.storageDetailsOpen()) {
       this.footer()?.closeStorageDetails();
       event.preventDefault();

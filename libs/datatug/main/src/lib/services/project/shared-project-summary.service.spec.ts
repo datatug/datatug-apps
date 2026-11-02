@@ -42,7 +42,9 @@ describe('shared metadata auth and scope isolation', () => {
     TestBed.configureTestingModule({
       providers: [
         SharedProjectSummaryService,
-        { provide: ProjectQueryApiService, useValue: { summary: (...args: unknown[]) => backendSummary(...args) } },
+        { provide: ProjectQueryApiService, useValue: { summary: (...args: unknown[]) => backendSummary(...args),
+          },
+        },
         { provide: SneatAuthStateService, useValue: { authState: auth } },
         {
           provide: DatatugStoreFirestoreService,
@@ -129,13 +131,40 @@ describe('shared metadata auth and scope isolation', () => {
 
   describe('a private DataTug Cloud project (not rules-readable metadata)', () => {
     it('falls back to the backend project_summary and keeps dedicatedSpace', () => {
-      const summary = vi.fn(() => of({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true }));
+      const summary = vi.fn(() => of({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true,
+        }),
+      );
       backendSummary = summary;
       const values: unknown[] = [];
       service.watch(a).subscribe((v) => values.push(v));
       streams[0].error({ code: 'permission-denied' });
       expect(summary).toHaveBeenCalledWith(a);
-      expect(values.at(-1)).toEqual({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true });
+      expect(values.at(-1)).toEqual({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true,
+      });
+    });
+
+    it('retains verified source commit and declared version on a fresh summary read', () => {
+      const cloneSource = {
+        repositoryID: 12,
+        owner: 'datatug',
+        name: 'demo',
+        folder: 'demo-project-1',
+        branch: 'main',
+        commit: 'a'.repeat(40),
+        tree: 'b'.repeat(40),
+        version: '1.2.3',
+        versionStatus: 'declared',
+      };
+      backendSummary = vi.fn(() =>
+        of({ title: 'Copied demo', access: 'private', cloneSource }),
+      );
+      const values: unknown[] = [];
+      service.watch(a).subscribe((value) => values.push(value));
+      streams[0].error({ code: 'permission-denied' });
+      expect(values.at(-1)).toMatchObject({
+        title: 'Copied demo',
+        cloneSource,
+      });
     });
 
     it('stays unavailable when the backend refuses too', () => {
@@ -147,7 +176,8 @@ describe('shared metadata auth and scope isolation', () => {
 
     it('re-reads the backend summary once, silently, on a token refresh, and keeps the Firestore read untouched', () => {
       const alice = { uid: 'alice', providerId: 'google.com' };
-      const cloud = { id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true };
+      const cloud = { id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true,
+      };
       const summary = vi.fn(() => of(cloud));
       backendSummary = summary;
       const states: string[] = [];
@@ -169,7 +199,8 @@ describe('shared metadata auth and scope isolation', () => {
       backendSummary = vi.fn(() => {
         if (first) {
           first = false;
-          return of({ id: 'same', title: 'Before', access: 'private', dedicatedSpace: true });
+          return of({ id: 'same', title: 'Before', access: 'private', dedicatedSpace: true,
+          });
         }
         const reply = new Subject<unknown>();
         replies.push(reply);
@@ -190,7 +221,8 @@ describe('shared metadata auth and scope isolation', () => {
       expect(replies[0].observed).toBe(false);
       expect(read).toHaveBeenCalledTimes(1);
       expect(states).toEqual(['pending', 'ready']);
-      replies[1].next({ id: 'same', title: 'After', access: 'private', dedicatedSpace: true });
+      replies[1].next({ id: 'same', title: 'After', access: 'private', dedicatedSpace: true,
+      });
       // One final answer, and no pending in between.
       expect(states).toEqual(['pending', 'ready', 'ready']);
       expect(titles).toEqual(['Before', 'After']);
@@ -202,7 +234,8 @@ describe('shared metadata auth and scope isolation', () => {
       backendSummary = vi.fn(() =>
         refused
           ? throwError(() => ({ status: 403 }))
-          : of({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true }),
+          : of({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true,
+            }),
       );
       const states: string[] = [];
       service.watchStatus(a).subscribe((v) => states.push(v.status));
@@ -216,7 +249,8 @@ describe('shared metadata auth and scope isolation', () => {
     it('emits a changed backend summary from the re-read', () => {
       const alice = { uid: 'alice', providerId: 'google.com' };
       let title = 'Before';
-      backendSummary = vi.fn(() => of({ id: 'same', title, access: 'private', dedicatedSpace: true }));
+      backendSummary = vi.fn(() => of({ id: 'same', title, access: 'private', dedicatedSpace: true }),
+      );
       const titles: (string | undefined)[] = [];
       service.watch(a).subscribe((v) => titles.push(v?.title));
       streams[0].error({ code: 'permission-denied' });

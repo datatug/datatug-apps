@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
 import { IEnvironmentFull } from '../../models/definition/environments';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
 import { map as environmentMap, startWith as environmentStartWith } from 'rxjs';
@@ -31,6 +32,7 @@ describe('ProjectService', () => {
     sneatApi = { post: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         ProjectService,
         {
           provide: ProjectEnvironmentStateService,
@@ -62,6 +64,18 @@ describe('ProjectService', () => {
 
   it('should be created', () => {
     expect(TestBed.inject(ProjectService)).toBeTruthy();
+  });
+
+  it('uses a new native request instead of the presentation replay when a detail requires a fresh summary', () => {
+    const service = TestBed.inject(ProjectService), response = new Subject<IProjectSummary>();
+    const watched = vi.spyOn(service, 'watchProjectSummary');
+    http.get.mockReturnValue(response);
+    const values: (IProjectSummary | undefined)[] = [];
+    service.getSummary({storeId: 'http-localhost:8989', projectId: 'fresh-detail'}, true).subscribe(value => values.push(value));
+    expect(watched).not.toHaveBeenCalled(); expect(values).toEqual([]);
+    const summary = {id: 'fresh-detail', title: 'Fresh', access: 'public'} as IProjectSummary;
+    response.next(summary); expect(values).toEqual([summary]);
+    expect(http.get.mock.calls[0][0]).toBe('http://localhost:8989/datatug/projects/project_summary');
   });
 
   it('keeps full project responses separate when two agent stores use the same project ID', async () => {
@@ -315,6 +329,7 @@ describe('ProjectService local summary HTTP context', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         ProjectService,
         {
           provide: ProjectEnvironmentStateService,
@@ -410,6 +425,7 @@ describe('ProjectService shared operation fence', () => {
     const http = { get: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         ProjectService,
         {
           provide: ProjectEnvironmentStateService,
@@ -457,6 +473,7 @@ describe('ProjectService DataTug API base URL', () => {
   it('posts create_project to the DataTug API base URL', () => {
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         ProjectService,
         {
           provide: ProjectEnvironmentStateService,

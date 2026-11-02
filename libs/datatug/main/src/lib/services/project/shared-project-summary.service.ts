@@ -21,7 +21,10 @@ import {
   isSharedProjectRef,
   projectRefToString,
 } from '../../core/project-context';
-import { IProjectSummary } from '../../models/definition/project';
+import {
+  IProjectSummary,
+  readProjectCloneSource,
+} from '../../models/definition/project';
 import { DatatugStoreFirestoreService } from '../repo/datatug-store.service.firestore';
 import { ProjectQueryApiService } from './project-query-api.service';
 
@@ -203,6 +206,13 @@ export class SharedProjectSummaryService {
                   id: ref.projectId,
                   title: summary.title,
                   access: summary.access,
+                  ...(readProjectCloneSource(summary.cloneSource)
+                    ? {
+                        cloneSource: readProjectCloneSource(
+                          summary.cloneSource,
+                        ),
+                      }
+                    : {}),
                   ...(summary.dedicatedSpace === true
                     ? { dedicatedSpace: true }
                     : {}),

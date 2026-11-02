@@ -1,3 +1,4 @@
+import { ProjectMutationService } from '../services/project/project-mutation.service';
 import { ActionSheetController } from '@ionic/angular';
 import { Injectable, inject } from '@angular/core';
 import { IProjectRef, isSharedProjectRef } from '../core/project-context';
@@ -20,8 +21,10 @@ export class QueriesUiService {
   private readonly actionSheet = inject(ActionSheetController);
   private readonly queryEditorStateService = inject(QueryEditorStateService);
   private readonly nav = inject(DatatugNavService);
+  private readonly mutations = inject(ProjectMutationService);
 
   async openNewQuery(projectRef: IProjectRef): Promise<void> {
+    if (!(await this.mutations.allow(projectRef, 'New query'))) return;
     const createNewQuery = (type: QueryType) => () => {
       const id = this.randomIdService.newRandomId({ len: 7 });
       const demoDbDefinition = type === QueryType.TugQL

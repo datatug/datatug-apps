@@ -1,9 +1,22 @@
-import {ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal} from '@angular/core';
-import {KeyValuePipe} from '@angular/common';
-import {addIcons} from 'ionicons';
-import {arrowBackOutline, cubeOutline, documentTextOutline, informationCircleOutline} from 'ionicons/icons';
-import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
-import {ActivatedRoute, Router, RouterLink, UrlTree} from '@angular/router';
+import { DemoMutationActionsComponent } from '../../../project/new-project/demo-mutation-actions.component';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { KeyValuePipe } from '@angular/common';
+import { addIcons } from 'ionicons';
+import {
+  arrowBackOutline,
+  cubeOutline,
+  documentTextOutline,
+  informationCircleOutline,
+} from 'ionicons/icons';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
 import {
   IonBackButton,
   IonBadge,
@@ -22,31 +35,45 @@ import {
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
-import {ErrorStateComponent} from '../../../components/error-state/error-state.component';
-import {ListCardComponent} from '../../../components/list-card/list-card.component';
-import {matchesListFilter} from '../../../components/list-card/list-filter';
-import {NoticeCardComponent} from '../../../components/notice-card/notice-card.component';
-import {PageContentComponent} from '../../../components/page-content/page-content.component';
+import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
+import { NoticeCardComponent } from '../../../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
 import {
   applyListDirection,
   compareNames,
   SORT_BY_NAME,
   type ListSortDirection,
 } from '../../../components/list-card/list-sort';
-import {BehaviorSubject, combineLatest, defer, of} from 'rxjs';
-import {catchError, distinctUntilChanged, map, startWith, switchMap} from 'rxjs/operators';
-import {NativeDataModelsService, type DataModelDetail, type DataModelSummary} from '../../../logical-models/native-data-models.service';
+import { BehaviorSubject, combineLatest, defer, of } from 'rxjs';
+import {
+  catchError,
+  distinctUntilChanged,
+  map,
+  startWith,
+  switchMap,
+} from 'rxjs/operators';
+import {
+  NativeDataModelsService,
+  type DataModelDetail,
+  type DataModelSummary,
+} from '../../../logical-models/native-data-models.service';
+import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
+import { projectPageHref } from '../../../nav/project-page-href';
 
 type PageState =
-  | {kind: 'loading'}
-  | {kind: 'list-loading'}
-  | {kind: 'list'; models: readonly DataModelSummary[]}
-  | {kind: 'detail-loading'; modelId: string; commit: string}
-  | {kind: 'detail'; model: DataModelDetail}
-  | {kind: 'error'; message: string};
+  | { kind: 'loading' }
+  | { kind: 'list-loading' }
+  | { kind: 'list'; models: readonly DataModelSummary[] }
+  | { kind: 'detail-loading'; modelId: string; commit: string }
+  | { kind: 'detail'; model: DataModelDetail }
+  | { kind: 'error'; message: string };
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'An unexpected error occurred.';
+  return error instanceof Error
+    ? error.message
+    : 'An unexpected error occurred.';
 }
 
 @Component({
@@ -55,6 +82,7 @@ function errorMessage(error: unknown): string {
   templateUrl: './data-models-page.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     KeyValuePipe,
     RouterLink,
     ErrorStateComponent,
@@ -95,16 +123,27 @@ export class DataModelsPageComponent {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly dataModels = inject(NativeDataModelsService);
-  private readonly projectRoute = this.route.parent ?? this.route;
+  private readonly selectedProject = toSignal(
+    inject(DatatugNavContextService).currentProject,
+    { initialValue: undefined },
+  );
+  private readonly queryParams = toSignal(this.route.queryParamMap, {
+    initialValue: this.route.snapshot.queryParamMap,
+  });
 
   constructor() {
-    addIcons({arrowBackOutline, cubeOutline, documentTextOutline, informationCircleOutline});
+    addIcons({
+      arrowBackOutline,
+      cubeOutline,
+      documentTextOutline,
+      informationCircleOutline,
+    });
   }
 
   readonly configured = this.dataModels.configured;
-  readonly listUrl: UrlTree = this.router.createUrlTree(['data-models'], {
-    relativeTo: this.projectRoute,
-  });
+  get listUrl(): UrlTree | undefined {
+    return this.projectPageUrl(['data-models']);
+  }
 
   private readonly reload$ = new BehaviorSubject(0);
 
@@ -126,24 +165,29 @@ export class DataModelsPageComponent {
       ),
       this.reload$,
     ]).pipe(
-      switchMap(([{modelId, commit}]) => {
-        if (!this.dataModels.configured) return of<PageState>({kind: 'loading'});
+      switchMap(([{ modelId, commit }]) => {
+        if (!this.dataModels.configured)
+          return of<PageState>({ kind: 'loading' });
         if (modelId && commit) {
           return defer(() => this.dataModels.detail(modelId, commit)).pipe(
-            map((model): PageState => ({kind: 'detail', model})),
-            startWith<PageState>({kind: 'detail-loading', modelId, commit}),
-            catchError((error: unknown) => of<PageState>({kind: 'error', message: errorMessage(error)})),
+            map((model): PageState => ({ kind: 'detail', model })),
+            startWith<PageState>({ kind: 'detail-loading', modelId, commit }),
+            catchError((error: unknown) =>
+              of<PageState>({ kind: 'error', message: errorMessage(error) }),
+            ),
           );
         }
         return defer(() => this.dataModels.list()).pipe(
-          map((models): PageState => ({kind: 'list', models})),
-          startWith<PageState>({kind: 'list-loading'}),
-          catchError((error: unknown) => of<PageState>({kind: 'error', message: errorMessage(error)})),
+          map((models): PageState => ({ kind: 'list', models })),
+          startWith<PageState>({ kind: 'list-loading' }),
+          catchError((error: unknown) =>
+            of<PageState>({ kind: 'error', message: errorMessage(error) }),
+          ),
         );
       }),
       takeUntilDestroyed(this.destroyRef),
     ),
-    {initialValue: {kind: 'loading'}},
+    { initialValue: { kind: 'loading' } },
   );
 
   protected readonly sortOptions = [SORT_BY_NAME] as const;
@@ -171,10 +215,29 @@ export class DataModelsPageComponent {
       );
   });
 
-  modelUrl(model: DataModelSummary): UrlTree {
-    return this.router.createUrlTree(
-      ['data-models', model.id, 'versions', model.commit],
-      {relativeTo: this.projectRoute},
-    );
+  private projectPageUrl(page: string[]): UrlTree | undefined {
+    const ref = this.selectedProject()?.ref;
+    // Lazy/Ionic route depth is not project identity. The existing project
+    // builder owns folder, Space and transport/branch addressing.
+    const href = ref ? projectPageHref(ref, page) : undefined;
+    if (href === '/') return undefined;
+    const tree = href
+      ? this.router.parseUrl(href)
+      : this.router.createUrlTree(['/data-models', ...page.slice(1)]);
+    for (const key of ['environment', 'env']) {
+      const values = this.queryParams().getAll(key);
+      if (values.length)
+        tree.queryParams[key] = values.length === 1 ? values[0] : values;
+    }
+    return tree;
+  }
+
+  modelUrl(model: DataModelSummary): UrlTree | undefined {
+    return this.projectPageUrl([
+      'data-models',
+      model.id,
+      'versions',
+      model.commit,
+    ]);
   }
 }

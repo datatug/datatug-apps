@@ -1,3 +1,5 @@
+import { DEMO_PROJECT_REF } from '@datatug/project-address';
+import { archivedMeaningsFromDiscovery } from './meaning-visibility';
 import { RepositoryMeaningsReaderService } from './repository-meanings-reader.service';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom, of, throwError } from 'rxjs';
@@ -30,6 +32,8 @@ const write = {
 describe('project meanings durable provider and public reads', () => {
   const api = {
     meaningsCatalog: vi.fn(),
+    meaningsDiscovery: vi.fn(),
+    lifecycleCatalog: vi.fn(() => throwError(() => ({ status: 403 }))),
     changeMeaning: vi.fn(),
     meaningScope: vi.fn(),
   };
@@ -43,26 +47,42 @@ describe('project meanings durable provider and public reads', () => {
       async (_ref: unknown, value: ProjectMeaningsCatalog) => value,
     ),
   };
-  const assets = { boards: vi.fn(), board: vi.fn() };
+  const assets = {
+    retainedBoards: vi.fn(),
+    retainedEntities: vi.fn(),
+    board: vi.fn(),
+  };
   beforeEach(() => {
     vi.resetAllMocks();
-    api.meaningScope.mockImplementation((value: typeof ref) =>
-      value.storeId === 'firestore'
-        ? {
-            storage: 'firestore',
-            spaceID: value.spaceID,
-            project: value.projectId,
-          }
-        : { storage: 'github.com', project: 'repo@owner@datatug' },
+    api.meaningScope.mockImplementation(
+      (value: {
+        storeId: string;
+        projectId: string;
+        spaceID?: string;
+        branch?: string;
+      }) =>
+        value.storeId === 'firestore'
+          ? {
+              storage: 'firestore',
+              spaceID: value.spaceID,
+              project: value.projectId,
+            }
+          : {
+              storage: 'github.com',
+              project: value.projectId,
+              ...(value.branch ? { branch: value.branch } : {}),
+            },
     );
     discovery.enrich.mockImplementation(async (_ref, value) => value);
     api.meaningsCatalog.mockReturnValue(of(catalog));
+    api.meaningsDiscovery.mockReturnValue(of(catalog));
     api.changeMeaning.mockReturnValue(
       of({ receipt: write.operationId, catalog }),
     );
     github.getQueriesFolder.mockReturnValue(of({ id: '~', items: [] }));
     github.listDirectory.mockReturnValue(of([]));
-    assets.boards.mockReturnValue(of([]));
+    assets.retainedBoards.mockReturnValue(of([]));
+    assets.retainedEntities.mockReturnValue(of([]));
     TestBed.configureTestingModule({
       providers: [
         ProjectMeaningsService,
@@ -75,6 +95,52 @@ describe('project meanings durable provider and public reads', () => {
         { provide: ProjectAssetsReadService, useValue: assets },
       ],
     });
+  });
+  it('reads retained entity references through the full reader without invoking active discovery', async () => {
+    const service = TestBed.inject(ProjectMeaningsService);
+    const definition = {
+      id: 'retained',
+      title: 'Archived referenced entity',
+      fields: [{ id: 'id', title: 'Identity' }],
+    };
+    assets.retainedEntities.mockReturnValue(of([definition]));
+    expect(await firstValueFrom(service.entityFiles(ref))).toEqual([
+      { id: definition.id, dbo: definition },
+    ]);
+    expect(api.meaningsDiscovery).not.toHaveBeenCalled();
+    expect(api.lifecycleCatalog).not.toHaveBeenCalled();
+  });
+  it('reads ordinary active eligibility without replacing the complete definition catalog or consulting management inventory', async () => {
+    const service = TestBed.inject(ProjectMeaningsService);
+    const active = { ...catalog, entities: [] };
+    api.meaningsDiscovery.mockReturnValue(of(active));
+    expect(await firstValueFrom(service.discovery(ref))).toEqual(active);
+    expect(api.meaningsDiscovery).toHaveBeenCalledWith(ref);
+    expect(api.meaningsCatalog).not.toHaveBeenCalled();
+    expect(api.lifecycleCatalog).not.toHaveBeenCalled();
+    expect(discovery.enrich).not.toHaveBeenCalled();
+    expect(await firstValueFrom(service.catalog(ref))).toEqual(catalog);
+  });
+  it('refuses malformed or foreign ordinary projections and propagates denied/unsupported reads', async () => {
+    const service = TestBed.inject(ProjectMeaningsService);
+    api.meaningsDiscovery.mockReturnValue(
+      of({ ...catalog, scope: { ...catalog.scope, project: 'foreign' } }),
+    );
+    await expect(firstValueFrom(service.discovery(ref))).rejects.toThrow(
+      'another project',
+    );
+    api.meaningsDiscovery.mockReturnValue(of({ ...catalog, entities: null }));
+    await expect(firstValueFrom(service.discovery(ref))).rejects.toThrow(
+      'invalid',
+    );
+    for (const status of [403, 404, 503]) {
+      const failure = { status };
+      api.meaningsDiscovery.mockReturnValue(throwError(() => failure));
+      await expect(firstValueFrom(service.discovery(ref))).rejects.toBe(
+        failure,
+      );
+    }
+    expect(api.meaningsCatalog).not.toHaveBeenCalled();
   });
   it('re-enriches a durable mutation acknowledgement and retains success when optional discovery fails', async () => {
     const service = TestBed.inject(ProjectMeaningsService);
@@ -124,10 +190,12 @@ describe('project meanings durable provider and public reads', () => {
   });
   it('keeps public project immutable and treats an absent standalone file as absent', async () => {
     const service = TestBed.inject(ProjectMeaningsService),
-      publicRef = { storeId: 'github.com', projectId: 'repo@owner@datatug' };
+      publicRef = DEMO_PROJECT_REF;
     const value = await firstValueFrom(service.catalog(publicRef));
     expect(value.writable).toBe(false);
     expect(github.getRawJson).not.toHaveBeenCalled();
+    expect(api.meaningsCatalog).not.toHaveBeenCalled();
+    expect(api.meaningsDiscovery).not.toHaveBeenCalled();
     await expect(
       firstValueFrom(service.change(publicRef, write)),
     ).rejects.toThrow('editable');
@@ -135,7 +203,7 @@ describe('project meanings durable provider and public reads', () => {
   });
   it('does not hide an unreadable or malformed listed standalone file as an empty catalog', async () => {
     const service = TestBed.inject(ProjectMeaningsService),
-      publicRef = { storeId: 'github.com', projectId: 'repo@owner@datatug' };
+      publicRef = DEMO_PROJECT_REF;
     github.listDirectory.mockReturnValue(
       of([{ name: 'datatug-meanings.json', type: 'file' }]),
     );
@@ -149,6 +217,60 @@ describe('project meanings durable provider and public reads', () => {
     await expect(firstValueFrom(service.catalog(publicRef))).rejects.toThrow(
       'invalid',
     );
+  });
+  it('pairs managed GitHub complete and active catalogs using the actual provider revision and authority flags', async () => {
+    const githubRef = {
+      storeId: 'github.com',
+      projectId: 'repo@owner@datatug',
+      branch: 'selected',
+    };
+    const entity = {
+      documentId: 'project',
+      conceptId: 'retained',
+      name: 'Retained',
+      description: 'Referenced definition',
+      origin: 'project' as const,
+      resources: [],
+      fields: [],
+    };
+    const provider = {
+      ...catalog,
+      scope: {
+        storage: 'github.com' as const,
+        project: githubRef.projectId,
+        branch: 'selected',
+      },
+      revision: 'github-immutable-snapshot-42',
+      writable: true,
+      referencesComplete: true,
+      lifecycleComplete: true,
+      entities: [entity],
+    };
+    api.meaningsCatalog.mockReturnValue(of(provider));
+    api.meaningsDiscovery.mockReturnValue(of({ ...provider, entities: [] }));
+    const service = TestBed.inject(ProjectMeaningsService);
+    const full = await firstValueFrom(service.catalog(githubRef));
+    const active = await firstValueFrom(service.discovery(githubRef));
+    expect([...archivedMeaningsFromDiscovery(full, active)]).toEqual([
+      JSON.stringify(['meaning', 'project/retained']),
+    ]);
+    expect(full.entities).toEqual([entity]);
+    expect(full.revision).toBe('github-immutable-snapshot-42');
+    expect(full.referencesComplete).toBe(true);
+    expect(github.getQueriesFolder).not.toHaveBeenCalled();
+    expect(api.lifecycleCatalog).not.toHaveBeenCalled();
+    await expect(
+      firstValueFrom(service.change(githubRef, write)),
+    ).rejects.toThrow('editable');
+    api.meaningsDiscovery.mockReturnValue(
+      of({ ...provider, revision: 'another-real-snapshot' }),
+    );
+    expect(() =>
+      archivedMeaningsFromDiscovery(full, {
+        ...provider,
+        revision: 'another-real-snapshot',
+      }),
+    ).toThrow('changed');
   });
   it('pins an unqualified local mutation route to provider catalog scope', () => {
     const service = TestBed.inject(ProjectMeaningsService);

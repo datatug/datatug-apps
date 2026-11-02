@@ -32,15 +32,24 @@ test('both explicit AI modes use actual non-demo source schema, execute SQL and 
     { id: 'shipping', title: 'Shipping data', storage: 'sqlite', environment: 'test', fixtureSha256: sha, browserFixture: { url: 'https://factory.example/data/shipping.sqlite', bytes: bytes.length } }];
   await page.route('https://factory.example/**', (route) => route.fulfill({ body: bytes, contentType: 'application/vnd.sqlite3' }));
   await page.route('http://localhost:8989/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    let json: unknown = {};
-    if (path.endsWith('/projects_summary')) json = [{ id: 'factory-project', title: 'Factory project' }];
+    const request = route.request(), url = new URL(request.url()), path = url.pathname;
+    let json: unknown;
+    if (path === '/datatug/projects/lifecycle/catalog') {
+      expect(request.method()).toBe('GET');
+      expect([...url.searchParams.entries()].sort()).toEqual([['storage', 'local'], ['project', 'factory-project'], ['archived', 'true']].sort());
+      json = { revision: 'factory-visibility-1', complete: false, archiveSupported: true, items: [] };
+    } else if (path === '/datatug/projects/registry') {
+      expect(request.method()).toBe('GET');
+      expect(url.search).toBe('');
+      json = { canCreate: false, canArchive: false, projects: [{ id: 'factory-project', title: 'Factory project', access: 'private', archived: false }] };
+    } else if (path.endsWith('/projects_summary')) json = [{ id: 'factory-project', title: 'Factory project' }];
     else if (path.endsWith('/agent-info')) json = { version: '0.107.0' };
     else if (path.endsWith('/environments/state')) { await route.fulfill({ status: 426, json: {} }); return; }
     else if (path.endsWith('/connection_catalog')) json = { connections };
     else if (path.endsWith('/project_full') || path.endsWith('/project_summary')) json = { id: 'factory-project', title: 'Factory project', access: 'private', environments: [{ id: 'prod' }, { id: 'test' }], entities: [] };
     else if (path.endsWith('/all_queries')) json = { id: '~', items: [], folders: [] };
     else if (path.endsWith('/all_entities')) json = [];
+    else { await route.fulfill({ status: 404, json: { error: 'unsupported_fixture_endpoint' } }); return; }
     await route.fulfill({ json });
   });
   let managed = 0, own = 0, quota = false;

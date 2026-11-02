@@ -22,6 +22,105 @@ import { ProjectService } from '../project/project.service';
 import { EnvironmentService } from '../unsorted/environment.service';
 import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
 
+describe('configured project database tables keep their owning route context', () => {
+  const projectUrl =
+    '/store/http-127.0.0.1:55023/project/datatug-demo-project';
+  const ref = {
+    storeId: 'http-127.0.0.1:55023',
+    projectId: 'datatug-demo-project',
+  };
+
+  function boot(page: string) {
+    sessionStorage.clear();
+    window.history.replaceState({}, '', projectUrl + page);
+    const events = new Subject<NavigationEnd>();
+    const full = new Subject<{ environments: { id: string }[] }>();
+    const getFull = vi.fn(() => full);
+    const getEnvSummary = vi.fn(() => NEVER);
+    const logError = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [
+        DatatugNavContextService,
+        {
+          provide: AppContextService,
+          useValue: { currentApp: of({ appCode: 'datatug' }) },
+        },
+        {
+          provide: ProjectContextService,
+          useValue: { current: undefined, current$: of(undefined), setCurrent: vi.fn() },
+        },
+        { provide: Router, useValue: { events, navigate: vi.fn() } },
+        {
+          provide: ProjectService,
+          useValue: { watchProjectSummary: vi.fn(() => NEVER), watchProjectSummaryStatus: vi.fn(() => NEVER), getFull },
+        },
+        { provide: EnvironmentService, useValue: { getEnvSummary } },
+        { provide: ErrorLogger, useValue: { logError, logErrorHandler: vi.fn(() => vi.fn()) } },
+      ],
+    });
+    const service = TestBed.inject(DatatugNavContextService);
+    const seen: Record<string, unknown> = {};
+    service.currentProject.subscribe((p) => (seen['project'] = p));
+    service.currentEnv.subscribe((e) => (seen['env'] = e));
+    service.currentEnvDb.subscribe((db) => (seen['db'] = db));
+    service.currentEnvDbTable.subscribe((table) => (seen['table'] = table));
+    return {
+      seen, getFull, getEnvSummary, logError, full,
+      go(page: string) {
+        const url = projectUrl + page;
+        window.history.replaceState({}, '', url);
+        events.next(new NavigationEnd(1, url, url));
+      },
+    };
+  }
+
+  it.each([
+    '/database/chinook-postgresql/table/Album',
+    '/database/chinook-postgresql/table/My%20Orders?schema=sales&projectApi=local&branch=main',
+    '/browser-db/chinook-connection/table/Album',
+  ])('cold-loads %s without an environment-table lookup', (page) => {
+    const state = boot(page);
+    expect(state.seen['project']).toMatchObject({ ref });
+    expect(state.seen['env']).toBeUndefined();
+    expect(state.seen['db']).toEqual({ id: '' });
+    expect(state.seen['table']).toBeUndefined();
+    expect(state.getFull).not.toHaveBeenCalled();
+    expect(state.getEnvSummary).not.toHaveBeenCalled();
+    expect(state.logError).not.toHaveBeenCalled();
+    if (page.includes('projectApi='))
+      expect(state.seen['project']).toMatchObject({ ref: { ...ref, projectApi: 'local', branch: 'main' } });
+  });
+
+  it('retains explicit environment/table validation and the exact project/database identity', () => {
+    const state = boot('/env/local/db/chinook/table/Album?schema=public');
+    expect(state.getFull).toHaveBeenCalledExactlyOnceWith(ref);
+    expect(state.getEnvSummary).toHaveBeenCalledExactlyOnceWith(ref, 'local');
+    expect(state.seen['env']).toMatchObject({ id: 'local' });
+    expect(state.seen['db']).toEqual({ id: 'chinook' });
+    expect(state.seen['table']).toEqual({ name: 'Album', schema: 'public' });
+    state.full.next({ environments: [{ id: 'local' }] });
+    expect(state.logError).not.toHaveBeenCalled();
+  });
+
+  it('still reports a genuinely unknown explicit environment', () => {
+    const state = boot('/env/missing/db/chinook/table/Album');
+    expect(state.getFull).toHaveBeenCalledExactlyOnceWith(ref);
+    state.full.next({ environments: [] });
+    expect(state.logError).toHaveBeenCalledExactlyOnceWith('unknown environment: missing');
+  });
+
+  it('clears legacy table context and ignores its late metadata on configured-table navigation', () => {
+    const state = boot('/env/local/db/old-database/table/Album');
+    expect(state.seen['table']).toMatchObject({ name: 'Album' });
+    state.go('/database/chinook-postgresql/table/Album');
+    expect(state.seen['project']).toMatchObject({ ref });
+    expect(state.seen['db']).toEqual({ id: '' });
+    expect(state.seen['table']).toBeUndefined();
+    expect(state.getFull).toHaveBeenCalledExactlyOnceWith(ref);
+    state.full.next({ environments: [] });
+    expect(state.logError).not.toHaveBeenCalled();
+  });
+});
 /**
  * A ProjectService stand-in for the summary watch: `watchProjectSummary` as given, and the status stream the
  * navigation context reads, derived from it (a summary is `ready`, an empty emission `pending`).

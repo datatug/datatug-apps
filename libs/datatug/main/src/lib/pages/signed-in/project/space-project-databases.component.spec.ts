@@ -77,6 +77,17 @@ describe('Databases tab of a DataTug Cloud project', () => {
     expect(row.innerHTML).toContain('runs in this browser');
   });
 
+  it('hides archived connections from discovery while retaining the complete catalog for direct use', async () => {
+    const h = await setup();
+    const connection = { ...chinook, archived: true };
+    const catalog = { connections: [connection], revision: '2' };
+    h.reads[0].next(catalog);
+    await h.fixture.whenStable();
+    expect(h.fixture.nativeElement.querySelector('[data-testid=database-chinook-sqlite]')).toBeNull();
+    expect(catalog.connections).toEqual([connection]);
+    expect(h.fixture.nativeElement.querySelector('[data-testid=databases-empty]')).not.toBeNull();
+  });
+
   it('reports its first database to the Overview, with no read of the Overview\'s own', async () => {
     const h = await setup();
     const seen: unknown[] = [];

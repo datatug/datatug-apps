@@ -1,3 +1,5 @@
+import { activeProjectSummaryItems } from '../project/lifecycle/project-summary-discovery';
+import { isReadOnlyDemoProject } from '../services/project/project-mutation-policy';
 import { HttpErrorResponse } from '@angular/common/http';
 import { isDevicePersonalQuery } from './device-personal-queries';
 import {
@@ -537,14 +539,15 @@ export class QueryEditorStateService {
       }
       state = this.updateQueryStateWithEnvs(state);
       if (!state.targetDbModel) {
+        const activeDbModels = activeProjectSummaryItems(this.currentProject?.summary, this.currentProject?.summary?.dbModels);
         state = {
           ...state,
           targetDbModel: def?.dbModel
             ? this.currentProject?.summary?.dbModels?.find(
                 (m) => m.id === def.dbModel,
               )
-            : this.currentProject?.summary?.dbModels?.length === 1
-              ? this.currentProject?.summary?.dbModels[0]
+            : activeDbModels?.length === 1
+              ? activeDbModels[0]
               : undefined,
         };
       }
@@ -784,7 +787,7 @@ export class QueryEditorStateService {
     if (!this.currentProject) {
       return state;
     }
-    const projDbModels = this.currentProject.summary?.dbModels;
+    const projDbModels = activeProjectSummaryItems(this.currentProject.summary, this.currentProject.summary?.dbModels);
     if (projDbModels?.length === 1) {
       state = {
         ...state,
@@ -844,6 +847,7 @@ export class QueryEditorStateService {
     queryState: IQueryState,
     projectRef: IProjectRef,
   ): Observable<void> {
+    if (isReadOnlyDemoProject(projectRef) && !isDevicePersonalQuery(queryState.id ?? '')) return throwError(() => new Error('Fork this read-only demo project before saving changes.'));
     if (queryState.def?.semanticModel && !isDevicePersonalQuery(queryState.id ?? '') && !projectRef.projectApi && !isSharedProjectRef(projectRef))
       return throwError(() => new Error('This legacy project cannot save meanings safely. Use a personal copy on this device.'));
     if (!this.currentProject) {

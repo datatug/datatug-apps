@@ -8,6 +8,7 @@ export interface SchemaIndexTable {
   tags?: string[];
 }
 export interface SchemaIndexModel {
+  readonly archived?: boolean;
   id: string;
   title?: string;
   schemas?: {
