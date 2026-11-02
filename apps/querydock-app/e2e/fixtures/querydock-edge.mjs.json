@@ -1,6 +1,7 @@
 {
   "source": "datatug/querydock-run/worker.mjs",
   "base": "2d7209c27ae33af73aa2f278cb99e2b5d4a7c1a8",
-  "change": "Exact source candidate from integration/querydock-offline-pwa: narrowly forwards root Angular SW controls; preserves canonical /en/ 308, API privacy and embed policies; owning source candidate independently reviewed (A0); runtime acceptance recorded separately.",
-  "sha256": "734324afa6dd69ca9ed371bc4e240ed19bb6d2e39765411e08134d8f3f9d254e"
+  "change": "Behavior-equivalent locked-Prettier 3.9.10 derivative of the exact source candidate from integration/querydock-offline-pwa: narrowly forwards root Angular SW controls; preserves canonical /en/ 308, API privacy and embed policies; owning source candidate independently reviewed (A0); runtime acceptance recorded separately.",
+  "sha256": "75666e65affb03456d5b4a51532674eab1ac581d1126ce4ba265c15a7fe39d23",
+  "originalSourceSHA256": "734324afa6dd69ca9ed371bc4e240ed19bb6d2e39765411e08134d8f3f9d254e"
 }
