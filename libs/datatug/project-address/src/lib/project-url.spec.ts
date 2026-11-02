@@ -42,17 +42,42 @@ describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
       '/chat',
     ],
     ['Archived root', '/project/github.com/o/r/archived', 'r@o@', '/archived'],
-    ['a folder named archived', '/project/github.com/o/r/archived/-', 'r@o@archived', ''],
+    [
+      'a folder named archived',
+      '/project/github.com/o/r/archived/-',
+      'r@o@archived',
+      '',
+    ],
     ['Work root', '/project/github.com/o/r/work', 'r@o@', '/work'],
     ['Work create', '/project/github.com/o/r/work/new', 'r@o@', '/work/new'],
     ['Work details', '/project/github.com/o/r/work/w1', 'r@o@', '/work/w1'],
-    ['nested Work', '/project/github.com/o/r/nested/-/work/w1', 'r@o@nested', '/work/w1'],
-    ['pinned Work', '/project/github.com/o/r/work/w1?ref=release', 'r@o@@release', '/work/w1'],
+    [
+      'nested Work',
+      '/project/github.com/o/r/nested/-/work/w1',
+      'r@o@nested',
+      '/work/w1',
+    ],
+    [
+      'pinned Work',
+      '/project/github.com/o/r/work/w1?ref=release',
+      'r@o@@release',
+      '/work/w1',
+    ],
     ['folder named work', '/project/github.com/o/r/work/-', 'r@o@work', ''],
     ['Watch root', '/project/github.com/o/r/watch', 'r@o@', '/watch'],
     ['Watch details', '/project/github.com/o/r/watch/w1', 'r@o@', '/watch/w1'],
-    ['nested Watch', '/project/github.com/o/r/nested/-/watch/w1', 'r@o@nested', '/watch/w1'],
-    ['pinned Watch', '/project/github.com/o/r/watch/w1?ref=release', 'r@o@@release', '/watch/w1'],
+    [
+      'nested Watch',
+      '/project/github.com/o/r/nested/-/watch/w1',
+      'r@o@nested',
+      '/watch/w1',
+    ],
+    [
+      'pinned Watch',
+      '/project/github.com/o/r/watch/w1?ref=release',
+      'r@o@@release',
+      '/watch/w1',
+    ],
     [
       'a deep page',
       '/project/github.com/o/r/queries/folder/q1',
@@ -102,12 +127,7 @@ describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
       'r@o@chat',
       '/queries',
     ],
-    [
-      'a nested directory',
-      '/project/github.com/o/r/a/b/c',
-      'r@o@a/b/c',
-      '',
-    ],
+    ['a nested directory', '/project/github.com/o/r/a/b/c', 'r@o@a/b/c', ''],
     [
       'a tag at the root',
       '/project/github.com/o/r?ref=v1.0.0',
@@ -454,9 +474,11 @@ describe('parseProjectUrl: one canonical address per project (design 3.4a)', () 
     });
   });
 
-  it('reads ref beside the page\'s own query parameters, and only ref', () => {
+  it("reads ref beside the page's own query parameters, and only ref", () => {
     expect(
-      parsed('/project/github.com/o/r/d/-/quick-search?q=Customer&ref=v1&x=1#f'),
+      parsed(
+        '/project/github.com/o/r/d/-/quick-search?q=Customer&ref=v1&x=1#f',
+      ),
     ).toMatchObject({
       projectId: 'r@o@d@v1',
       rest: '/quick-search',
@@ -466,9 +488,11 @@ describe('parseProjectUrl: one canonical address per project (design 3.4a)', () 
     expect(
       parsed('/project/github.com/o/r/d/-/quick-search?q=Customer'),
     ).toMatchObject({ projectId: 'r@o@d', isCanonical: true });
-    expect(
-      parsed('/project/github.com/o/r/d?ref=HEAD&q=x'),
-    ).toMatchObject({ projectId: 'r@o@d', canonicalPath: '/project/github.com/o/r/d', isCanonical: false });
+    expect(parsed('/project/github.com/o/r/d?ref=HEAD&q=x')).toMatchObject({
+      projectId: 'r@o@d',
+      canonicalPath: '/project/github.com/o/r/d',
+      isCanonical: false,
+    });
   });
 
   it('keeps URL parsing apart from the id format: a ref never adds a part to the id', () => {
@@ -510,24 +534,26 @@ describe('parseProjectUrl: one canonical address per project (design 3.4a)', () 
       ok: false,
       reason: 'invalid-path-segment',
     });
-    expect(parseProjectUrl('/project/github.com/o/r/tree/v1/d?ref=v2')).toEqual({
-      ok: false,
-      reason: 'invalid-path-segment',
-    });
+    expect(parseProjectUrl('/project/github.com/o/r/tree/v1/d?ref=v2')).toEqual(
+      {
+        ok: false,
+        reason: 'invalid-path-segment',
+      },
+    );
     // A ref spelled with a doubled encoding is not a ref.
-    expect(parseProjectUrl('/project/github.com/o/r?ref=feature%252Fx')).toEqual({
+    expect(
+      parseProjectUrl('/project/github.com/o/r?ref=feature%252Fx'),
+    ).toEqual({
       ok: false,
       reason: 'invalid-path-segment',
     });
   });
 
   it('puts everything after the first "-" in the page part', () => {
-    expect(parsed('/project/github.com/o/r/a/-/b/-/c')).toMatchObject(
-      {
-        projectId: 'r@o@a',
-        rest: '/b/-/c',
-      },
-    );
+    expect(parsed('/project/github.com/o/r/a/-/b/-/c')).toMatchObject({
+      projectId: 'r@o@a',
+      rest: '/b/-/c',
+    });
   });
 });
 
@@ -649,7 +675,11 @@ describe('parseProjectUrl: inputs that are not supported', () => {
     ['an @ in the owner', '/project/github.com/o@x/r', 'invalid-owner-or-repo'],
     ['an @ in the repo', '/project/github.com/o/r@v1', 'invalid-owner-or-repo'],
     ['an empty ref', '/project/github.com/o/r/d?ref=', 'missing-ref'],
-    ['a ref with a dot segment', '/project/github.com/o/r?ref=a/../b', 'invalid-path-segment'],
+    [
+      'a ref with a dot segment',
+      '/project/github.com/o/r?ref=a/../b',
+      'invalid-path-segment',
+    ],
     [
       'an underscore in the owner',
       '/project/github.com/o_x/r',
@@ -733,7 +763,7 @@ describe('parseProjectUrl: the trust decision on the parsed address (design 3.6)
     '/project/github.com/datatug/datatug-demo-project/blob/HEAD/demo-project-1/datatug-project.json',
     '/store/github.com/project/datatug-demo-project@datatug@demo-project-1',
     '/store/github/project/Datatug-Demo-Project@Datatug@demo-project-1/chat',
-    ])('trusts %s', (path) => {
+  ])('trusts %s', (path) => {
     expect(trusted(path)).toBe(true);
   });
 
@@ -846,12 +876,7 @@ describe('parseProjectUrl: the old shape', () => {
       '/chat',
       '/project/github.com/o/r/datatug/-/chat',
     ],
-    [
-      '/store/github/project/r@o',
-      'r@o',
-      '',
-      '/project/github.com/o/r/datatug',
-    ],
+    ['/store/github/project/r@o', 'r@o', '', '/project/github.com/o/r/datatug'],
     [
       '/store/github.com/project/R@O@dir/',
       'r@o@dir',
@@ -915,7 +940,10 @@ describe('parseProjectUrl: the old shape', () => {
 describe('projectUrl', () => {
   it.each([
     [
-      { storeId: 'github.com', projectId: 'datatug-demo-project@datatug@demo-project-1' },
+      {
+        storeId: 'github.com',
+        projectId: 'datatug-demo-project@datatug@demo-project-1',
+      },
       undefined,
       '/project/github.com/datatug/datatug-demo-project/demo-project-1',
     ],
@@ -1039,33 +1067,61 @@ describe('projectUrl writes the page as plain text, percent-encoded (issue #180)
     ["it's", "/it's"],
   ])('page %j is written as %s, in both address shapes', (page, written) => {
     // A folder project: its page always follows `/-` (a root page that is not a page name does too).
-    const short = projectUrl({ storeId: 'github.com', projectId: 'r@o@d' }, page);
+    const short = projectUrl(
+      { storeId: 'github.com', projectId: 'r@o@d' },
+      page,
+    );
     expect(short).toBe('/project/github.com/o/r/d/-' + written);
-    const legacy = projectUrl({ storeId: 'localhost:8989', projectId: 'p' }, page);
+    const legacy = projectUrl(
+      { storeId: 'localhost:8989', projectId: 'p' },
+      page,
+    );
     expect(legacy).toBe('/store/localhost:8989/project/p' + written);
     for (const url of [short, legacy]) {
       expect(parsed(url)).toMatchObject({ rest: written, isCanonical: true });
     }
   });
 
-  it.each(['.', '..', 'a/../b', 'a/./b', '', '/', 'a//b', 'chat/', '\u0000', 'a\\..'])(
-    'still refuses the page %j',
-    (page) => {
-      if (page === '' || page === '/') {
-        // No page at all is the project itself.
-        expect(typeof tryProjectUrl({ storeId: 'github.com', projectId: 'r@o@' }, page)).toBe('string');
-        return;
-      }
-      expect(tryProjectUrl({ storeId: 'github.com', projectId: 'r@o@' }, page)).toMatchObject({ ok: false });
-    },
-  );
+  it.each([
+    '.',
+    '..',
+    'a/../b',
+    'a/./b',
+    '',
+    '/',
+    'a//b',
+    'chat/',
+    '\u0000',
+    'a\\..',
+  ])('still refuses the page %j', (page) => {
+    if (page === '' || page === '/') {
+      // No page at all is the project itself.
+      expect(
+        typeof tryProjectUrl(
+          { storeId: 'github.com', projectId: 'r@o@' },
+          page,
+        ),
+      ).toBe('string');
+      return;
+    }
+    expect(
+      tryProjectUrl({ storeId: 'github.com', projectId: 'r@o@' }, page),
+    ).toMatchObject({ ok: false });
+  });
 });
 
 describe('DEMO_PROJECT_REF (G-A1c)', () => {
   it('is the demo project at its short address, and the trusted project', () => {
-    expect(DEMO_PROJECT_REF).toEqual({ storeId: 'github.com', projectId: 'datatug-demo-project@datatug@demo-project-1' });
-    expect(projectUrl(DEMO_PROJECT_REF)).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1');
-    expect(projectUrl(DEMO_PROJECT_REF, 'chat')).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1/-/chat');
+    expect(DEMO_PROJECT_REF).toEqual({
+      storeId: 'github.com',
+      projectId: 'datatug-demo-project@datatug@demo-project-1',
+    });
+    expect(projectUrl(DEMO_PROJECT_REF)).toBe(
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1',
+    );
+    expect(projectUrl(DEMO_PROJECT_REF, 'chat')).toBe(
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/chat',
+    );
     expect(isTrustedProjectAddress(DEMO_PROJECT_REF)).toBe(true);
   });
 });
@@ -1077,38 +1133,65 @@ describe('projectUrl writes a page given as segments (G-A1c)', () => {
     // [segments, the written page]
     [[], ''],
     [['chat'], '/chat'],
-    [['env', 'local', 'db', 'main', 'table', 'dbo.Customer'], '/env/local/db/main/table/dbo.Customer'],
+    [
+      ['env', 'local', 'db', 'main', 'table', 'dbo.Customer'],
+      '/env/local/db/main/table/dbo.Customer',
+    ],
     // An element is ONE segment, whatever it holds: a folder-qualified query id keeps its slash as `%2F`.
-    [['query', 'customers/customer-invoices'], '/query/customers%2Fcustomer-invoices'],
+    [
+      ['query', 'customers/customer-invoices'],
+      '/query/customers%2Fcustomer-invoices',
+    ],
     [['query', 'a b'], '/query/a%20b'],
     [['query', '50%'], '/query/50%25'],
     [['servers', 'db', 'sqlite3', '-'], '/servers/db/sqlite3/-'],
-  ])('segments %j are written as %j, in both address shapes', (segments, written) => {
-    const short = projectUrl({ storeId: 'github.com', projectId: 'r@o@d' }, segments);
-    expect(short).toBe('/project/github.com/o/r/d' + (written ? '/-' + written : ''));
-    const legacy = projectUrl(agent, segments);
-    expect(legacy).toBe('/store/localhost:8989/project/p' + written);
-    for (const url of [short, legacy]) {
-      expect(parsed(url)).toMatchObject({ rest: written, isCanonical: true });
-    }
-  });
-
-  it('writes the same address for the segments and for the plain-text page that splits into them', () => {
-    expect(projectUrl(github, ['queries', 'folder', 'q1'])).toBe(projectUrl(github, 'queries/folder/q1'));
-    expect(projectUrl(agent, ['queries', 'folder', 'q1'])).toBe(projectUrl(agent, 'queries/folder/q1'));
-  });
-
-  it.each([[['.']], [['..']], [['a', '']], [['']], [['a', '..']], [['\u0000']], [['a', 3 as unknown as string]]])(
-    'refuses the segments %j',
-    (segments) => {
-      expect(tryProjectUrl(github, segments)).toMatchObject({ ok: false });
-      expect(tryProjectUrl(agent, segments)).toMatchObject({ ok: false });
+  ])(
+    'segments %j are written as %j, in both address shapes',
+    (segments, written) => {
+      const short = projectUrl(
+        { storeId: 'github.com', projectId: 'r@o@d' },
+        segments,
+      );
+      expect(short).toBe(
+        '/project/github.com/o/r/d' + (written ? '/-' + written : ''),
+      );
+      const legacy = projectUrl(agent, segments);
+      expect(legacy).toBe('/store/localhost:8989/project/p' + written);
+      for (const url of [short, legacy]) {
+        expect(parsed(url)).toMatchObject({ rest: written, isCanonical: true });
+      }
     },
   );
 
+  it('writes the same address for the segments and for the plain-text page that splits into them', () => {
+    expect(projectUrl(github, ['queries', 'folder', 'q1'])).toBe(
+      projectUrl(github, 'queries/folder/q1'),
+    );
+    expect(projectUrl(agent, ['queries', 'folder', 'q1'])).toBe(
+      projectUrl(agent, 'queries/folder/q1'),
+    );
+  });
+
+  it.each([
+    [['.']],
+    [['..']],
+    [['a', '']],
+    [['']],
+    [['a', '..']],
+    [['\u0000']],
+    [['a', 3 as unknown as string]],
+  ])('refuses the segments %j', (segments) => {
+    expect(tryProjectUrl(github, segments)).toMatchObject({ ok: false });
+    expect(tryProjectUrl(agent, segments)).toMatchObject({ ok: false });
+  });
+
   it('reads no page from null, and refuses a page that is neither text nor segments', () => {
-    expect(projectUrl(github, null as unknown as string)).toBe('/project/github.com/o/r');
-    expect(tryProjectUrl(github, 3 as unknown as string)).toMatchObject({ ok: false });
+    expect(projectUrl(github, null as unknown as string)).toBe(
+      '/project/github.com/o/r',
+    );
+    expect(tryProjectUrl(github, 3 as unknown as string)).toMatchObject({
+      ok: false,
+    });
   });
 });
 
@@ -1203,7 +1286,10 @@ describe('projectUrl refuses what it cannot write exactly (design review S2)', (
     );
     // …and cannot hold a ref with a slash: no address.
     expect(
-      tryProjectUrl({ storeId: 'github.com', projectId: 'r@o@tree/x@feature/x' }),
+      tryProjectUrl({
+        storeId: 'github.com',
+        projectId: 'r@o@tree/x@feature/x',
+      }),
     ).toMatchObject({ ok: false });
   });
 
@@ -1578,8 +1664,48 @@ describe('parseProjectUrl: the review cases (page validation, store, .git.git)',
     ).toBe(false);
     expect(
       isTrustedProjectAddress(
-        parseProjectUrl('/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1'),
+        parseProjectUrl(
+          '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1',
+        ),
       ),
     ).toBe(true);
+  });
+});
+
+describe('Cloud nested query browser-normalized context', () => {
+  const ref = {
+    storeId: 'firestore',
+    projectId: 'copied-project',
+    spaceID: 'space1',
+  };
+  const base = '/space/space1/store/firestore/project/copied-project';
+
+  it.each([
+    'artists%2Fartists_with_albums',
+    'artists/artists_with_albums',
+    'reports/monthly/albums',
+  ])('reads the exact owning project for %s', (id) => {
+    expect(
+      parseProjectUrl(
+        `${base}/query/${id}?id=artists%2Fartists_with_albums&editor=text`,
+      ),
+    ).toMatchObject({ ok: true, ...ref });
+  });
+
+  it('continues to generate the canonical encoded logical ID', () => {
+    expect(projectUrl(ref, ['query', 'artists/artists_with_albums'])).toBe(
+      `${base}/query/artists%2Fartists_with_albums`,
+    );
+  });
+
+  it.each([
+    'artists//albums',
+    'artists/../albums',
+    'artists/./albums',
+    'artists/%252Falbums',
+    'artists/albums;owner=other',
+    'artists/%2e%2e/albums',
+  ])('refuses malformed nested identity %s', (id) => {
+    expect(parseProjectUrl(`${base}/query/${id}`)).toMatchObject({ ok: false });
   });
 });
