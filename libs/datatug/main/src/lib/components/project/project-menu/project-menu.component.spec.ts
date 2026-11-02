@@ -198,7 +198,9 @@ describe('shared project menu refuses active-query tab', () => {
     expect(destinations).toContain(
       '/space/S1/store/firestore/project/same/watch',
     );
-    expect(destinations).toContain('/space/S1/store/firestore/project/same/work');
+    expect(destinations).toContain(
+      '/space/S1/store/firestore/project/same/work',
+    );
     expect(
       host.querySelector('[data-testid="incidents-project-menu-item"]'),
     ).toBeTruthy();

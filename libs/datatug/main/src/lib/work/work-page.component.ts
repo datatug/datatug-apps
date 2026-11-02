@@ -18,15 +18,8 @@ import { DatePipe, TitleCasePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { combineLatest, map } from 'rxjs';
+import { combineLatest, map, firstValueFrom, fromEvent, takeUntil } from 'rxjs';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
-import {
-  collection,
-  Firestore,
-  getDocs,
-  limit,
-  query,
-} from 'firebase/firestore';
 import {
   IonBackButton,
   IonBadge,
@@ -56,7 +49,16 @@ import {
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
-import { IProjectRef } from '../core/project-context';
+import { DatatugUserService } from '../services/base/datatug-user-service';
+import { allUserProjectsAsFlatList } from '../models/interfaces';
+import { businessTeams } from '../teams/team-models';
+import { teamMembershipStatus } from '../teams/team-membership-state';
+import { TeamsApiService } from '../teams/teams-api.service';
+import {
+  IProjectRef,
+  isSharedProjectRef,
+  projectRefToString,
+} from '../core/project-context';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { SneatDatatugPageTitleComponent } from '../components/page-title/sneat-datatug-page-title.component';
 import {
@@ -141,7 +143,6 @@ export class WorkPageComponent {
   private readonly api = inject(WorkApiService);
   private readonly route = inject(ActivatedRoute);
   readonly router = inject(Router);
-  private readonly firestore = inject(Firestore);
   private readonly authService = inject(SneatAuthStateService);
   private readonly auth = toSignal(this.authService.authState);
   private readonly user = toSignal(inject(SneatUserService).userState);
@@ -167,6 +168,10 @@ export class WorkPageComponent {
     initialValue: this.route.snapshot.queryParamMap,
   });
   readonly mine = this.route.snapshot.data['myWork'] === true;
+  private readonly datatugUser = this.mine
+    ? toSignal(inject(DatatugUserService).datatugUserState)
+    : undefined;
+  private readonly teamsApi = this.mine ? inject(TeamsApiService) : undefined;
   readonly creating = this.route.snapshot.data['newWork'] === true;
   readonly actor = computed(() => this.auth()?.user?.uid ?? '');
   readonly itemId = computed(() => this.params()['workItemId'] ?? '');
@@ -340,7 +345,11 @@ export class WorkPageComponent {
       this.scope();
       this.itemId();
       this.queryParams();
-      if (this.mine) this.user();
+      if (this.mine) {
+        this.user();
+        this.datatugUser?.();
+        this.auth();
+      }
       untracked(() => void this.load());
     });
   }
@@ -695,67 +704,84 @@ export class WorkPageComponent {
     current: () => boolean,
   ): Promise<void> {
     const state = this.user();
-    if (!state?.record) return;
-    const spaces = Object.keys(state.record.spaces ?? {});
+    const userIndex = this.datatugUser?.();
+    const actor = this.actor();
+    if (
+      this.auth()?.status !== 'authenticated' ||
+      teamMembershipStatus(state) !== 'ready' ||
+      state?.user?.uid !== actor ||
+      teamMembershipStatus(userIndex) !== 'ready' ||
+      userIndex?.user?.uid !== actor
+    )
+      return;
     const failures: string[] = [];
     const all: WorkItem[] = [];
     const people: WorkMember[] = [];
     let covered = 0;
-    for (const spaceID of spaces) {
-      if (signal.aborted) return;
+    const projects = new Map<string, IProjectRef>();
+    const add = (ref: IProjectRef) => {
+      if (isSharedProjectRef(ref))
+        projects.set(projectRefToString(ref) || '', ref);
+    };
+    allUserProjectsAsFlatList(userIndex.record?.datatug?.stores).forEach(
+      (project) => add(project.ref),
+    );
+    // Discover references only, never raw native project documents or content from list-only associations.
+    for (const team of businessTeams(state?.record?.spaces)) {
+      if (!current()) return;
       try {
-        const projects = await getDocs(
-          query(
-            collection(
-              this.firestore,
-              'spaces',
-              spaceID,
-              'ext',
-              'datatug',
-              'projects',
-            ),
-            limit(101),
-          ),
+        const teamsApi = this.teamsApi;
+        if (!teamsApi) return;
+        const listing = await firstValueFrom(
+          teamsApi
+            .teamProjects(actor, team.id)
+            .pipe(takeUntil(fromEvent(signal, 'abort'))),
         );
-        if (projects.docs.length > 100)
-          failures.push(
-            'A Space contains more than 100 projects. Open it directly to see additional work.',
-          );
-        for (const project of projects.docs.slice(0, 100)) {
-          if (signal.aborted) return;
-          try {
-            let cursor: string | undefined;
-            let pages = 0;
-            do {
-              const page = await this.api.list(
-                { spaceID, projectID: project.id },
-                { ...this.filters(), [this.myRole()]: this.actor(), cursor },
-                signal,
-              );
-              all.push(...page.items);
-              people.push(...page.members);
-              cursor = page.nextCursor;
-              pages++;
-              if (pages >= 20 && page.hasMore) {
-                failures.push(
-                  'One project has more results. Open project Work to continue.',
-                );
-                break;
-              }
-            } while (cursor);
-            covered++;
-          } catch {
-            for (let i = all.length - 1; i >= 0; i--) {
-              if (all[i].spaceID === spaceID && all[i].projectID === project.id)
-                all.splice(i, 1);
-            }
-            failures.push(
-              'Work in one discovered project could not be loaded. Its data is not shown.',
-            );
-          }
-        }
+        if (!current()) return;
+        listing.projects
+          .filter((project) => !project.accessRequired)
+          .forEach((project) => add(project.ref));
       } catch {
-        failures.push('Projects in one of your Spaces could not be listed.');
+        if (!current()) return;
+        failures.push(
+          'Projects in one of your teams could not be listed. Its work is not shown.',
+        );
+      }
+    }
+    for (const ref of projects.values()) {
+      if (!current() || !ref.spaceID) return;
+      const spaceID = ref.spaceID,
+        projectID = ref.projectId;
+      try {
+        let cursor: string | undefined;
+        let pages = 0;
+        do {
+          const page = await this.api.list(
+            { spaceID, projectID },
+            { ...this.filters(), [this.myRole()]: actor, cursor },
+            signal,
+          );
+          if (!current()) return;
+          all.push(...page.items);
+          people.push(...page.members);
+          cursor = page.nextCursor;
+          pages++;
+          if (pages >= 20 && page.hasMore) {
+            failures.push(
+              'One project has more results. Open project Work to continue.',
+            );
+            break;
+          }
+        } while (cursor);
+        covered++;
+      } catch (error) {
+        if (!current()) return;
+        for (let i = all.length - 1; i >= 0; i--)
+          if (all[i].spaceID === spaceID && all[i].projectID === projectID)
+            all.splice(i, 1);
+        failures.push(
+          'Work in one discovered project is unavailable. ' + workError(error),
+        );
       }
     }
     if (current()) {

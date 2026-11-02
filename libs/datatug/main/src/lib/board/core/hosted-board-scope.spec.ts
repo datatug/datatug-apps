@@ -301,9 +301,6 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
     const { SharedProjectSummaryService } = await import(
       '../../services/project/shared-project-summary.service'
     );
-    const { DatatugStoreFirestoreService } = await import(
-      '../../services/repo/datatug-store.service.firestore'
-    );
     const auth = new BehaviorSubject<unknown>({
       status: 'authenticated',
       user: { uid: 'owner' },
@@ -317,7 +314,7 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
     };
     // The first read answers at once; later reads (a token refresh, another user) stay open until the test answers.
     const reads: Subject<unknown>[] = [];
-    const firestore = vi.fn(() => {
+    const backend = vi.fn(() => {
       const read =
         reads.length === 0
           ? new BehaviorSubject<unknown>(summary)
@@ -331,7 +328,7 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
     };
     const queryApi = {
       capabilities: vi.fn(() => of({ queryRead: true, querySave: true })),
-      summary: vi.fn(() => throwError(() => ({ status: 500 }))),
+      summary: backend,
     };
     await TestBed.configureTestingModule({
       imports: [ScopeHost],
@@ -357,10 +354,6 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
         { provide: SneatAuthStateService, useValue: { authState: auth } },
         { provide: AgentContextService, useValue: {} },
         { provide: DetectiveClientService, useValue: { state: vi.fn() } },
-        {
-          provide: DatatugStoreFirestoreService,
-          useValue: { getSharedProjectSummary: firestore },
-        },
         { provide: ProjectEnvironmentStateService, useValue: environmentState },
         { provide: ProjectQueryApiService, useValue: queryApi },
       ],

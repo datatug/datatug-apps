@@ -91,6 +91,16 @@ export const datatugRoutes: Routes = [
       ),
   },
 
+  {
+    path: 'team/:teamId',
+    loadComponent: () =>
+      import('../teams/team-page.component').then((m) => m.TeamPageComponent),
+  },
+  {
+    path: 'teams',
+    loadComponent: () =>
+      import('../teams/teams-page.component').then((m) => m.TeamsPageComponent),
+  },
   // The public story direct-entry address. An exact immutable alias replaces
   // itself with its native canonical chapter address; it never floats a pin.
   ...walkthroughStoryEntryRoutes,
@@ -231,6 +241,8 @@ export const datatugRoutes: Routes = [
         (segments.length === 6 ||
           (segments.length === 7 &&
             [
+              'teams',
+              'menu',
               'overview',
               'items',
               'archived',
@@ -251,6 +263,11 @@ export const datatugRoutes: Routes = [
               'card',
               'meanings',
             ].includes(segments[6].path)) ||
+          (segments.length === 8 && segments[6].path === 'teams' && segments[7].path === 'access') ||
+          (segments.length === 9 &&
+            segments[6].path === 'menu' &&
+            segments[7].path === 'teams' &&
+            segments[8].path === 'access') ||
           (segments.length === 8 &&
             segments[6].path === 'access' &&
             /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
@@ -420,6 +437,33 @@ export const datatugRoutes: Routes = [
         loadComponent: () =>
           import('../pages/signed-in/environments/environments-page.component').then(
             (m) => m.EnvironmentsPageComponent,
+          ),
+      },
+      {
+        // Compatibility for the former project Teams access page address.
+        path: 'teams/access',
+        loadComponent: () =>
+          import('../teams/project-space-access-page.component').then(
+            (m) => m.ProjectSpaceAccessPageComponent,
+          ),
+      },
+      {
+        path: 'teams',
+        pathMatch: 'full',
+        redirectTo: 'menu',
+      },
+      {
+        path: 'menu/teams/access',
+        loadComponent: () =>
+          import('../teams/project-space-access-page.component').then(
+            (m) => m.ProjectSpaceAccessPageComponent,
+          ),
+      },
+      {
+        path: 'menu',
+        loadComponent: () =>
+          import('../teams/project-menu-page.component').then(
+            (m) => m.ProjectMenuPageComponent,
           ),
       },
       {
