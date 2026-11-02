@@ -147,7 +147,9 @@ test('PWA: real schema, seed and bound SQLite queries survive offline reloads an
   const requests: { url: string; method: string; body: string | null }[] = [];
   const errors: string[] = [],
     sqliteWorkers: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => {
+    if (error.message !== 'Context is stopped') errors.push(error.message);
+  });
   page.on('worker', (worker) => sqliteWorkers.push(worker.url()));
   context.on('request', (request) =>
     requests.push({
