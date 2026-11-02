@@ -131,12 +131,20 @@ describe('IncidentListPageComponent', () => {
           },
         },
         { provide: ProjectLifecycleService, useValue: { manage } },
-        { provide: ProjectQueryApiService, useValue: {
-          agentInfo: () => of({version: '0.133.0', principal: {id: 'reader', roles: [], groups: []},
-            securityContextId: securityContextId(), projects: [{id: 'billing'}],
-            capabilities: {protectedQueries: true, opaqueReadOnly: false}}),
-          lifecycleCatalog: () => throwError(() => ({status: 403})),
-        } },
+        {
+          provide: ProjectQueryApiService,
+          useValue: {
+            agentInfo: () =>
+              of({
+                version: '0.133.0',
+                principal: { id: 'reader', roles: [], groups: [] },
+                securityContextId: securityContextId(),
+                projects: [{ id: 'billing' }],
+                capabilities: { protectedQueries: true, opaqueReadOnly: false },
+              }),
+            lifecycleCatalog: () => throwError(() => ({ status: 403 })),
+          },
+        },
         { provide: IncidentClientService, useValue: { list: listSpy } },
         {
           provide: SneatAuthStateService,
@@ -188,7 +196,9 @@ describe('IncidentListPageComponent', () => {
       'ion-button[title="Manage Incident"]',
     ) as HTMLElement;
     expect(button).toBeTruthy();
-    expect(button.shadowRoot?.querySelector('button')?.getAttribute('aria-label')).toBe('Manage Incident');
+    expect(
+      button.shadowRoot?.querySelector('button')?.getAttribute('aria-label'),
+    ).toBe('Manage Incident');
     expect(button.closest('a')).toBeNull();
     const navigation = vi.spyOn(TestBed.inject(Router), 'navigateByUrl');
     button.click();
@@ -200,17 +210,151 @@ describe('IncidentListPageComponent', () => {
       saved.title,
       expect.objectContaining({
         environment: 'prod',
-        unavailableReason: expect.stringContaining('DataTug cannot verify ownership in the selected project'),
+        unavailableReason: expect.stringContaining(
+          'DataTug cannot verify ownership in the selected project',
+        ),
         scopeCurrent: expect.any(Function),
       }),
     );
     const options = manage.mock.calls.at(-1)?.[3];
-    expect(options?.unavailableReason).toContain('Archive, Delete and Restore are unavailable');
+    expect(options?.unavailableReason).toContain(
+      'Archive, Delete and Restore are unavailable',
+    );
     const current = options?.scopeCurrent;
     expect(current()).toBe(true);
     securityContextId.set('ctx-new');
     expect(current()).toBe(false);
   });
+  it('keeps a pending native Manage admission across an equivalent navigation summary', async () => {
+    fixture.destroy();
+    TestBed.resetTestingModule();
+    manage.mockClear();
+    const query = {
+      agent: 'localhost:8989',
+      storeId: 'ops',
+      project: 'billing',
+      environment: 'prod',
+    };
+    await render(
+      query,
+      '/store/localhost:8989/project/billing/incidents?agent=localhost:8989&storeId=ops&project=billing&environment=prod',
+    );
+    const saved = incident('ops', 'INC-1', 'Stable owned Incident');
+    listResult$.next({ kind: 'ok', data: [saved] });
+    await fixture.whenStable();
+    const catalog = {
+      revision: 'r1',
+      complete: false,
+      archiveSupported: true,
+      items: [
+        {
+          ref: { kind: 'incident' as const, id: 'ops/INC-1' },
+          archived: false,
+        },
+      ],
+    };
+    const active = new Subject<typeof catalog>(),
+      archived = new Subject<typeof catalog>();
+    const api = TestBed.inject(ProjectQueryApiService);
+    const readCatalog = vi
+      .spyOn(api, 'lifecycleCatalog')
+      .mockImplementation((_ref, includeArchived) =>
+        includeArchived ? archived : active,
+      );
+    const button = fixture.nativeElement.querySelector(
+      'ion-button[title="Manage Incident"]',
+    ) as HTMLElement;
+    expect(button).toBeTruthy();
+    button.click();
+    await vi.waitFor(() => expect(readCatalog).toHaveBeenCalledTimes(2));
+    // Registry/menu refresh changes the navigation container, not the complete URL-owned request scope.
+    project$.next({ ref: { storeId: 'localhost:8989', projectId: 'billing' } });
+    await fixture.whenStable();
+    active.next(catalog);
+    active.complete();
+    archived.next({ ...catalog, items: [] });
+    archived.complete();
+    await fixture.whenStable();
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(
+      fixture.nativeElement.querySelector(
+        'ion-button[title="Manage Incident"]',
+      ),
+    ).toBe(button);
+    await vi.waitFor(() =>
+      expect(manage).toHaveBeenCalledWith(
+        { storeId: 'localhost:8989', projectId: 'billing' },
+        { kind: 'incident', id: 'ops/INC-1' },
+        saved.title,
+        expect.objectContaining({
+          environment: 'prod',
+          unavailableReason: undefined,
+          scopeCurrent: expect.any(Function),
+        }),
+      ),
+    );
+    expect(manage.mock.calls.at(-1)?.[3].scopeCurrent()).toBe(true);
+  });
+
+  it.each(['agent', 'storeId', 'project', 'environment', 'security'] as const)(
+    'still rejects pending native Manage after a real %s scope change',
+    async (changed) => {
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      manage.mockClear();
+      const query = {
+        agent: 'localhost:8989',
+        storeId: 'ops',
+        project: 'billing',
+        environment: 'prod',
+      };
+      await render(
+        query,
+        '/store/localhost:8989/project/billing/incidents?agent=localhost:8989&storeId=ops&project=billing&environment=prod',
+      );
+      const saved = incident('ops', 'INC-1', 'Held original Incident');
+      listResult$.next({ kind: 'ok', data: [saved] });
+      await fixture.whenStable();
+      const catalog = {
+        revision: 'r1',
+        complete: false,
+        archiveSupported: true,
+        items: [
+          {
+            ref: { kind: 'incident' as const, id: 'ops/INC-1' },
+            archived: false,
+          },
+        ],
+      };
+      const active = new Subject<typeof catalog>(),
+        archived = new Subject<typeof catalog>();
+      const reads = vi
+        .spyOn(TestBed.inject(ProjectQueryApiService), 'lifecycleCatalog')
+        .mockImplementation((_ref, includeArchived) =>
+          includeArchived ? archived : active,
+        );
+      const button = fixture.nativeElement.querySelector(
+        'ion-button[title="Manage Incident"]',
+      ) as HTMLElement;
+      expect(button).toBeTruthy();
+      button.click();
+      await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+      if (changed === 'security') securityContextId.set('ctx-next');
+      else
+        queryParamMap$.next(
+          convertToParamMap({ ...query, [changed]: 'different' }),
+        );
+      await fixture.whenStable();
+      active.next(catalog);
+      active.complete();
+      archived.next({ ...catalog, items: [] });
+      archived.complete();
+      await fixture.whenStable();
+      expect(listSpy).toHaveBeenCalledTimes(2);
+      expect(manage).not.toHaveBeenCalled();
+    },
+  );
+
   it('never inherits project management on the global Incident list from ambient scope', async () => {
     manage.mockClear();
     selectScope();

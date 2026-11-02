@@ -13,7 +13,14 @@ import {
   InvestigationContextService,
   type ContextScope,
 } from '@sneat/datatug-semantic';
-import { BehaviorSubject, defer, Observable, of, Subject, throwError } from 'rxjs';
+import {
+  BehaviorSubject,
+  defer,
+  Observable,
+  of,
+  Subject,
+  throwError,
+} from 'rxjs';
 import type { Mock } from 'vitest';
 import { IncidentDetailPageComponent } from './incident-detail-page.component';
 import { IncidentClientService } from '../../../incidents/incident-client.service';
@@ -179,12 +186,20 @@ describe('IncidentDetailPageComponent', () => {
           },
         },
         { provide: ProjectLifecycleService, useValue: { manage } },
-        { provide: ProjectQueryApiService, useValue: {
-          agentInfo: () => of({version: '0.133.0', principal: {id: 'reader', roles: [], groups: []},
-            securityContextId: securityContextId(), projects: [{id: 'billing'}],
-            capabilities: {protectedQueries: true, opaqueReadOnly: false}}),
-          lifecycleCatalog: () => throwError(() => ({status: 403})),
-        } },
+        {
+          provide: ProjectQueryApiService,
+          useValue: {
+            agentInfo: () =>
+              of({
+                version: '0.133.0',
+                principal: { id: 'reader', roles: [], groups: [] },
+                securityContextId: securityContextId(),
+                projects: [{ id: 'billing' }],
+                capabilities: { protectedQueries: true, opaqueReadOnly: false },
+              }),
+            lifecycleCatalog: () => throwError(() => ({ status: 403 })),
+          },
+        },
         {
           provide: IncidentClientService,
           useValue: { get: getSpy, events: eventsSpy, append: appendSpy },
@@ -220,7 +235,9 @@ describe('IncidentDetailPageComponent', () => {
       'ion-button[title="Manage Incident"]',
     ) as HTMLElement;
     expect(button).toBeTruthy();
-    expect(button.shadowRoot?.querySelector('button')?.getAttribute('aria-label')).toBe('Manage Incident');
+    expect(
+      button.shadowRoot?.querySelector('button')?.getAttribute('aria-label'),
+    ).toBe('Manage Incident');
     button.click();
     await fixture.whenStable();
     expect(manage).toHaveBeenCalledWith(
@@ -236,6 +253,73 @@ describe('IncidentDetailPageComponent', () => {
     paramMap$.next(convertToParamMap({ storeId: 'ops', incidentId: 'INC-2' }));
     expect(current()).toBe(false);
   });
+  it('keeps a pending cold detail Manage admission across an equivalent navigation summary', async () => {
+    fixture.destroy();
+    TestBed.resetTestingModule();
+    manage.mockClear();
+    const projection = new Subject<IncidentApiResult<IncidentDetail>>();
+    await render(
+      { storeId: 'ops', incidentId: 'INC-1' },
+      { agent: 'url-agent:8989', project: 'billing', environment: 'prod' },
+      projection,
+      of({ kind: 'ok', data: [] }),
+      '/store/url-agent:8989/project/billing/incidents/ops/INC-1?agent=url-agent:8989&project=billing&environment=prod',
+    );
+    const saved = incident('Stable cold Incident');
+    projection.next({ kind: 'ok', data: saved });
+    await fixture.whenStable();
+    const catalog = {
+      revision: 'r1',
+      complete: false,
+      archiveSupported: true,
+      items: [
+        { ref: { kind: 'incident' as const, id: 'ops/INC-1' }, archived: true },
+      ],
+    };
+    const active = new Subject<typeof catalog>(),
+      archived = new Subject<typeof catalog>();
+    const reads = vi
+      .spyOn(TestBed.inject(ProjectQueryApiService), 'lifecycleCatalog')
+      .mockImplementation((_ref, includeArchived) =>
+        includeArchived ? archived : active,
+      );
+    const button = fixture.nativeElement.querySelector(
+      'ion-button[title="Manage Incident"]',
+    ) as HTMLElement;
+    expect(button).toBeTruthy();
+    button.click();
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+    navProject$.next({
+      ref: { storeId: 'url-agent:8989', projectId: 'billing' },
+    });
+    await fixture.whenStable();
+    active.next({ ...catalog, items: [] });
+    active.complete();
+    archived.next(catalog);
+    archived.complete();
+    await fixture.whenStable();
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(eventsSpy).toHaveBeenCalledTimes(1);
+    expect(
+      fixture.nativeElement.querySelector(
+        'ion-button[title="Manage Incident"]',
+      ),
+    ).toBe(button);
+    await vi.waitFor(() =>
+      expect(manage).toHaveBeenCalledWith(
+        { storeId: 'url-agent:8989', projectId: 'billing' },
+        { kind: 'incident', id: 'ops/INC-1' },
+        saved.title,
+        expect.objectContaining({
+          environment: 'prod',
+          unavailableReason: undefined,
+          scopeCurrent: expect.any(Function),
+        }),
+      ),
+    );
+    expect(manage.mock.calls.at(-1)?.[3].scopeCurrent()).toBe(true);
+  });
+
   it('does not turn a global loaded Incident or a mismatched returned ref into a project lifecycle target', async () => {
     manage.mockClear();
     await render(
