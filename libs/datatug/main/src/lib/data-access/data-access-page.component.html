@@ -57,17 +57,29 @@
             </p>
             <p>{{ settings.connection.fingerprint.database }}</p>
             <p>
-              {{
-                settings.protection.readPosture === 'none'
-                  ? 'Reading requires approved access.'
-                  : 'Reading is available under the connection policy.'
-              }}
+              @switch (settings.protection.readPosture) {
+                @case ('exact-v1') {
+                  Read access is limited to specific tables.
+                }
+                @case ('none') {
+                  Reading requires approved access.
+                }
+                @case ('all') {
+                  Reading is available under the connection policy.
+                }
+              }
             </p>
           </ion-card-content>
         }
       </ion-card>
       @if (protection(); as settings) {
-        @if (!creating() && !grantId() && settings.canConfigure) {
+        @if (
+          !creating() &&
+          !grantId() &&
+          settings.canConfigure &&
+          (settings.protection.readPosture === 'all' ||
+            settings.protection.readPosture === 'none')
+        ) {
           <ion-card>
             <ion-item-divider color="light"
               ><ion-label

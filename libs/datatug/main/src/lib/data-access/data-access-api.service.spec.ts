@@ -8,7 +8,7 @@ import {
   accessProjectFixture,
   accessProtectionFixture,
 } from './data-access.spec-helper';
-import { AccessRequest } from './data-access.models';
+import { AccessRequest, AccessResolution } from './data-access.models';
 
 describe('DataAccessApiService', () => {
   let service: DataAccessApiService;
@@ -47,6 +47,76 @@ describe('DataAccessApiService', () => {
       ),
     ).rejects.toThrow('did not match');
   });
+  it.each(['all', 'none', 'exact-v1'] as const)(
+    'accepts the supported %s response posture without changing it',
+    async (readPosture) => {
+      const settings = accessProtectionFixture();
+      const response = {
+        ...settings,
+        protection: { ...settings.protection, readPosture },
+        objectScopes: [accessObjectScopeFixture()],
+      };
+      api.get.mockReturnValue(of(response));
+      await expect(
+        service.protection(
+          accessProjectFixture,
+          'source1',
+          new AbortController().signal,
+        ),
+      ).resolves.toEqual(response);
+      expect(api.post).not.toHaveBeenCalled();
+    },
+  );
+  it('refuses an unknown response posture', async () => {
+    const settings = accessProtectionFixture();
+    api.get.mockReturnValue(
+      of({
+        ...settings,
+        protection: { ...settings.protection, readPosture: 'exact-v2' },
+      }),
+    );
+    await expect(
+      service.protection(
+        accessProjectFixture,
+        'source1',
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('did not match');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+  it.each([
+    { baseline: [{ namespace: 'main', name: 'Customers' }] },
+    { baseline: [] },
+  ])(
+    'retains the exact resolution baseline $baseline',
+    async ({ baseline }) => {
+      const settings = accessProtectionFixture();
+      const subject = accessGrantFixture().grant.subject;
+      const response: AccessResolution = {
+        subject,
+        connection: settings.connection,
+        protection: { ...settings.protection, readPosture: 'exact-v1' },
+        grants: [],
+        serverTime: settings.serverTime,
+        validUntil: '2026-10-30T14:00:30Z',
+        exactRead: {
+          version: 1,
+          subject,
+          connection: settings.connection,
+          baseline,
+        },
+      };
+      api.post.mockReturnValue(of(response));
+      await expect(
+        service.resolve(
+          accessProjectFixture,
+          'source1',
+          'protection1',
+          new AbortController().signal,
+        ),
+      ).resolves.toEqual(response);
+    },
+  );
   it('freezes a request and never retries a mutation under replacement credentials', async () => {
     const response = new Subject<ReturnType<typeof accessGrantFixture>>();
     api.post.mockReturnValue(response);

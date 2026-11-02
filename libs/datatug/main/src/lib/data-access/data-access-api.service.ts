@@ -58,7 +58,7 @@ export class DataAccessApiService {
       value.catalogConnectionId !== connectionId ||
       value.connection.id !== value.protection?.id ||
       !isSharedProjectIdentifier(value.connection.id) ||
-      !['all', 'none'].includes(value.protection.readPosture) ||
+      !['all', 'none', 'exact-v1'].includes(value.protection.readPosture) ||
       ![value.canRequest, value.canApprove, value.canConfigure].every(
         (flag) => typeof flag === 'boolean',
       ) ||

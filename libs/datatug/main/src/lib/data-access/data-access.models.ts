@@ -64,7 +64,7 @@ export interface AccessGrantView {
 export interface AccessProtection {
   readonly id: string;
   readonly name: string;
-  readonly readPosture: 'all' | 'none';
+  readonly readPosture: 'all' | 'none' | 'exact-v1';
   readonly readOnly: boolean;
   readonly revision: number;
 }
@@ -108,4 +108,12 @@ export interface AccessResolution {
   readonly grants: readonly AccessGrant[];
   readonly serverTime: string;
   readonly validUntil: string;
+  readonly exactRead?: AccessExactReadPolicy;
+}
+/** Positive standing scope only; requestable tables are a separate catalog. */
+export interface AccessExactReadPolicy {
+  readonly version: 1;
+  readonly subject: AccessSubject;
+  readonly connection: AccessConnection;
+  readonly baseline: readonly AccessObject[];
 }

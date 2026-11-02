@@ -6,7 +6,8 @@ import {
   Router,
 } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { BehaviorSubject, Subject } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, of, Subject } from 'rxjs';
+import { DatatugApiService } from '../services/base/datatug-api.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 import { DataAccessApiService } from './data-access-api.service';
 import { DataAccessPageComponent } from './data-access-page.component';
@@ -114,6 +115,112 @@ describe('Data access page', () => {
       'Open data access from a Space project.',
     );
   });
+
+  it('renders a delayed exact policy without enabling the legacy settings form', async () => {
+    const response = new Subject<ReturnType<typeof accessProtectionFixture>>();
+    api.protection.mockImplementation(() => firstValueFrom(response));
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Loading…');
+    catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+    catalog.complete();
+    await Promise.resolve();
+    expect(api.protection).toHaveBeenCalledOnce();
+    const settings = accessProtectionFixture();
+    response.next({
+      ...settings,
+      canConfigure: true,
+      protection: { ...settings.protection, readPosture: 'exact-v1' },
+    });
+    response.complete();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Read access is limited to specific tables.',
+    );
+    expect(fixture.nativeElement.textContent).not.toContain('Loading…');
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Save access settings',
+    );
+    expect(
+      fixture.nativeElement.querySelector('ion-select[label="Reading policy"]'),
+    ).toBeNull();
+    expect(fixture.componentInstance['configuration'].disabled).toBe(true);
+    expect(
+      fixture.componentInstance['protection']()?.protection.readPosture,
+    ).toBe('exact-v1');
+    expect(api.requests).toHaveBeenCalledOnce();
+    expect(api.configure).not.toHaveBeenCalled();
+  });
+
+  it('refuses a programmatic legacy save for an exact policy before HTTP', async () => {
+    const settings = accessProtectionFixture();
+    const transport = {
+      get: vi.fn((endpoint: string) =>
+        of(
+          endpoint === 'datatug/access/protection'
+            ? {
+                ...settings,
+                canConfigure: true,
+                protection: { ...settings.protection, readPosture: 'exact-v1' },
+              }
+            : { grants: [], serverTime: settings.serverTime },
+        ),
+      ),
+      post: vi.fn(),
+    };
+    TestBed.overrideProvider(DatatugApiService, { useValue: transport });
+    TestBed.overrideProvider(DataAccessApiService, {
+      useFactory: () => new DataAccessApiService(),
+    });
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+    catalog.complete();
+    await fixture.whenStable();
+    const page = fixture.componentInstance;
+    expect(page['protection']()?.protection.readPosture).toBe('exact-v1');
+    expect(page['configuration'].disabled).toBe(true);
+    // Neither re-enabling controls nor a legacy value may bypass current policy.
+    page['configuration'].enable();
+    for (const readPosture of ['all', 'none'] as const) {
+      page['configuration'].setValue({
+        readPosture,
+        maxReadSeconds: 300,
+        roles: [],
+      });
+      await page['configure']();
+    }
+    expect(transport.post).not.toHaveBeenCalled();
+  });
+
+  it.each(['all', 'none'] as const)(
+    'keeps the legacy %s settings controls available to an owner',
+    async (readPosture) => {
+      const settings = accessProtectionFixture();
+      api.protection.mockResolvedValue({
+        ...settings,
+        canConfigure: true,
+        protection: { ...settings.protection, readPosture },
+      });
+      const fixture = TestBed.createComponent(DataAccessPageComponent);
+      fixture.detectChanges();
+      catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+      catalog.complete();
+      await fixture.whenStable();
+      expect(fixture.nativeElement.textContent).toContain(
+        'Save access settings',
+      );
+      expect(
+        fixture.nativeElement.querySelector(
+          'ion-select[label="Reading policy"]',
+        ),
+      ).not.toBeNull();
+      expect(fixture.componentInstance['configuration'].enabled).toBe(true);
+      expect(
+        fixture.componentInstance['configuration'].controls.readPosture.value,
+      ).toBe(readPosture);
+    },
+  );
 
   it('re-fetches a cold detail address and repaints an asynchronous response without manual detection', async () => {
     params.next(

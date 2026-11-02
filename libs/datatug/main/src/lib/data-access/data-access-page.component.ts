@@ -405,6 +405,8 @@ export class DataAccessPageComponent {
       this.busy() ||
       this.loading() ||
       !settings?.canConfigure ||
+      (settings.protection.readPosture !== 'all' &&
+        settings.protection.readPosture !== 'none') ||
       this.configuration.invalid ||
       !settings.durationChoicesSeconds.includes(change.maxReadSeconds) ||
       change.roles.some((role) => !settings.roleChoices.includes(role))
@@ -618,11 +620,17 @@ export class DataAccessPageComponent {
         }
         this.scopeRestored.set(true);
       }
-      this.configuration.setValue({
-        readPosture: protection.protection.readPosture,
-        maxReadSeconds: protection.maxReadSeconds,
-        roles: protection.delegations.map((delegation) => delegation.roleId),
-      });
+      const readPosture = protection.protection.readPosture;
+      if (readPosture === 'all' || readPosture === 'none') {
+        this.configuration.setValue({
+          readPosture,
+          maxReadSeconds: protection.maxReadSeconds,
+          roles: protection.delegations.map((delegation) => delegation.roleId),
+        });
+        this.configuration.enable({ emitEvent: false });
+      } else {
+        this.configuration.disable({ emitEvent: false });
+      }
       if (
         !protection.durationChoicesSeconds.includes(
           this.form.controls.duration.value,
