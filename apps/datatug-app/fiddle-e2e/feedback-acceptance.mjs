@@ -184,6 +184,8 @@ export async function feedbackAcceptance(
     await negativeContext.close();
   }
   const context = await browser.newContext({
+    // Candidate URL routing must own every asset request; service workers bypass context.route.
+    serviceWorkers: 'block',
     viewport: { width: 390, height: 664 },
     colorScheme: 'dark',
     locale: 'en-IE',
