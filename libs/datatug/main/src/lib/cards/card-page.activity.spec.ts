@@ -48,6 +48,8 @@ const saved: ProjectCard = {
 
 interface CardActivityProbe {
   readonly previewCard: WritableSignal<ProjectCard | undefined>;
+  previewValues(): Record<string, unknown>;
+  onJson(text: string): void;
   previewValuesEntered(values: Record<string, unknown>): void;
   previewLookupPicked(id: string, pick: ParameterLookupPick): void;
   setPreviewText(id: string, text: string, commit?: boolean): void;
@@ -69,6 +71,7 @@ describe('CardPage product activity publications', () => {
   async function mount(
     options: {
       readonly getCard?: () => unknown;
+      readonly isNew?: boolean;
       readonly authState?: BehaviorSubject<TestAuthState>;
     } = {},
   ): Promise<{
@@ -90,7 +93,8 @@ describe('CardPage product activity publications', () => {
         user: { uid: 'sarah' },
       });
     const harness = configureCardsPage(CardPageComponent, {
-      params: { cardId: saved.id },
+      params: options.isNew ? {} : { cardId: saved.id },
+      data: { newCard: options.isNew === true },
       service: { getCard: vi.fn(options.getCard ?? (() => of(saved))) },
       extraProviders: [
         {
@@ -115,7 +119,7 @@ describe('CardPage product activity publications', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const probe = fixture.componentInstance as unknown as CardActivityProbe;
-    if (options.getCard === undefined) {
+    if (options.getCard === undefined && !options.isNew) {
       // The preview follows the debounced form; the card is already valid.
       await vi.waitFor(() => expect(probe.previewCard()).toBeTruthy());
       // The debounce timer sets the preview signal before the zoneless
@@ -139,6 +143,50 @@ describe('CardPage product activity publications', () => {
     };
   }
 
+  it.each(['boolean', 'bit'])(
+    'keeps unsaved new-card %s preview choices local and publishes no saved-card activity',
+    async (type) => {
+      const { probe, fixture, seen, route } = await mount({ isNew: true });
+      expect(fixture.componentInstance.isNew).toBe(true);
+      expect(
+        (route.paramMap.value as { get(name: string): string | null }).get(
+          'cardId',
+        ),
+      ).toBeNull();
+      const idField = fixture.nativeElement.querySelector(
+        '[data-field="id"]',
+      ) as HTMLElement;
+      idField.dispatchEvent(
+        new CustomEvent('ionInput', { detail: { value: 'unsaved-choice' } }),
+      );
+      await fixture.whenStable();
+      probe.onJson(
+        JSON.stringify({
+          ...saved,
+          id: 'unsaved-choice',
+          parameters: [{ id: 'active', type, isRequired: true }],
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(
+          fixture.nativeElement.querySelector(
+            'ion-select[data-preview="active"]',
+          ),
+        ).not.toBeNull(),
+      );
+      await fixture.whenStable();
+      const select = fixture.nativeElement.querySelector(
+        'ion-select[data-preview="active"]',
+      ) as HTMLElement;
+      select.dispatchEvent(new Event('pointerdown'));
+      select.dispatchEvent(
+        new CustomEvent('ionChange', { detail: { value: 'false' } }),
+      );
+      await fixture.whenStable();
+      expect(probe.previewValues()['active']).toBe(false);
+      expect(seen).toEqual([]);
+    },
+  );
   it('publishes route.loaded once after the saved card data settles', async () => {
     const { seen } = await mount();
     expect(seen).toEqual([

@@ -749,6 +749,162 @@ describe('CardPageComponent', () => {
 
   describe('preview', () => {
     it.each(['boolean', 'bit'])(
+      'accepts typed %s choices on the actual unsaved new-card route without a saved route ID',
+      async (type) => {
+        TestBed.overrideComponent(ProjectCardViewComponent, {
+          remove: {
+            imports: [BoardCardComponent, ParameterLookupButtonComponent],
+          },
+          add: { imports: [BoardRendererStub, PreviewLookupStub] },
+        });
+        await create({
+          data: { newCard: true },
+          params: {},
+          imports: [
+            CardParametersEditorComponent,
+            CardWidgetEditorComponent,
+            ProjectCardViewComponent,
+          ],
+        });
+        field('id').dispatchEvent(
+          new CustomEvent('ionInput', { detail: { value: 'unsaved-preview' } }),
+        );
+        await fixture.whenStable();
+        const draft: ProjectCard = {
+          ...saved,
+          id: 'unsaved-preview',
+          parameters: [
+            {
+              id: 'required',
+              title: 'Required choice',
+              type,
+              isRequired: true,
+            },
+          ],
+        };
+        (
+          fixture.componentInstance as unknown as { onJson(text: string): void }
+        ).onJson(JSON.stringify(draft));
+        await settleTimers();
+        expect(fixture.componentInstance.isNew).toBe(true);
+        expect(
+          (
+            harness.route.paramMap.value as { get(name: string): string | null }
+          ).get('cardId'),
+        ).toBeNull();
+        const view = fixture.debugElement.query(
+          By.directive(ProjectCardViewComponent),
+        ).componentInstance as ProjectCardViewComponent;
+        expect(view.card().id).toBe('unsaved-preview');
+        const renderer = () =>
+          fixture.debugElement.query(By.directive(BoardRendererStub));
+        expect(renderer()).toBeNull();
+        for (const value of ['false', 'true', '']) {
+          const select = q('ion-select[data-preview="required"]');
+          select.dispatchEvent(new Event('pointerdown'));
+          select.dispatchEvent(
+            new CustomEvent('ionChange', { detail: { value } }),
+          );
+          await fixture.whenStable();
+          if (value === '') {
+            expect(view.parameterValues()).not.toHaveProperty('required');
+            expect(renderer()).toBeNull();
+          } else {
+            expect(view.parameterValues()['required']).toBe(value === 'true');
+            expect(renderer()).not.toBeNull();
+          }
+        }
+      },
+    );
+    it.each([
+      'draft',
+      'parameter',
+      'route',
+      'actor',
+      'credential',
+      'ref',
+      'visit',
+      'node',
+    ])(
+      'refuses a new-card Boolean overlay after its %s origin changes',
+      async (change) => {
+        TestBed.overrideComponent(ProjectCardViewComponent, {
+          remove: {
+            imports: [BoardCardComponent, ParameterLookupButtonComponent],
+          },
+          add: { imports: [BoardRendererStub, PreviewLookupStub] },
+        });
+        const auth = new BehaviorSubject({
+          status: 'authenticated',
+          user: { uid: 'alice' },
+        });
+        await create({
+          data: { newCard: true },
+          params: {},
+          imports: [
+            CardParametersEditorComponent,
+            CardWidgetEditorComponent,
+            ProjectCardViewComponent,
+          ],
+          extraProviders: [
+            { provide: SneatAuthStateService, useValue: { authState: auth } },
+          ],
+        });
+        field('id').dispatchEvent(
+          new CustomEvent('ionInput', { detail: { value: 'unsaved-preview' } }),
+        );
+        await fixture.whenStable();
+        const draft: ProjectCard = {
+          ...saved,
+          id: 'unsaved-preview',
+          parameters: [{ id: 'required', type: 'boolean', isRequired: true }],
+        };
+        const owner = fixture.componentInstance as unknown as {
+          onJson(text: string): void;
+          ionViewWillLeave(): void;
+          ionViewWillEnter(): void;
+        };
+        owner.onJson(JSON.stringify(draft));
+        await settleTimers();
+        const view = fixture.debugElement.query(
+          By.directive(ProjectCardViewComponent),
+        ).componentInstance as ProjectCardViewComponent;
+        const select = q('ion-select[data-preview="required"]');
+        select.dispatchEvent(new Event('pointerdown'));
+        if (change === 'draft')
+          owner.onJson(
+            JSON.stringify({ ...draft, title: 'Replacement draft' }),
+          );
+        else if (change === 'parameter')
+          owner.onJson(
+            JSON.stringify({
+              ...draft,
+              parameters: [
+                { id: 'required', type: 'string', isRequired: true },
+              ],
+            }),
+          );
+        else if (change === 'route')
+          harness.route.paramMap.next(convertToParamMap({ cardId: 'another' }));
+        else if (change === 'actor' || change === 'credential')
+          auth.next({
+            status: 'authenticated',
+            user: { uid: change === 'actor' ? 'bob' : 'alice' },
+          });
+        else if (change === 'ref')
+          harness.project.next({ ref: { ...demoRef, projectId: 'other' } });
+        else if (change === 'visit') {
+          owner.ionViewWillLeave();
+          owner.ionViewWillEnter();
+        } else select.remove();
+        select.dispatchEvent(
+          new CustomEvent('ionChange', { detail: { value: 'false' } }),
+        );
+        await fixture.whenStable();
+        expect(view.parameterValues()).not.toHaveProperty('required');
+      },
+    );
+    it.each(['boolean', 'bit'])(
       'keeps one typed tri-state owner for %s and preserves false, defaults and missing values',
       async (type) => {
         TestBed.overrideComponent(ProjectCardViewComponent, {

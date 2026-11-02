@@ -138,6 +138,18 @@ interface PreviewDraftStamp {
   readonly visit: number;
 }
 
+/** A visible preview edit is not evidence that a card has been saved. */
+interface PreviewInputOwnerStamp {
+  readonly identity: string;
+  readonly draft: ProjectCard;
+  readonly preview: ProjectCard;
+  readonly parameter: NonNullable<ProjectCard['parameters']>[number];
+  readonly routeCardId: string;
+  readonly loadGeneration: number;
+  readonly visit: number;
+  readonly node?: EventTarget | null;
+}
+
 const PREVIEW_DEBOUNCE_MS = 300;
 
 const errorText = (error: unknown, fallback: string): string =>
@@ -224,7 +236,7 @@ export class CardPageComponent {
   // At most one open select; its origin predates an asynchronous overlay change.
   private readonly previewBooleanStarts = new Map<
     string,
-    Omit<PreviewDraftStamp, 'text'>
+    PreviewInputOwnerStamp
   >();
   private cardAdmission = signal<
     | {
@@ -778,7 +790,11 @@ export class CardPageComponent {
     return param as IParameterDef;
   }
 
-  protected beginPreviewBooleanSelection(id: string, fresh = false): void {
+  protected beginPreviewBooleanSelection(
+    id: string,
+    fresh = false,
+    event?: Event,
+  ): void {
     // pointer/keyboard starts win; their following click must not restamp an old origin.
     if (!fresh && this.previewBooleanStarts.has(id)) return;
     this.previewBooleanStarts.clear();
@@ -788,9 +804,74 @@ export class CardPageComponent {
     const identity = this.publicationIdentity();
     const stamp =
       card?.id && identity
-        ? this.publicationStamp(identity, card.id)
+        ? this.previewInputOwnerStamp(
+            identity,
+            card,
+            parameter,
+            event?.currentTarget,
+          )
         : undefined;
     if (stamp) this.previewBooleanStarts.set(id, stamp);
+  }
+
+  private previewInputOwnerStamp(
+    identity: string,
+    preview: ProjectCard,
+    parameter: NonNullable<ProjectCard['parameters']>[number],
+    node?: EventTarget | null,
+  ): PreviewInputOwnerStamp | undefined {
+    if (!this.publicationVisible() || this.destroyRef.destroyed)
+      return undefined;
+    const draft = this.card(),
+      routeCardId = this.cardId();
+    // A debounced older preview cannot admit an edit for a replacement draft.
+    if (preview !== this.finished() || draft.id !== preview.id)
+      return undefined;
+    if (
+      this.isNew
+        ? routeCardId !== ''
+        : !this.publicationStamp(identity, preview.id)
+    )
+      return undefined;
+    return {
+      identity,
+      draft,
+      preview,
+      parameter,
+      routeCardId,
+      loadGeneration: this.loadGeneration(),
+      visit: this.publicationVisit(),
+      node,
+    };
+  }
+
+  private isPreviewInputOwnerCurrent(
+    stamp: PreviewInputOwnerStamp,
+    event: unknown,
+  ): boolean {
+    if (
+      !this.publicationVisible() ||
+      this.destroyRef.destroyed ||
+      this.publicationIdentity() !== stamp.identity ||
+      this.publicationVisit() !== stamp.visit ||
+      this.loadGeneration() !== stamp.loadGeneration ||
+      this.cardId() !== stamp.routeCardId ||
+      this.card() !== stamp.draft ||
+      this.previewCard() !== stamp.preview ||
+      this.finished() !== stamp.preview ||
+      !stamp.preview.parameters?.includes(stamp.parameter)
+    )
+      return false;
+    if (
+      stamp.node &&
+      ((event as Event | null)?.target !== stamp.node ||
+        (stamp.node instanceof Node && !stamp.node.isConnected))
+    )
+      return false;
+    // Saved input activity retains its separate, stricter admitted-route check.
+    return this.isNew
+      ? stamp.routeCardId === ''
+      : !!this.publicationStamp(stamp.identity, stamp.preview.id);
   }
 
   protected cancelPreviewBooleanSelection(id: string): void {
@@ -806,7 +887,7 @@ export class CardPageComponent {
       !origin ||
       typeof text !== 'string' ||
       !['', 'true', 'false'].includes(text) ||
-      !this.isPublicationStampCurrent(origin)
+      !this.isPreviewInputOwnerCurrent(origin, event)
     )
       return;
     this.setPreviewText(id, text, false);

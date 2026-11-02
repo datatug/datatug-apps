@@ -469,9 +469,11 @@
                     [errorText]="previewInputError()[p.id]"
                     [class.ion-invalid]="!!previewInputError()[p.id]"
                     [class.ion-touched]="true"
-                    (pointerdown)="beginPreviewBooleanSelection(p.id, true)"
-                    (keydown)="beginPreviewBooleanSelection(p.id, true)"
-                    (click)="beginPreviewBooleanSelection(p.id)"
+                    (pointerdown)="
+                      beginPreviewBooleanSelection(p.id, true, $event)
+                    "
+                    (keydown)="beginPreviewBooleanSelection(p.id, true, $event)"
+                    (click)="beginPreviewBooleanSelection(p.id, false, $event)"
                     (ionCancel)="cancelPreviewBooleanSelection(p.id)"
                     (ionChange)="onPreviewBooleanChange(p.id, $event)"
                   >
