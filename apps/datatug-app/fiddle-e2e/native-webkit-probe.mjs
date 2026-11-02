@@ -1,10 +1,15 @@
 /** Disposable Linux probe: verify native core-dependent pools, retaining JIT and Wasm. */
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { webkit } from '@playwright/test';
+import {
+  linuxPressure,
+  assertNoPressure,
+  PressureError,
+} from './linux-pressure.mjs';
 
 if (process.platform !== 'linux')
   throw new Error('Native WebKit probe requires Linux');
@@ -41,49 +46,29 @@ if (process.argv.includes('--child')) {
     numberOfGCMarkers: '2',
     dumpOptions: '2',
   };
-  const pressure = async () => {
-    const values = {};
-    for (const name of ['memory.events', 'pids.events']) {
-      const raw = await readFile('/sys/fs/cgroup/' + name, 'utf8');
-      values[name] = Object.fromEntries(
-        raw
-          .trim()
-          .split('\n')
-          .map((line) => {
-            const match = /^([a-z_]+) (\d+)$/.exec(line);
-            if (!match) throw new Error('Invalid cgroup counter');
-            return [match[1], Number(match[2])];
-          }),
-      );
-    }
-    return values;
-  };
-  const report = {
-    requestedCores: 2,
-    before: await pressure(),
-    blocks: [],
-    passed: false,
-  };
-  const result = await new Promise((done) =>
-    execFile(
-      process.execPath,
-      [fileURLToPath(import.meta.url), '--child'],
-      {
-        env: {
-          ...process.env,
-          WTF_numberOfProcessorCores: '2',
-          JSC_dumpOptions: '2',
-          DEBUG: 'pw:browser',
-        },
-        timeout: 30_000,
-        maxBuffer: 4 * 1024 * 1024,
-        encoding: 'utf8',
-      },
-      (error, stdout, stderr) => done({ error, stdout, stderr }),
-    ),
-  );
-  await writeFile(out + '/native-webkit-probe.stderr', result.stderr);
+  const report = { requestedCores: 2, blocks: [], passed: false };
   try {
+    const monitor = await linuxPressure();
+    report.before = await monitor.sample();
+    const result = await new Promise((done) =>
+      execFile(
+        process.execPath,
+        [fileURLToPath(import.meta.url), '--child'],
+        {
+          env: {
+            ...process.env,
+            WTF_numberOfProcessorCores: '2',
+            JSC_dumpOptions: '2',
+            DEBUG: 'pw:browser',
+          },
+          timeout: 30_000,
+          maxBuffer: 4 * 1024 * 1024,
+          encoding: 'utf8',
+        },
+        (error, stdout, stderr) => done({ error, stdout, stderr }),
+      ),
+    );
+    await writeFile(out + '/native-webkit-probe.stderr', result.stderr);
     if (result.error) throw result.error;
     if (
       /invalid option:|failed to parse WTF_numberOfProcessorCores|INCOHERENT OPTIONS|unknown option/i.test(
@@ -129,14 +114,15 @@ if (process.argv.includes('--child')) {
       throw new Error('JIT/Wasm must remain enabled');
     report.native = JSON.parse(result.stdout.trim());
     if (!report.native.completed) throw new Error('Incomplete probe');
-    report.after = await pressure();
-    for (const [name, counters] of Object.entries(report.after))
-      for (const key of name === 'memory.events'
-        ? ['max', 'oom', 'oom_kill', 'oom_group_kill']
-        : ['max'])
-        if ((counters[key] ?? 0) !== (report.before[name][key] ?? 0))
-          throw new Error('Native probe resource pressure: ' + key);
+    report.after = await monitor.sample();
+    assertNoPressure(report.before, report.after);
     report.passed = true;
+  } catch (error) {
+    report.failure =
+      error instanceof PressureError
+        ? error.diagnostic
+        : { category: 'native-probe-failed' };
+    throw error;
   } finally {
     await writeFile(
       out + '/native-webkit-probe.json',
