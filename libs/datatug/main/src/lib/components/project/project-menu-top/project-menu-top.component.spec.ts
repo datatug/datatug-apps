@@ -78,7 +78,9 @@ describe('ProjectContextMenuComponent', () => {
       ref: { storeId: 'firestore', projectId: 'p', spaceID: 'owner_space' },
     };
     expect(
-      component.projTopLevelPages.some((page) => (page.path as string) === 'teams'),
+      component.projTopLevelPages.some(
+        (page) => (page.path as string) === 'teams',
+      ),
     ).toBe(false);
     expect(component.projectPageUrl('menu')).toBe(
       '/space/owner_space/store/firestore/project/p/menu',

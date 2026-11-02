@@ -176,10 +176,15 @@ export class CloudProjectActionsComponent {
   /** From the user's own project list, so it flips as soon as the API updates the brief. */
   readonly archived = computed(() => !!this.brief()?.archived);
 
-  private readonly actionScope = computed(() => JSON.stringify([
-    this.projectRef(), this.user()?.status, this.user()?.user?.uid,
-    this.brief()?.role, this.archived(),
-  ]));
+  private readonly actionScope = computed(() =>
+    JSON.stringify([
+      this.projectRef(),
+      this.user()?.status,
+      this.user()?.user?.uid,
+      this.brief()?.role,
+      this.archived(),
+    ]),
+  );
 
   private captureScope(): () => boolean {
     const scope = this.actionScope();
@@ -194,8 +199,7 @@ export class CloudProjectActionsComponent {
   private readonly menuSupported = computed(() => {
     const ref = this.projectRef();
     return (
-      !!ref &&
-      (isPersonalCloud(ref) || isSpaceCloud(ref) || isGithub(ref))
+      !!ref && (isPersonalCloud(ref) || isSpaceCloud(ref) || isGithub(ref))
     );
   });
 
@@ -245,7 +249,10 @@ export class CloudProjectActionsComponent {
 
   constructor() {
     addIcons({ ellipsisVertical });
-    effect(() => { this.actionScope(); this.busy.set(false); });
+    effect(() => {
+      this.actionScope();
+      this.busy.set(false);
+    });
   }
 
   protected async openActions(): Promise<void> {
@@ -294,14 +301,18 @@ export class CloudProjectActionsComponent {
       buttons: [
         {
           text: archived ? 'Restore project' : 'Archive project',
-          handler: () => { if (current()) void this.setArchived(!archived, current); },
+          handler: () => {
+            if (current()) void this.setArchived(!archived, current);
+          },
         },
         ...(empty
           ? [
               {
                 text: 'Delete project',
                 role: 'destructive',
-                handler: () => { if (current()) void this.confirmDelete(current); },
+                handler: () => {
+                  if (current()) void this.confirmDelete(current);
+                },
               },
             ]
           : []),
@@ -321,7 +332,9 @@ export class CloudProjectActionsComponent {
         {
           text: 'Delete',
           role: 'destructive',
-          handler: () => { if (current()) void this.delete(current); },
+          handler: () => {
+            if (current()) void this.delete(current);
+          },
         },
       ],
     });
@@ -369,7 +382,9 @@ export class CloudProjectActionsComponent {
       buttons: [
         {
           text: archived ? 'Restore project' : 'Archive project',
-          handler: () => { if (current()) void this.setArchived(!archived, current); },
+          handler: () => {
+            if (current()) void this.setArchived(!archived, current);
+          },
         },
         { text: 'Cancel', role: 'cancel' },
       ],
@@ -377,7 +392,10 @@ export class CloudProjectActionsComponent {
     if (current()) await sheet.present();
   }
 
-  async setArchived(archived: boolean, current = this.captureScope()): Promise<void> {
+  async setArchived(
+    archived: boolean,
+    current = this.captureScope(),
+  ): Promise<void> {
     const ref = this.projectRef();
     if (!current() || this.busy()) return;
     let request: Observable<void>;
@@ -429,7 +447,12 @@ export class CloudProjectActionsComponent {
         'It has saved content, so it cannot be deleted. Archive it instead to set it aside and keep everything.',
       buttons: [
         { text: 'Cancel', role: 'cancel' },
-        { text: 'Archive', handler: () => { if (current()) void this.setArchived(true, current); } },
+        {
+          text: 'Archive',
+          handler: () => {
+            if (current()) void this.setArchived(true, current);
+          },
+        },
       ],
     });
     if (current()) await alert.present();

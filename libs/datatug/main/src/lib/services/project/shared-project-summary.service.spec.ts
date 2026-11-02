@@ -136,9 +136,7 @@ describe('shared metadata backend authority and scope isolation', () => {
     const alice = { uid: 'alice', providerId: 'google.com' };
     let refused = false;
     backend = vi.fn(() =>
-      refused
-        ? throwError(() => ({ status: 403 }))
-        : of(summary('Current')),
+      refused ? throwError(() => ({ status: 403 })) : of(summary('Current')),
     );
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({

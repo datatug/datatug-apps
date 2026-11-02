@@ -263,7 +263,9 @@ export const datatugRoutes: Routes = [
               'card',
               'meanings',
             ].includes(segments[6].path)) ||
-          (segments.length === 8 && segments[6].path === 'teams' && segments[7].path === 'access') ||
+          (segments.length === 8 &&
+            segments[6].path === 'teams' &&
+            segments[7].path === 'access') ||
           (segments.length === 9 &&
             segments[6].path === 'menu' &&
             segments[7].path === 'teams' &&

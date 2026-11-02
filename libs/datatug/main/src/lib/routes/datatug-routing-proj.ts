@@ -111,8 +111,20 @@ export const datatugProjectRoutes: Routes = [
         (m) => m.ProjectMenuPageComponent,
       ),
   },
-  { path: 'graph-source/:connectionId/table/:table', loadComponent: () => import('../codegrapher/graph-source.component').then(m => m.GraphSourceComponent) },
-  { path: 'graph-source/:connectionId', loadComponent: () => import('../codegrapher/graph-source.component').then(m => m.GraphSourceComponent) },
+  {
+    path: 'graph-source/:connectionId/table/:table',
+    loadComponent: () =>
+      import('../codegrapher/graph-source.component').then(
+        (m) => m.GraphSourceComponent,
+      ),
+  },
+  {
+    path: 'graph-source/:connectionId',
+    loadComponent: () =>
+      import('../codegrapher/graph-source.component').then(
+        (m) => m.GraphSourceComponent,
+      ),
+  },
   ...projectMeaningsRoutes,
   {
     path: 'data-models',

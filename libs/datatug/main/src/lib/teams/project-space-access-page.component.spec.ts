@@ -620,9 +620,7 @@ describe('Project team access deliberate Owner journey', () => {
   });
 
   it('previews the complete direct role set for an owning-Space contact and commits only after confirmation', async () => {
-    const fixture = await opened(
-      state({ contacts: [owningContact()] }),
-    );
+    const fixture = await opened(state({ contacts: [owningContact()] }));
     const root = fixture.nativeElement as HTMLElement;
     clickButton(root, 'Edit direct roles');
     await fixture.whenStable();
@@ -909,9 +907,9 @@ describe('Project team access deliberate Owner journey', () => {
     const saving = assignment.save();
     preview.next(impact({ previewID: 'initial-preview' }));
     await vi.waitFor(() =>
-      expect(
-        (fixture.nativeElement as HTMLElement).textContent,
-      ).toContain('Confirm current access impact'),
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        'Confirm current access impact',
+      ),
     );
     await fixture.whenStable();
     const older = new Subject<SpaceAccessPreview>();
@@ -926,9 +924,9 @@ describe('Project team access deliberate Owner journey', () => {
     older.next(impact({ previewID: 'old-preview' }));
     await firstRefresh;
     await fixture.whenStable();
-    expect(
-      (fixture.nativeElement as HTMLElement).textContent,
-    ).toContain('Confirm current access impact');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'Confirm current access impact',
+    );
     const confirming = controls(fixture.componentInstance).confirm();
     expect(api.commit).toHaveBeenCalledWith(
       'owner',

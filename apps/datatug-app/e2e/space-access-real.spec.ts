@@ -93,9 +93,7 @@ test('real native grants preserve organization, qualified access and backend-onl
       .getByRole('button', { name: `Choose ${team.title}`, exact: true })
       .click();
     // A new association starts with no roles; each scenario selects its roles explicitly.
-    await access
-      .getByRole('checkbox', { name: 'Viewer', exact: true })
-      .click();
+    await access.getByRole('checkbox', { name: 'Viewer', exact: true }).click();
     if (index === 1)
       await access
         .getByRole('checkbox', { name: 'Contributor', exact: true })

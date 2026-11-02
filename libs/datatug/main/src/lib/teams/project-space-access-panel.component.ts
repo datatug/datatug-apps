@@ -117,408 +117,395 @@ const isSupportedRole = (role: string): role is SpaceAccessRole =>
   ],
   styles: ':host { display: block; }',
   template: `
-        <ion-card
-          ><ion-item-divider color="light"
-            ><ion-label>Access through teams</ion-label></ion-item-divider
+    <ion-card
+      ><ion-item-divider color="light"
+        ><ion-label>Access through teams</ion-label></ion-item-divider
+      >
+      @switch (view().status) {
+        @case ('loading') {
+          <ion-card-content
+            ><ion-spinner /> Checking current access…</ion-card-content
           >
-          @switch (view().status) {
-            @case ('loading') {
-              <ion-card-content
-                ><ion-spinner /> Checking current access…</ion-card-content
-              >
+        }
+        @case ('signed-out') {
+          <ion-card-content
+            ><p>Sign in to see your current project access.</p>
+            <ion-button routerLink="/login"
+              >Sign in</ion-button
+            ></ion-card-content
+          >
+        }
+        @case ('unsupported') {
+          <ion-card-content
+            >Access grants are supported for protected, Space-backed Cloud
+            projects. This provider is unavailable for team
+            access.</ion-card-content
+          >
+        }
+        @case ('error') {
+          <ion-card-content
+            ><p role="alert">{{ view().error }}</p>
+            <ion-button (click)="reload()"
+              >Reload access</ion-button
+            ></ion-card-content
+          >
+        }
+        @case ('ready') {
+          <ion-card-content>
+            <p>
+              Your effective roles:
+              {{
+                view().data?.effectiveRoles?.join(', ') || 'No content access'
+              }}.
+            </p>
+            <p>
+              Organizing with Add team grants no content access. An explicit
+              confirmed role grant can admit current and future eligible
+              members, subject to current membership, plan, capacity and source
+              permissions.
+            </p>
+            @for (basis of view().data?.bases; track $index) {
+              <p>
+                Access basis: {{ basis.kind }} ·
+                {{ (basis.roles || []).join(', ') || 'List only' }} ·
+                {{ basis.state }}
+              </p>
             }
-            @case ('signed-out') {
-              <ion-card-content
-                ><p>Sign in to see your current project access.</p>
-                <ion-button routerLink="/login"
-                  >Sign in</ion-button
-                ></ion-card-content
-              >
+            @for (blocker of view().data?.blockers; track blocker.code) {
+              <p role="status">{{ blocker.message }}</p>
             }
-            @case ('unsupported') {
-              <ion-card-content
-                >Access grants are supported for protected, Space-backed Cloud
-                projects. This provider is unavailable for team
-                access.</ion-card-content
-              >
+            @if (!view().data?.canManage) {
+              <p>
+                Only a current effective project Owner can manage assignments.
+                Team administration alone grants no project role.
+              </p>
             }
-            @case ('error') {
-              <ion-card-content
-                ><p role="alert">{{ view().error }}</p>
-                <ion-button (click)="reload()"
-                  >Reload access</ion-button
-                ></ion-card-content
-              >
+            @if (receipt()) {
+              <p role="status">
+                Access updated. Audit receipt: {{ receipt() }}
+              </p>
             }
-            @case ('ready') {
-              <ion-card-content>
-                <p>
-                  Your effective roles:
-                  {{
-                    view().data?.effectiveRoles?.join(', ') ||
-                      'No content access'
-                  }}.
-                </p>
-                <p>
-                  Organizing with Add team grants no content access. An explicit
-                  confirmed role grant can admit current and future eligible
-                  members, subject to current membership, plan, capacity and
-                  source permissions.
-                </p>
-                @for (basis of view().data?.bases; track $index) {
+          </ion-card-content>
+          <ion-list aria-label="Current team grants">
+            @for (row of grantRows(); track row.spaceID) {
+              <ion-item
+                ><ion-label class="ion-text-wrap"
+                  >{{ row.title }}
                   <p>
-                    Access basis: {{ basis.kind }} ·
-                    {{ (basis.roles || []).join(', ') || 'List only' }} ·
-                    {{ basis.state }}
-                  </p>
-                }
-                @for (blocker of view().data?.blockers; track blocker.code) {
-                  <p role="status">{{ blocker.message }}</p>
-                }
-                @if (!view().data?.canManage) {
-                  <p>
-                    Only a current effective project Owner can manage
-                    assignments. Team administration alone grants no project
-                    role.
-                  </p>
-                }
-                @if (receipt()) {
-                  <p role="status">
-                    Access updated. Audit receipt: {{ receipt() }}
-                  </p>
-                }
-              </ion-card-content>
-              <ion-list aria-label="Current team grants">
-                @for (row of grantRows(); track row.spaceID) {
-                  <ion-item
-                    ><ion-label class="ion-text-wrap"
-                      >{{ row.title }}
-                      <p>
-                        {{
-                          row.roleIDs.join(', ') ||
-                            'List only — no content access'
-                        }}
-                        · {{ view().data?.spaces?.[row.spaceID]?.state }}
-                      </p></ion-label
-                    >
-                    @if (view().data?.canManage) {
-                      <ion-button
-                        slot="end"
-                        fill="clear"
-                        [disabled]="processing()"
-                        (click)="edit(row.spaceID)"
-                        >Edit access</ion-button
-                      ><ion-button
-                        slot="end"
-                        fill="clear"
-                        [disabled]="processing() || row.roleIDs.length === 0"
-                        (click)="readmit(row)"
-                        >Readmit</ion-button
-                      >
-                    }
-                  </ion-item>
-                } @empty {
-                  <ion-item
-                    ><ion-label
-                      >No team access grants or list-only
-                      associations.</ion-label
-                    ></ion-item
+                    {{
+                      row.roleIDs.join(', ') || 'List only — no content access'
+                    }}
+                    · {{ view().data?.spaces?.[row.spaceID]?.state }}
+                  </p></ion-label
+                >
+                @if (view().data?.canManage) {
+                  <ion-button
+                    slot="end"
+                    fill="clear"
+                    [disabled]="processing()"
+                    (click)="edit(row.spaceID)"
+                    >Edit access</ion-button
+                  ><ion-button
+                    slot="end"
+                    fill="clear"
+                    [disabled]="processing() || row.roleIDs.length === 0"
+                    (click)="readmit(row)"
+                    >Readmit</ion-button
                   >
                 }
-              </ion-list>
-              @if (view().data?.canManage) {
-                <ion-card-content
-                  ><ion-button [disabled]="processing()" (click)="edit('')"
-                    >Grant team access</ion-button
-                  ></ion-card-content
+              </ion-item>
+            } @empty {
+              <ion-item
+                ><ion-label
+                  >No team access grants or list-only associations.</ion-label
+                ></ion-item
+              >
+            }
+          </ion-list>
+          @if (view().data?.canManage) {
+            <ion-card-content
+              ><ion-button [disabled]="processing()" (click)="edit('')"
+                >Grant team access</ion-button
+              ></ion-card-content
+            >
+          }
+        }
+      }
+    </ion-card>
+    @if (view().status === 'ready' && view().data?.canManage) {
+      <ion-card
+        ><ion-item-divider color="light"
+          ><ion-label>Independent contact access</ion-label></ion-item-divider
+        >
+        <ion-card-content
+          ><p>
+            Genuine direct roles and effective roles from other bases are
+            separate. Changing a team grant preserves independent contact
+            access.
+          </p>
+          <p>
+            Direct roles can be edited here only for contacts in this project’s
+            owning Space. Qualified contacts from another Space stay read-only;
+            their effective roles and separate unlink or readmit actions remain
+            visible.
+          </p>
+          <ion-button
+            fill="clear"
+            [disabled]="processing() || committing() || !!preview()"
+            (click)="openContactEditor()"
+            >Add direct contact</ion-button
+          >
+          @if (hiddenContactCount()) {
+            <p>
+              {{ hiddenContactCount() }} contact names are unavailable under
+              your current directory permissions. No private identities are
+              shown.
+            </p>
+          }
+        </ion-card-content>
+        <ion-list>
+          @for (
+            contact of visibleContacts();
+            track contact.contactRef.spaceID +
+              '/' +
+              contact.contactRef.contactID
+          ) {
+            <ion-item
+              ><ion-label class="ion-text-wrap"
+                >{{ contact.title }}
+                <p>
+                  Direct roles:
+                  {{ (contact.roles || []).join(', ') || 'None' }}. Effective
+                  roles:
+                  {{ (contact.effectiveRoles || []).join(', ') || 'None' }}.
+                  {{ contact.state }}
+                </p>
+                @if (contact.blockedReason) {
+                  <p>{{ blockedReason(contact.blockedReason) }}</p>
+                }
+                @if (isOwningContact(contact)) {
+                  <p>
+                    Editing here changes only this contact’s direct roles after
+                    an impact preview and explicit confirmation. It does not
+                    materialize inherited Space roles.
+                  </p>
+                } @else {
+                  <p>
+                    This qualified contact belongs to another Space, so its
+                    direct roles are read-only here. Unlink and readmit are
+                    separate confirmed actions.
+                  </p>
+                }
+              </ion-label>
+              @if (isOwningContact(contact)) {
+                <ion-button
+                  slot="end"
+                  fill="clear"
+                  [disabled]="processing() || committing() || !!preview()"
+                  (click)="openContactEditor(contact)"
+                  >Edit direct roles</ion-button
                 >
               }
-            }
-          }
-        </ion-card>
-        @if (view().status === 'ready' && view().data?.canManage) {
-          <ion-card
-            ><ion-item-divider color="light"
-              ><ion-label
-                >Independent contact access</ion-label
-              ></ion-item-divider
-            >
-            <ion-card-content
-              ><p>
-                Genuine direct roles and effective roles from other bases are
-                separate. Changing a team grant preserves independent contact
-                access.
-              </p>
-              <p>
-                Direct roles can be edited here only for contacts in this
-                project’s owning Space. Qualified contacts from another Space
-                stay read-only; their effective roles and separate unlink or
-                readmit actions remain visible.
-              </p>
               <ion-button
+                slot="end"
                 fill="clear"
-                [disabled]="processing() || committing() || !!preview()"
-                (click)="openContactEditor()"
-                >Add direct contact</ion-button
+                [disabled]="processing()"
+                (click)="contactAction(contact, 'unlink_contact')"
+                >Unlink contact</ion-button
               >
-              @if (hiddenContactCount()) {
-                <p>
-                  {{ hiddenContactCount() }} contact names are unavailable under
-                  your current directory permissions. No private identities are
-                  shown.
-                </p>
-              }
-            </ion-card-content>
-            <ion-list>
+              <ion-button
+                slot="end"
+                fill="clear"
+                [disabled]="processing()"
+                (click)="contactAction(contact, 'readmit_contact')"
+                >Readmit contact</ion-button
+              >
+            </ion-item>
+          }
+        </ion-list>
+      </ion-card>
+    }
+    @if (editing() && view().status === 'ready' && view().data?.canManage) {
+      <ion-card
+        ><ion-item-divider color="light"
+          ><ion-label>{{
+            selectedID() ? 'Edit team roles' : 'Choose a team and roles'
+          }}</ion-label></ion-item-divider
+        >
+        <ion-card-content>
+          <p>
+            No role is selected by default: an empty selection adds the team as
+            a list-only association without content access. Selecting roles
+            grants them only after the impact preview and explicit confirmation.
+            Clear all roles to retain list-only organization; Remove explicitly
+            unlinks this team. Owner can manage all project assignments.
+          </p>
+          <sneat-space-role-assignment
+            [target]="target()"
+            [space]="owningSpace()"
+            [assignments]="editorRows()"
+            [options]="options()"
+            [roles]="roles"
+            [defaultRoleIDs]="defaultRoles"
+            [readonly]="false"
+            [busy]="processing() || committing()"
+            [savePort]="savePort()"
+          />
+          <ion-button
+            fill="clear"
+            [disabled]="processing()"
+            (click)="closeEditor()"
+            >Close editor</ion-button
+          >
+        </ion-card-content>
+      </ion-card>
+    }
+    @if (
+      contactEditing() && view().status === 'ready' && view().data?.canManage
+    ) {
+      <ion-card
+        ><ion-item-divider color="light"
+          ><ion-label>{{
+            contactEditorRef()
+              ? 'Edit direct contact roles'
+              : 'Add a direct contact'
+          }}</ion-label></ion-item-divider
+        >
+        <ion-card-content>
+          <p>
+            Change one directory-visible contact from this project’s owning
+            Space at a time. Select roles and press Save, then confirm the
+            server impact preview. Nothing is saved from selection alone.
+          </p>
+          <p>
+            Removing the contact row clears only its direct roles. Use Unlink
+            contact for the separate action that also suppresses inherited
+            admissions.
+          </p>
+          <sneat-contact-role-assignment
+            endpointKind="contact"
+            [target]="target()"
+            [space]="owningSpace()"
+            [assignments]="contactEditorRows()"
+            [roles]="roles"
+            [defaultRoleIDs]="contactDefaultRoles"
+            roleDirection="rolesOfItem"
+            [readonly]="contactEditorReadonly()"
+            [busy]="processing() || committing()"
+            [savePort]="contactSavePort()"
+            [picker]="contactPicker()"
+          />
+          @if (selectingContact()) {
+            <ion-list aria-label="Choose a directory-visible contact">
               @for (
-                contact of visibleContacts();
+                contact of pickerOptions();
                 track contact.contactRef.spaceID +
                   '/' +
                   contact.contactRef.contactID
               ) {
                 <ion-item
-                  ><ion-label class="ion-text-wrap"
-                    >{{ contact.title }}
-                    <p>
-                      Direct roles:
-                      {{ (contact.roles || []).join(', ') || 'None' }}.
-                      Effective roles:
-                      {{ (contact.effectiveRoles || []).join(', ') || 'None' }}.
-                      {{ contact.state }}
-                    </p>
-                    @if (contact.blockedReason) {
-                      <p>{{ blockedReason(contact.blockedReason) }}</p>
-                    }
-                    @if (isOwningContact(contact)) {
-                      <p>
-                        Editing here changes only this contact’s direct roles
-                        after an impact preview and explicit confirmation. It
-                        does not materialize inherited Space roles.
-                      </p>
-                    } @else {
-                      <p>
-                        This qualified contact belongs to another Space, so its
-                        direct roles are read-only here. Unlink and readmit are
-                        separate confirmed actions.
-                      </p>
-                    }
-                  </ion-label>
-                  @if (isOwningContact(contact)) {
-                    <ion-button
-                      slot="end"
-                      fill="clear"
-                      [disabled]="processing() || committing() || !!preview()"
-                      (click)="openContactEditor(contact)"
-                      >Edit direct roles</ion-button
-                    >
-                  }
-                  <ion-button
-                    slot="end"
-                    fill="clear"
-                    [disabled]="processing()"
-                    (click)="contactAction(contact, 'unlink_contact')"
-                    >Unlink contact</ion-button
-                  >
-                  <ion-button
-                    slot="end"
-                    fill="clear"
-                    [disabled]="processing()"
-                    (click)="contactAction(contact, 'readmit_contact')"
-                    >Readmit contact</ion-button
-                  >
-                </ion-item>
+                  ><ion-label>{{ contact.title }}</ion-label
+                  ><ion-button slot="end" (click)="chooseContact(contact)"
+                    >Choose {{ contact.title }}</ion-button
+                  ></ion-item
+                >
+              } @empty {
+                <ion-item
+                  ><ion-label
+                    >No directory-visible contacts remain in this
+                    Space.</ion-label
+                  ></ion-item
+                >
               }
             </ion-list>
-          </ion-card>
-        }
-        @if (editing() && view().status === 'ready' && view().data?.canManage) {
-          <ion-card
-            ><ion-item-divider color="light"
-              ><ion-label>{{
-                selectedID() ? 'Edit team roles' : 'Choose a team and roles'
-              }}</ion-label></ion-item-divider
+            <ion-button fill="clear" (click)="cancelContactPicker()"
+              >Cancel selection</ion-button
             >
-            <ion-card-content>
-              <p>
-                No role is selected by default: an empty selection adds the team
-                as a list-only association without content access. Selecting
-                roles grants them only after the impact preview and explicit
-                confirmation. Clear all roles to retain list-only organization;
-                Remove explicitly unlinks this team. Owner can manage all
-                project assignments.
-              </p>
-              <sneat-space-role-assignment
-                [target]="target()"
-                [space]="owningSpace()"
-                [assignments]="editorRows()"
-                [options]="options()"
-                [roles]="roles"
-                [defaultRoleIDs]="defaultRoles"
-                [readonly]="false"
-                [busy]="processing() || committing()"
-                [savePort]="savePort()"
-              />
-              <ion-button
-                fill="clear"
-                [disabled]="processing()"
-                (click)="closeEditor()"
-                >Close editor</ion-button
-              >
-            </ion-card-content>
-          </ion-card>
-        }
-        @if (
-          contactEditing() && view().status === 'ready' && view().data?.canManage
-        ) {
-          <ion-card
-            ><ion-item-divider color="light"
-              ><ion-label>{{
-                contactEditorRef()
-                  ? 'Edit direct contact roles'
-                  : 'Add a direct contact'
-              }}</ion-label></ion-item-divider
+          }
+          <ion-button
+            fill="clear"
+            [disabled]="processing() || committing()"
+            (click)="closeContactEditor()"
+            >Close editor</ion-button
+          >
+        </ion-card-content>
+      </ion-card>
+    }
+    @if (preview(); as confirmation) {
+      <ion-card
+        ><ion-item-divider color="light"
+          ><ion-label
+            >Confirm current access impact</ion-label
+          ></ion-item-divider
+        >
+        <ion-card-content>
+          <p>
+            Project {{ view().ref?.projectId }} · {{ confirmation.title }} ·
+            {{
+              (confirmation.impact.roles || []).join(', ') || 'No access roles'
+            }}.
+          </p>
+          @if (confirmation.impact.ownerWarning) {
+            <p role="alert">
+              Owner lets eligible members manage project assignments, including
+              other Owners.
+            </p>
+          }
+          <p>
+            Eligible: {{ confirmation.impact.counts.eligible }}. Admitted:
+            {{ confirmation.impact.counts.admitted }}. Blocked:
+            {{ confirmation.impact.counts.blocked }}. Newly admitted distinct
+            contacts: {{ confirmation.impact.counts.newContacts }}.
+          </p>
+          <p>
+            Reserved contacts: {{ confirmation.impact.counts.reserved }} /
+            {{ confirmation.impact.counts.contactLimit }}. Supported atomic
+            cohort limit: {{ confirmation.impact.counts.maxCohort }}.
+            Payer/plan: {{ confirmation.impact.payerKind }}.
+          </p>
+          <p>{{ confirmation.impact.sourceCaveat }}</p>
+          <p>
+            Eligible future members may inherit only after current admission
+            checks. Project roles grant no database credential, OAuth scope or
+            source permission.
+          </p>
+          <p>Preview expires: {{ confirmation.impact.expiresAt }}.</p>
+          @for (blocker of confirmation.impact.blockers; track blocker.code) {
+            <p role="alert">{{ blocker.message }}</p>
+          }
+          @if (commitError()) {
+            <p role="alert">{{ commitError() }}</p>
+          }
+          <ion-button
+            expand="block"
+            [disabled]="
+              committing() ||
+              needsFreshPreview() ||
+              (confirmation.impact.blockers || []).length > 0
+            "
+            (click)="confirm()"
+            >{{ confirmationLabel() }}</ion-button
+          >
+          @if (needsFreshPreview()) {
+            <ion-button
+              expand="block"
+              [disabled]="committing()"
+              (click)="refreshPreview()"
+              >Request fresh preview</ion-button
             >
-            <ion-card-content>
-              <p>
-                Change one directory-visible contact from this project’s owning
-                Space at a time. Select roles and press Save, then confirm the
-                server impact preview. Nothing is saved from selection alone.
-              </p>
-              <p>
-                Removing the contact row clears only its direct roles. Use
-                Unlink contact for the separate action that also suppresses
-                inherited admissions.
-              </p>
-              <sneat-contact-role-assignment
-                endpointKind="contact"
-                [target]="target()"
-                [space]="owningSpace()"
-                [assignments]="contactEditorRows()"
-                [roles]="roles"
-                [defaultRoleIDs]="contactDefaultRoles"
-                roleDirection="rolesOfItem"
-                [readonly]="contactEditorReadonly()"
-                [busy]="processing() || committing()"
-                [savePort]="contactSavePort()"
-                [picker]="contactPicker()"
-              />
-              @if (selectingContact()) {
-                <ion-list aria-label="Choose a directory-visible contact">
-                  @for (
-                    contact of pickerOptions();
-                    track contact.contactRef.spaceID +
-                      '/' +
-                      contact.contactRef.contactID
-                  ) {
-                    <ion-item
-                      ><ion-label>{{ contact.title }}</ion-label
-                      ><ion-button
-                        slot="end"
-                        (click)="chooseContact(contact)"
-                        >Choose {{ contact.title }}</ion-button
-                      ></ion-item
-                    >
-                  } @empty {
-                    <ion-item
-                      ><ion-label
-                        >No directory-visible contacts remain in this
-                        Space.</ion-label
-                      ></ion-item
-                    >
-                  }
-                </ion-list>
-                <ion-button fill="clear" (click)="cancelContactPicker()"
-                  >Cancel selection</ion-button
-                >
-              }
-              <ion-button
-                fill="clear"
-                [disabled]="processing() || committing()"
-                (click)="closeContactEditor()"
-                >Close editor</ion-button
-              >
-            </ion-card-content>
-          </ion-card>
-        }
-        @if (preview(); as confirmation) {
-          <ion-card
-            ><ion-item-divider color="light"
-              ><ion-label
-                >Confirm current access impact</ion-label
-              ></ion-item-divider
-            >
-            <ion-card-content>
-              <p>
-                Project {{ view().ref?.projectId }} · {{ confirmation.title }} ·
-                {{
-                  (confirmation.impact.roles || []).join(', ') ||
-                    'No access roles'
-                }}.
-              </p>
-              @if (confirmation.impact.ownerWarning) {
-                <p role="alert">
-                  Owner lets eligible members manage project assignments,
-                  including other Owners.
-                </p>
-              }
-              <p>
-                Eligible: {{ confirmation.impact.counts.eligible }}. Admitted:
-                {{ confirmation.impact.counts.admitted }}. Blocked:
-                {{ confirmation.impact.counts.blocked }}. Newly admitted
-                distinct contacts: {{ confirmation.impact.counts.newContacts }}.
-              </p>
-              <p>
-                Reserved contacts: {{ confirmation.impact.counts.reserved }} /
-                {{ confirmation.impact.counts.contactLimit }}. Supported atomic
-                cohort limit: {{ confirmation.impact.counts.maxCohort }}.
-                Payer/plan: {{ confirmation.impact.payerKind }}.
-              </p>
-              <p>{{ confirmation.impact.sourceCaveat }}</p>
-              <p>
-                Eligible future members may inherit only after current admission
-                checks. Project roles grant no database credential, OAuth scope
-                or source permission.
-              </p>
-              <p>Preview expires: {{ confirmation.impact.expiresAt }}.</p>
-              @for (
-                blocker of confirmation.impact.blockers;
-                track blocker.code
-              ) {
-                <p role="alert">{{ blocker.message }}</p>
-              }
-              @if (commitError()) {
-                <p role="alert">{{ commitError() }}</p>
-              }
-              <ion-button
-                expand="block"
-                [disabled]="
-                  committing() ||
-                  needsFreshPreview() ||
-                  (confirmation.impact.blockers || []).length > 0
-                "
-                (click)="confirm()"
-                >{{ confirmationLabel() }}</ion-button
-              >
-              @if (needsFreshPreview()) {
-                <ion-button
-                  expand="block"
-                  [disabled]="committing()"
-                  (click)="refreshPreview()"
-                  >Request fresh preview</ion-button
-                >
-              }
-              <ion-button
-                fill="clear"
-                [disabled]="committing()"
-                (click)="cancelPreview()"
-                >Back to editing</ion-button
-              >
-            </ion-card-content>
-          </ion-card>
-        }
-        @if (actionError()) {
-          <p role="alert">{{ actionError() }}</p>
-        }
+          }
+          <ion-button
+            fill="clear"
+            [disabled]="committing()"
+            (click)="cancelPreview()"
+            >Back to editing</ion-button
+          >
+        </ion-card-content>
+      </ion-card>
+    }
+    @if (actionError()) {
+      <p role="alert">{{ actionError() }}</p>
+    }
   `,
 })
 export class ProjectSpaceAccessPanelComponent implements OnDestroy {
@@ -537,7 +524,9 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
   protected readonly editing = signal(false);
   protected readonly selectedID = signal('');
   protected readonly contactEditing = signal(false);
-  protected readonly contactEditorRef = signal<ContactRef | undefined>(undefined);
+  protected readonly contactEditorRef = signal<ContactRef | undefined>(
+    undefined,
+  );
   protected readonly selectingContact = signal(false);
   protected readonly pickerOptions = signal<readonly SpaceAccessContact[]>([]);
   protected readonly processing = signal(false);
@@ -606,8 +595,8 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
   >(() => {
     const selected = this.contactEditorRef();
     if (!selected) return [];
-    const contact = this.visibleContacts().find(
-      (candidate) => this.sameContact(candidate.contactRef, selected),
+    const contact = this.visibleContacts().find((candidate) =>
+      this.sameContact(candidate.contactRef, selected),
     );
     if (!contact?.title?.trim()) return [];
     return [
@@ -623,8 +612,8 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
       row.roleIDs.some((role) => !isSupportedRole(role)),
     ),
   );
-  protected readonly contactSavePort =
-    computed<IContactRoleAssignmentSavePort>(() => {
+  protected readonly contactSavePort = computed<IContactRoleAssignmentSavePort>(
+    () => {
       const captured = this.view();
       const generation = this.generation;
       return {
@@ -635,14 +624,20 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
         save: (request) =>
           this.prepareContactRows(captured, generation, request.changes),
       };
-    });
+    },
+  );
   protected readonly contactPicker = computed<IContactRoleAssignmentPicker>(
     () => {
       const captured = this.view();
       const generation = this.generation;
       return {
         selectContact: (request) =>
-          this.pickContact(captured, generation, request.space.id, request.exclude),
+          this.pickContact(
+            captured,
+            generation,
+            request.space.id,
+            request.exclude,
+          ),
       };
     },
   );
@@ -666,16 +661,16 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
         : intent === 'set_contact_roles'
           ? 'Confirm direct role change'
           : intent === 'unlink'
-          ? 'Confirm unlink'
-          : intent === 'clear_roles'
-            ? 'Confirm clear access roles'
-            : intent === 'readmit'
-              ? 'Confirm readmission'
-              : intent === 'link'
-                ? (command?.roles?.length ?? 0) > 0
-                  ? 'Confirm team access grant'
-                  : 'Confirm list-only association'
-                : 'Grant access';
+            ? 'Confirm unlink'
+            : intent === 'clear_roles'
+              ? 'Confirm clear access roles'
+              : intent === 'readmit'
+                ? 'Confirm readmission'
+                : intent === 'link'
+                  ? (command?.roles?.length ?? 0) > 0
+                    ? 'Confirm team access grant'
+                    : 'Confirm list-only association'
+                  : 'Grant access';
   });
 
   constructor() {
@@ -818,9 +813,7 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
     };
   }
   private sameContact(left: ContactRef, right: ContactRef): boolean {
-    return (
-      left.spaceID === right.spaceID && left.contactID === right.contactID
-    );
+    return left.spaceID === right.spaceID && left.contactID === right.contactID;
   }
   private contactItem(ref: ContactRef) {
     return {
@@ -971,10 +964,7 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
       );
       if (!loaded) throw new EditingCancelled();
     } catch (error) {
-      if (
-        this.current(view, generation) &&
-        this.previewIsCurrent(sequence)
-      )
+      if (this.current(view, generation) && this.previewIsCurrent(sequence))
         this.processing.set(false);
       throw error;
     }
@@ -998,8 +988,7 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
     )
       throw new Error('Invalid contact assignment context');
     const owningSpaceID = view.ref.spaceID;
-    if (!owningSpaceID)
-      throw new Error('Invalid contact assignment context');
+    if (!owningSpaceID) throw new Error('Invalid contact assignment context');
     const refs = new Map<string, ContactRef>();
     for (const change of changes) {
       const ref = change.itemRef;
@@ -1064,10 +1053,7 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
       );
       if (!loaded) throw new EditingCancelled();
     } catch (error) {
-      if (
-        this.current(view, generation) &&
-        this.previewIsCurrent(sequence)
-      )
+      if (this.current(view, generation) && this.previewIsCurrent(sequence))
         this.processing.set(false);
       throw error;
     }
@@ -1107,10 +1093,7 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
           .pipe(takeUntil(this.contextChanged), takeUntil(this.destroyed)),
       );
     } catch (error) {
-      if (
-        this.current(view, generation) &&
-        this.previewIsCurrent(sequence)
-      )
+      if (this.current(view, generation) && this.previewIsCurrent(sequence))
         throw error;
       return false;
     }
@@ -1182,10 +1165,7 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
       )
         this.processing.set(false);
     } catch (error) {
-      if (
-        this.current(view, generation) &&
-        this.previewIsCurrent(sequence)
-      ) {
+      if (this.current(view, generation) && this.previewIsCurrent(sequence)) {
         this.processing.set(false);
         this.actionError.set(spaceAccessError(error));
       }
@@ -1225,10 +1205,7 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
       )
         this.processing.set(false);
     } catch (error) {
-      if (
-        this.current(view, generation) &&
-        this.previewIsCurrent(sequence)
-      ) {
+      if (this.current(view, generation) && this.previewIsCurrent(sequence)) {
         this.processing.set(false);
         this.actionError.set(spaceAccessError(error));
       }
@@ -1304,8 +1281,7 @@ export class ProjectSpaceAccessPanelComponent implements OnDestroy {
       );
       if (!this.current(view, confirmation.generation)) return;
       if (
-        result.granteeSpaceID !==
-          this.expectedGrantee(confirmation.command) ||
+        result.granteeSpaceID !== this.expectedGrantee(confirmation.command) ||
         !result.auditReceipt
       )
         throw new Error('Invalid commit receipt');

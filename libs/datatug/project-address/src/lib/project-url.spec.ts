@@ -42,7 +42,11 @@ describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
     }
   });
   it('round trips the distinct protected Project Teams access page with its owning Space', () => {
-    const ref = { storeId: 'firestore', projectId: 'protected', spaceID: 'owning' };
+    const ref = {
+      storeId: 'firestore',
+      projectId: 'protected',
+      spaceID: 'owning',
+    };
     const url = projectUrl(ref, 'teams/access');
     const result = parsed(url);
     expect(result).toMatchObject({ ...ref, rest: '/teams/access' });

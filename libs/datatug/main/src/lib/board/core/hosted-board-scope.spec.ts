@@ -298,9 +298,8 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
   const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'p1' };
 
   async function setUp() {
-    const { SharedProjectSummaryService } = await import(
-      '../../services/project/shared-project-summary.service'
-    );
+    const { SharedProjectSummaryService } =
+      await import('../../services/project/shared-project-summary.service');
     const auth = new BehaviorSubject<unknown>({
       status: 'authenticated',
       user: { uid: 'owner' },
@@ -341,7 +340,9 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
             queryParamMap: new BehaviorSubject(
               convertToParamMap({ environment: 'dev' }),
             ),
-            snapshot: { queryParamMap: convertToParamMap({ environment: 'dev' }) },
+            snapshot: {
+              queryParamMap: convertToParamMap({ environment: 'dev' }),
+            },
           },
         },
         {
@@ -414,17 +415,20 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
 describe('hostedBoardAccessError', () => {
   it('keeps the Detective words for a Detective project and names DataTug Cloud for a Cloud project', () => {
     const refused = new HttpErrorResponse({ status: 503 });
-    expect(hostedBoardAccessError(new HttpErrorResponse({ status: 403 }), false)).toBe(
-      'This account cannot access the Detective project in its Space.',
-    );
+    expect(
+      hostedBoardAccessError(new HttpErrorResponse({ status: 403 }), false),
+    ).toBe('This account cannot access the Detective project in its Space.');
     expect(hostedBoardAccessError(refused, true)).toBe(
       "DataTug Cloud refused access to this project's boards (HTTP 503).",
     );
-    expect(hostedBoardAccessError(new HttpErrorResponse({ status: 0 }), true)).toBe(
-      'Could not reach DataTug Cloud. Check your connection and retry.',
-    );
     expect(
-      hostedBoardAccessError(new Error('Environment order could not be verified.'), true),
+      hostedBoardAccessError(new HttpErrorResponse({ status: 0 }), true),
+    ).toBe('Could not reach DataTug Cloud. Check your connection and retry.');
+    expect(
+      hostedBoardAccessError(
+        new Error('Environment order could not be verified.'),
+        true,
+      ),
     ).toBe("Could not open this project's boards on DataTug Cloud. Retry.");
   });
 });

@@ -20,15 +20,7 @@ import {
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
-import {
-  Subject,
-  catchError,
-  map,
-  of,
-  switchMap,
-  takeUntil,
-  tap,
-} from 'rxjs';
+import { Subject, catchError, map, of, switchMap, takeUntil, tap } from 'rxjs';
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import {
   IProjectRef,

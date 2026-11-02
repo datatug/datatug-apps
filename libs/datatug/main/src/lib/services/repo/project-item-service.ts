@@ -8,14 +8,11 @@ import {
   IProjItemsFolder,
 } from '../../models/definition/project';
 import { StoreApiService } from './store-api.service';
-import {
-  collection,
-  doc,
-  Firestore,
-} from 'firebase/firestore';
+import { collection, doc, Firestore } from 'firebase/firestore';
 import { docSnapshots } from './firestore-observables';
 
-export const SPACE_PROJECT_ITEM_UNSUPPORTED = 'Use the supported Cloud item pages for Space-backed projects.';
+export const SPACE_PROJECT_ITEM_UNSUPPORTED =
+  'Use the supported Cloud item pages for Space-backed projects.';
 
 // const notImplemented = 'not implemented';
 
@@ -44,9 +41,7 @@ export class ProjectItemServiceFactory {
   // new `InjectionToken<ProjectItemService<IQueryDef>>` (S157) type-checks
   // its `factory`'s return against that generic for real, so it needs the
   // explicit `<IQueryDef>` type argument at the call site to type-check.
-  public readonly newProjectItemService = <
-    ProjItem extends IProjItemBrief,
-  >(
+  public readonly newProjectItemService = <ProjItem extends IProjItemBrief>(
     db: Firestore,
     storeApiService: StoreApiService,
     itemsPath: string,
@@ -70,7 +65,8 @@ export class ProjectItemService<ProjItem extends IProjItemBrief> {
     from: IProjectRef,
     folderPath: string,
   ): Observable<ProjItem[]> {
-    if (from.spaceID !== undefined) return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
+    if (from.spaceID !== undefined)
+      return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
     return this.storeApiService
       .get<ProjItem[]>(
         from.storeId,
@@ -111,11 +107,10 @@ export class ProjectItemService<ProjItem extends IProjItemBrief> {
     folderPath: string,
     root?: 'personal',
   ): Observable<T | null | undefined> {
-    if (from.spaceID !== undefined) return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
+    if (from.spaceID !== undefined)
+      return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
     if (from.storeId === 'firestore') {
-      return this.watchFirestoreFolder<T>(from.projectId).pipe(
-        take(1),
-      );
+      return this.watchFirestoreFolder<T>(from.projectId).pipe(take(1));
     }
     const params: Record<string, string> = {
       project: from.projectId,
@@ -138,7 +133,9 @@ export class ProjectItemService<ProjItem extends IProjItemBrief> {
       );
   }
 
-  private watchFirestoreFolder<T>(projectId: string): Observable<T | null | undefined> {
+  private watchFirestoreFolder<T>(
+    projectId: string,
+  ): Observable<T | null | undefined> {
     const datatugProjects = collection(this.db, FIRESTORE_PROJECTS_COLLECTION);
     const project = doc(datatugProjects, projectId);
     const queries = collection(project, 'queries');
@@ -179,7 +176,8 @@ export class ProjectItemService<ProjItem extends IProjItemBrief> {
     projectRef: IProjectRef,
     id: string,
   ): Observable<ProjItem> {
-    if (projectRef.spaceID !== undefined) return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
+    if (projectRef.spaceID !== undefined)
+      return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
     let o = this.storeApiService.get<ProjItem>(
       projectRef.storeId,
       `/${this.itemsPath}/get_${this.itemPath}`,
@@ -202,7 +200,8 @@ export class ProjectItemService<ProjItem extends IProjItemBrief> {
     projItem: ProjItem,
     itemPath = this.itemPath,
   ): Observable<ProjItem> {
-    if (projectRef.spaceID !== undefined) return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
+    if (projectRef.spaceID !== undefined)
+      return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
     const params: Record<string, string | string[]> = {
       project: projectRef.projectId,
       id: projItem.id,
@@ -222,7 +221,8 @@ export class ProjectItemService<ProjItem extends IProjItemBrief> {
     projectRef: IProjectRef,
     projItem: ProjItem,
   ): Observable<ProjItem> {
-    if (projectRef.spaceID !== undefined) return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
+    if (projectRef.spaceID !== undefined)
+      return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
     return this.storeApiService.put(
       projectRef.storeId,
       `/${this.itemsPath}/update_${this.itemPath}`,
@@ -241,7 +241,8 @@ export class ProjectItemService<ProjItem extends IProjItemBrief> {
     id: string,
     itemPath = this.itemPath,
   ): Observable<void> {
-    if (projectRef.spaceID !== undefined) return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
+    if (projectRef.spaceID !== undefined)
+      return throwError(() => new Error(SPACE_PROJECT_ITEM_UNSUPPORTED));
     return this.storeApiService.delete(
       projectRef.storeId,
       `/${this.itemsPath}/delete_${itemPath}`,

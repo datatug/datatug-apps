@@ -50,9 +50,10 @@ import { ProjectTeamsSectionComponent } from './project-teams-section.component'
     >
     <ion-content color="light"
       ><sneat-datatug-page-content>
-        <sneat-datatug-project-teams-section [legacyOnly]="true" />
-      </sneat-datatug-page-content></ion-content
-    >
+        <sneat-datatug-project-teams-section
+          [legacyOnly]="true"
+        /> </sneat-datatug-page-content
+    ></ion-content>
   `,
 })
 export class ProjectTeamsPageComponent implements OnDestroy {

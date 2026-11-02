@@ -77,8 +77,8 @@ interface ProjectTeamsView {
             ><p>
               These older organizational team associations are separate from the
               access grants above. They are kept for reference, are not
-              converted into access roles, and are read-only for this Space-backed
-              project.
+              converted into access roles, and are read-only for this
+              Space-backed project.
             </p></ion-card-content
           >
           <ion-list aria-label="Legacy team associations">
@@ -95,134 +95,136 @@ interface ProjectTeamsView {
         </ion-card>
       }
     } @else {
-    <ion-card>
-      <ion-item-divider color="light"
-        ><ion-label>Project teams</ion-label>
-        @if (view().status === 'ready') {
-          <ion-button
-            slot="end"
-            fill="clear"
-            aria-label="Add team"
-            [disabled]="choosingTeam() || eligibleTeams().length === 0"
-            (click)="choosingTeam.set(true)"
-            >Add team</ion-button
-          >
-        }
-      </ion-item-divider>
-      @switch (view().status) {
-        @case ('loading') {
-          <ion-card-content><ion-spinner /> Loading teams…</ion-card-content>
-        }
-        @case ('signed-out') {
-          <ion-card-content
-            ><p>Sign in to see this project's teams.</p>
-            <ion-button routerLink="/login">Sign in</ion-button></ion-card-content
-          >
-        }
-        @case ('error') {
-          <ion-card-content
-            ><p role="alert">The project's teams could not be loaded.</p>
-            <ion-button (click)="retry()">Retry</ion-button></ion-card-content
-          >
-        }
-        @case ('unsupported') {
-          <ion-card-content
-            >Teams are available for cloud projects. This project's provider
-            cannot be organized into teams.</ion-card-content
-          >
-        }
-        @case ('ready') {
-          <ion-card-content
-            >Organizing a project here does not change who can access
-            it.</ion-card-content
-          >
-          <ion-list>
-            @for (team of linkedTeams(); track team.id) {
-              <ion-item>
-                <ion-label class="ion-text-wrap"
-                  ><a [routerLink]="['/team', team.id]">{{ team.title }}</a>
-                  <p>{{ team.type }} · Linked</p>
-                  @if (saveErrors()[team.id]) {
-                    <p role="alert">{{ saveErrors()[team.id] }}</p>
-                  }
-                </ion-label>
-                @if (canManage(team.id)) {
-                  <ion-button
-                    slot="end"
-                    fill="outline"
-                    [disabled]="!!pending()[team.id]"
-                    [attr.aria-label]="'Remove from ' + team.title"
-                    (click)="setLinked(team.id, false)"
-                  >
-                    @if (pending()[team.id]) {
-                      <ion-spinner name="lines-small" />
-                    }
-                    {{ saveErrors()[team.id] ? 'Retry' : 'Remove' }}
-                  </ion-button>
-                } @else {
-                  <ion-note slot="end">{{ 'Linked' }}</ion-note>
-                }
-              </ion-item>
-            } @empty {
-              <ion-item
-                ><ion-label class="ion-text-wrap"
-                  >No teams are linked to this project yet.</ion-label
-                ></ion-item
-              >
-            }
-          </ion-list>
-          @if (choosingTeam()) {
-            <ion-item-divider color="light"
-              ><ion-label>Choose a team</ion-label>
-              <ion-button
-                slot="end"
-                fill="clear"
-                aria-label="Cancel adding team"
-                [disabled]="hasPending()"
-                (click)="choosingTeam.set(false)"
-                >Cancel</ion-button
-              >
-            </ion-item-divider>
-            <ion-list aria-label="Available teams">
-              @for (team of eligibleTeams(); track team.id) {
+      <ion-card>
+        <ion-item-divider color="light"
+          ><ion-label>Project teams</ion-label>
+          @if (view().status === 'ready') {
+            <ion-button
+              slot="end"
+              fill="clear"
+              aria-label="Add team"
+              [disabled]="choosingTeam() || eligibleTeams().length === 0"
+              (click)="choosingTeam.set(true)"
+              >Add team</ion-button
+            >
+          }
+        </ion-item-divider>
+        @switch (view().status) {
+          @case ('loading') {
+            <ion-card-content><ion-spinner /> Loading teams…</ion-card-content>
+          }
+          @case ('signed-out') {
+            <ion-card-content
+              ><p>Sign in to see this project's teams.</p>
+              <ion-button routerLink="/login"
+                >Sign in</ion-button
+              ></ion-card-content
+            >
+          }
+          @case ('error') {
+            <ion-card-content
+              ><p role="alert">The project's teams could not be loaded.</p>
+              <ion-button (click)="retry()">Retry</ion-button></ion-card-content
+            >
+          }
+          @case ('unsupported') {
+            <ion-card-content
+              >Teams are available for cloud projects. This project's provider
+              cannot be organized into teams.</ion-card-content
+            >
+          }
+          @case ('ready') {
+            <ion-card-content
+              >Organizing a project here does not change who can access
+              it.</ion-card-content
+            >
+            <ion-list>
+              @for (team of linkedTeams(); track team.id) {
                 <ion-item>
                   <ion-label class="ion-text-wrap"
-                    >{{ team.title }}
-                    <p>{{ team.type }}</p>
+                    ><a [routerLink]="['/team', team.id]">{{ team.title }}</a>
+                    <p>{{ team.type }} · Linked</p>
                     @if (saveErrors()[team.id]) {
                       <p role="alert">{{ saveErrors()[team.id] }}</p>
                     }
                   </ion-label>
-                  <ion-button
-                    slot="end"
-                    fill="outline"
-                    [disabled]="hasPending()"
-                    [attr.aria-label]="'Add ' + team.title"
-                    (click)="setLinked(team.id, true)"
-                  >
-                    @if (pending()[team.id]) {
-                      <ion-spinner name="lines-small" />
-                    }
-                    {{ saveErrors()[team.id] ? 'Retry' : 'Add' }}
-                  </ion-button>
+                  @if (canManage(team.id)) {
+                    <ion-button
+                      slot="end"
+                      fill="outline"
+                      [disabled]="!!pending()[team.id]"
+                      [attr.aria-label]="'Remove from ' + team.title"
+                      (click)="setLinked(team.id, false)"
+                    >
+                      @if (pending()[team.id]) {
+                        <ion-spinner name="lines-small" />
+                      }
+                      {{ saveErrors()[team.id] ? 'Retry' : 'Remove' }}
+                    </ion-button>
+                  } @else {
+                    <ion-note slot="end">{{ 'Linked' }}</ion-note>
+                  }
                 </ion-item>
               } @empty {
                 <ion-item
-                  ><ion-label
-                    >No more teams are available to add.</ion-label
+                  ><ion-label class="ion-text-wrap"
+                    >No teams are linked to this project yet.</ion-label
                   ></ion-item
                 >
               }
             </ion-list>
+            @if (choosingTeam()) {
+              <ion-item-divider color="light"
+                ><ion-label>Choose a team</ion-label>
+                <ion-button
+                  slot="end"
+                  fill="clear"
+                  aria-label="Cancel adding team"
+                  [disabled]="hasPending()"
+                  (click)="choosingTeam.set(false)"
+                  >Cancel</ion-button
+                >
+              </ion-item-divider>
+              <ion-list aria-label="Available teams">
+                @for (team of eligibleTeams(); track team.id) {
+                  <ion-item>
+                    <ion-label class="ion-text-wrap"
+                      >{{ team.title }}
+                      <p>{{ team.type }}</p>
+                      @if (saveErrors()[team.id]) {
+                        <p role="alert">{{ saveErrors()[team.id] }}</p>
+                      }
+                    </ion-label>
+                    <ion-button
+                      slot="end"
+                      fill="outline"
+                      [disabled]="hasPending()"
+                      [attr.aria-label]="'Add ' + team.title"
+                      (click)="setLinked(team.id, true)"
+                    >
+                      @if (pending()[team.id]) {
+                        <ion-spinner name="lines-small" />
+                      }
+                      {{ saveErrors()[team.id] ? 'Retry' : 'Add' }}
+                    </ion-button>
+                  </ion-item>
+                } @empty {
+                  <ion-item
+                    ><ion-label
+                      >No more teams are available to add.</ion-label
+                    ></ion-item
+                  >
+                }
+              </ion-list>
+            }
+            <ion-card-content
+              ><ion-button fill="clear" routerLink="/teams"
+                >All your teams</ion-button
+              ></ion-card-content
+            >
           }
-          <ion-card-content
-            ><ion-button fill="clear" routerLink="/teams"
-              >All your teams</ion-button
-            ></ion-card-content
-          >
         }
-      }
-    </ion-card>
+      </ion-card>
     }
   `,
 })

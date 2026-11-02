@@ -600,7 +600,9 @@
     "e2e-browser-providers": {
       "executor": "nx:run-commands",
       "cache": false,
-      "outputs": ["{workspaceRoot}/coverage/apps/datatug-browser-providers-e2e"],
+      "outputs": [
+        "{workspaceRoot}/coverage/apps/datatug-browser-providers-e2e"
+      ],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.browser-providers.config.ts --forbid-only"
       }

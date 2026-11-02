@@ -103,13 +103,10 @@ export class SharedProjectSummaryService {
         // the switchMap, so the live read carries on and an open page keeps its summary (and admission, and unsaved
         // work). On the new token the backend summary is re-read, silently, so a revoked grant shows at refresh time.
         // A missing user, another user, another provider, or a failed read drops it at once.
-        let held:
-          | { user: string; summary: IProjectSummary }
-          | undefined;
+        let held: { user: string; summary: IProjectSummary } | undefined;
         let reading: string | undefined;
         let current:
-          | { state: ISneatUserState; user: string | undefined }
-          | undefined;
+          { state: ISneatUserState; user: string | undefined } | undefined;
         return merge(
           this.auth.authState.pipe(
             map((state) => {
@@ -149,20 +146,14 @@ export class SharedProjectSummaryService {
               held = undefined;
               reading = undefined;
               const auth = current;
-              if (
-                !auth ||
-                auth.state.status !== 'authenticated' ||
-                !auth.user
-              )
+              if (!auth || auth.state.status !== 'authenticated' || !auth.user)
                 return of(PENDING);
               reading = auth.user;
               return this.backendSummary(frozenRef).pipe(startWith(PENDING));
             }
             const { state, user } = event;
             const recheck =
-              state.status === 'authenticated' &&
-              !!user &&
-              held?.user === user;
+              state.status === 'authenticated' && !!user && held?.user === user;
             // The kept path keeps the held summary until the re-check answers, so another same-user token (a forced
             // refresh after a 401, a credential link) during the re-check only restarts the quiet re-check.
             if (!recheck) held = undefined;
@@ -171,7 +162,9 @@ export class SharedProjectSummaryService {
               return of(PENDING);
             }
             reading = user;
-            const previous = recheck ? JSON.stringify(held?.summary) : undefined;
+            const previous = recheck
+              ? JSON.stringify(held?.summary)
+              : undefined;
             const timed$ = failedAfterTimeout(
               // Every read uses the current backend role/admission policy. Failure never downgrades to raw rules
               // access.

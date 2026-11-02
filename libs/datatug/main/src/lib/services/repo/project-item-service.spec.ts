@@ -158,13 +158,28 @@ describe('ProjectItemService.getFolder — root=personal wire param (S174)', () 
   });
 });
 
-
-describe('legacy project-item transport rejects Space identities',()=>{
-  it('refuses a Space query-folder read before any Firestore or legacy store operation',()=>{
-    const get=vi.fn();
-    const service=new ProjectItemService<IProjItemBrief>({} as Firestore,{get} as unknown as StoreApiService,'queries','query');
-    const error=vi.fn();service.getFolder({storeId:'firestore',spaceID:'owning',projectId:'p'},'~').subscribe({error});
-    expect(error).toHaveBeenCalledWith(expect.objectContaining({message:'Use the supported Cloud item pages for Space-backed projects.'}));
+describe('legacy project-item transport rejects Space identities', () => {
+  it('refuses a Space query-folder read before any Firestore or legacy store operation', () => {
+    const get = vi.fn();
+    const service = new ProjectItemService<IProjItemBrief>(
+      {} as Firestore,
+      { get } as unknown as StoreApiService,
+      'queries',
+      'query',
+    );
+    const error = vi.fn();
+    service
+      .getFolder(
+        { storeId: 'firestore', spaceID: 'owning', projectId: 'p' },
+        '~',
+      )
+      .subscribe({ error });
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          'Use the supported Cloud item pages for Space-backed projects.',
+      }),
+    );
     expect(get).not.toHaveBeenCalled();
   });
 });
