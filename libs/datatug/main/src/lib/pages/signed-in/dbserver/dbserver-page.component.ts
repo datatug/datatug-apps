@@ -131,6 +131,10 @@ export class DbserverPageComponent implements OnDestroy {
     () => !!this.declaredServer() && this.loadedScope() === this.scope(),
   );
 
+  readonly verifiedDeclarationId = computed(() =>
+    this.canManage() ? this.declaredLifecycleId() : undefined,
+  );
+
   tab: 'known' | 'unknown' = 'known';
   // Signals, not plain fields: this app is zoneless
   // (provideZonelessChangeDetection(), main.ts) — every one of these is

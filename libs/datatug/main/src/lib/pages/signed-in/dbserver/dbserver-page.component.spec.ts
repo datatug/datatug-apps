@@ -147,11 +147,29 @@ describe('saved DB server management admission', () => {
     fresh.next([...rows].reverse());
     await h.fixture.whenStable();
     expect(h.component.canManage()).toBe(true);
+    expect(
+      h.fixture.nativeElement.querySelector(
+        '[data-testid="verified-declaration-id"]',
+      ).textContent,
+    ).toContain('sqlserver/alpha');
+    expect(
+      h.fixture.nativeElement.querySelector(
+        '[data-testid="verified-declaration-id"]',
+      ).textContent,
+    ).not.toContain('sqlserver/beta');
     await h.component.manageServer();
     expect(h.manage.mock.lastCall?.[1]).toEqual({
       kind: 'server',
       id: 'sqlserver/alpha',
     });
+    h.query.next(convertToParamMap({ declaredServerId: 'sqlserver/beta' }));
+    await h.fixture.whenStable();
+    expect(
+      h.fixture.nativeElement.querySelector(
+        '[data-testid="verified-declaration-id"]',
+      ),
+    ).toBeNull();
+    expect(h.component.canManage()).toBe(false);
   });
   it('requires an explicit owner for a shared endpoint and re-reads each authorized choice before exact-ID management', async () => {
     const h = await setup();

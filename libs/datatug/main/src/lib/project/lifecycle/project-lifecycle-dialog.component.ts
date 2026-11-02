@@ -1,19 +1,61 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, Injector, OnDestroy, OnInit, signal,
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  Injector,
+  OnDestroy,
+  OnInit,
+  signal,
 } from '@angular/core';
 import { NavigationStart, Router } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { IonButton, IonButtons, IonContent, IonFooter, IonHeader, IonItem, IonItemDivider, IonLabel, IonList, IonSpinner, IonTitle, IonToolbar, ModalController,
+import {
+  IonButton,
+  IonButtons,
+  IonContent,
+  IonFooter,
+  IonHeader,
+  IonItem,
+  IonItemDivider,
+  IonLabel,
+  IonList,
+  IonSpinner,
+  IonTitle,
+  IonToolbar,
+  ModalController,
 } from '@ionic/angular';
 import { firstValueFrom, Subject, Subscription, takeUntil } from 'rxjs';
 import { IProjectRef } from '../../core/project-context';
 import { ProjectQueryApiService } from '../../services/project/project-query-api.service';
-import { lifecycleGroupLabel, lifecycleObjectLabel, ProjectLifecycleAction, ProjectLifecycleContext, ProjectLifecycleReview, ProjectObjectRef, sameProjectObject, validLifecycleReview,
+import {
+  lifecycleGroupLabel,
+  lifecycleObjectLabel,
+  ProjectLifecycleAction,
+  ProjectLifecycleContext,
+  ProjectLifecycleReview,
+  ProjectObjectRef,
+  sameProjectObject,
+  validLifecycleReview,
 } from './project-lifecycle-contract';
 
 @Component({
   selector: 'sneat-datatug-project-lifecycle-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonButtons, IonContent, IonFooter, IonHeader, IonItem, IonItemDivider, IonLabel, IonList, IonSpinner, IonTitle, IonToolbar,
+  imports: [
+    IonButton,
+    IonButtons,
+    IonContent,
+    IonFooter,
+    IonHeader,
+    IonItem,
+    IonItemDivider,
+    IonLabel,
+    IonList,
+    IonSpinner,
+    IonTitle,
+    IonToolbar,
   ],
   styles: `
     .summary {
@@ -60,6 +102,9 @@ import { lifecycleGroupLabel, lifecycleObjectLabel, ProjectLifecycleAction, Proj
     <ion-content>
       <div class="summary">
         <h2>{{ title || object?.id }}</h2>
+        @if (object?.id && title && title !== object?.id) {
+          <p data-testid="selected-item-id">Item ID: {{ object?.id }}</p>
+        }
         @if (permissionContext?.environment) {
           <p>Environment: {{ permissionContext.environment }}</p>
         }
@@ -117,6 +162,9 @@ import { lifecycleGroupLabel, lifecycleObjectLabel, ProjectLifecycleAction, Proj
                   : 'Restore'
             }}
             “{{ title || object?.id }}”?
+            @if (object?.id && title && title !== object?.id) {
+              <span>Item ID: {{ object?.id }}</span>
+            }
           </p>
         }
       </div>
@@ -202,7 +250,9 @@ import { lifecycleGroupLabel, lifecycleObjectLabel, ProjectLifecycleAction, Proj
 export class ProjectLifecycleDialogComponent implements OnInit, OnDestroy {
   projectRef?: IProjectRef;
   object?: ProjectObjectRef;
-  get objectLabel(): string { return lifecycleObjectLabel(this.object?.kind); }
+  get objectLabel(): string {
+    return lifecycleObjectLabel(this.object?.kind);
+  }
   title = '';
   permissionContext?: ProjectLifecycleContext;
   scopeCurrent?: () => boolean;
@@ -213,112 +263,239 @@ export class ProjectLifecycleDialogComponent implements OnInit, OnDestroy {
   readonly uncertain = signal(false);
   readonly review = signal<ProjectLifecycleReview | undefined>(undefined);
   readonly confirming = signal<ProjectLifecycleAction | undefined>(undefined);
-  readonly activeReferences = computed(() => this.review()?.incoming.some(
+  readonly activeReferences = computed(
+    () =>
+      this.review()?.incoming.some(
         (item) => !item.archived && !item.historical,
       ) ?? false,
   );
-  private readonly available = computed(() => !this.unavailableReason && !this.loading() && !this.busy() && !this.error() && !!this.review(),
+  private readonly available = computed(
+    () =>
+      !this.unavailableReason &&
+      !this.loading() &&
+      !this.busy() &&
+      !this.error() &&
+      !!this.review(),
   );
   private readonly visibilityAvailable = computed(
     () =>
       this.available() &&
       (!!this.review()?.complete || this.review()?.archiveSupported === true),
   );
-  readonly canArchive = computed(() => this.visibilityAvailable() && !this.review()?.target.archived && !!this.review()?.canArchive,
+  readonly canArchive = computed(
+    () =>
+      this.visibilityAvailable() &&
+      !this.review()?.target.archived &&
+      !!this.review()?.canArchive,
   );
-  readonly canDelete = computed(() => this.available() && !!this.review()?.complete &&
-      !!this.review()?.canDelete && !this.review()?.incoming.length,
+  readonly canDelete = computed(
+    () =>
+      this.available() &&
+      !!this.review()?.complete &&
+      !!this.review()?.canDelete &&
+      !this.review()?.incoming.length,
   );
-  readonly canRestore = computed(() => this.visibilityAvailable() && !!this.review()?.target.archived && !!this.review()?.canRestore,
+  readonly canRestore = computed(
+    () =>
+      this.visibilityAvailable() &&
+      !!this.review()?.target.archived &&
+      !!this.review()?.canRestore,
   );
   readonly groups = computed(() => {
-    const groups = new Map<string, ProjectLifecycleReview['incoming'][number][]>();
+    const groups = new Map<
+      string,
+      ProjectLifecycleReview['incoming'][number][]
+    >();
     for (const item of this.review()?.incoming ?? []) {
-      const kind = item.restricted ? 'Other retained references' : lifecycleGroupLabel(item.ref?.kind);
+      const kind = item.restricted
+        ? 'Other retained references'
+        : lifecycleGroupLabel(item.ref?.kind);
       groups.set(kind, [...(groups.get(kind) ?? []), item]);
     }
-    return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([kind, items]) => ({kind, items}));
+    return [...groups]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([kind, items]) => ({ kind, items }));
   });
   private readonly api = inject(ProjectQueryApiService);
   private readonly injector = inject(Injector);
   private readonly modals = inject(ModalController);
   private readonly router = inject(Router);
-  private readonly auth = inject(SneatAuthStateService, {optional: true});
+  private readonly auth = inject(SneatAuthStateService, { optional: true });
   private readonly subscriptions = new Subscription();
   private readonly cancelled = new Subject<void>();
   private generation = 0;
   private disposed = false;
   ngOnInit(): void {
-    const scopeEffect = effect(() => { if (this.scopeCurrent && !this.scopeCurrent()) this.invalidate(); }, {injector: this.injector},
+    const scopeEffect = effect(
+      () => {
+        if (this.scopeCurrent && !this.scopeCurrent()) this.invalidate();
+      },
+      { injector: this.injector },
     );
     this.subscriptions.add(() => scopeEffect.destroy());
-    this.subscriptions.add(this.router.events.subscribe((event) => { if (event instanceof NavigationStart) this.invalidate(); }),
+    this.subscriptions.add(
+      this.router.events.subscribe((event) => {
+        if (event instanceof NavigationStart) this.invalidate();
+      }),
     );
-    let initialized = false, actor: string | undefined;
-    this.subscriptions.add(this.auth?.authState.subscribe((state) => {
-      const next = state.user?.uid;
-      if (initialized && next !== actor) this.invalidate();
-      initialized = true; actor = next;
-    }),
+    let initialized = false,
+      actor: string | undefined;
+    this.subscriptions.add(
+      this.auth?.authState.subscribe((state) => {
+        const next = state.user?.uid;
+        if (initialized && next !== actor) this.invalidate();
+        initialized = true;
+        actor = next;
+      }),
     );
     void this.load();
   }
-  ngOnDestroy(): void { this.disposed = true; this.generation++; this.cancelled.next(); this.cancelled.complete(); this.subscriptions.unsubscribe(); }
+  ngOnDestroy(): void {
+    this.disposed = true;
+    this.generation++;
+    this.cancelled.next();
+    this.cancelled.complete();
+    this.subscriptions.unsubscribe();
+  }
   private invalidate(): void {
     if (this.disposed) return;
-    this.disposed = true; this.generation++; this.cancelled.next(); this.review.set(undefined); this.confirming.set(undefined);
-    void this.modals.dismiss(undefined, 'scope-changed', 'project-lifecycle-dialog',
+    this.disposed = true;
+    this.generation++;
+    this.cancelled.next();
+    this.review.set(undefined);
+    this.confirming.set(undefined);
+    void this.modals.dismiss(
+      undefined,
+      'scope-changed',
+      'project-lifecycle-dialog',
     );
   }
-  async close(): Promise<void> { if (!this.busy()) await this.modals.dismiss({refresh: this.uncertain()}, 'close', 'project-lifecycle-dialog',
-      ); }
+  async close(): Promise<void> {
+    if (!this.busy())
+      await this.modals.dismiss(
+        { refresh: this.uncertain() },
+        'close',
+        'project-lifecycle-dialog',
+      );
+  }
   async load(): Promise<void> {
-    const ref = this.projectRef, object = this.object;
-    if (!ref || !object || this.busy() || this.disposed || this.uncertain() || this.unavailableReason) return;
-    if (this.scopeCurrent && !this.scopeCurrent()) { this.invalidate(); return; }
+    const ref = this.projectRef,
+      object = this.object;
+    if (
+      !ref ||
+      !object ||
+      this.busy() ||
+      this.disposed ||
+      this.uncertain() ||
+      this.unavailableReason
+    )
+      return;
+    if (this.scopeCurrent && !this.scopeCurrent()) {
+      this.invalidate();
+      return;
+    }
     const generation = ++this.generation;
-    this.review.set(undefined); this.confirming.set(undefined); this.error.set(''); this.loading.set(true);
+    this.review.set(undefined);
+    this.confirming.set(undefined);
+    this.error.set('');
+    this.loading.set(true);
     try {
-      const request = this.permissionContext ? this.api.lifecycleReview(ref, object, this.permissionContext) : this.api.lifecycleReview(ref, object);
-      const review = await firstValueFrom(request.pipe(takeUntil(this.cancelled)),
+      const request = this.permissionContext
+        ? this.api.lifecycleReview(ref, object, this.permissionContext)
+        : this.api.lifecycleReview(ref, object);
+      const review = await firstValueFrom(
+        request.pipe(takeUntil(this.cancelled)),
       );
       if (this.disposed || generation !== this.generation) return;
-      if (this.scopeCurrent && !this.scopeCurrent()) { this.invalidate(); return; }
-      if (!validLifecycleReview(review, object)) throw new Error('Unverified usage response');
+      if (this.scopeCurrent && !this.scopeCurrent()) {
+        this.invalidate();
+        return;
+      }
+      if (!validLifecycleReview(review, object))
+        throw new Error('Unverified usage response');
       this.review.set(review);
     } catch (error: unknown) {
       if (!this.disposed && generation === this.generation) {
-        const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
-        this.error.set(status === 404 || status === 405 || status === 501
-          ? 'Usage review is not available for this connection yet. Archive and delete are disabled to protect referenced items.'
-          : 'Project usage could not be verified. Archive and delete remain unavailable. Check the connection and project permissions, then retry.',
+        const status =
+          error && typeof error === 'object' && 'status' in error
+            ? error.status
+            : undefined;
+        this.error.set(
+          status === 404 || status === 405 || status === 501
+            ? 'Usage review is not available for this connection yet. Archive and delete are disabled to protect referenced items.'
+            : 'Project usage could not be verified. Archive and delete remain unavailable. Check the connection and project permissions, then retry.',
         );
       }
-    } finally { if (generation === this.generation) this.loading.set(false); }
+    } finally {
+      if (generation === this.generation) this.loading.set(false);
+    }
   }
   async apply(): Promise<void> {
-    if (this.scopeCurrent && !this.scopeCurrent()) { this.invalidate(); return; }
-    const ref = this.projectRef, object = this.object, review = this.review(), action = this.confirming();
-    if (!ref || !object || !review || !action || this.disposed ||
-      !(action === 'delete' ? this.canDelete() : action === 'archive' ? this.canArchive() : this.canRestore())) return;
+    if (this.scopeCurrent && !this.scopeCurrent()) {
+      this.invalidate();
+      return;
+    }
+    const ref = this.projectRef,
+      object = this.object,
+      review = this.review(),
+      action = this.confirming();
+    if (
+      !ref ||
+      !object ||
+      !review ||
+      !action ||
+      this.disposed ||
+      !(action === 'delete'
+        ? this.canDelete()
+        : action === 'archive'
+          ? this.canArchive()
+          : this.canRestore())
+    )
+      return;
     const generation = this.generation;
     const operationId = crypto.randomUUID();
     this.busy.set(true);
     try {
-      const ack = await firstValueFrom(this.api.lifecycleChange(ref, {...this.permissionContext, operationId, expectedRevision: review.revision, change: {object, action},
-          }).pipe(takeUntil(this.cancelled)),
+      const ack = await firstValueFrom(
+        this.api
+          .lifecycleChange(ref, {
+            ...this.permissionContext,
+            operationId,
+            expectedRevision: review.revision,
+            change: { object, action },
+          })
+          .pipe(takeUntil(this.cancelled)),
       );
       if (this.disposed || generation !== this.generation) return;
-      if (this.scopeCurrent && !this.scopeCurrent()) { this.invalidate(); return; }
-      if (ack.operationId !== operationId || typeof ack.revision !== 'string' || !ack.revision.trim() || ack.revision.length > 512 || !sameProjectObject(ack.change?.object, object) || ack.change.action !== action) throw new Error('Unconfirmed outcome');
-      await this.modals.dismiss({refresh: true, action}, 'changed', 'project-lifecycle-dialog',
+      if (this.scopeCurrent && !this.scopeCurrent()) {
+        this.invalidate();
+        return;
+      }
+      if (
+        ack.operationId !== operationId ||
+        typeof ack.revision !== 'string' ||
+        !ack.revision.trim() ||
+        ack.revision.length > 512 ||
+        !sameProjectObject(ack.change?.object, object) ||
+        ack.change.action !== action
+      )
+        throw new Error('Unconfirmed outcome');
+      await this.modals.dismiss(
+        { refresh: true, action },
+        'changed',
+        'project-lifecycle-dialog',
       );
     } catch {
       if (!this.disposed && generation === this.generation) {
-        this.uncertain.set(true); this.confirming.set(undefined); this.review.set(undefined);
-        this.error.set('The result could not be confirmed. Close this dialog and reload the item before trying another action.',
+        this.uncertain.set(true);
+        this.confirming.set(undefined);
+        this.review.set(undefined);
+        this.error.set(
+          'The result could not be confirmed. Close this dialog and reload the item before trying another action.',
         );
       }
-    } finally { if (generation === this.generation) this.busy.set(false); }
+    } finally {
+      if (generation === this.generation) this.busy.set(false);
+    }
   }
 }

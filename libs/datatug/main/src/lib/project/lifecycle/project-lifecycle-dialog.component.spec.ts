@@ -1,6 +1,6 @@
 import { PROJECT_SERVER_LIFECYCLE_UNAVAILABLE } from './project-server-identity';
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { NavigationStart, Router } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { ModalController } from '@ionic/angular';
@@ -364,4 +364,79 @@ describe('single-item project lifecycle review', () => {
       expect.anything(),
     );
   });
+});
+
+describe('selected lifecycle identity in the real dialog', () => {
+  it.each(['sqlserver/alpha', 'sqlserver/beta'])(
+    'shows exact selected %s beside the duplicate host title and confirmation',
+    async (id) => {
+      const reads = new Subject<ProjectLifecycleReview>();
+      TestBed.configureTestingModule({
+        providers: [
+          { provide: Router, useValue: { events: new Subject() } },
+          {
+            provide: SneatAuthStateService,
+            useValue: {
+              authState: new BehaviorSubject({ user: { uid: 'actor-a' } }),
+            },
+          },
+          { provide: ModalController, useValue: { dismiss: vi.fn() } },
+          {
+            provide: ProjectQueryApiService,
+            useValue: {
+              lifecycleReview: () => reads,
+              lifecycleChange: vi.fn(),
+            },
+          },
+        ],
+      });
+      TestBed.overrideComponent(ProjectLifecycleDialogComponent, {
+        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      });
+      const fixture = TestBed.createComponent(ProjectLifecycleDialogComponent);
+      const component = fixture.componentInstance;
+      const selected = { kind: 'server', id };
+      component.object = selected;
+      component.title = 'same-host';
+      component.projectRef = { storeId: 'local', projectId: 'p' };
+      fixture.detectChanges();
+      reads.next({
+        ...review(),
+        target: { ref: selected, title: 'same-host', archived: false },
+      });
+      reads.complete();
+      await fixture.whenStable();
+      expect(fixture.nativeElement.querySelector('h2').textContent).toBe(
+        'same-host',
+      );
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="selected-item-id"]')
+          .textContent,
+      ).toContain(id);
+      const button = (text: string) => {
+        const found = Array.from(
+          fixture.nativeElement.querySelectorAll(
+            'ion-button',
+          ) as NodeListOf<HTMLElement>,
+        ).find((b) => b.textContent?.trim() === text);
+        if (!found) throw new Error('Expected lifecycle action is missing');
+        return found;
+      };
+      for (const action of ['Archive', 'Delete']) {
+        button(action).click();
+        await fixture.whenStable();
+        const confirmation = fixture.nativeElement.querySelector(
+          '.summary [role="alert"]',
+        );
+        expect(confirmation.textContent).toContain('same-host');
+        expect(confirmation.textContent).toContain(id);
+        expect(confirmation.textContent).not.toContain(
+          id.endsWith('alpha') ? 'sqlserver/beta' : 'sqlserver/alpha',
+        );
+        button('Cancel').click();
+        await fixture.whenStable();
+      }
+      fixture.destroy();
+    },
+  );
 });
