@@ -16,6 +16,7 @@ export interface ProjectDatabaseTarget {
   readonly environment?: string;
   readonly catalog?: string;
   readonly server?: IDbServer;
+  readonly declaredServerId?: string;
 }
 
 export interface ProjectDatabaseInstance {
@@ -50,8 +51,14 @@ export class ProjectDatabaseSourcesComponent {
     if (!source || source.length > 4096) return undefined;
     try {
       const url = new URL(source);
-      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
-    } catch { return undefined; }
+      return ['https:', 'http:'].includes(url.protocol) &&
+        !url.username &&
+        !url.password
+        ? url.href
+        : undefined;
+    } catch {
+      return undefined;
+    }
   }
   readonly groups = input.required<readonly ProjectDatabaseGroup[]>();
   readonly loading = input(false);

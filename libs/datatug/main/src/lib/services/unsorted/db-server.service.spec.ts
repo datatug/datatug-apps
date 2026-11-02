@@ -153,6 +153,101 @@ describe('DbServerService', () => {
     service = TestBed.inject(DbServerService);
   });
 
+  it.each([
+    { reverseTree: false, reverseCompletion: false, bothActive: false },
+    { reverseTree: true, reverseCompletion: false, bothActive: false },
+    { reverseTree: false, reverseCompletion: true, bothActive: false },
+    { reverseTree: true, reverseCompletion: true, bothActive: false },
+    { reverseTree: false, reverseCompletion: false, bothActive: true },
+    { reverseTree: true, reverseCompletion: true, bothActive: true },
+  ])(
+    'retains each legacy owner and environment usage independently of tree/body ordering: %s',
+    async ({ reverseTree, reverseCompletion, bothActive }) => {
+      const ref = {
+        storeId: 'github.com',
+        projectId: 'repo@owner@project',
+        branch: 'main',
+      };
+      const endpoint = {
+        driver: 'postgres',
+        host: 'shared.example',
+        port: 5432,
+      };
+      const ids = reverseTree ? ['beta', 'alpha'] : ['alpha', 'beta'];
+      const body = (id: string) => ({ id, ...endpoint, catalogs: [] });
+      definitionFiles.mockReturnValue(
+        of({
+          driverCount: 1,
+          definitions: ids.map((id) => ({
+            driver: 'postgres',
+            id,
+            path: `dbs/postgres/${id}.dbserver.json`,
+          })),
+        }),
+      );
+      listEnvironmentIds.mockReturnValue(of(['prod']));
+      getEnvironmentSummary.mockReturnValue(
+        of({
+          id: 'prod',
+          dbServers: [
+            { ...endpoint, catalogs: ['saved'] },
+            { driver: 'postgres', host: 'unrelated', catalogs: [] },
+          ],
+        }),
+      );
+      discoveryRefs.mockReturnValue(
+        of(
+          (bothActive ? ['alpha', 'beta'] : ['alpha']).map((id) => ({
+            kind: 'server',
+            id: `postgres/${id}`,
+          })),
+        ),
+      );
+      const pending = {
+        alpha: new Subject<unknown>(),
+        beta: new Subject<unknown>(),
+      };
+      getRawJson.mockImplementation(
+        (_project, path: string) =>
+          pending[path.includes('/alpha.') ? 'alpha' : 'beta'],
+      );
+      const read = firstValueFrom(service.listActiveServerInventory(ref));
+      for (const id of (reverseCompletion
+        ? ['beta', 'alpha']
+        : ['alpha', 'beta']) as ('alpha' | 'beta')[]) {
+        pending[id].next(body(id));
+        pending[id].complete();
+      }
+      const inventory = await read;
+      expect(inventory.headers).toEqual([]);
+      const owners = inventory.rows.filter((row) => row.lifecycleId);
+      expect(owners.map((row) => row.lifecycleId).sort()).toEqual(
+        bothActive ? ['postgres/alpha', 'postgres/beta'] : ['postgres/alpha'],
+      );
+      for (const row of owners) {
+        expect(row.dbServer).toEqual(endpoint);
+        expect(row.environments).toEqual([
+          { envId: 'prod', databasesCount: 1 },
+        ]);
+      }
+      expect(
+        inventory.rows
+          .filter((row) => !row.lifecycleId)
+          .map((row) => row.dbServer.host),
+      ).toEqual(['unrelated']);
+      getRawJson.mockImplementation((_project, path: string) =>
+        of(body(path.includes('/alpha.') ? 'alpha' : 'beta')),
+      );
+      const full = await firstValueFrom(service.getDbServers(ref));
+      expect(
+        full
+          .filter((row) => row.lifecycleId)
+          .map((row) => row.lifecycleId)
+          .sort(),
+      ).toEqual(['postgres/alpha', 'postgres/beta']);
+      expect(archive).not.toHaveBeenCalled();
+    },
+  );
   it('should be created', () => {
     expect(service).toBeTruthy();
   });

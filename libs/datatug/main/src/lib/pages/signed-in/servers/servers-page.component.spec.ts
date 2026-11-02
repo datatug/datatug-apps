@@ -1673,6 +1673,25 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
     expect(logError).not.toHaveBeenCalled();
   });
 
+  it('carries the exact selected declaration through existing endpoint navigation', async () => {
+    const { component, navigateForward } = await setup(oldDemo);
+    for (const owner of ['alpha', 'beta']) {
+      component.goDbServer({
+        ...withHostAndPort,
+        lifecycleId: `sqlserver/${owner}`,
+      });
+      expect(navigateForward.mock.lastCall).toEqual([
+        '/project/github.com/datatug/datatug-demo-projects/demo-project-1/-/servers/db/sqlserver/localhost%3A1433',
+        {
+          queryParams: {
+            serverPath: null,
+            declaredServerId: `sqlserver/${owner}`,
+          },
+          queryParamsHandling: 'merge',
+        },
+      ]);
+    }
+  });
   it('navigates nowhere, and says so, for a project that has no exact address', async () => {
     const { component, navigateForward, logError } = await setup({
       storeId: 'localhost:8989',

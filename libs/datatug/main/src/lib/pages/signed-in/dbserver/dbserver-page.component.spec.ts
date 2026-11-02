@@ -1,12 +1,15 @@
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { ErrorLogger } from '@sneat/core';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
-import { PROJECT_SERVER_LIFECYCLE_UNAVAILABLE } from '../../../project/lifecycle/project-server-identity';
+import {
+  projectServerKey,
+  PROJECT_SERVER_LIFECYCLE_UNAVAILABLE,
+} from '../../../project/lifecycle/project-server-identity';
 import { IProjectRef } from '../../../core/project-context';
 
 import { DbserverPageComponent } from './dbserver-page.component';
@@ -22,70 +25,359 @@ import {
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
 describe('saved DB server management admission', () => {
-  async function setup(path?: string) {
-    const project = new BehaviorSubject<IProjectRef>({storeId: 'http-localhost:8989', projectId: 'one'});
-    const params = new BehaviorSubject(convertToParamMap({dbDriver: 'sqlserver', dbServerId: 'db1'}));
-    const query = new BehaviorSubject(convertToParamMap(path ? {serverPath: path} : {}));
-    const account = new BehaviorSubject({status: 'authenticated', user: {uid: 'alice'}});
+  async function setup(path?: string, renderChoices = false) {
+    const project = new BehaviorSubject<IProjectRef>({
+      storeId: 'http-localhost:8989',
+      projectId: 'one',
+    });
+    const params = new BehaviorSubject(
+      convertToParamMap({ dbDriver: 'sqlserver', dbServerId: 'db1' }),
+    );
+    const query = new BehaviorSubject(
+      convertToParamMap(path ? { serverPath: path } : {}),
+    );
+    const account = new BehaviorSubject({
+      status: 'authenticated',
+      user: { uid: 'alice' },
+    });
     const security = signal('agent-a');
-    const summary = {driver: 'sqlserver', host: 'db1', databases: [], ...(path ? {path} : {})};
-    const manage = vi.fn<ProjectLifecycleService['manage']>().mockResolvedValue(undefined);
-    const declarations = new Subject<{dbServer: typeof summary; databasesCount: number; lifecycleId?: string}[]>();
-    TestBed.configureTestingModule({providers: [provideMockErrorLogger(),
-      {provide: ProjectContextService, useValue: {current$: project}},
-      {provide: ActivatedRoute, useValue: {paramMap: params, queryParamMap: query}},
-      {provide: SneatAuthStateService, useValue: {authState: account}},
-      {provide: AgentContextService, useValue: {contextFor: () => ({securityContextId: security})}},
-      {provide: ProjectLifecycleService, useValue: {manage}},
-      {provide: DbServerService, useValue: {getDbServers: () => declarations, getDbServerSummary: () => of(summary), getServerDatabases: () => of([])}},
-    ]});
-    TestBed.overrideComponent(DbserverPageComponent, {set: {imports: [], template: ''}});
+    const summary = {
+      driver: 'sqlserver',
+      host: 'db1',
+      databases: [],
+      ...(path ? { path } : {}),
+    };
+    const manage = vi
+      .fn<ProjectLifecycleService['manage']>()
+      .mockResolvedValue(undefined);
+    const declarations = new Subject<
+      {
+        dbServer: typeof summary;
+        databasesCount: number;
+        lifecycleId?: string;
+      }[]
+    >();
+    const readDeclarations = vi.fn(() => declarations);
+    const navigate = vi.fn((_commands, options) => {
+      query.next(convertToParamMap({ ...options.queryParams }));
+      return Promise.resolve(true);
+    });
+    TestBed.configureTestingModule({
+      providers: [
+        provideMockErrorLogger(),
+        { provide: ProjectContextService, useValue: { current$: project } },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: params, queryParamMap: query },
+        },
+        { provide: Router, useValue: { navigate } },
+        { provide: SneatAuthStateService, useValue: { authState: account } },
+        {
+          provide: AgentContextService,
+          useValue: { contextFor: () => ({ securityContextId: security }) },
+        },
+        { provide: ProjectLifecycleService, useValue: { manage } },
+        {
+          provide: DbServerService,
+          useValue: {
+            getDbServers: readDeclarations,
+            getDbServerSummary: () => of(summary),
+            getServerDatabases: () => of([]),
+          },
+        },
+      ],
+    });
+    TestBed.overrideComponent(DbserverPageComponent, {
+      set: renderChoices
+        ? { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] }
+        : { imports: [], template: '' },
+    });
     const fixture = TestBed.createComponent(DbserverPageComponent);
+    if (renderChoices) fixture.detectChanges();
     await fixture.whenStable();
-    declarations.next([{dbServer: summary, databasesCount: 0}]);
-    return {fixture, component: fixture.componentInstance, project, params, query, account, security, manage, declarations, summary};
+    declarations.next([{ dbServer: summary, databasesCount: 0 }]);
+    return {
+      fixture,
+      component: fixture.componentInstance,
+      project,
+      params,
+      query,
+      account,
+      security,
+      manage,
+      declarations,
+      summary,
+      readDeclarations,
+      navigate,
+    };
   }
+  it('renders delayed owner choices and clears them while a selected definition is freshly verified without another detectChanges', async () => {
+    const h = await setup(undefined, true);
+    const choices = () =>
+      Array.from(
+        h.fixture.nativeElement.querySelectorAll(
+          'ion-button',
+        ) as NodeListOf<HTMLElement>,
+      ).filter((button) => button.textContent?.trim() === 'Choose definition');
+    expect(choices()).toHaveLength(0);
+    const rows = ['alpha', 'beta'].map((id) => ({
+      dbServer: { ...h.summary },
+      databasesCount: 0,
+      lifecycleId: `sqlserver/${id}`,
+    }));
+    h.declarations.next(rows);
+    await h.fixture.whenStable();
+    expect(choices()).toHaveLength(2);
+    expect(h.fixture.nativeElement.textContent).toContain('sqlserver/alpha');
+    expect(h.fixture.nativeElement.textContent).toContain('sqlserver/beta');
+    const fresh = new Subject<
+      {
+        dbServer: typeof h.summary;
+        databasesCount: number;
+        lifecycleId?: string;
+      }[]
+    >();
+    h.readDeclarations.mockReturnValueOnce(fresh);
+    choices()[0].click();
+    await h.fixture.whenStable();
+    expect(choices()).toHaveLength(0);
+    expect(h.component.canManage()).toBe(false);
+    await h.component.manageServer();
+    expect(h.manage).not.toHaveBeenCalled();
+    fresh.next([...rows].reverse());
+    await h.fixture.whenStable();
+    expect(h.component.canManage()).toBe(true);
+    await h.component.manageServer();
+    expect(h.manage.mock.lastCall?.[1]).toEqual({
+      kind: 'server',
+      id: 'sqlserver/alpha',
+    });
+  });
+  it('requires an explicit owner for a shared endpoint and re-reads each authorized choice before exact-ID management', async () => {
+    const h = await setup();
+    const rows = ['alpha', 'beta'].map((id) => ({
+      dbServer: { ...h.summary },
+      lifecycleId: `sqlserver/${id}`,
+      databasesCount: 0,
+    }));
+    h.declarations.next(rows);
+    expect(h.component.canManage()).toBe(false);
+    expect(h.component.ownerChoices()).toEqual([
+      'sqlserver/alpha',
+      'sqlserver/beta',
+    ]);
+    await h.component.manageServer();
+    expect(h.manage).not.toHaveBeenCalled();
+    for (const id of ['sqlserver/beta', 'sqlserver/alpha']) {
+      h.query.next(convertToParamMap({}));
+      h.declarations.next(rows);
+      const pending = new Subject<
+        {
+          dbServer: typeof h.summary;
+          databasesCount: number;
+          lifecycleId?: string;
+        }[]
+      >();
+      h.readDeclarations.mockReturnValueOnce(pending);
+      h.component.selectDeclaredOwner(id);
+      expect(h.component.canManage()).toBe(false);
+      await h.component.manageServer();
+      expect(h.manage).toHaveBeenCalledTimes(id.endsWith('beta') ? 0 : 1);
+      pending.next([...rows].reverse());
+      await h.component.manageServer();
+      expect(h.manage.mock.lastCall?.[1]).toEqual({ kind: 'server', id });
+    }
+  });
+  it.each([
+    ['sqlserver/unknown'],
+    ['sqlserver/alpha', 'sqlserver/beta'],
+    [''],
+    ['../alpha'],
+    ['sqlserver/alpha/extra'],
+  ])(
+    'rejects invalid or unknown owner selectors without endpoint fallback: %s',
+    async (...selectors: string[]) => {
+      const h = await setup();
+      h.query.next(convertToParamMap({ declaredServerId: selectors }));
+      h.declarations.next([
+        {
+          dbServer: h.summary,
+          databasesCount: 0,
+          lifecycleId: 'sqlserver/alpha',
+        },
+      ]);
+      await h.component.manageServer();
+      expect(h.manage).not.toHaveBeenCalled();
+      expect(h.component.canManage()).toBe(false);
+    },
+  );
+  it('uses structural endpoint proof instead of colliding legacy slash keys', async () => {
+    const h = await setup('/x/y');
+    h.query.next(
+      convertToParamMap({
+        serverPath: '/x/y',
+        declaredServerId: 'sqlserver/alpha',
+      }),
+    );
+    // The public legacy key collides, so it cannot prove the selected endpoint.
+    expect(
+      projectServerKey({ driver: 'sqlserver', host: 'db1', path: '/x/y' }),
+    ).toBe(
+      projectServerKey({ driver: 'sqlserver', host: 'db1/', path: 'x/y' }),
+    );
+    h.declarations.next([
+      {
+        dbServer: { ...h.summary, host: 'db1/', path: 'x/y' },
+        databasesCount: 0,
+        lifecycleId: 'sqlserver/alpha',
+      },
+    ]);
+    expect(h.component.canManage()).toBe(false);
+    await h.component.manageServer();
+    expect(h.manage).not.toHaveBeenCalled();
+  });
+  it('fences selector-only changes and rejects late old-owner/project/actor reads', async () => {
+    const h = await setup();
+    const old = new Subject<
+      {
+        dbServer: typeof h.summary;
+        databasesCount: number;
+        lifecycleId?: string;
+      }[]
+    >();
+    h.readDeclarations.mockReturnValueOnce(old);
+    h.query.next(convertToParamMap({ declaredServerId: 'sqlserver/alpha' }));
+    const fresh = new Subject<
+      {
+        dbServer: typeof h.summary;
+        databasesCount: number;
+        lifecycleId?: string;
+      }[]
+    >();
+    h.readDeclarations.mockReturnValueOnce(fresh);
+    h.query.next(convertToParamMap({ declaredServerId: 'sqlserver/beta' }));
+    old.next([
+      {
+        dbServer: h.summary,
+        databasesCount: 0,
+        lifecycleId: 'sqlserver/alpha',
+      },
+    ]);
+    expect(h.component.canManage()).toBe(false);
+    fresh.next([
+      {
+        dbServer: h.summary,
+        databasesCount: 0,
+        lifecycleId: 'sqlserver/alpha',
+      },
+      { dbServer: h.summary, databasesCount: 0, lifecycleId: 'sqlserver/beta' },
+    ]);
+    await h.component.manageServer();
+    expect(h.manage.mock.lastCall?.[1]).toEqual({
+      kind: 'server',
+      id: 'sqlserver/beta',
+    });
+    const current = h.manage.mock.lastCall?.[3]?.scopeCurrent;
+    h.query.next(convertToParamMap({ declaredServerId: 'sqlserver/alpha' }));
+    expect(current?.()).toBe(false);
+    h.account.next({ status: 'authenticated', user: { uid: 'other' } });
+    await h.component.manageServer();
+    expect(h.manage).toHaveBeenCalledOnce();
+    h.project.next({ ...h.project.value, projectId: 'foreign' });
+    fresh.next([
+      { dbServer: h.summary, databasesCount: 0, lifecycleId: 'sqlserver/beta' },
+    ]);
+    expect(h.component.canManage()).toBe(false);
+  });
   it('retains the declared file path in its UI key while presenting lifecycle unavailable and fencing a changed selector', async () => {
     const h = await setup('/data/native.db');
-    expect(h.component.dbServer()).toEqual({driver: 'sqlserver', host: 'db1', path: '/data/native.db'});
-    expect({enabled: h.component.canManage(), error: h.component.declarationError()}).toEqual({enabled: true, error: ''});
+    expect(h.component.dbServer()).toEqual({
+      driver: 'sqlserver',
+      host: 'db1',
+      path: '/data/native.db',
+    });
+    expect({
+      enabled: h.component.canManage(),
+      error: h.component.declarationError(),
+    }).toEqual({ enabled: true, error: '' });
     await h.component.manageServer();
-    expect(h.manage.mock.calls[0][1]).toEqual({kind: 'server', id: 'sqlserver/db1///data/native.db'});
-    expect(h.manage.mock.calls[0][3]?.unavailableReason).toBe(PROJECT_SERVER_LIFECYCLE_UNAVAILABLE);
-    h.query.next(convertToParamMap({serverPath: '/data/other.db'}));
-    await h.component.manageServer(); expect(h.manage).toHaveBeenCalledOnce();
+    expect(h.manage.mock.calls[0][1]).toEqual({
+      kind: 'server',
+      id: 'sqlserver/db1///data/native.db',
+    });
+    expect(h.manage.mock.calls[0][3]?.unavailableReason).toBe(
+      PROJECT_SERVER_LIFECYCLE_UNAVAILABLE,
+    );
+    h.query.next(convertToParamMap({ serverPath: '/data/other.db' }));
+    await h.component.manageServer();
+    expect(h.manage).toHaveBeenCalledOnce();
   });
   it('uses an owning native definition ID for direct archive review and fences a changed owning identity', async () => {
     const h = await setup();
-    h.declarations.next([{ dbServer: h.summary, databasesCount: 0, lifecycleId: 'sqlserver/sqlserver:db1' }]);
+    h.declarations.next([
+      {
+        dbServer: h.summary,
+        databasesCount: 0,
+        lifecycleId: 'sqlserver/sqlserver:db1',
+      },
+    ]);
     await h.component.manageServer();
-    expect(h.manage).toHaveBeenCalledWith(h.project.value, {kind: 'server', id: 'sqlserver/sqlserver:db1'}, 'db1', expect.objectContaining({unavailableReason: undefined}));
+    expect(h.manage).toHaveBeenCalledWith(
+      h.project.value,
+      { kind: 'server', id: 'sqlserver/sqlserver:db1' },
+      'db1',
+      expect.objectContaining({ unavailableReason: undefined }),
+    );
     const current = h.manage.mock.calls[0][3]?.scopeCurrent;
     expect(current?.()).toBe(true);
-    h.declarations.next([{ dbServer: h.summary, databasesCount: 0, lifecycleId: 'sqlserver/another-definition' }]);
+    h.declarations.next([
+      {
+        dbServer: h.summary,
+        databasesCount: 0,
+        lifecycleId: 'sqlserver/another-definition',
+      },
+    ]);
     expect(current?.()).toBe(false);
   });
   it('requires a successful declaration read before managing the exact project-wide server', async () => {
     const h = await setup();
     await h.component.manageServer();
-    expect(h.manage).toHaveBeenCalledWith(h.project.value, {kind: 'server', id: 'sqlserver/db1//'}, 'db1', expect.objectContaining({scopeCurrent: expect.any(Function), unavailableReason: PROJECT_SERVER_LIFECYCLE_UNAVAILABLE}));
+    expect(h.manage).toHaveBeenCalledWith(
+      h.project.value,
+      { kind: 'server', id: 'sqlserver/db1//' },
+      'db1',
+      expect.objectContaining({
+        scopeCurrent: expect.any(Function),
+        unavailableReason: PROJECT_SERVER_LIFECYCLE_UNAVAILABLE,
+      }),
+    );
     const current = h.manage.mock.calls[0][3]?.scopeCurrent;
     expect(current?.()).toBe(true);
-    h.params.next(convertToParamMap({dbDriver: 'sqlserver', dbServerId: 'db2'}));
+    h.params.next(
+      convertToParamMap({ dbDriver: 'sqlserver', dbServerId: 'db2' }),
+    );
     expect(current?.()).toBe(false);
     await h.component.manageServer();
     expect(h.manage).toHaveBeenCalledOnce();
-    h.declarations.next([{dbServer: h.summary, databasesCount: 0}]);
+    h.declarations.next([{ dbServer: h.summary, databasesCount: 0 }]);
     expect(h.component.canManage()).toBe(false);
   });
-  it.each(['account', 'status', 'agent', 'project'] as const)('rejects the old declaration immediately when %s changes', async kind => {
-    const h = await setup();
-    if (kind === 'agent') h.security.set('agent-b');
-    else if (kind === 'project') h.project.next({...h.project.value, branch: 'other'});
-    else h.account.next({status: kind === 'status' ? 'pending' : 'authenticated', user: {uid: kind === 'account' ? 'bob' : 'alice'}});
-    await h.component.manageServer();
-    expect(h.manage).not.toHaveBeenCalled();
-  });
+  it.each(['account', 'status', 'agent', 'project'] as const)(
+    'rejects the old declaration immediately when %s changes',
+    async (kind) => {
+      const h = await setup();
+      if (kind === 'agent') h.security.set('agent-b');
+      else if (kind === 'project')
+        h.project.next({ ...h.project.value, branch: 'other' });
+      else
+        h.account.next({
+          status: kind === 'status' ? 'pending' : 'authenticated',
+          user: { uid: kind === 'account' ? 'bob' : 'alice' },
+        });
+      await h.component.manageServer();
+      expect(h.manage).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('DbserverPage', () => {

@@ -338,20 +338,31 @@ export class ServersPageComponent implements OnDestroy {
       if (!summary.dbServer.host?.trim() && !summary.dbServer.path?.trim())
         continue;
       const location = serverLocation(summary.dbServer);
-      add(`server:${serverKey(summary.dbServer)}`, location, 'server', {
-        key: `server:${serverKey(summary.dbServer)}`,
-        title: 'Configured server',
-        driver: summary.dbServer.driver,
-        detail: location,
-        environments: summary.environments?.map((item) => item.envId) ?? [],
-        availability: summary.dbServer.path?.trim()
-          ? 'File source · server inventory'
-          : 'Server inventory',
-        deleting: this.isDeleting(summary.dbServer),
-        ...(this.canOpenDbServer(summary.dbServer)
-          ? { target: { kind: 'server' as const, server: summary.dbServer } }
-          : {}),
-      });
+      add(
+        `server:${summary.lifecycleId ?? serverKey(summary.dbServer)}`,
+        location,
+        'server',
+        {
+          key: `server:${summary.lifecycleId ?? serverKey(summary.dbServer)}`,
+          title: summary.lifecycleId ?? 'Configured server',
+          driver: summary.dbServer.driver,
+          detail: location,
+          environments: summary.environments?.map((item) => item.envId) ?? [],
+          availability: summary.dbServer.path?.trim()
+            ? 'File source · server inventory'
+            : 'Server inventory',
+          deleting: this.isDeleting(summary.dbServer),
+          ...(this.canOpenDbServer(summary.dbServer)
+            ? {
+                target: {
+                  kind: 'server' as const,
+                  server: summary.dbServer,
+                  declaredServerId: summary.lifecycleId,
+                },
+              }
+            : {}),
+        },
+      );
     }
     return [...groups.values()].map((group) => ({
       ...group,
@@ -601,7 +612,11 @@ export class ServersPageComponent implements OnDestroy {
 
   protected openDatabaseTarget(target: ProjectDatabaseTarget): void {
     if (target.kind === 'server' && target.server) {
-      this.goDbServer({ dbServer: target.server, databasesCount: 0 });
+      this.goDbServer({
+        dbServer: target.server,
+        databasesCount: 0,
+        lifecycleId: target.declaredServerId,
+      });
       return;
     }
     const project = this.target();
@@ -640,7 +655,10 @@ export class ServersPageComponent implements OnDestroy {
   ): void {
     const server = target.server;
     const summary = this.dbServers()?.find(
-      (candidate) => server && candidate.dbServer === server,
+      (candidate) =>
+        server &&
+        candidate.dbServer === server &&
+        candidate.lifecycleId === target.declaredServerId,
     );
     if (summary) this.deleteDbServer(event, summary);
   }
@@ -681,12 +699,16 @@ export class ServersPageComponent implements OnDestroy {
       );
       return;
     }
-    const navigation = dbServer.dbServer.path
-      ? this.navCtrl.navigateForward(url, {
-          queryParams: { serverPath: dbServer.dbServer.path },
-          queryParamsHandling: 'merge',
-        })
-      : this.navCtrl.navigateForward(url);
+    const navigation =
+      dbServer.dbServer.path || dbServer.lifecycleId
+        ? this.navCtrl.navigateForward(url, {
+            queryParams: {
+              serverPath: dbServer.dbServer.path ?? null,
+              declaredServerId: dbServer.lifecycleId ?? null,
+            },
+            queryParamsHandling: 'merge',
+          })
+        : this.navCtrl.navigateForward(url);
     navigation.catch((err) =>
       this.errorLogger.logError(err, 'Failed to navigate to DB server page'),
     );

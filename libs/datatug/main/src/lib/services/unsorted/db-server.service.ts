@@ -1,3 +1,4 @@
+import { projectServerEndpointKey } from '../../project/lifecycle/project-server-identity';
 import { Injectable, Injector, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -502,27 +503,41 @@ export class DbServerService {
           throw new Error(
             'The native server ownership catalog exceeds its rich read limit. Environment references cannot be classified safely.',
           );
-        const rows = new Map(
-          environments.map((row) => [serverKey(row.dbServer), row]),
-        );
+        // Keep each owning declaration until active eligibility is known. An
+        // endpoint can have several valid legacy file identities.
+        const nativeByEndpoint = new Map<string, IProjDbServerSummary[]>();
         for (const row of native.rows) {
-          const key = serverKey(row.dbServer),
-            existing = rows.get(key);
-          rows.set(
-            key,
-            existing
-              ? {
-                  ...existing,
-                  lifecycleId: row.lifecycleId,
-                  databasesCount: Math.max(
-                    existing.databasesCount,
-                    row.databasesCount,
-                  ),
-                }
-              : row,
-          );
+          const key = serverKey(row.dbServer);
+          nativeByEndpoint.set(key, [
+            ...(nativeByEndpoint.get(key) ?? []),
+            row,
+          ]);
         }
-        return { rows: [...rows.values()], identities: native.identities };
+        // Preserve the existing environment-first display order without merging
+        // owning identities. Every known owner receives the endpoint's usage.
+        const rows: IProjDbServerSummary[] = [];
+        for (const environment of environments) {
+          const key = serverKey(environment.dbServer);
+          const matching = nativeByEndpoint.get(key);
+          if (!matching) {
+            rows.push(environment);
+            continue;
+          }
+          for (const row of matching)
+            rows.push({
+              ...row,
+              dbServer: { ...environment.dbServer },
+              environments: environment.environments,
+              databasesCount: Math.max(
+                environment.databasesCount,
+                row.databasesCount,
+              ),
+            });
+          nativeByEndpoint.delete(key);
+        }
+        for (const matching of nativeByEndpoint.values())
+          rows.push(...matching);
+        return { rows, identities: native.identities };
       }),
     );
   }
@@ -649,13 +664,7 @@ export class DbServerService {
 }
 
 // Endpoint ownership uses a tuple, with Go's omitted/zero port equivalence.
-const serverKey = (server: IDbServer): string =>
-  JSON.stringify([
-    server.driver,
-    server.host ?? '',
-    server.port === 0 ? '' : (server.port ?? ''),
-    server.path ?? '',
-  ]);
+const serverKey = projectServerEndpointKey;
 
 const nativeServerLifecycleId = (
   driver: string,

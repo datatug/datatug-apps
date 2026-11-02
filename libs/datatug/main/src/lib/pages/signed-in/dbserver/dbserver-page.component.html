@@ -12,155 +12,211 @@
       "
     />
     <ion-buttons slot="end">
-      <ion-button fill="clear" color="medium" aria-label="Manage server" title="Manage server" [disabled]="!canManage() || managing()" (click)="manageServer()"><ion-icon slot="icon-only" [icon]="manageIcon" aria-hidden="true" /></ion-button>
+      <ion-button
+        fill="clear"
+        color="medium"
+        aria-label="Manage server"
+        title="Manage server"
+        [disabled]="!canManage() || managing()"
+        (click)="manageServer()"
+        ><ion-icon slot="icon-only" [icon]="manageIcon" aria-hidden="true"
+      /></ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
 
 <ion-content color="light">
   <sneat-datatug-page-content>
-  <ion-card>
-    <ion-item-divider color="light">
-      @switch (dbServer()?.driver) {
-        @case ('sqlserver') {
-          <ion-icon name="logo-windows" slot="start" />
-          <ion-label>Microsoft SQL Server</ion-label>
+    <ion-card>
+      <ion-item-divider color="light">
+        @switch (dbServer()?.driver) {
+          @case ('sqlserver') {
+            <ion-icon name="logo-windows" slot="start" />
+            <ion-label>Microsoft SQL Server</ion-label>
+          }
+          @default {
+            <ion-label>{{ dbServer()?.driver }}</ion-label>
+          }
         }
-        @default {
-          <ion-label>{{ dbServer()?.driver }}</ion-label>
-        }
+      </ion-item-divider>
+      @if (managementError() || declarationError()) {
+        <ion-item
+          ><ion-label color="danger" role="alert">{{
+            managementError() || declarationError()
+          }}</ion-label
+          ><ion-button
+            slot="end"
+            fill="clear"
+            [disabled]="managing()"
+            (click)="retry()"
+            >Retry</ion-button
+          ></ion-item
+        >
       }
-    </ion-item-divider>
-    @if (managementError() || declarationError()) {
-      <ion-item><ion-label color="danger" role="alert">{{ managementError() || declarationError() }}</ion-label><ion-button slot="end" fill="clear" [disabled]="managing()" (click)="retry()">Retry</ion-button></ion-item>
-    }
-    <ion-item>
-      <ion-label color="medium">Host</ion-label>
-      <ion-input [value]="dbServer()?.host" readonly="true" />
-    </ion-item>
-    @if (dbServer()?.port) {
-      <ion-item>
-        <ion-label color="medium">Port</ion-label>
-        <ion-input [value]="dbServer()?.port" type="number" readonly="true" />
-      </ion-item>
-    }
-  </ion-card>
-  <ion-card>
-    <ion-item-divider color="light">
-      <ion-label>Environments</ion-label>
-      @if (!loadingSummary() && !readOnlyNotice()) {
-        <ion-badge slot="end" color="light">{{
-          envs()?.length || 0
-        }}</ion-badge>
+      @for (owner of ownerChoices(); track owner) {
+        <ion-item
+          ><ion-label>{{ owner }}</ion-label
+          ><ion-button
+            slot="end"
+            fill="clear"
+            [disabled]="managing()"
+            (click)="selectDeclaredOwner(owner)"
+            >Choose definition</ion-button
+          ></ion-item
+        >
       }
-    </ion-item-divider>
-    @if (summaryError()) {
-      <ion-item><ion-label color="danger" role="alert">Server details could not be loaded.</ion-label><ion-button slot="end" fill="clear" [disabled]="managing()" (click)="retry()">Retry</ion-button></ion-item>
-    }
-    @if (loadingSummary()) {
       <ion-item>
-        <ion-label color="medium">Loading...</ion-label>
+        <ion-label color="medium">Host</ion-label>
+        <ion-input [value]="dbServer()?.host" readonly="true" />
       </ion-item>
-    }
-    @if (!loadingSummary() && readOnlyNotice()) {
-      <ion-item>
-        <ion-label color="medium">{{ readOnlyNotice() }}</ion-label>
-      </ion-item>
-    }
-    @if (!loadingSummary() && !readOnlyNotice() && envs()?.length) {
-      @for (env of envs(); track env) {
+      @if (dbServer()?.port) {
         <ion-item>
-          <ion-label>{{ env }}</ion-label>
+          <ion-label color="medium">Port</ion-label>
+          <ion-input [value]="dbServer()?.port" type="number" readonly="true" />
         </ion-item>
       }
-    }
-    @if (!loadingSummary() && !summaryError() && !readOnlyNotice() && !envs()?.length) {
-      <ion-item>
-        <ion-label color="medium"
-          >This server is not assigned to an environment in this project.
-        </ion-label>
-      </ion-item>
-    }
-  </ion-card>
-  <ion-card>
-    <ion-item-divider color="light">
-      <ion-label slot="start">Databases</ion-label>
-      <ion-segment [(ngModel)]="tab">
-        <ion-segment-button value="known">Known</ion-segment-button>
-        <ion-segment-button value="unknown">
-          <ion-label>
-            Other databases
-            @if (dbServerCatalogs()?.length) {
-              <ion-badge color="light"
-                >{{ dbServerCatalogs()?.length }}
-              </ion-badge>
-            }
-          </ion-label>
-        </ion-segment-button>
-      </ion-segment>
-    </ion-item-divider>
-    <ion-list>
-      @switch (tab) {
-        @case ('known') {
-          @if (loadingSummary()) {
-            <ion-item>
-              <ion-label color="medium">Loading...</ion-label>
-            </ion-item>
-          } @else if (readOnlyNotice()) {
-            <ion-item>
-              <ion-label color="medium">{{ readOnlyNotice() }}</ion-label>
-            </ion-item>
-          } @else if (dbServerSummary()?.databases?.length) {
-            @for (
-              database of dbServerSummary()?.databases || [];
-              track database.id
-            ) {
-              <ion-item>
-                <ion-label>{{ database.id }}</ion-label>
-                @for (env of database?.environments || []; track env) {
-                  <ion-badge color="light">{{ env }} </ion-badge>
-                }
-              </ion-item>
-            }
-          } @else if (!summaryError()) {
-            <ion-item>
-              <ion-text color="medium">
-                <ion-label
-                  >No databases from this server have been added to the project
-                  yet.
-                </ion-label>
-              </ion-text>
-            </ion-item>
-          }
+    </ion-card>
+    <ion-card>
+      <ion-item-divider color="light">
+        <ion-label>Environments</ion-label>
+        @if (!loadingSummary() && !readOnlyNotice()) {
+          <ion-badge slot="end" color="light">{{
+            envs()?.length || 0
+          }}</ion-badge>
         }
-        @case ('unknown') {
-          @if (loadingCatalogs()) {
-            <ion-item>
-              <ion-label color="medium">Loading...</ion-label>
-            </ion-item>
-          } @else if (readOnlyNotice()) {
-            <ion-item>
-              <ion-label color="medium">{{ readOnlyNotice() }}</ion-label>
-            </ion-item>
-          } @else if (catalogsError()) {
-            <ion-item><ion-label color="danger" role="alert">Other databases could not be loaded.</ion-label><ion-button slot="end" fill="clear" [disabled]="managing()" (click)="retry()">Retry</ion-button></ion-item>
-          } @else if (dbServerCatalogs()) {
-            @for (dbCatalog of dbServerCatalogs(); track dbCatalog.name) {
-              <ion-item>
-                <ion-icon slot="start" name="server-outline" />
-                <ion-label>{{ dbCatalog.name }}</ion-label>
-              </ion-item>
-            } @empty {
-              <ion-item>
-                <ion-label color="medium"
-                  >No other databases found on this server.</ion-label
-                >
-              </ion-item>
-            }
-          }
+      </ion-item-divider>
+      @if (summaryError()) {
+        <ion-item
+          ><ion-label color="danger" role="alert"
+            >Server details could not be loaded.</ion-label
+          ><ion-button
+            slot="end"
+            fill="clear"
+            [disabled]="managing()"
+            (click)="retry()"
+            >Retry</ion-button
+          ></ion-item
+        >
+      }
+      @if (loadingSummary()) {
+        <ion-item>
+          <ion-label color="medium">Loading...</ion-label>
+        </ion-item>
+      }
+      @if (!loadingSummary() && readOnlyNotice()) {
+        <ion-item>
+          <ion-label color="medium">{{ readOnlyNotice() }}</ion-label>
+        </ion-item>
+      }
+      @if (!loadingSummary() && !readOnlyNotice() && envs()?.length) {
+        @for (env of envs(); track env) {
+          <ion-item>
+            <ion-label>{{ env }}</ion-label>
+          </ion-item>
         }
       }
-    </ion-list>
-  </ion-card>
+      @if (
+        !loadingSummary() &&
+        !summaryError() &&
+        !readOnlyNotice() &&
+        !envs()?.length
+      ) {
+        <ion-item>
+          <ion-label color="medium"
+            >This server is not assigned to an environment in this project.
+          </ion-label>
+        </ion-item>
+      }
+    </ion-card>
+    <ion-card>
+      <ion-item-divider color="light">
+        <ion-label slot="start">Databases</ion-label>
+        <ion-segment [(ngModel)]="tab">
+          <ion-segment-button value="known">Known</ion-segment-button>
+          <ion-segment-button value="unknown">
+            <ion-label>
+              Other databases
+              @if (dbServerCatalogs()?.length) {
+                <ion-badge color="light"
+                  >{{ dbServerCatalogs()?.length }}
+                </ion-badge>
+              }
+            </ion-label>
+          </ion-segment-button>
+        </ion-segment>
+      </ion-item-divider>
+      <ion-list>
+        @switch (tab) {
+          @case ('known') {
+            @if (loadingSummary()) {
+              <ion-item>
+                <ion-label color="medium">Loading...</ion-label>
+              </ion-item>
+            } @else if (readOnlyNotice()) {
+              <ion-item>
+                <ion-label color="medium">{{ readOnlyNotice() }}</ion-label>
+              </ion-item>
+            } @else if (dbServerSummary()?.databases?.length) {
+              @for (
+                database of dbServerSummary()?.databases || [];
+                track database.id
+              ) {
+                <ion-item>
+                  <ion-label>{{ database.id }}</ion-label>
+                  @for (env of database?.environments || []; track env) {
+                    <ion-badge color="light">{{ env }} </ion-badge>
+                  }
+                </ion-item>
+              }
+            } @else if (!summaryError()) {
+              <ion-item>
+                <ion-text color="medium">
+                  <ion-label
+                    >No databases from this server have been added to the
+                    project yet.
+                  </ion-label>
+                </ion-text>
+              </ion-item>
+            }
+          }
+          @case ('unknown') {
+            @if (loadingCatalogs()) {
+              <ion-item>
+                <ion-label color="medium">Loading...</ion-label>
+              </ion-item>
+            } @else if (readOnlyNotice()) {
+              <ion-item>
+                <ion-label color="medium">{{ readOnlyNotice() }}</ion-label>
+              </ion-item>
+            } @else if (catalogsError()) {
+              <ion-item
+                ><ion-label color="danger" role="alert"
+                  >Other databases could not be loaded.</ion-label
+                ><ion-button
+                  slot="end"
+                  fill="clear"
+                  [disabled]="managing()"
+                  (click)="retry()"
+                  >Retry</ion-button
+                ></ion-item
+              >
+            } @else if (dbServerCatalogs()) {
+              @for (dbCatalog of dbServerCatalogs(); track dbCatalog.name) {
+                <ion-item>
+                  <ion-icon slot="start" name="server-outline" />
+                  <ion-label>{{ dbCatalog.name }}</ion-label>
+                </ion-item>
+              } @empty {
+                <ion-item>
+                  <ion-label color="medium"
+                    >No other databases found on this server.</ion-label
+                  >
+                </ion-item>
+              }
+            }
+          }
+        }
+      </ion-list>
+    </ion-card>
   </sneat-datatug-page-content>
 </ion-content>
