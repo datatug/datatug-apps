@@ -2,19 +2,31 @@ import { expect, test } from '../helpers/demodb-guard';
 import { installFakeGithub } from '../helpers/fake-github';
 import { demoProjectPin } from '../helpers/github-pins';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Locator, Page, Request } from '@playwright/test';
 import { guardLocalApi } from './account-api-guard';
-import { PROXY_DELAY_MS, readFixtureState, type BrowserProviderFixtureState } from './state';
+import {
+  PROXY_DELAY_MS,
+  readFixtureState,
+  type BrowserProviderFixtureState,
+} from './state';
 
 const PROJECT_BASE =
   '/project/github.com/datatug/datatug-demo-project/demo-project-1/-';
 
 function supabaseFixture(fixture: BrowserProviderFixtureState) {
   if (!fixture.supabase)
-    throw new Error('The Supabase gateway fixture was not recorded by global setup.');
+    throw new Error(
+      'The Supabase gateway fixture was not recorded by global setup.',
+    );
   return fixture.supabase;
 }
 
@@ -40,8 +52,12 @@ interface ProviderCase {
   readonly excludedField: string;
   readonly identityText: (sequence: number) => string;
   readonly fractionText: (sequence: number) => string;
-  readonly badCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
-  readonly goodCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
+  readonly badCredential: (
+    fixture: BrowserProviderFixtureState,
+  ) => Record<string, string>;
+  readonly goodCredential: (
+    fixture: BrowserProviderFixtureState,
+  ) => Record<string, string>;
   readonly endpoint: (fixture: BrowserProviderFixtureState) => string;
 }
 
@@ -158,9 +174,22 @@ function canonicalEndpoint(
 }
 
 function scratchProject(): string {
-  const directory = mkdtempSync(join(tmpdir(), 'datatug-browser-provider-project-'));
-  execFileSync('git', ['clone', '--local', '--quiet', demoProjectPin().dir, directory]);
-  const queries = join(directory, 'demo-project-1', 'queries', 'browser-provider');
+  const directory = mkdtempSync(
+    join(tmpdir(), 'datatug-browser-provider-project-'),
+  );
+  execFileSync('git', [
+    'clone',
+    '--local',
+    '--quiet',
+    demoProjectPin().dir,
+    directory,
+  ]);
+  const queries = join(
+    directory,
+    'demo-project-1',
+    'queries',
+    'browser-provider',
+  );
   mkdirSync(queries, { recursive: true });
   const query = (
     id: string,
@@ -171,13 +200,17 @@ function scratchProject(): string {
   ) => {
     writeFileSync(
       join(queries, `${id}.query.json`),
-      `${JSON.stringify({
-        createdAt: '2026-10-27T00:00:00Z',
-        id,
-        title,
-        type: 'TugQL',
-        recordsets: [{ columns }],
-      }, null, 2)}\n`,
+      `${JSON.stringify(
+        {
+          createdAt: '2026-10-27T00:00:00Z',
+          id,
+          title,
+          type: 'TugQL',
+          recordsets: [{ columns }],
+        },
+        null,
+        2,
+      )}\n`,
     );
     writeFileSync(
       join(queries, `${id}.query.tugql.yaml`),
@@ -288,13 +321,19 @@ function scratchProject(): string {
   ] as const) {
     query(id, title, table, [...columns]);
   }
-  execFileSync('git', ['add', 'demo-project-1/queries/browser-provider'], { cwd: directory });
+  execFileSync('git', ['add', 'demo-project-1/queries/browser-provider'], {
+    cwd: directory,
+  });
   execFileSync(
     'git',
     [
-      '-c', 'user.name=Browser provider acceptance',
-      '-c', 'user.email=browser-provider-acceptance@example.invalid',
-      'commit', '-m', 'test: add browser provider acceptance queries',
+      '-c',
+      'user.name=Browser provider acceptance',
+      '-c',
+      'user.email=browser-provider-acceptance@example.invalid',
+      'commit',
+      '-m',
+      'test: add browser provider acceptance queries',
     ],
     { cwd: directory },
   );
@@ -371,12 +410,15 @@ async function signUpAndSignIn(
   await expect(
     page.getByRole('button', { name: /^Sign in(?:\s+with password)?$/u }),
   ).toBeEnabled();
-  await page.getByRole('button', { name: /^Sign in(?:\s+with password)?$/u }).click();
+  await page
+    .getByRole('button', { name: /^Sign in(?:\s+with password)?$/u })
+    .click();
   await expect
     .poll(
       async () => {
         if (!page.url().includes('/login')) return true;
         return page
+          .locator('#main-content')
           .getByText(`Signed in as ${email}`, { exact: true })
           .isVisible()
           .catch(() => false);
@@ -392,8 +434,15 @@ function queryUrl(id: string): string {
   return `${PROJECT_BASE}/query/${encoded}?id=${encoded}&editor=text&env=local`;
 }
 
-async function fillInput(page: Page, testId: string, value: string): Promise<void> {
-  await page.getByTestId(testId).locator('input:not(.cloned-input)').fill(value);
+async function fillInput(
+  page: Page,
+  testId: string,
+  value: string,
+): Promise<void> {
+  await page
+    .getByTestId(testId)
+    .locator('input:not(.cloned-input)')
+    .fill(value);
 }
 
 async function openConnectionDialog(page: Page): Promise<void> {
@@ -401,7 +450,10 @@ async function openConnectionDialog(page: Page): Promise<void> {
   await expect(page.getByTestId('browser-provider-sources')).toBeVisible();
 }
 
-async function chooseProvider(page: Page, provider: ProviderCase): Promise<void> {
+async function chooseProvider(
+  page: Page,
+  provider: ProviderCase,
+): Promise<void> {
   const entry = page.getByTestId(`browser-provider-entry-${provider.id}`);
   await expect(entry).toBeVisible();
   await entry.getByRole('button', { name: 'Choose', exact: true }).click();
@@ -441,7 +493,10 @@ async function configureKnownRelation(
   const option = popover
     .locator('ion-item')
     .filter({
-      hasText: new RegExp(`^\\s*${escapeRegExp(provider.identityColumn)}\\s*$`, 'u'),
+      hasText: new RegExp(
+        `^\\s*${escapeRegExp(provider.identityColumn)}\\s*$`,
+        'u',
+      ),
     })
     .first();
   await expect(option).toBeVisible();
@@ -467,7 +522,9 @@ async function configureKnownRelation(
     await expect(typePopover).toBeHidden();
     await expect(type).toHaveJSProperty('value', provider.identityType);
   } else {
-    await expect(page.getByTestId('browser-provider-identity-type')).toHaveCount(0);
+    await expect(
+      page.getByTestId('browser-provider-identity-type'),
+    ).toHaveCount(0);
   }
   const guarantee = page.getByTestId('browser-provider-identity-guarantee');
   await guarantee.click();
@@ -489,9 +546,10 @@ async function expectConfiguredContractRestored(
       .getByTestId('browser-provider-configured-columns')
       .locator('input:not(.cloned-input)'),
   ).toHaveValue(provider.fields.join(', '));
-  await expect(
-    page.getByTestId('browser-provider-identity'),
-  ).toHaveJSProperty('value', provider.identityColumn);
+  await expect(page.getByTestId('browser-provider-identity')).toHaveJSProperty(
+    'value',
+    provider.identityColumn,
+  );
   await expect(
     page.getByTestId('browser-provider-identity-guarantee'),
   ).toHaveJSProperty('checked', true);
@@ -500,7 +558,9 @@ async function expectConfiguredContractRestored(
       page.getByTestId('browser-provider-identity-type'),
     ).toHaveJSProperty('value', provider.identityType);
   // A previous Test success is not part of the saved profile.
-  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(0);
+  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(
+    0,
+  );
 }
 
 interface ProviderTraffic {
@@ -522,7 +582,10 @@ interface ProviderTraffic {
  * the named relation was addressed (no metadata root, no admin route, no Go
  * query backend) and to count Connect's one read.
  */
-function recordProviderTraffic(page: Page, endpoint: string): ProviderTraffic[] {
+function recordProviderTraffic(
+  page: Page,
+  endpoint: string,
+): ProviderTraffic[] {
   const origin = new URL(endpoint).origin;
   const traffic: ProviderTraffic[] = [];
   page.on('request', (request) => {
@@ -556,7 +619,9 @@ interface HranaRequestStatement {
   };
 }
 
-function hranaStatements(body: string | undefined): readonly HranaRequestStatement[] {
+function hranaStatements(
+  body: string | undefined,
+): readonly HranaRequestStatement[] {
   if (!body) return [];
   try {
     const parsed = JSON.parse(body) as {
@@ -570,10 +635,13 @@ function hranaStatements(body: string | undefined): readonly HranaRequestStateme
 }
 
 /** The single executable statement of one libSQL request, if it is well-shaped. */
-function hranaSelect(body: string | undefined): HranaRequestStatement['stmt'] | undefined {
+function hranaSelect(
+  body: string | undefined,
+): HranaRequestStatement['stmt'] | undefined {
   const requests = hranaStatements(body);
   if (requests.length !== 2) return undefined;
-  if (requests[0]?.type !== 'execute' || requests[1]?.type !== 'close') return undefined;
+  if (requests[0]?.type !== 'execute' || requests[1]?.type !== 'close')
+    return undefined;
   return requests[0].stmt;
 }
 
@@ -614,26 +682,34 @@ async function connectWithSingleRelationRead(
     (request) => {
       if (request.method() !== provider.queryMethod) return false;
       const url = new URL(request.url());
-      if (url.origin !== new URL(provider.endpoint(fixture)).origin) return false;
+      if (url.origin !== new URL(provider.endpoint(fixture)).origin)
+        return false;
       if (url.pathname !== nativeQueryPath(provider, fixture)) return false;
       if (provider.id === 'libsql')
-        return hranaSelect(request.postData() ?? undefined)?.sql.endsWith(
-          'LIMIT 1',
-        ) === true;
+        return (
+          hranaSelect(request.postData() ?? undefined)?.sql.endsWith(
+            'LIMIT 1',
+          ) === true
+        );
       return url.searchParams.get('limit') === '1';
     },
     { timeout: 30_000 },
   );
   await page.getByTestId('browser-provider-connect').click();
   await read;
-  await expect(page.getByTestId('browser-provider-active-source')).toBeVisible();
-  await expect(page.getByTestId('browser-provider-active-source')).toContainText(
-    provider.title,
-  );
+  await expect(
+    page.getByTestId('browser-provider-active-source'),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId('browser-provider-active-source'),
+  ).toContainText(provider.title);
   const after = traffic.filter((entry) =>
     isRelationRead(entry, provider, fixture, '1'),
   ).length;
-  expect(after - before, 'Connect must issue exactly one bounded relation read').toBe(1);
+  expect(
+    after - before,
+    'Connect must issue exactly one bounded relation read',
+  ).toBe(1);
 }
 
 async function expectBadCredentialFailure(
@@ -647,8 +723,7 @@ async function expectBadCredentialFailure(
   const error = page.getByTestId('browser-provider-error');
   await expect(error).toBeVisible();
   const text = await error.innerText();
-  for (const secret of secrets)
-    expect(text).not.toContain(secret);
+  for (const secret of secrets) expect(text).not.toContain(secret);
   expect(text).toMatch(/HTTP 401|not allowed to read|metadata/iu);
   return text;
 }
@@ -658,7 +733,10 @@ async function testGoodCredentials(page: Page): Promise<void> {
   await expect(page.getByTestId('browser-provider-test-success')).toBeVisible();
 }
 
-async function discoverResource(page: Page, provider: ProviderCase): Promise<void> {
+async function discoverResource(
+  page: Page,
+  provider: ProviderCase,
+): Promise<void> {
   await page.getByTestId('browser-provider-discover').click();
   const select = page.getByTestId('browser-provider-resource-select');
   await expect(select).toBeVisible();
@@ -672,9 +750,13 @@ async function discoverResource(page: Page, provider: ProviderCase): Promise<voi
     await expect(option).toBeVisible();
     await option.click();
   }
-  const fields = page.getByTestId(`browser-provider-fields-${provider.resource}`);
+  const fields = page.getByTestId(
+    `browser-provider-fields-${provider.resource}`,
+  );
   await expect(fields).toBeVisible();
-  const table = page.locator('ion-checkbox').filter({ hasText: provider.resource });
+  const table = page
+    .locator('ion-checkbox')
+    .filter({ hasText: provider.resource });
   await expect(table).toBeVisible();
   await expect(table).toHaveJSProperty('checked', true);
   // Discovery preselects every declared field. Leave one out through the same
@@ -689,7 +771,10 @@ async function discoverResource(page: Page, provider: ProviderCase): Promise<voi
   const excluded = popover
     .locator('ion-item')
     .filter({
-      hasText: new RegExp(`^\\s*${escapeRegExp(provider.excludedField)}\\s*$`, 'u'),
+      hasText: new RegExp(
+        `^\\s*${escapeRegExp(provider.excludedField)}\\s*$`,
+        'u',
+      ),
     })
     .first();
   await expect(excluded).toBeVisible();
@@ -705,10 +790,12 @@ async function discoverResource(page: Page, provider: ProviderCase): Promise<voi
 
 async function connect(page: Page, provider: ProviderCase): Promise<void> {
   await page.getByTestId('browser-provider-connect').click();
-  await expect(page.getByTestId('browser-provider-active-source')).toBeVisible();
-  await expect(page.getByTestId('browser-provider-active-source')).toContainText(
-    provider.title,
-  );
+  await expect(
+    page.getByTestId('browser-provider-active-source'),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId('browser-provider-active-source'),
+  ).toContainText(provider.title);
 }
 
 async function exportIds(page: Page): Promise<string[]> {
@@ -762,7 +849,11 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
-async function expectPage(page: Page, range: RegExp, count: number): Promise<void> {
+async function expectPage(
+  page: Page,
+  range: RegExp,
+  count: number,
+): Promise<void> {
   const pager = page.locator('[aria-label="Result pages"]');
   await expect(pager).toBeVisible();
   await expect(pager).toContainText(range);
@@ -829,8 +920,12 @@ interface StoredBrowserProviderRecord {
   };
 }
 
-async function storedProfiles(page: Page): Promise<StoredBrowserProviderRecord[]> {
-  return JSON.parse(await storedProfileText(page)) as StoredBrowserProviderRecord[];
+async function storedProfiles(
+  page: Page,
+): Promise<StoredBrowserProviderRecord[]> {
+  return JSON.parse(
+    await storedProfileText(page),
+  ) as StoredBrowserProviderRecord[];
 }
 
 /**
@@ -918,7 +1013,9 @@ async function assertNoSecrets(
       ['URL', url],
       ['error', failureText],
     ] as const)
-      expect(text, `${where} must not retain a credential`).not.toContain(secret);
+      expect(text, `${where} must not retain a credential`).not.toContain(
+        secret,
+      );
 }
 
 // ---- cancellation proof --------------------------------------------------
@@ -1052,7 +1149,10 @@ function assertBoundedCursorRequest(
  * control, and requires the browser to report that same request aborted. It
  * never substitutes a mocked result.
  */
-async function cancelNativeRequest(page: Page, request: Request): Promise<void> {
+async function cancelNativeRequest(
+  page: Page,
+  request: Request,
+): Promise<void> {
   const aborted = page.waitForEvent('requestfailed', {
     predicate: (failed: Request) =>
       failed.method() === request.method() && failed.url() === request.url(),
@@ -1062,7 +1162,9 @@ async function cancelNativeRequest(page: Page, request: Request): Promise<void> 
   await expect(cancel).toBeVisible();
   await cancel.click();
   const failure = await aborted;
-  expect(failure.failure()?.errorText ?? '').toMatch(/ABORT|CANCEL|NS_BINDING/iu);
+  expect(failure.failure()?.errorText ?? '').toMatch(
+    /ABORT|CANCEL|NS_BINDING/iu,
+  );
   await expect(cancel).toHaveCount(0);
 }
 
@@ -1079,7 +1181,9 @@ async function expectCancelledBeforeForward(
   offset: number,
 ): Promise<void> {
   await page.waitForTimeout(PROXY_DELAY_MS + 800);
-  const appended = readFileSync(proxyLogPath(fixture, provider), 'utf8').slice(offset);
+  const appended = readFileSync(proxyLogPath(fixture, provider), 'utf8').slice(
+    offset,
+  );
   expect(appended).toMatch(
     new RegExp(`cancel-before-forward ${provider.queryMethod} `, 'u'),
   );
@@ -1130,9 +1234,13 @@ async function expectRenderedInGrid(cell: Locator): Promise<void> {
         .closest('.ag-row')
         ?.querySelector('.ag-grid-pinned-left-cells')
         ?.getBoundingClientRect();
-      const visibleLeft = Math.max(viewport.left, pinned?.right ?? viewport.left);
+      const visibleLeft = Math.max(
+        viewport.left,
+        pinned?.right ?? viewport.left,
+      );
       return {
-        startsInside: box.left >= visibleLeft - 1 && box.left < viewport.right - 1,
+        startsInside:
+          box.left >= visibleLeft - 1 && box.left < viewport.right - 1,
         insideVertically:
           box.top >= viewport.top - 1 && box.bottom <= viewport.bottom + 1,
       };
@@ -1162,7 +1270,10 @@ async function expectWholeCellInGrid(cell: Locator): Promise<void> {
         .closest('.ag-row')
         ?.querySelector('.ag-grid-pinned-left-cells')
         ?.getBoundingClientRect();
-      const visibleLeft = Math.max(viewport.left, pinned?.right ?? viewport.left);
+      const visibleLeft = Math.max(
+        viewport.left,
+        pinned?.right ?? viewport.left,
+      );
       return {
         inside:
           box.left >= visibleLeft - 1 &&
@@ -1253,8 +1364,14 @@ async function photographNativeValues(
   proof: NativePageProof,
   evidence: (name: string) => string,
 ): Promise<void> {
-  const { identityColumn, fractionColumn, payloadColumn, nullableColumn, row, sequence } =
-    proof;
+  const {
+    identityColumn,
+    fractionColumn,
+    payloadColumn,
+    nullableColumn,
+    row,
+    sequence,
+  } = proof;
   // The results pane keeps a details column beside the grid. Collapsing it with
   // the product's own toggle widens the grid so the native identity, title and
   // fraction are visible in one frame; it changes no data or query.
@@ -1264,9 +1381,9 @@ async function photographNativeValues(
   await expect(page.locator('sneat-author-current-row')).toHaveCount(0);
   // The grid starts at its leading columns, where the native identity and the
   // real fraction are both rendered.
-  await expect(
-    row.locator(`.ag-cell[col-id="${fractionColumn}"]`),
-  ).toHaveText(provider.fractionText(sequence));
+  await expect(row.locator(`.ag-cell[col-id="${fractionColumn}"]`)).toHaveText(
+    provider.fractionText(sequence),
+  );
   await photographGridValue(
     page,
     row,
@@ -1274,7 +1391,12 @@ async function photographNativeValues(
     evidence('04-native-row.png'),
     'whole',
   );
-  await photographGridValue(page, row, payloadColumn, evidence('04-native-json.png'));
+  await photographGridValue(
+    page,
+    row,
+    payloadColumn,
+    evidence('04-native-json.png'),
+  );
   const nullSequence = ids
     .map((id) => sequenceOf(provider, id))
     .find((value) => value % 5 === 0);
@@ -1317,8 +1439,11 @@ async function photographNativeValues(
 
 /** Real forwarded requests since an offset; never a fabricated or truncated reply. */
 function forwardedSince(log: string, offset: number): number {
-  return [...readFileSync(log, 'utf8').slice(offset).matchAll(/^forward GET /gmu)]
-    .length;
+  return [
+    ...readFileSync(log, 'utf8')
+      .slice(offset)
+      .matchAll(/^forward GET /gmu),
+  ].length;
 }
 
 // ---- native values -------------------------------------------------------
@@ -1326,7 +1451,8 @@ function forwardedSince(log: string, offset: number): number {
 function sequenceOf(provider: ProviderCase, id: string): number {
   if (provider.id === 'couchdb') {
     const match = /^order-(\d+)$/u.exec(id);
-    if (!match) throw new Error(`Unexpected CouchDB identity ${JSON.stringify(id)}`);
+    if (!match)
+      throw new Error(`Unexpected CouchDB identity ${JSON.stringify(id)}`);
     return Number(match[1]);
   }
   const sequence = Number(id);
@@ -1471,9 +1597,7 @@ async function assertNativePage(
     // `type: value` pair and its own `__proto__` key. No DALGO envelope is
     // invented and the key is never reinterpreted as a prototype.
     await expect(payload).toContainText('"type":"value"');
-    await expect(payload).toContainText(
-      `"__proto__":"own-proto-${sequence}"`,
-    );
+    await expect(payload).toContainText(`"__proto__":"own-proto-${sequence}"`);
   }
   const nullable = row.locator(`.ag-cell[col-id="${nullableColumn}"]`);
   if (sequence % 5 === 0) {
@@ -1561,14 +1685,21 @@ async function journey(
   const identity = await signUpAndSignIn(page);
   await page.goto(queryUrl(provider.queryId));
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-  await page.screenshot({ path: evidence('01-query-before-connect.png'), fullPage: true });
+  await page.screenshot({
+    path: evidence('01-query-before-connect.png'),
+    fullPage: true,
+  });
 
   // Configure -> bad credentials -> good credentials -> (discover/select or the
   // configured contract) -> connect. The configured Supabase mode never offers
   // or calls discovery; its relationship and guarantee are entered up front.
   await openConnectionDialog(page);
   await chooseProvider(page, provider);
-  await fillInput(page, 'browser-provider-endpoint', provider.endpoint(fixture));
+  await fillInput(
+    page,
+    'browser-provider-endpoint',
+    provider.endpoint(fixture),
+  );
   if (provider.configured) {
     await configureKnownRelation(page, provider);
     // Ionic's checkmark has a short paint transition; the property and host
@@ -1581,7 +1712,9 @@ async function journey(
   }
   await fillCredentials(page, provider.badCredential(fixture));
   const failureText = await expectBadCredentialFailure(page, provider, fixture);
-  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(0);
+  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(
+    0,
+  );
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
   let firstSaved: StoredBrowserProviderRecord | undefined;
@@ -1598,7 +1731,10 @@ async function journey(
     expect(firstSaved.revision).toBe(1);
   } else {
     await discoverResource(page, provider);
-    await page.screenshot({ path: evidence('02-discovered.png'), fullPage: true });
+    await page.screenshot({
+      path: evidence('02-discovered.png'),
+      fullPage: true,
+    });
     await connect(page, provider);
   }
   await page.screenshot({ path: evidence('03-connected.png'), fullPage: true });
@@ -1635,7 +1771,13 @@ async function journey(
   expect(firstIds).toHaveLength(100);
   const firstProof = await assertNativePage(page, provider, firstIds);
   if (provider.id === 'supabase' || provider.id === 'libsql') {
-    await photographNativeValues(page, provider, firstIds, firstProof, evidence);
+    await photographNativeValues(
+      page,
+      provider,
+      firstIds,
+      firstProof,
+      evidence,
+    );
   }
   const pageOffset = readFileSync(log, 'utf8').length;
   const nextStarted = await beginNextPage(page, provider, fixture);
@@ -1694,7 +1836,9 @@ async function journey(
 
   // Disconnect clears the connection and the displayed result.
   await page.getByTestId('browser-provider-disconnect').click();
-  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(0);
+  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(
+    0,
+  );
   await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
   await assertNoRunFailure(page);
 
@@ -1718,8 +1862,12 @@ async function journey(
         .locator('input:not(.cloned-input)'),
     ).toHaveValue('');
   }
-  if (provider.configured) await expectConfiguredContractRestored(page, provider);
-  await page.screenshot({ path: evidence('07-reopened-without-credentials.png'), fullPage: true });
+  if (provider.configured)
+    await expectConfiguredContractRestored(page, provider);
+  await page.screenshot({
+    path: evidence('07-reopened-without-credentials.png'),
+    fullPage: true,
+  });
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
   if (provider.configured) {
@@ -1747,7 +1895,9 @@ async function journey(
   await page.reload();
   await expect(page).not.toHaveURL(/\/login/u);
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(0);
+  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(
+    0,
+  );
   await openConnectionDialog(page);
   const reloaded = page
     .locator('[data-testid^="browser-provider-profile-"]')
@@ -1794,7 +1944,10 @@ async function journey(
       'the cold reload must not rewrite the non-secret profile record',
     ).toEqual(savedBeforeReload);
   }
-  await page.screenshot({ path: evidence('08-cold-reload-restored.png'), fullPage: true });
+  await page.screenshot({
+    path: evidence('08-cold-reload-restored.png'),
+    fullPage: true,
+  });
 
   // The normal path still works after the reload: re-enter credentials,
   // reconnect and query for real.
@@ -1850,7 +2003,11 @@ async function smokeJourney(
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
   await openConnectionDialog(page);
   await chooseProvider(page, provider);
-  await fillInput(page, 'browser-provider-endpoint', provider.endpoint(fixture));
+  await fillInput(
+    page,
+    'browser-provider-endpoint',
+    provider.endpoint(fixture),
+  );
   if (provider.configured) await configureKnownRelation(page, provider);
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
