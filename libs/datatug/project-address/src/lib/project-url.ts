@@ -96,6 +96,7 @@ function sharedQueryPage(rest: string): boolean {
   return (
     rest === '' ||
     rest === '/teams' ||
+    rest === '/teams/access' ||
     rest === '/overview' ||
     rest === '/quick-search' ||
     rest === '/tags' ||

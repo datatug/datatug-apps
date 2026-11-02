@@ -131,6 +131,7 @@ describe('datatugRoutes', () => {
       '',
       'overview',
       'environments',
+      'teams/access',
       'teams',
       'share',
       'sources/:sourceId',

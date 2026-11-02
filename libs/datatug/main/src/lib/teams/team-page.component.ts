@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  Injector,
+  inject,
+  signal,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
@@ -27,16 +34,22 @@ import {
   of,
   startWith,
   switchMap,
+  tap,
+  firstValueFrom,
+  takeUntil,
 } from 'rxjs';
 import { teamMembershipStatus } from './team-membership-state';
 import { businessTeams, DatatugTeam } from './team-models';
 import { TeamProject, TeamsApiService } from './teams-api.service';
 import { PageContentComponent } from '../components/page-content/page-content.component';
+import { SpaceAccessApiService } from './space-access-api.service';
+import { isSharedProjectRef } from '../core/project-context';
 import { projectPageHref } from '../nav/project-page-href';
 
 interface TeamView {
   readonly status: 'loading' | 'signed-out' | 'unavailable' | 'error' | 'ready';
   readonly team?: DatatugTeam;
+  readonly actor?: string;
   readonly projects?: readonly TeamProject[];
 }
 
@@ -112,11 +125,37 @@ interface TeamView {
             @case ('ready') {
               <ion-list>
                 @for (project of view().projects; track projectKey(project)) {
-                  <ion-item button [routerLink]="projectLink(project)" detail
-                    ><ion-label>{{
-                      project.title || project.ref.projectId
-                    }}</ion-label></ion-item
-                  >
+                  <ion-item
+                    [button]="!project.accessRequired"
+                    [routerLink]="
+                      project.accessRequired ? undefined : projectLink(project)
+                    "
+                    [detail]="!project.accessRequired"
+                    ><ion-label
+                      >{{ project.title || project.ref.projectId }}
+                      @if (project.accessRequired) {
+                        <p>Access required — ask a project Owner for access.</p>
+                      }
+                      @if (accessMessages()[projectKey(project)]) {
+                        <p role="status">
+                          {{ accessMessages()[projectKey(project)] }}
+                        </p>
+                      }
+                    </ion-label>
+                    @if (project.accessRequired) {
+                      <ion-button
+                        slot="end"
+                        fill="outline"
+                        [disabled]="!!checking()[projectKey(project)]"
+                        (click)="checkAccess(project)"
+                      >
+                        @if (checking()[projectKey(project)]) {
+                          <ion-spinner name="lines-small" />
+                        }
+                        Check access
+                      </ion-button>
+                    }
+                  </ion-item>
                 } @empty {
                   <ion-item
                     ><ion-label class="ion-text-wrap"
@@ -138,12 +177,25 @@ export class TeamPageComponent {
   private readonly router = inject(Router);
   private readonly api = inject(TeamsApiService);
   private readonly refresh = new Subject<void>();
+  private readonly injector = inject(Injector);
+  private readonly contextChanged = new Subject<void>();
+  private epoch = 0;
+  protected readonly checking = signal<Readonly<Record<string, boolean>>>({});
+  protected readonly accessMessages = signal<Readonly<Record<string, string>>>(
+    {},
+  );
   protected readonly view = toSignal(
     combineLatest([
       inject(SneatUserService).userState,
       this.route.paramMap,
       this.refresh.pipe(startWith(undefined)),
     ]).pipe(
+      tap(() => {
+        this.epoch++;
+        this.contextChanged.next();
+        this.checking.set({});
+        this.accessMessages.set({});
+      }),
       switchMap(([state, params]) => {
         const status = teamMembershipStatus(state);
         if (status !== 'ready') return of<TeamView>({ status });
@@ -157,6 +209,7 @@ export class TeamPageComponent {
             (response) =>
               ({
                 status: 'ready',
+                actor: state.user?.uid,
                 team,
                 projects: response.projects,
               }) as TeamView,
@@ -169,6 +222,63 @@ export class TeamPageComponent {
     { initialValue: { status: 'loading' } as TeamView },
   );
 
+  constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      this.epoch++;
+      this.contextChanged.next();
+      this.contextChanged.complete();
+    });
+  }
+  protected async checkAccess(project: TeamProject): Promise<void> {
+    const view = this.view(),
+      epoch = this.epoch,
+      key = this.projectKey(project);
+    if (
+      view.status !== 'ready' ||
+      !view.actor ||
+      !view.team ||
+      !project.accessRequired ||
+      this.checking()[key]
+    )
+      return;
+    if (!isSharedProjectRef(project.ref)) {
+      this.accessMessages.update((messages) => ({
+        ...messages,
+        [key]: 'This provider does not support team admission.',
+      }));
+      return;
+    }
+    this.checking.update((pending) => ({ ...pending, [key]: true }));
+    this.accessMessages.update((messages) => ({ ...messages, [key]: '' }));
+    try {
+      const result = await firstValueFrom(
+        this.injector
+          .get(SpaceAccessApiService)
+          .admit(view.actor, { ...project.ref }, view.team.id)
+          .pipe(takeUntil(this.contextChanged)),
+      );
+      if (epoch !== this.epoch) return;
+      if (result.state === 'admitted')
+        await this.router.navigateByUrl(this.projectLink(project));
+      else
+        this.accessMessages.update((messages) => ({
+          ...messages,
+          [key]:
+            result.state === 'suppressed'
+              ? 'A project Owner must explicitly readmit you.'
+              : 'Current membership, plan or capacity does not permit access. Ask a project Owner.',
+        }));
+    } catch {
+      if (epoch === this.epoch)
+        this.accessMessages.update((messages) => ({
+          ...messages,
+          [key]: 'Access could not be checked. Retry when ready.',
+        }));
+    } finally {
+      if (epoch === this.epoch)
+        this.checking.update((pending) => ({ ...pending, [key]: false }));
+    }
+  }
   protected retry(): void {
     this.refresh.next();
   }

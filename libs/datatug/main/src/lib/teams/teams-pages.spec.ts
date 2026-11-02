@@ -1,3 +1,5 @@
+import { By } from '@angular/platform-browser';
+import { Router, RouterLink } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { Type } from '@angular/core';
 import {
@@ -11,6 +13,7 @@ import { TeamsPageComponent } from './teams-page.component';
 import { TeamPageComponent } from './team-page.component';
 import { ProjectTeamsPageComponent } from './project-teams-page.component';
 import { TeamProject, TeamsApiService } from './teams-api.service';
+import { SpaceAccessApiService } from './space-access-api.service';
 
 const signedIn = (
   uid = 'one',
@@ -69,6 +72,85 @@ describe('Teams pages', () => {
         },
       ],
     });
+  });
+
+  it.each(['admitted', 'blocked', 'suppressed'] as const)(
+    'explicitly checks admission and only opens admitted projects (%s)',
+    async (state) => {
+      const response = new Subject<{ state: string }>();
+      const admit = vi.fn(() => response);
+      TestBed.configureTestingModule({
+        providers: [{ provide: SpaceAccessApiService, useValue: { admit } }],
+      });
+      const project = {
+        ref: { storeId: 'firestore', spaceID: 'owning', projectId: 'p' },
+        title: 'Minimal project',
+        accessRequired: true,
+      };
+      teamProjects.mockReturnValue(of({ projects: [project] }));
+      const router = TestBed.inject(Router);
+      const navigate = vi
+        .spyOn(router, 'navigateByUrl')
+        .mockResolvedValue(true);
+      const fixture = TestBed.createComponent(TeamPageComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const button = [
+        ...fixture.nativeElement.querySelectorAll('ion-button'),
+      ].find((node) =>
+        (node as HTMLElement).textContent?.includes('Check access'),
+      ) as HTMLElement;
+      button.click();
+      button.click();
+      expect(admit).toHaveBeenCalledExactlyOnceWith('one', project.ref, 'a');
+      response.next({ state });
+      response.complete();
+      await fixture.whenStable();
+      expect(navigate).toHaveBeenCalledTimes(state === 'admitted' ? 1 : 0);
+      if (state === 'suppressed')
+        expect(fixture.nativeElement.textContent).toContain(
+          'explicitly readmit',
+        );
+    },
+  );
+
+  it('never opens an old admission response after account synchronization starts', async () => {
+    const response = new Subject<{ state: string }>();
+    const admit = vi.fn(() => response);
+    TestBed.configureTestingModule({
+      providers: [{ provide: SpaceAccessApiService, useValue: { admit } }],
+    });
+    teamProjects.mockReturnValue(
+      of({
+        projects: [
+          {
+            ref: { storeId: 'firestore', spaceID: 'owning', projectId: 'p' },
+            accessRequired: true,
+          },
+        ],
+      }),
+    );
+    const navigate = vi
+      .spyOn(TestBed.inject(Router), 'navigateByUrl')
+      .mockResolvedValue(true);
+    const fixture = TestBed.createComponent(TeamPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    (
+      [...fixture.nativeElement.querySelectorAll('ion-button')].find((node) =>
+        (node as HTMLElement).textContent?.includes('Check access'),
+      ) as HTMLElement
+    ).click();
+    user.next({
+      ...signedIn(),
+      status: 'authenticating',
+      loadingPhase: 'getting-token',
+    });
+    response.next({ state: 'admitted' });
+    response.complete();
+    await fixture.whenStable();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).not.toContain('Check access');
   });
 
   it.each([
@@ -394,6 +476,30 @@ describe('Teams pages', () => {
     expect(fixture.nativeElement.textContent).toContain(
       'provider cannot be organized',
     );
+    expect(projectTeams).not.toHaveBeenCalled();
+    expect(setProjectTeam).not.toHaveBeenCalled();
+  });
+  it('shows native list-only project metadata as access-required without a content navigation', async () => {
+    const answer = new Subject<{ projects: readonly TeamProject[] }>();
+    teamProjects.mockReturnValueOnce(answer);
+    const fixture = TestBed.createComponent(TeamPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    answer.next({
+      projects: [
+        {
+          ref: { storeId: 'firestore', spaceID: 'owning', projectId: 'listed' },
+          title: 'Listed project',
+          accessRequired: true,
+        },
+      ],
+    });
+    await fixture.whenStable();
+    expect(renderedText(fixture.nativeElement)).toContain('Listed project');
+    expect(renderedText(fixture.nativeElement)).toContain('Access required');
+    const links = fixture.debugElement.queryAll(By.directive(RouterLink));
+    expect(links).toHaveLength(1);
+    expect(links[0].injector.get(RouterLink).urlTree).toBeNull();
     expect(projectTeams).not.toHaveBeenCalled();
     expect(setProjectTeam).not.toHaveBeenCalled();
   });

@@ -236,6 +236,7 @@ export const datatugRoutes: Routes = [
               'card',
               'meanings',
             ].includes(segments[6].path)) ||
+          (segments.length === 8 && segments[6].path === 'teams' && segments[7].path === 'access') ||
           (segments.length === 8 &&
             segments[6].path === 'access' &&
             /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
@@ -392,6 +393,10 @@ export const datatugRoutes: Routes = [
           import('../pages/signed-in/environments/environments-page.component').then(
             (m) => m.EnvironmentsPageComponent,
           ),
+      },
+      {
+        path: 'teams/access',
+        loadComponent: () => import('../teams/project-space-access-page.component').then(m => m.ProjectSpaceAccessPageComponent),
       },
       {
         path: 'teams',

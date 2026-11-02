@@ -671,6 +671,14 @@
         "command": "node tools/watch-cloud-native-browser.mjs"
       }
     },
+    "e2e-space-access-real": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-space-access-real"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.space-access-real.config.ts --forbid-only"
+      }
+    },
     "e2e-teams": {
       "executor": "nx:run-commands",
       "cache": false,

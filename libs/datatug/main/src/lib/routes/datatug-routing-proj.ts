@@ -71,6 +71,10 @@ const emptyShellProjectRoutes: Routes = [
 
 export const datatugProjectRoutes: Routes = [
   {
+    path: 'teams/access',
+    loadComponent: () => import('../teams/project-space-access-page.component').then(m => m.ProjectSpaceAccessPageComponent),
+  },
+  {
     path: 'teams',
     loadComponent: () =>
       import('../teams/project-teams-page.component').then(

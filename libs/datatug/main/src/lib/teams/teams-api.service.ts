@@ -5,6 +5,7 @@ import { DatatugApiService } from '../services/base/datatug-api.service';
 export interface TeamProject {
   readonly ref: IProjectRef;
   readonly title: string;
+  readonly accessRequired?: boolean;
 }
 
 @Injectable({ providedIn: 'root' })

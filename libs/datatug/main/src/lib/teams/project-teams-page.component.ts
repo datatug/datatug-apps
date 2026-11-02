@@ -132,6 +132,7 @@ interface ProjectTeamsView {
               >
             }
             @case ('ready') {
+              <ion-card-content><ion-button fill="outline" [routerLink]="accessHref()">Manage access</ion-button></ion-card-content>
               <ion-card-content
                 >Organizing a project here does not change who can access
                 it.</ion-card-content
@@ -358,6 +359,8 @@ export class ProjectTeamsPageComponent implements OnDestroy {
   protected retry(): void {
     this.refresh.next();
   }
+  protected accessHref(): string { return projectPageHref(this.view().ref, 'teams/access'); }
+
   protected overviewHref(): string {
     return projectPageHref(this.view().ref, 'overview');
   }

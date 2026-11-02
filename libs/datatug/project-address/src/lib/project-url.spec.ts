@@ -41,6 +41,13 @@ describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
       expect(result.rest).toBe('/teams');
     }
   });
+  it('round trips the distinct protected Project Teams access page with its owning Space', () => {
+    const ref = { storeId: 'firestore', projectId: 'protected', spaceID: 'owning' };
+    const url = projectUrl(ref, 'teams/access');
+    const result = parsed(url);
+    expect(result).toMatchObject({ ...ref, rest: '/teams/access' });
+    expect(url).not.toBe('/teams');
+  });
   // [name, url path, projectId, rest]; the path is its own canonical address.
   it.each([
     [
