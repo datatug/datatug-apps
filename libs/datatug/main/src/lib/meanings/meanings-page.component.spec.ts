@@ -1,3 +1,5 @@
+import { CopyToCloudButtonComponent } from '../project/new-project/copy-to-cloud-button.component';
+import { NewProjectService } from '../project/new-project/new-project.service';
 import { signal } from '@angular/core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -303,6 +305,53 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     delayed.next({ ...catalog, entities: [] });
     expect(page.rows().map((row) => row.id)).toEqual(['customer']);
     expect(service.discovery).toHaveBeenCalledTimes(2);
+  });
+  it('composes the real Cloud copy entry only for the canonical read-only demo and keeps GitHub fork secondary', async () => {
+    const navigate = vi.fn();
+    TestBed.overrideComponent(CopyToCloudButtonComponent, {
+      set: {
+        providers: [
+          {
+            provide: NewProjectService,
+            useValue: { navigateToNewProjectPage: navigate },
+          },
+        ],
+      },
+    });
+    service.catalog.mockReturnValue(of({ ...catalog, writable: false }));
+    project.next({
+      ref: {
+        storeId: 'github.com',
+        projectId: 'datatug-demo-project@datatug@demo-project-1',
+      },
+    });
+    const fixture = await render();
+    const child = fixture.debugElement.query(
+      By.directive(CopyToCloudButtonComponent),
+    );
+    expect(child).not.toBeNull();
+    expect(child.componentInstance).toBeInstanceOf(CopyToCloudButtonComponent);
+    expect(child.injector.get(NewProjectService).navigateToNewProjectPage).toBe(
+      navigate,
+    );
+    expect(
+      child.nativeElement.querySelector('[data-testid="project-copy-cloud"]')
+        .textContent,
+    ).toContain('Make my own cloud copy');
+    const fork = Array.from(
+      fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
+    ).find((button) => button.textContent?.includes('Fork project on GitHub'));
+    expect(fork?.getAttribute('fill')).toBe('clear');
+    expect(navigate).not.toHaveBeenCalled();
+    project.next({
+      ref: { storeId: 'github.com', projectId: 'other@owner@project' },
+    });
+    await fixture.whenStable();
+    expect(
+      fixture.debugElement.query(By.directive(CopyToCloudButtonComponent)),
+    ).toBeNull();
   });
   it('distinguishes admitted same-name rows with their own escaped source labels without extra reads', async () => {
     project.next({

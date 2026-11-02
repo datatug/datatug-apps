@@ -63,7 +63,9 @@
           This project is read-only. Open an editable project copy to add or
           remove meaning definitions.
           @if (canCopyDemo()) {
+            <sneat-datatug-copy-to-cloud-button noticeActions />
             <ion-button
+              fill="clear"
               noticeActions
               [disabled]="pending()"
               (click)="copyDemoProject()"

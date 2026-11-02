@@ -1,3 +1,4 @@
+import { CopyToCloudButtonComponent } from '../project/new-project/copy-to-cloud-button.component';
 import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
 import { isCanonicalPublicDemo } from '../detective/public-scenario-catalog';
@@ -193,6 +194,7 @@ const matchEntityFiles = (
   ],
   imports: [
     DemoMutationActionsComponent,
+    CopyToCloudButtonComponent,
     BusinessClockChipComponent,
     ErrorStateComponent,
     ListCardComponent,
