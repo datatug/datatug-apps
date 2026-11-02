@@ -244,9 +244,9 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
       run,
     };
   }
-  it('waits for a cold saved query current catalog and executes only after an explicit ready click', async () => {
+  it('waits while a cold saved query catalog is pending and executes only after an explicit ready click', async () => {
     const h = await setup();
-    expect(h.run()).not.toBeNull();
+    expect(h.run()).toBeDefined();
     expect(h.run().disabled).toBe(true);
     expect(h.browser.execute).not.toHaveBeenCalled();
     h.pending.next({ connections: [declaration] });
@@ -259,8 +259,10 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
     expect(h.browser.execute).not.toHaveBeenCalled();
     expect(h.run().disabled).toBe(false);
     h.run().click();
-    await vi.waitFor(() => expect(h.browser.execute).toHaveBeenCalledTimes(1));
-    expect(h.page.runResult()?.recordset.rows).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(h.browser.execute).toHaveBeenCalledTimes(1);
+      expect(h.page.runResult()?.recordset.rows).toHaveLength(1);
+    });
   });
   it('does not reopen discovery for an equivalent late summary', async () => {
     const h = await setup();
@@ -302,10 +304,15 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
       expect(h.page.browserFixtureLookupPending()).toBe(false),
     );
     await h.fixture.whenStable();
+    const start = vi.spyOn(TestBed.inject(QueryDispatchService), 'start');
     // The route ref changes synchronously; the lookup effect has not run yet.
     h.page['onProjRefChanged']({ ...ref, projectId: 'different-project' });
     expect(h.page.nativeRunDisabled()).toBe(true);
     h.page.runQuery();
+    expect(h.page.runError()).toBe(
+      'The query’s database is still loading. Run again in a moment.',
+    );
+    expect(start).not.toHaveBeenCalled();
     expect(h.browser.execute).not.toHaveBeenCalled();
     h.fixture.destroy();
   });
