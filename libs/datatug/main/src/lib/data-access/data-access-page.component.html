@@ -153,6 +153,7 @@
             >
             <form [formGroup]="form" (ngSubmit)="submit()">
               @if (
+                settings.protection.readPosture === 'exact-v1' ||
                 settings.objectScopes?.length ||
                 form.controls.scope.value !== 'connection'
               ) {
@@ -162,9 +163,11 @@
                     interface="popover"
                     formControlName="scope"
                   >
-                    <ion-select-option value="connection"
-                      >Entire connection</ion-select-option
-                    >
+                    @if (settings.protection.readPosture !== 'exact-v1') {
+                      <ion-select-option value="connection"
+                        >Entire connection</ion-select-option
+                      >
+                    }
                     @for (
                       scope of settings.objectScopes ?? [];
                       track scopeKey(scope)
@@ -175,6 +178,12 @@
                     }
                   </ion-select>
                 </ion-item>
+              }
+              @if (
+                settings.protection.readPosture === 'exact-v1' &&
+                !settings.objectScopes?.length
+              ) {
+                <p>No additional tables are available to request.</p>
               }
               <ion-item
                 ><ion-textarea
@@ -217,7 +226,12 @@
                 }
                 <ion-button
                   type="submit"
-                  [disabled]="busy() || loading() || !settings.canRequest"
+                  [disabled]="
+                    busy() ||
+                    loading() ||
+                    !settings.canRequest ||
+                    !requestScope()
+                  "
                   >{{ busy() ? 'Submitting…' : 'Submit request' }}</ion-button
                 >
                 <ion-button

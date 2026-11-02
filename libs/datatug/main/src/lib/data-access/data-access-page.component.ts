@@ -293,6 +293,9 @@ export class DataAccessPageComponent {
         controller.abort();
         actions.abort();
       });
+      this.form.controls.scope.reset('connection');
+      this.form.controls.scope.disable({ emitEvent: false });
+      this.scopeRestored.set(false);
       this.catalog.set([]);
       this.protection.set(undefined);
       this.requests.set(undefined);
@@ -448,10 +451,24 @@ export class DataAccessPageComponent {
     }
   }
 
+  protected requestScope(): AccessScope | undefined {
+    const protection = this.protection();
+    if (!protection) return undefined;
+    const selection = this.form.controls.scope.value;
+    if (selection === 'connection')
+      return protection.protection.readPosture === 'all' ||
+        protection.protection.readPosture === 'none'
+        ? { connection: protection.connection.id, requires: [] }
+        : undefined;
+    return protection.objectScopes?.find(
+      (scope) => accessScopeKey(scope) === selection,
+    );
+  }
+
   protected async submit(): Promise<void> {
     this.submitted.set(true);
     const protection = this.protection();
-    const { reason, duration, scope: selection } = this.form.getRawValue();
+    const { reason, duration } = this.form.getRawValue();
     if (
       this.busy() ||
       this.loading() ||
@@ -460,12 +477,7 @@ export class DataAccessPageComponent {
       !protection.durationChoicesSeconds.includes(duration)
     )
       return;
-    const scope: AccessScope | undefined =
-      selection === 'connection'
-        ? { connection: protection.connection.id, requires: [] }
-        : protection.objectScopes?.find(
-            (scope) => accessScopeKey(scope) === selection,
-          );
+    const scope = this.requestScope();
     if (!scope) {
       this.error.set('Choose an available access scope before submitting.');
       return;
@@ -602,6 +614,18 @@ export class DataAccessPageComponent {
       );
       this.protection.set(protection);
       this.requests.set(requests);
+      const readPosture = protection.protection.readPosture;
+      const firstScope = protection.objectScopes?.[0];
+      this.form.controls.scope.setValue(
+        readPosture === 'exact-v1'
+          ? firstScope
+            ? accessScopeKey(firstScope)
+            : ''
+          : 'connection',
+      );
+      if (readPosture === 'exact-v1' && !firstScope)
+        this.form.controls.scope.disable({ emitEvent: false });
+      else this.form.controls.scope.enable({ emitEvent: false });
       if (this.creating() && !this.scopeRestored()) {
         const prior = requests?.grants.find(
           (view) => view.grant.id === this.priorGrantId(),
@@ -613,14 +637,16 @@ export class DataAccessPageComponent {
             !protection.objectScopes?.some(
               (scope) => accessScopeKey(scope) === key,
             )
-          )
+          ) {
+            if (readPosture === 'exact-v1')
+              this.form.controls.scope.setValue('');
             this.error.set(
               'The earlier access scope is unavailable. Choose a scope explicitly.',
             );
+          }
         }
         this.scopeRestored.set(true);
       }
-      const readPosture = protection.protection.readPosture;
       if (readPosture === 'all' || readPosture === 'none') {
         this.configuration.setValue({
           readPosture,
