@@ -10,7 +10,7 @@ import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { SessionWorkspaceService } from '../../../session-context/session-workspace.service';
 import { ActivatedRoute, Router } from '@angular/router';
-import { filter, first } from 'rxjs/operators';
+import { filter, first, takeUntil } from 'rxjs/operators';
 import {
   IonBackButton,
   IonBadge,
@@ -40,7 +40,7 @@ import {
 } from '@ionic/angular';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IGridColumn, IGridDef } from '@sneat/grid';
-import { Subject } from 'rxjs';
+import { Subject, Subscription } from 'rxjs';
 import { DataGridComponent } from '@sneat/datagrid';
 import {
   AgentContextService,
@@ -89,7 +89,12 @@ import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatu
 import { ForeignKeyCardComponent } from './foreign-key-card/foreign-key-card.component';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
 import { SqlEditorComponent } from '../../../components/sqleditor/sql-editor.component';
-import { AgentTableRef } from '../../../agent-links/agent-link-api.service';
+import {
+  AgentTableRef,
+  LinkProblem,
+  classifyAgentError,
+} from '../../../agent-links/agent-link-api.service';
+import { LinkProblemComponent } from '../../../agent-links/link-problem/link-problem.component';
 import { linkTableRef } from '../../../agent-links/link-route';
 import {
   SCHEMA_QUERY_PARAM,
@@ -146,6 +151,7 @@ addIcons({ pricetag, helpCircleOutline });
     DatatugServicesUnsortedModule,
     ForeignKeyCardComponent,
     TableMetadataComponent,
+    LinkProblemComponent,
     ContextPanelComponent,
     LimitationHeaderComponent,
     SqlEditorComponent,
@@ -180,8 +186,11 @@ addIcons({ pricetag, helpCircleOutline });
   ],
 })
 export class EnvDbTablePageComponent implements OnDestroy {
-  private readonly sessionWorkspace = inject(SessionWorkspaceService, { optional: true });
-  readonly contextSessionId = inject(ActivatedRoute).snapshot.paramMap.get('sessionId') ?? '';
+  private readonly sessionWorkspace = inject(SessionWorkspaceService, {
+    optional: true,
+  });
+  readonly contextSessionId =
+    inject(ActivatedRoute).snapshot.paramMap.get('sessionId') ?? '';
   readonly sessionContextNotice = signal('');
   readonly sessionViewAll = signal(false);
   private readonly datatugNavContextService = inject(DatatugNavContextService);
@@ -266,6 +275,10 @@ export class EnvDbTablePageComponent implements OnDestroy {
     undefined,
   );
 
+  readonly tableReadProblem = signal<LinkProblem | undefined>(undefined);
+  readonly tableReadLoading = signal(false);
+  private tableRead?: Subscription;
+  private tableReadGeneration = 0;
   private readonly destroyed = new Subject<void>();
 
   constructor() {
@@ -317,72 +330,81 @@ export class EnvDbTablePageComponent implements OnDestroy {
         };
       }
 
-      this.datatugNavContextService.currentProject.subscribe({
-        next: (currentProject) => {
-          console.log(
-            'EnvDbTablePage.constructor() => currentProject',
-            currentProject,
-          );
-          try {
-            this.project = currentProject;
-            this.cardRef.set(currentProject?.ref);
-          } catch (e) {
-            this.errorLogger.logError(e, 'Failed to process current project');
-          }
-        },
-        error: (err) =>
-          this.errorLogger.logError(
-            err,
-            'EnvDbTablePage: failed to get current project',
-          ),
-      });
-      this.datatugNavContextService.currentEnvDbTable.subscribe({
-        next: (currentTable) => {
-          try {
-            this.table = currentTable;
-            if (!currentTable) {
-              return;
-            }
-            this.groupByFks = currentTable.meta?.foreignKeys?.filter(
-              (fk) => fk.columns.length === 1,
+      this.datatugNavContextService.currentProject
+        .pipe(takeUntil(this.destroyed))
+        .subscribe({
+          next: (currentProject) => {
+            console.log(
+              'EnvDbTablePage.constructor() => currentProject',
+              currentProject,
             );
-            this.sql = `select *
+            try {
+              this.project = currentProject;
+              this.cardRef.set(currentProject?.ref);
+            } catch (e) {
+              this.errorLogger.logError(e, 'Failed to process current project');
+            }
+          },
+          error: (err) =>
+            this.errorLogger.logError(
+              err,
+              'EnvDbTablePage: failed to get current project',
+            ),
+        });
+      this.datatugNavContextService.currentEnvDbTable
+        .pipe(takeUntil(this.destroyed))
+        .subscribe({
+          next: (currentTable) => {
+            try {
+              this.resetTableRead();
+              this.table = currentTable;
+              if (!currentTable) {
+                return;
+              }
+              this.groupByFks = currentTable.meta?.foreignKeys?.filter(
+                (fk) => fk.columns.length === 1,
+              );
+              this.sql = `select *
 from ${this.tableFromClause(currentTable)}`;
-            // this.codemirrorComponent?.codeMirror?.refresh();
-            // Row fetch and the initial grid scaffold only ever need the
-            // table's schema+name, never gated on `currentTable.meta`.
-            // `DatatugNavContextService.processEnvDbTable()` never actually
-            // resolves `meta` (columns/FKs/indexes) — the code that would is
-            // commented out ("TODO(help-wanted)") — so every navigation only
-            // ever gets `{schema, name}`. Gating here on `currentTable.meta`
-            // meant `loadData()` (`AgentService.select` -> `GET
-            // /exec/select`) never fired at all: no request, no error,
-            // "drawTable() columns: undefined data: undefined" printed once
-            // and nothing else (journey J1/J2/J3's `.tabulator-row` never
-            // visible, lane S89). `buildGridColumns()` already tolerates a
-            // missing `meta` (empty scaffold), and `setupGrid()` replaces it
-            // from the real recordset's own columns once `loadData()`
-            // resolves — `meta` was never actually load-bearing for the row
-            // fetch itself, only for the FK group-by feature above and the
-            // pre-recordset column scaffold.
-            this.grid.set({
-              columns: this.buildGridColumns(),
-            });
-            this.loadData();
-            this.loadSemanticColumns(currentTable.name);
-          } catch (e) {
-            this.errorLogger.logError(e, 'Failed to process current table');
-          }
-        },
-        error: (err) =>
-          this.errorLogger.logError(err, 'Failed to get current table context'),
-      });
+              // this.codemirrorComponent?.codeMirror?.refresh();
+              // Row fetch and the initial grid scaffold only ever need the
+              // table's schema+name, never gated on `currentTable.meta`.
+              // `DatatugNavContextService.processEnvDbTable()` never actually
+              // resolves `meta` (columns/FKs/indexes) — the code that would is
+              // commented out ("TODO(help-wanted)") — so every navigation only
+              // ever gets `{schema, name}`. Gating here on `currentTable.meta`
+              // meant `loadData()` (`AgentService.select` -> `GET
+              // /exec/select`) never fired at all: no request, no error,
+              // "drawTable() columns: undefined data: undefined" printed once
+              // and nothing else (journey J1/J2/J3's `.tabulator-row` never
+              // visible, lane S89). `buildGridColumns()` already tolerates a
+              // missing `meta` (empty scaffold), and `setupGrid()` replaces it
+              // from the real recordset's own columns once `loadData()`
+              // resolves — `meta` was never actually load-bearing for the row
+              // fetch itself, only for the FK group-by feature above and the
+              // pre-recordset column scaffold.
+              this.grid.set({
+                columns: this.buildGridColumns(),
+              });
+              this.loadData();
+              this.loadSemanticColumns(currentTable.name);
+            } catch (e) {
+              this.errorLogger.logError(e, 'Failed to process current table');
+            }
+          },
+          error: (err) =>
+            this.errorLogger.logError(
+              err,
+              'Failed to get current table context',
+            ),
+        });
     } catch (e) {
       this.errorLogger.logError(e, 'Failed to create EnvDbTablePage');
     }
   }
 
   ngOnDestroy(): void {
+    this.resetTableRead();
     this.destroyed.next();
     this.destroyed.complete();
   }
@@ -683,7 +705,9 @@ from ${this.tableFromClause(currentTable)}`;
     try {
       const cell = (
         event.row as {
-          getCell?: (field: string) => { getElement?: () => Element } | undefined;
+          getCell?: (
+            field: string,
+          ) => { getElement?: () => Element } | undefined;
         }
       )?.getCell?.(event.column.field);
       this.selectCardCell(
@@ -751,26 +775,64 @@ from ${this.tableFromClause(currentTable)}`;
     return qualifiedTableName(table);
   }
 
+  /** Retry the same table through the normal protected select path. */
+  retryTableRead(): void {
+    this.loadData();
+  }
+
+  private resetTableRead(): number {
+    const generation = ++this.tableReadGeneration;
+    this.tableRead?.unsubscribe();
+    this.tableRead = undefined;
+    this.recordset = undefined;
+    this.currentRow = undefined;
+    this.grid.set(undefined);
+    this.limitations.set([]);
+    this.executionProfile.set(undefined);
+    this.groupByFk = undefined;
+    this.selection.set(undefined);
+    this.cardLookup.clear();
+    this.tableReadProblem.set(undefined);
+    this.tableReadLoading.set(false);
+    return generation;
+  }
+
   private loadData(): void {
+    const generation = this.resetTableRead();
+    // Fresh schema columns support metadata-only views; no prior rows are retained.
+    if (this.table) this.grid.set({ columns: this.buildGridColumns() });
     if (!this.project || !this.envId || !this.dbId || !this.table?.name) {
       return;
     }
     if (this.sessionWorkspace && this.contextSessionId) {
       if (!this.sessionWorkspace.canExecuteFor(this.contextSessionId)) {
-        this.sessionContextNotice.set('Resume this session before reading source rows.');
+        this.sessionContextNotice.set(
+          'Resume this session before reading source rows.',
+        );
         return;
       }
       if (!this.sessionViewAll()) {
-        this.sessionContextNotice.set('No verified Context Bag relationship is available for this table. Use the session Invoice Explorer, or explicitly choose View all for an unconstrained read.');
+        this.sessionContextNotice.set(
+          'No verified Context Bag relationship is available for this table. Use the session Invoice Explorer, or explicitly choose View all for an unconstrained read.',
+        );
         return;
       }
-      this.sessionContextNotice.set('View all · explicitly unconstrained. Context Bag entries are not used by this table.');
+      this.sessionContextNotice.set(
+        'View all · explicitly unconstrained. Context Bag entries are not used by this table.',
+      );
     }
+    this.tableReadLoading.set(true);
+    const refuse = (err: unknown): void => {
+      if (generation !== this.tableReadGeneration) return;
+      // Reset again on refusal so no old row, selection or card panel survives the failed read.
+      this.resetTableRead();
+      this.tableReadProblem.set(classifyAgentError(err));
+    };
     try {
       this.step = 'loadData';
-      this.agentService
-        .select(this.project?.ref.storeId, {
-          proj: this.project?.ref?.projectId,
+      this.tableRead = this.agentService
+        .select(this.project.ref.storeId, {
+          proj: this.project.ref.projectId,
           env: this.envId,
           db: this.dbId,
           from: this.tableFromClause(this.table),
@@ -779,17 +841,21 @@ from ${this.tableFromClause(currentTable)}`;
         .pipe(first())
         .subscribe({
           next: (response) => {
+            if (generation !== this.tableReadGeneration) return;
+            this.tableReadLoading.set(false);
             this.step = 'got response';
             this.processResponse(response);
           },
-          error: (err) =>
-            this.errorLogger.logError(err, 'Failed to select from table'),
+          error: refuse,
         });
-    } catch (e) {
-      this.errorLogger.logError(e, 'Failed to load data');
+    } catch (err) {
+      refuse(err);
     }
   }
-  viewAllSessionRows(): void { this.sessionViewAll.set(true); this.loadData(); }
+  viewAllSessionRows(): void {
+    this.sessionViewAll.set(true);
+    this.loadData();
+  }
 
   private processResponse = (response: ISelectResponse): void => {
     try {

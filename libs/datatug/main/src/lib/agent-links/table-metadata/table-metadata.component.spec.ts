@@ -52,20 +52,46 @@ describe('TableMetadataComponent', () => {
       primaryKey: ['AlbumId'],
       referencedBy: ['Track'],
       foreignKeys: [
-        { name: 'Album_fk_0', columns: ['ArtistId'], refTable: { schema: 'main', name: 'Artist' }, refColumns: ['ArtistId'] },
+        {
+          name: 'Album_fk_0',
+          columns: ['ArtistId'],
+          refTable: { schema: 'main', name: 'Artist' },
+          refColumns: ['ArtistId'],
+        },
         // Malformed (columns and referenced columns do not line up): not shown.
-        { name: 'bad', columns: ['A', 'B'], refTable: { schema: 'main', name: 'X' }, refColumns: ['A'] },
+        {
+          name: 'bad',
+          columns: ['A', 'B'],
+          refTable: { schema: 'main', name: 'X' },
+          refColumns: ['A'],
+        },
       ],
     });
     await fixture.whenStable();
     const el: HTMLElement = fixture.nativeElement;
-    const columns = el.querySelector('[data-testid="table-metadata-columns"]')?.textContent ?? '';
-    for (const text of ['AlbumId', 'Title', 'ArtistId', 'int', 'string', 'PK']) {
+    const columns =
+      el.querySelector('[data-testid="table-metadata-columns"]')?.textContent ??
+      '';
+    for (const text of [
+      'AlbumId',
+      'Title',
+      'ArtistId',
+      'int',
+      'string',
+      'PK',
+    ]) {
       expect(columns).toContain(text);
     }
-    expect(el.querySelector('[data-testid="table-metadata-pk"]')?.textContent).toContain('AlbumId');
-    expect(el.querySelector('[data-testid="table-metadata-referenced-by"]')?.textContent).toContain('Track');
-    const fks = el.querySelector('[data-testid="table-metadata-foreign-keys"]')?.textContent ?? '';
+    expect(
+      el.querySelector('[data-testid="table-metadata-pk"]')?.textContent,
+    ).toContain('AlbumId');
+    expect(
+      el.querySelector('[data-testid="table-metadata-referenced-by"]')
+        ?.textContent,
+    ).toContain('Track');
+    const fks =
+      el.querySelector('[data-testid="table-metadata-foreign-keys"]')
+        ?.textContent ?? '';
     expect(fks).toContain('Album_fk_0');
     expect(fks).toContain('main.Artist');
     expect(fks).not.toContain('bad');
@@ -75,7 +101,14 @@ describe('TableMetadataComponent', () => {
   it('names the problem when the agent does not know the table', async () => {
     const { fixture, ctrl } = mount();
     ctrl.expectOne(SCHEMA_URL).flush(
-      { error: { code: 'NOT_FOUND', message: 'unknown table', field: 'table', requestId: 'r' } },
+      {
+        error: {
+          code: 'NOT_FOUND',
+          message: 'unknown table',
+          field: 'table',
+          requestId: 'r',
+        },
+      },
       { status: 404, statusText: 'Not Found' },
     );
     await fixture.whenStable();
@@ -88,11 +121,13 @@ describe('classifyAgentError', () => {
   const err = (status: number, field?: string) =>
     new HttpErrorResponse({
       status,
-      error: field ? { error: { code: 'X', message: 'm', field, requestId: 'r' } } : null,
+      error: field
+        ? { error: { code: 'X', message: 'm', field, requestId: 'r' } }
+        : null,
     });
   it.each([
     [err(0), 'agent-unreachable'],
-    [err(403), 'agent-unreachable'],
+    [err(403), 'access-denied'],
     [err(401), 'link-expired'],
     [err(404, 'project'), 'project-not-found'],
     [err(404, 'source'), 'database-not-found'],
