@@ -351,6 +351,92 @@ describe('document suspension fences native cache operations', () => {
       Object.defineProperty(navigator, 'serviceWorker', originalServiceWorker);
     else Reflect.deleteProperty(navigator, 'serviceWorker');
   });
+  function currentCache() {
+    const match = vi.fn(async (url: string) => responses.get(url)?.clone());
+    const open = vi.fn(async () => ({ match }));
+    const keys = vi.fn(async () => ['current-version']);
+    vi.stubGlobal('caches', { keys, open });
+    return { keys, open, match };
+  }
+  it('updates connectivity without starting native cache operations from Ready', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    try {
+      const { keys, open, match } = currentCache();
+      const service = TestBed.inject(QueryDockOffline);
+      Object.defineProperty(navigator.serviceWorker, 'controller', {
+        value: {},
+        configurable: true,
+      });
+      await service.check();
+      expect(service.state()).toBe('ready');
+      responses.delete(location.origin + '/_querydock/sqlite3.wasm');
+      keys.mockClear();
+      open.mockClear();
+      match.mockClear();
+      for (const connected of [false, true]) {
+        online.mockReturnValue(connected);
+        window.dispatchEvent(new Event(connected ? 'online' : 'offline'));
+        expect(service.online()).toBe(connected);
+        expect(service.state()).toBe('ready');
+        expect(keys).not.toHaveBeenCalled();
+        expect(open).not.toHaveBeenCalled();
+        expect(match).not.toHaveBeenCalled();
+      }
+      await service.check();
+      expect(keys).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(service.state()).toBe('not-ready');
+    } finally {
+      online.mockRestore();
+    }
+  });
+  it.each(['explicit', 'controllerchange', 'BFCache'] as const)(
+    'still detects evicted assets through %s verification',
+    async (trigger) => {
+      const worker = new EventTarget();
+      Object.defineProperty(worker, 'controller', {
+        value: null,
+        configurable: true,
+      });
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: worker,
+      });
+      const { keys, open } = currentCache();
+      const service = TestBed.inject(QueryDockOffline);
+      Object.defineProperty(worker, 'controller', {
+        value: {},
+        configurable: true,
+      });
+      await service.check();
+      expect(service.state()).toBe('ready');
+      responses.delete(location.origin + '/_querydock/sqlite3.wasm');
+      keys.mockClear();
+      open.mockClear();
+      const check = vi.spyOn(service, 'check');
+      try {
+        if (trigger === 'explicit') void service.check();
+        else if (trigger === 'controllerchange')
+          worker.dispatchEvent(new Event('controllerchange'));
+        else {
+          window.dispatchEvent(new Event('pagehide'));
+          window.dispatchEvent(
+            Object.assign(new Event('pageshow'), { persisted: true }),
+          );
+        }
+        expect(check).toHaveBeenCalledTimes(1);
+        const operation = check.mock.results[0];
+        if (operation?.type !== 'return')
+          throw new Error('Expected the real verification operation.');
+        await operation.value;
+        expect(keys).toHaveBeenCalledTimes(1);
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(service.state()).toBe('not-ready');
+      } finally {
+        check.mockRestore();
+      }
+    },
+  );
   it.each(['keys', 'match'] as const)(
     'does not continue a held %s after pagehide and revalidates the surviving service on BFCache return',
     async (stage) => {
