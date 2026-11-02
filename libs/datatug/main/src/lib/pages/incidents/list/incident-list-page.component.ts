@@ -43,6 +43,7 @@ import { agentBaseUrl } from '../../../services/repo/agent-url';
 import {
   incidentContextQueryParams,
   resolveIncidentRouteScope,
+  sameIncidentRequestContext,
 } from '../../../incidents/incident-route-context';
 import {
   incidentPageCommands,
@@ -131,30 +132,33 @@ export class IncidentListPageComponent {
 
   protected readonly requestContext = computed<
     IncidentRequestContext | undefined
-  >(() => {
-    const query = this.queryParams();
-    const routeScope = resolveIncidentRouteScope(query, {
-      agentStoreId: this.navAgentStoreId(),
-      project: this.navProject(),
-      environment: this.navEnvironment()?.id,
-    });
-    if (!routeScope) {
-      return undefined;
-    }
-    const { agentStoreId, storeId, project, environment } = routeScope;
-    const securityContextId = agentStoreId
-      ? this.agentContext
-          .contextFor(agentBaseUrl(agentStoreId))
-          .securityContextId()
-      : undefined;
-    if (!securityContextId) {
-      return undefined;
-    }
-    return {
-      agentStoreId,
-      scope: { storeId, project, environment, securityContextId },
-    };
-  });
+  >(
+    () => {
+      const query = this.queryParams();
+      const routeScope = resolveIncidentRouteScope(query, {
+        agentStoreId: this.navAgentStoreId(),
+        project: this.navProject(),
+        environment: this.navEnvironment()?.id,
+      });
+      if (!routeScope) {
+        return undefined;
+      }
+      const { agentStoreId, storeId, project, environment } = routeScope;
+      const securityContextId = agentStoreId
+        ? this.agentContext
+            .contextFor(agentBaseUrl(agentStoreId))
+            .securityContextId()
+        : undefined;
+      if (!securityContextId) {
+        return undefined;
+      }
+      return {
+        agentStoreId,
+        scope: { storeId, project, environment, securityContextId },
+      };
+    },
+    { equal: sameIncidentRequestContext },
+  );
 
   protected readonly scopeQueryParams = computed(() => {
     const context = this.requestContext();
@@ -206,7 +210,7 @@ export class IncidentListPageComponent {
     if (!this.canManageIncident(item)) return;
     try {
       const result = await this.incidentManagement.manage(item);
-      if (result?.refresh) this.listReload.update(value => value + 1);
+      if (result?.refresh) this.listReload.update((value) => value + 1);
     } catch {
       this.unavailableMessage.set(
         'Incident management could not be opened. Try again.',
