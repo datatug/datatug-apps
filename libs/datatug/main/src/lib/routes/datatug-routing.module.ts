@@ -67,6 +67,16 @@ export const datatugRoutes: Routes = [
       ),
   },
 
+  {
+    path: 'team/:teamId',
+    loadComponent: () =>
+      import('../teams/team-page.component').then((m) => m.TeamPageComponent),
+  },
+  {
+    path: 'teams',
+    loadComponent: () =>
+      import('../teams/teams-page.component').then((m) => m.TeamsPageComponent),
+  },
   // The public story direct-entry address. An exact immutable alias replaces
   // itself with its native canonical chapter address; it never floats a pin.
   ...walkthroughStoryEntryRoutes,
@@ -207,6 +217,7 @@ export const datatugRoutes: Routes = [
         (segments.length === 6 ||
           (segments.length === 7 &&
             [
+              'teams',
               'overview',
               'environments',
               'quick-search',
@@ -380,6 +391,13 @@ export const datatugRoutes: Routes = [
         loadComponent: () =>
           import('../pages/signed-in/environments/environments-page.component').then(
             (m) => m.EnvironmentsPageComponent,
+          ),
+      },
+      {
+        path: 'teams',
+        loadComponent: () =>
+          import('../teams/project-teams-page.component').then(
+            (m) => m.ProjectTeamsPageComponent,
           ),
       },
       {

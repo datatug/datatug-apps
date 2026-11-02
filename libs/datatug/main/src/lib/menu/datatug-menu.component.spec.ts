@@ -90,6 +90,20 @@ describe('DatatugMenuComponent', () => {
     expect(createComponent().componentInstance).toBeTruthy();
   });
 
+  it.each(['/', '/home', '/login', '/teams'])(
+    'keeps Teams in the main menu at %s',
+    async (url) => {
+      const fixture = createComponent(url);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const teams = fixture.nativeElement.querySelector(
+        '[data-testid="teams-main-menu-item"]',
+      ) as HTMLElement;
+      expect(teams?.getAttribute('aria-label')).toBe('Teams');
+      expect(teams?.getAttribute('routerLink')).toBe('/teams');
+    },
+  );
+
   describe('isLoginPage', () => {
     it('is false when not on /login at startup', () => {
       expect(peek(createComponent('/').componentInstance).isLoginPage()).toBe(

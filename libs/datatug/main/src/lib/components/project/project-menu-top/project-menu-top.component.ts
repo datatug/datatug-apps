@@ -53,6 +53,7 @@ import {
   chatbubblesOutline,
   idCardOutline,
   playCircleOutline,
+  peopleOutline,
   warningOutline,
 } from 'ionicons/icons';
 
@@ -61,6 +62,7 @@ addIcons({
   chatbubblesOutline,
   idCardOutline,
   playCircleOutline,
+  peopleOutline,
   warningOutline,
 });
 
@@ -197,6 +199,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       icon: 'home-outline',
     },
     ...ProjectMenuTopComponent.sortProjectPages([
+      { path: 'teams', title: 'Teams', icon: 'people-outline' },
       { path: 'quick-search', title: 'Quick Search', icon: 'search-outline' },
       { path: 'data-models', title: 'Data models', icon: 'layers-outline' },
       { path: 'watch', title: 'Watch', icon: 'eye-outline' },
@@ -384,6 +387,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       (this.cliBridgeChat && page !== 'chat') ||
       (this.metadataOnly() &&
         ![
+          'teams',
           'overview',
           'quick-search',
           'queries',

@@ -27,6 +27,20 @@ function parsed(path: string): IProjectUrlParts {
 }
 
 describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
+  it('round trips Teams for Space, GitHub revision and local projects', () => {
+    for (const ref of [
+      { storeId: 'firestore', projectId: 'p', spaceID: 'owner_space' },
+      { storeId: 'github.com', projectId: 'repo@owner@@release' },
+      { storeId: 'agent', projectId: 'p' },
+    ]) {
+      const url = projectUrl(ref, 'teams');
+      const result = parsed(url);
+      expect(result.storeId).toBe(ref.storeId);
+      expect(result.projectId).toBe(ref.projectId);
+      expect(result.spaceID).toBe(ref.spaceID);
+      expect(result.rest).toBe('/teams');
+    }
+  });
   // [name, url path, projectId, rest]; the path is its own canonical address.
   it.each([
     [

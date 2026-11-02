@@ -73,6 +73,18 @@ describe('ProjectContextMenuComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('includes Teams and preserves a cloud project owning Space in its target', () => {
+    component.project = {
+      ref: { storeId: 'firestore', projectId: 'p', spaceID: 'owner_space' },
+    };
+    expect(
+      component.projTopLevelPages.some((page) => page.path === 'teams'),
+    ).toBe(true);
+    expect(component.projectPageUrl('teams')).toBe(
+      '/space/owner_space/store/firestore/project/p/teams',
+    );
+  });
+
   it.each([
     [
       { storeId: 'localhost:8989', projectId: 'p1' },

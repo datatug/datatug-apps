@@ -95,6 +95,7 @@ function sharedBrowserDbPage(rest: string): boolean {
 function sharedQueryPage(rest: string): boolean {
   return (
     rest === '' ||
+    rest === '/teams' ||
     rest === '/overview' ||
     rest === '/quick-search' ||
     rest === '/tags' ||
@@ -320,6 +321,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'sources',
   'start-chat',
   'tags',
+  'teams',
   'variables',
   'walkthrough',
   'watch',

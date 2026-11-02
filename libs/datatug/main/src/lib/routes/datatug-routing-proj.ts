@@ -70,6 +70,13 @@ const emptyShellProjectRoutes: Routes = [
 ];
 
 export const datatugProjectRoutes: Routes = [
+  {
+    path: 'teams',
+    loadComponent: () =>
+      import('../teams/project-teams-page.component').then(
+        (m) => m.ProjectTeamsPageComponent,
+      ),
+  },
   { path: 'graph-source/:connectionId/table/:table', loadComponent: () => import('../codegrapher/graph-source.component').then(m => m.GraphSourceComponent) },
   { path: 'graph-source/:connectionId', loadComponent: () => import('../codegrapher/graph-source.component').then(m => m.GraphSourceComponent) },
   ...projectMeaningsRoutes,

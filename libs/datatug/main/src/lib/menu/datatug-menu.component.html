@@ -1,3 +1,20 @@
+<ion-card>
+  <ion-item-divider color="light"
+    ><ion-label>Main menu</ion-label></ion-item-divider
+  >
+  <ion-menu-toggle autoHide="false">
+    <ion-item
+      button
+      routerLink="/teams"
+      routerDirection="root"
+      data-testid="teams-main-menu-item"
+      aria-label="Teams"
+    >
+      <ion-label>Teams</ion-label>
+    </ion-item>
+  </ion-menu-toggle>
+</ion-card>
+
 <!--
   Home page keeps the panel mostly empty on purpose (UX brief §2): the Store
   selector, Incidents card and build-info card are project/footer chrome —
