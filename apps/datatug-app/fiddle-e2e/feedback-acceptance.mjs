@@ -145,11 +145,26 @@ export async function feedbackAcceptance(
   const negativeRequests = [];
   await negativeContext.route(parentOrigin + '/**', async (requestRoute) => {
     negativeRequests.push(requestRoute.request().url());
+    const response = await requestRoute.fetch({
+      url: candidateOrigin + '/_querydock/__candidate_contract_missing__.wasm',
+    });
+    const body = await response.body();
+    // Validate the real owned response before changing only its navigation MIME.
+    // Otherwise a 404 SPA/bootstrap body could be hidden by the plain-text fixture.
+    expect(response.status()).toBe(404);
+    expect(body.toString('utf8')).not.toMatch(
+      /querydock-root|datatug-fiddle-entry|<script/i,
+    );
+    c.candidateNegativeResponse = {
+      status: response.status(),
+      contentType: response.headers()['content-type'] ?? null,
+      bodyBytes: body.length,
+      noAppRootOrBootstrap: true,
+    };
     return requestRoute.fulfill({
-      response: await requestRoute.fetch({
-        url:
-          candidateOrigin + '/_querydock/__candidate_contract_missing__.wasm',
-      }),
+      response,
+      body,
+      contentType: 'text/plain; charset=utf-8',
     });
   });
   try {
@@ -181,7 +196,7 @@ export async function feedbackAcceptance(
   await context.route('**/*', async (requestRoute) => {
     const request = requestRoute.request(),
       url = new URL(request.url());
-    if (url.origin === parentOrigin) {
+    if (url.protocol === 'https:' && url.origin === parentOrigin) {
       if (!['GET', 'HEAD'].includes(request.method()))
         throw Error('Unexpected candidate write');
       return requestRoute.fulfill({
@@ -193,8 +208,10 @@ export async function feedbackAcceptance(
     if (
       ['GET', 'HEAD', 'OPTIONS'].includes(request.method()) ||
       (request.method() === 'POST' &&
-        url.origin === 'https://improveit.now' &&
-        url.pathname.endsWith('/v0/improveit/public_app'))
+        ['https://improveit.now', 'https://api.sneat.cloud'].includes(
+          url.origin,
+        ) &&
+        url.pathname === '/v0/improveit/public_app')
     )
       return requestRoute.continue();
     c.blockedWrites.push({ method: request.method(), url: request.url() });
@@ -576,8 +593,14 @@ export async function feedbackAcceptance(
           b = s.lastCell;
         const allowedTop = Math.max(s.visible.top, s.gridRect.y),
           allowedBottom = Math.min(s.visible.bottom, s.gridRect.bottom),
+          left = Math.max(s.visible.left, s.gridRect.x),
+          right = Math.min(s.visible.right, s.gridRect.right),
           fullyInside =
-            !!b && b.y >= allowedTop && b.y + b.height <= allowedBottom;
+            !!b &&
+            b.y >= allowedTop &&
+            b.y + b.height <= allowedBottom &&
+            b.x >= left &&
+            b.x + b.width <= right;
         c.scrollActions.push({
           target: 'grid-scope',
           attempt: innerWheels,
@@ -590,8 +613,6 @@ export async function feedbackAcceptance(
           fullyInside,
         });
         if (fullyInside || innerWheels >= 10) break;
-        const left = Math.max(s.visible.left, s.gridRect.x),
-          right = Math.min(s.visible.right, s.gridRect.right);
         if (right - left <= 2 || allowedBottom - allowedTop <= 2)
           throw Error('No visible grid wheel point inside workspace content');
         const pointer = {
@@ -601,14 +622,24 @@ export async function feedbackAcceptance(
           delta = b
             ? b.y < allowedTop
               ? b.y - (allowedTop + 1)
-              : b.y + b.height - (allowedBottom - 1)
-            : 1600;
+              : b.y + b.height > allowedBottom
+                ? b.y + b.height - (allowedBottom - 1)
+                : 0
+            : 1600,
+          horizontalDelta = b
+            ? b.x < left
+              ? b.x - (left + 1)
+              : b.x + b.width > right
+                ? b.x + b.width - (right - 1)
+                : 0
+            : 0;
         await page.mouse.move(pointer.x, pointer.y);
-        await page.mouse.wheel(0, delta);
+        await page.mouse.wheel(horizontalDelta, delta);
         innerWheels++;
         c.scrollActions.push({
           target: 'grid',
           delta,
+          horizontalDelta,
           pointer,
           outerWheels,
           innerWheels,
@@ -663,6 +694,9 @@ export async function feedbackAcceptance(
       expected.lastCellFullyWithinVisibleContent = true;
       expected.lastCellFullyWithinGrid = true;
       checks.fullCellWithinContent =
+        observed.lastCell.x >= Math.max(0, observed.contentRect.x) &&
+        observed.lastCell.right <=
+          Math.min(observed.viewport.width, observed.contentRect.right) &&
         observed.lastCell.y >= Math.max(0, observed.contentRect.y) &&
         observed.lastCell.bottom <=
           Math.min(
@@ -672,6 +706,8 @@ export async function feedbackAcceptance(
             observed.footer.y,
           );
       checks.fullCellWithinGrid =
+        observed.lastCell.x >= observed.grid.x &&
+        observed.lastCell.right <= observed.grid.right &&
         observed.lastCell.y >= observed.grid.y &&
         observed.lastCell.bottom <= observed.grid.bottom;
       const shot = await screenshot(theme + '-' + consent + '-60rows');
