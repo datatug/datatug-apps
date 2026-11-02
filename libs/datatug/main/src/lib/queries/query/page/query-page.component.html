@@ -299,6 +299,13 @@
           </div>
           <div query-workspace-editor>
             <ng-container *ngTemplateOutlet="queryEditor" />
+            @if (queryGraphInput(); as input) {
+              <datatug-query-graph-panel
+                [analysisInput]="input"
+                [locale]="graphLocale()"
+                [theme]="graphTheme()"
+              />
+            }
           </div>
           @if (!isTugqlAuthorJourney() || queryView() === 'author') {
             <div query-workspace-results>

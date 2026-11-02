@@ -1,0 +1,29 @@
+:host {
+  display: block;
+}
+.query-graph-panel {
+  padding: 0.75rem;
+  border-block-start: 1px solid var(--ion-color-step-200, #d1d5db);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+p {
+  margin: 0.5rem 0;
+}
+.hint {
+  color: var(--ion-color-step-600, #4b5563);
+  font-size: 0.9rem;
+}
+iframe {
+  display: block;
+  width: 100%;
+  height: min(70dvh, 36rem);
+  min-height: 20rem;
+  margin-top: 0.75rem;
+  border: 1px solid var(--ion-color-step-200, #d1d5db);
+  border-radius: 0.5rem;
+}

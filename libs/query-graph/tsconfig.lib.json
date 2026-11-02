@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "../../dist/libs/query-graph",
+    "declaration": true,
+    "types": [],
+    "rootDir": "src",
+    "tsBuildInfoFile": "../../dist/libs/query-graph/.tsbuildinfo"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts"]
+}
