@@ -1766,8 +1766,45 @@ describe('ServersPage ordinary saved identity headers', () => {
             useValue: { listDirectory: vi.fn(() => of([])) },
           },
           noopEnvironmentServiceProvider,
-          noopProjectServiceProvider,
-          noopProjectQueryApiProvider,
+          {
+            provide: ProjectService,
+            useValue: {
+              getFull: vi.fn(() =>
+                of({
+                  environments: [
+                    {
+                      id: 'dev',
+                      dbServers: [
+                        {
+                          driver: 'sqlite',
+                          host: 'public.example',
+                          catalogs: ['northwind'],
+                        },
+                      ],
+                    },
+                  ],
+                }),
+              ),
+              watchProjectSummary: vi.fn(() => of({ databases: [] })),
+            },
+          },
+          {
+            provide: ProjectQueryApiService,
+            useValue: {
+              connectionCatalog: vi.fn(() =>
+                of({
+                  connections: [
+                    {
+                      id: 'northwind-sqlite',
+                      dataset: 'northwind',
+                      storage: 'sqlite',
+                      readiness: 'public-api',
+                    },
+                  ],
+                }),
+              ),
+            },
+          },
         ],
       })
         .overrideComponent(ServersPageComponent, {
@@ -1822,6 +1859,35 @@ describe('ServersPage ordinary saved identity headers', () => {
         catalogError: () => string | undefined;
         dbServers: () => unknown;
       };
+      page.filterText.set('northwind');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(visibleIds()).toEqual([]);
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="server-filter-empty"]',
+        )?.textContent,
+      ).toContain('No saved server identities match your filter.');
+      expect(
+        fixture.nativeElement.querySelector(
+          'sneat-datatug-project-database-sources',
+        )?.textContent,
+      ).toContain('northwind');
+      expect(fixture.nativeElement.textContent).not.toContain(
+        'No database sources match the current filters.',
+      );
+      expect(
+        fixture.nativeElement.querySelector('ion-item[listFooter]'),
+      ).toBeNull();
+      page.filterText.set('');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="server-filter-empty"]',
+        ),
+      ).toBeNull();
       if (regression === 'sort') {
         expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
         page.direction.set('desc');
@@ -1857,7 +1923,7 @@ describe('ServersPage ordinary saved identity headers', () => {
         expect(emptyStatus).not.toBeNull();
         expect(emptyStatus.getAttribute('role')).toBe('status');
         expect(emptyStatus.textContent).toContain(
-          'No servers match your filter.',
+          'No saved server identities match your filter.',
         );
         expect(fixture.nativeElement.textContent).not.toContain(
           'No database sources match the current filters.',

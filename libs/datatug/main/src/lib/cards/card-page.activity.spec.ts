@@ -9,10 +9,7 @@ import { BehaviorSubject, Subject, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { CardPageComponent } from './card-page.component';
 import type { ParameterLookupPick } from '../components/parameters/parameter-lookup-button.component';
-import {
-  configureCardsPage,
-  demoRef,
-} from './cards-test-harness.spec-helper';
+import { configureCardsPage, demoRef } from './cards-test-harness.spec-helper';
 import { ProductActivityService } from '../services/product-activity.service';
 import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../services/repo/github/github-user-token';
 import { coercePreviewValue } from './card-model';
@@ -32,6 +29,7 @@ const saved: ProjectCard = {
     { id: 'customerId', type: 'string', isRequired: true },
     { id: 'limit', type: 'integer' },
     { id: 'active', type: 'boolean' },
+    { id: 'bitActive', type: 'bit', defaultValue: 0 },
     { id: 'payload', type: 'record' },
   ],
   widget: {
@@ -68,10 +66,12 @@ function replaceGithubAuthority(): void {
 }
 
 describe('CardPage product activity publications', () => {
-  async function mount(options: {
-    readonly getCard?: () => unknown;
-    readonly authState?: BehaviorSubject<TestAuthState>;
-  } = {}): Promise<{
+  async function mount(
+    options: {
+      readonly getCard?: () => unknown;
+      readonly authState?: BehaviorSubject<TestAuthState>;
+    } = {},
+  ): Promise<{
     probe: CardActivityProbe;
     seen: WalkthroughActivity[];
     project: BehaviorSubject<unknown>;
@@ -99,7 +99,9 @@ describe('CardPage product activity publications', () => {
         },
         {
           provide: AlertController,
-          useValue: { create: vi.fn(() => Promise.resolve({ present: vi.fn() })) },
+          useValue: {
+            create: vi.fn(() => Promise.resolve({ present: vi.fn() })),
+          },
         },
         { provide: SneatAuthStateService, useValue: { authState } },
       ],
@@ -153,9 +155,7 @@ describe('CardPage product activity publications', () => {
     fixture: ReturnType<typeof TestBed.createComponent<CardPageComponent>>,
     id: string,
   ): HTMLElement {
-    const input = fixture.nativeElement.querySelector(
-      `[data-preview="${id}"]`,
-    );
+    const input = fixture.nativeElement.querySelector(`[data-preview="${id}"]`);
     if (!input) throw new Error(`The mounted preview control ${id} is missing`);
     return input as HTMLElement;
   }
@@ -199,11 +199,11 @@ describe('CardPage product activity publications', () => {
     await draft(harness, 'customerId', 'C-');
     await draft(harness, 'customerId', 'C-1');
     await draft(harness, 'limit', '0');
-    await draft(harness, 'active', 'false');
     expect(seen).toEqual([]);
     expect(
-      (harness.probe as unknown as { previewText(): Record<string, string> })
-        .previewText()['customerId'],
+      (
+        harness.probe as unknown as { previewText(): Record<string, string> }
+      ).previewText()['customerId'],
     ).toBe('C-1');
 
     const previewBefore = (
@@ -213,13 +213,22 @@ describe('CardPage product activity publications', () => {
     ).previewText();
     await commit(harness, 'customerId', 'C-1');
     await commit(harness, 'limit', '0');
-    await commit(harness, 'active', 'false');
 
-    // A genuine commit never calls setPreviewText again/native preview work.
+    // Text inputs already applied their draft; ionChange only publishes it.
     expect(
-      (harness.probe as unknown as { previewText(): Record<string, string> })
-        .previewText(),
+      (
+        harness.probe as unknown as { previewText(): Record<string, string> }
+      ).previewText(),
     ).toBe(previewBefore);
+    // A select has one native ionChange: apply its draft and commit it atomically.
+    expect(control(harness.fixture, 'active').tagName).toBe('ION-SELECT');
+    control(harness.fixture, 'active').dispatchEvent(new Event('pointerdown'));
+    await commit(harness, 'active', 'false');
+    expect(
+      (
+        harness.probe as unknown as { previewText(): Record<string, string> }
+      ).previewText(),
+    ).toEqual({ ...previewBefore, active: 'false' });
     expect(seen).toEqual([
       {
         signal: 'parameter.set',
@@ -247,6 +256,111 @@ describe('CardPage product activity publications', () => {
       },
     ]);
   });
+
+  it.each(
+    ['active', 'bitActive'].flatMap((id) =>
+      ['pointerdown', 'keydown', 'click'].map((gesture) => ({ id, gesture })),
+    ),
+  )(
+    'publishes one Boolean fact for $id from an atomic $gesture selection and rejects invalid or unsolicited changes',
+    async ({ id, gesture }) => {
+      const harness = await mount();
+      harness.seen.length = 0;
+      const node = control(harness.fixture, id);
+      const text = () =>
+        (
+          harness.probe as unknown as { previewText(): Record<string, string> }
+        ).previewText();
+      const initial = text();
+      await commit(harness, id, 'false');
+      expect(text()).toBe(initial);
+      expect(harness.seen).toEqual([]);
+      for (const [value, expected] of [
+        ['false', false],
+        ['true', true],
+      ] as const) {
+        node.dispatchEvent(
+          gesture === 'keydown'
+            ? new KeyboardEvent('keydown', { key: 'Enter' })
+            : new Event(gesture),
+        );
+        await commit(harness, id, value);
+        expect(text()[id]).toBe(value);
+        expect(harness.seen.at(-1)).toMatchObject({
+          signal: 'parameter.set',
+          name: id,
+          value: { kind: 'boolean', value: expected },
+        });
+      }
+      expect(harness.seen).toHaveLength(2);
+      const applied = text();
+      await commit(harness, id, 'false');
+      expect(text()).toBe(applied);
+      node.dispatchEvent(new Event('pointerdown'));
+      await commit(harness, id, 'invalid');
+      expect(text()).toBe(applied);
+      for (const value of [undefined, null, false, 0, {}, ['false']]) {
+        node.dispatchEvent(new Event('pointerdown'));
+        node.dispatchEvent(new CustomEvent('ionChange', { detail: { value } }));
+        await harness.fixture.whenStable();
+        expect(text()).toBe(applied);
+      }
+      node.dispatchEvent(new Event('pointerdown'));
+      node.dispatchEvent(new Event('ionCancel'));
+      await commit(harness, id, 'false');
+      expect(text()).toBe(applied);
+      expect(harness.seen).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    'reload',
+    'project',
+    'authority',
+    'leave-reenter',
+    'destroy',
+    'old-node',
+  ])(
+    'rejects an old select overlay after %s before applying its draft',
+    async (change) => {
+      const harness = await mount();
+      harness.seen.length = 0;
+      const node = control(harness.fixture, 'active');
+      node.dispatchEvent(new Event('pointerdown'));
+      if (change === 'reload')
+        (harness.probe as unknown as { adopt(card: ProjectCard): void }).adopt({
+          ...saved,
+        });
+      if (change === 'project')
+        harness.project.next({ ref: { ...demoRef, projectId: 'other' } });
+      if (change === 'authority') replaceGithubAuthority();
+      if (change === 'leave-reenter') {
+        harness.probe.ionViewWillLeave();
+        harness.probe.ionViewWillEnter();
+      }
+      if (change === 'destroy') harness.unmount();
+      if (change === 'old-node')
+        harness.route.paramMap.next(convertToParamMap({ cardId: 'other' }));
+      if (change !== 'destroy') await harness.fixture.whenStable();
+      const before = (
+        harness.probe as unknown as { previewText(): Record<string, string> }
+      ).previewText();
+      // The click following the original opening gesture cannot restamp a new context.
+      node.dispatchEvent(new Event('click'));
+      node.dispatchEvent(
+        new CustomEvent('ionChange', { detail: { value: 'false' } }),
+      );
+      if (change !== 'destroy') await harness.fixture.whenStable();
+      expect(
+        (
+          harness.probe as unknown as { previewText(): Record<string, string> }
+        ).previewText(),
+      ).toBe(before);
+      expect(harness.seen.filter((e) => e.signal === 'parameter.set')).toEqual(
+        [],
+      );
+    },
+  );
 
   it('does not publish invalid numeric/record input or a cleared value from the real template', async () => {
     const harness = await mount();
@@ -331,9 +445,9 @@ describe('CardPage product activity publications', () => {
     expect(seen).toEqual([]);
     // Ordinary native application is unchanged: the preview text is the string.
     expect(
-      (probe as unknown as { previewText(): Record<string, string> }).previewText()[
-        'customerId'
-      ],
+      (
+        probe as unknown as { previewText(): Record<string, string> }
+      ).previewText()['customerId'],
     ).toBe('42');
   });
 
@@ -580,9 +694,9 @@ describe('CardPage product activity publications', () => {
     await draft(harness, 'limit', '5');
 
     // The native owner adopts a fresh card object/load generation.
-    (
-      harness.probe as unknown as { adopt(card: ProjectCard): void }
-    ).adopt({ ...saved });
+    (harness.probe as unknown as { adopt(card: ProjectCard): void }).adopt({
+      ...saved,
+    });
     (
       harness.probe as unknown as {
         onPreviewCommit(id: string, text: string): void;

@@ -748,6 +748,134 @@ describe('CardPageComponent', () => {
   });
 
   describe('preview', () => {
+    it.each(['boolean', 'bit'])(
+      'keeps one typed tri-state owner for %s and preserves false, defaults and missing values',
+      async (type) => {
+        TestBed.overrideComponent(ProjectCardViewComponent, {
+          remove: {
+            imports: [BoardCardComponent, ParameterLookupButtonComponent],
+          },
+          add: { imports: [BoardRendererStub, PreviewLookupStub] },
+        });
+        const card: ProjectCard = {
+          ...saved,
+          parameters: [
+            {
+              id: 'required',
+              title: 'Required choice',
+              type,
+              isRequired: true,
+            },
+            { id: 'optional', title: 'Optional choice', type },
+            {
+              id: 'defaultTrue',
+              title: 'Default yes',
+              type,
+              isRequired: true,
+              defaultValue: type === 'bit' ? 1 : true,
+            },
+            {
+              id: 'defaultFalse',
+              title: 'Default no',
+              type,
+              isRequired: true,
+              defaultValue: type === 'bit' ? 0 : false,
+            },
+          ],
+        };
+        await create({
+          canWrite: false,
+          params: { cardId: 'customer' },
+          service: { getCard: vi.fn(() => of(card)) },
+          imports: [
+            CardParametersEditorComponent,
+            CardWidgetEditorComponent,
+            ProjectCardViewComponent,
+          ],
+        });
+        await settleTimers();
+        const view = fixture.debugElement.query(
+          By.directive(ProjectCardViewComponent),
+        ).componentInstance as ProjectCardViewComponent;
+        const renderer = () =>
+          fixture.debugElement.query(By.directive(BoardRendererStub));
+        const choose = async (id: string, value: string) => {
+          q(`[data-preview="${id}"]`).dispatchEvent(new Event('pointerdown'));
+          q(`[data-preview="${id}"]`).dispatchEvent(
+            new CustomEvent('ionChange', { detail: { value } }),
+          );
+          await fixture.whenStable();
+          fixture.detectChanges();
+        };
+        for (const id of [
+          'required',
+          'optional',
+          'defaultTrue',
+          'defaultFalse',
+        ]) {
+          expect(
+            el().querySelectorAll(`ion-select[data-preview="${id}"]`),
+          ).toHaveLength(1);
+          expect(
+            Array.from(
+              q(`[data-preview="${id}"]`).querySelectorAll('ion-select-option'),
+            ).map((e) => e.getAttribute('value')),
+          ).toEqual(['', 'true', 'false']);
+        }
+        expect(qn('form[aria-label="Card inputs"]')).toBeNull();
+        expect(renderer()).toBeNull();
+        expect(view.parameterValues()).toEqual({});
+        expect(view.context().parameters?.['defaultTrue']?.value).toBe(
+          type === 'bit' ? 1 : true,
+        );
+        expect(view.context().parameters?.['defaultFalse']?.value).toBe(
+          type === 'bit' ? 0 : false,
+        );
+        await choose('required', 'false');
+        expect(view.parameterValues()).toEqual({ required: false });
+        expect(renderer()).not.toBeNull();
+        await choose('required', 'true');
+        expect(view.parameterValues()['required']).toBe(true);
+        await choose('defaultTrue', 'false');
+        expect(view.context().parameters?.['defaultTrue']?.value).toBe(false);
+        await choose('defaultTrue', '');
+        expect(view.parameterValues()).not.toHaveProperty('defaultTrue');
+        expect(view.context().parameters?.['defaultTrue']?.value).toBe(
+          type === 'bit' ? 1 : true,
+        );
+        await choose('optional', 'false');
+        expect(view.parameterValues()['optional']).toBe(false);
+        await choose('optional', '');
+        expect(view.parameterValues()).not.toHaveProperty('optional');
+        await choose('required', 'garbage');
+        expect(view.parameterValues()['required']).toBe(true);
+        expect(renderer()).not.toBeNull();
+        // A legacy invalid draft must never be coerced to an implicit false.
+        (
+          fixture.componentInstance as unknown as {
+            setPreviewText(id: string, value: string): void;
+          }
+        ).setPreviewText('required', 'garbage');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(view.parameterValues()).not.toHaveProperty('required');
+        expect(renderer()).toBeNull();
+        expect(
+          (q('[data-preview="required"]') as unknown as { errorText: string })
+            .errorText,
+        ).toBe('Choose Yes, No, or Not supplied.');
+        await choose('required', 'false');
+        await openTab('preview');
+        await openTab('build');
+        q('[data-action="refresh"]').dispatchEvent(new Event('click'));
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(view.parameterValues()['required']).toBe(false);
+        await choose('required', '');
+        expect(view.parameterValues()).not.toHaveProperty('required');
+        expect(renderer()).toBeNull();
+      },
+    );
     it('has one preview input owner and keeps the real required-value guard through edits and clearing', async () => {
       TestBed.overrideComponent(ProjectCardViewComponent, {
         remove: {
