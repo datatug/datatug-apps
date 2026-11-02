@@ -42,6 +42,16 @@
       />
     </ion-buttons>
   </ion-toolbar>
+  <!-- Beside the toolbar, not in it: ion-toolbar clips its content, which would cut off the suggestions panel. -->
+  @if (searchInHeader()) {
+    <sneat-datatug-project-quick-search-box
+      class="overview-quick-search header-quick-search"
+      compact
+      placeholder="Search tables, queries, boards…"
+      [projectRef]="project()?.ref"
+      [(query)]="quickSearchQuery"
+    />
+  }
 </ion-header>
 
 <ion-content color="light">
@@ -67,11 +77,15 @@
     />
     <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
     <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
-    <sneat-datatug-project-quick-search-box
-      class="overview-quick-search"
-      [projectRef]="project()?.ref"
-      [(query)]="quickSearchQuery"
-    />
+    @if (!searchInHeader()) {
+      <sneat-datatug-project-quick-search-box
+        class="overview-quick-search"
+        compact
+        placeholder="Search tables, queries, boards…"
+        [projectRef]="project()?.ref"
+        [(query)]="quickSearchQuery"
+      />
+    }
     <!-- One wrapping row, so no project action takes a whole line of the page. -->
     <div class="overview-actions">
       @if (projectMetadata().length) {

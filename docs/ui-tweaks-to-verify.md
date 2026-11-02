@@ -22,6 +22,12 @@ Temporary checklist for the `ui-tweaks-home-overview` branch; delete it before l
 - [ ] Space badge is gone; the Access badge sits beside the title in the header. Check a long title on a phone.
 - [ ] Boards/Queries/Meanings/Databases tabs sit on the page background, outside the card.
 - [ ] Suggest an improvement is a card with text and a button at the very bottom of the page.
+- [ ] Quick Search: no visible title; placeholder reads "Search tables, queries, boards…"; it sits mid-toolbar from 992px and is the first row of the page below that.
+- [ ] Suggestions panel opens fully over the page from the header box, not clipped. Check ios mode too, where the toolbar is shorter.
+- [ ] Long project titles truncate before reaching the search box, and the end buttons don't touch it at 992px with the side menu open.
+- [ ] `/` focuses the search box, and types normally inside inputs and editors. After opening a query from the project, `/` does not jump back to the hidden project page.
+- [ ] The `/` hint disappears on focus and on touch devices.
+- [ ] Intro panel: expanded on a project with no database, one-line bar once it has one, and a brief flash of the expanded panel while the catalog loads is the only flicker. Expanding or collapsing by hand sticks on this device.
 - [ ] Also visit the other pages that use the CodeGrapher button: their padding should be unchanged.
 
 ## Side menu

@@ -198,8 +198,11 @@ export class ProjectIntroPanelComponent {
   protected readonly visible = computed(
     () => this.applies() && this.panel.state() !== 'hidden',
   );
+  /** A project with a database is past getting started: the panel starts as its bar, unless the person chose otherwise. */
   protected readonly expanded = computed(
-    () => this.panel.state() === 'expanded',
+    () =>
+      this.panel.state() === 'expanded' &&
+      (this.panel.chosen() || !this.firstConnectionId()),
   );
 
   protected readonly stages = computed((): readonly IntroStage[] => {

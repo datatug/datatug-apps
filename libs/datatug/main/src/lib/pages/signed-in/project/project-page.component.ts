@@ -305,6 +305,11 @@ export class ProjectPageComponent
   protected readonly projectAccess = computed(
     () => this.project()?.brief?.access,
   );
+  private readonly wideQuery = window.matchMedia('(min-width: 992px)');
+  private readonly onWideChange = (event: MediaQueryListEvent) =>
+    this.searchInHeader.set(event.matches);
+  /** Quick Search sits in the page header on wide screens and is the first row of the page on narrow ones. */
+  protected readonly searchInHeader = signal(this.wideQuery.matches);
   /** The overview Quick Search text; cleared when the project changes. */
   readonly quickSearchQuery = signal('');
 
@@ -437,6 +442,7 @@ export class ProjectPageComponent
   private readonly projectTracker: ProjectTracker;
 
   constructor() {
+    this.wideQuery.addEventListener('change', this.onWideChange);
     const route = this.route;
     console.log(
       'ProjectPageComponent.constructor()',
@@ -677,6 +683,7 @@ export class ProjectPageComponent
   }
 
   ngOnDestroy(): void {
+    this.wideQuery.removeEventListener('change', this.onWideChange);
     this.scopeChanged.next();
     this.scopeChanged.complete();
     this.destroyed.next(true);

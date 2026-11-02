@@ -6,6 +6,24 @@
   z-index: 10;
 }
 
+// Over the middle of the toolbar on wide screens; the title gives way (see .project-title-row).
+.overview-quick-search.header-quick-search {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 11;
+  width: min(30%, 28rem);
+  margin: 0;
+  transform: translate(-50%, -50%);
+
+  ::ng-deep .field {
+    min-height: 36px;
+  }
+  ::ng-deep input {
+    padding-block: 6px;
+  }
+}
+
 .overview-source-entries {
   margin-inline: 16px;
 }
@@ -102,6 +120,10 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+
+  @media (min-width: 992px) {
+    max-width: 28%;
+  }
 }
 .project-access-badge {
   flex: none;

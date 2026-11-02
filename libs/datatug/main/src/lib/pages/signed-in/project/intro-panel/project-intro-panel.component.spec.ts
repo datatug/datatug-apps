@@ -107,10 +107,14 @@ describe('ProjectIntroPanelComponent', () => {
     const cli = root().querySelector('li[data-stage="cli"]');
     expect(cli?.querySelector('sneat-datatug-cli-pointer')).not.toBeNull();
     expect(
-      cli?.querySelector('[data-testid=cli-pointer-docs]')?.getAttribute('href'),
+      cli
+        ?.querySelector('[data-testid=cli-pointer-docs]')
+        ?.getAttribute('href'),
     ).toBe('https://datatug.io/apps/cli/');
     expect(cli?.querySelectorAll('code').length).toBe(3);
-    expect(cli?.querySelector('[data-testid=cli-pointer-follow-up]')).toBeNull();
+    expect(
+      cli?.querySelector('[data-testid=cli-pointer-follow-up]'),
+    ).toBeNull();
   });
 
   it('shows the configured follow-up CLI film in the pointer, loading nothing before the click', async () => {
@@ -135,9 +139,28 @@ describe('ProjectIntroPanelComponent', () => {
     );
   });
 
+  it('collapses by itself once the project has a database, until the person expands it', async () => {
+    setup();
+    await create();
+    expect(q('project-intro-stages')).not.toBeNull();
+    fixture.componentRef.setInput('firstConnectionId', 'chinook-sqlite');
+    await fixture.whenStable();
+    expect(q('project-intro-panel')).not.toBeNull();
+    expect(q('project-intro-stages')).toBeNull();
+    expect(localStorage.getItem(PROJECT_INTRO_PANEL_STORAGE_KEY)).toBeNull();
+
+    q('project-intro-expand')?.click();
+    await fixture.whenStable();
+    expect(q('project-intro-stages')).not.toBeNull();
+    expect(localStorage.getItem(PROJECT_INTRO_PANEL_STORAGE_KEY)).toBe(
+      'expanded',
+    );
+  });
+
   it('takes the first database as an input, making no catalog read, and opens New query', async () => {
     setup();
     await create();
+    TestBed.inject(ProjectIntroPanelStateService).set('expanded');
     expect(stageLink('browse')?.getAttribute('href')).toContain(
       '#tab=databases',
     );
@@ -150,7 +173,9 @@ describe('ProjectIntroPanelComponent', () => {
     // would split into several falls back to the Databases tab instead of a broken address.
     fixture.componentRef.setInput('firstConnectionId', 'my db/1');
     await fixture.whenStable();
-    expect(stageLink('browse')?.getAttribute('href')).toContain('#tab=databases');
+    expect(stageLink('browse')?.getAttribute('href')).toContain(
+      '#tab=databases',
+    );
 
     stageLink('new-query')?.click();
     expect(openNewQuery).toHaveBeenCalledWith(spaceRef);
