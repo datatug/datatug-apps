@@ -16,10 +16,11 @@
       </ion-buttons>
     }
     <ion-title>
+      <!-- A full page load: the landing is served on `/`, and the router would redirect `/` back here. -->
       @if (showBrand()) {
         <a
           class="brand-home-link home-header-brand"
-          routerLink="/"
+          href="/"
           [attr.aria-label]="profile.brandName + ' home'"
           >{{ profile.brandName }}</a
         >

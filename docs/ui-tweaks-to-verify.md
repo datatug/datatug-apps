@@ -4,7 +4,8 @@ Temporary checklist for the `ui-tweaks-home-overview` branch; delete it before l
 
 ## /home
 
-- [ ] DataTug.app in the header goes to `/`. No code change: all three brand links already had `routerLink="/"`, and `/` redirects to `/home`, so a click on /home looks like nothing happened.
+- [ ] DataTug.app in the /home header opens the landing page, wide and narrow, with a full page load (on datatug.app; on localhost `/` just returns to /home).
+- [ ] On other pages, the narrow header brand and the side menu brand still go to /home inside the app.
 - [ ] My projects and Project stores headers are bold and use the standard `ion-item-divider`; the Incident card header has the same weight.
 - [ ] Theme switcher is three icons with no label, in the header at 992px and wider.
 - [ ] Below 992px the icon-only switcher stays in the footer, because the header there comes from the app shell.
