@@ -86,7 +86,10 @@ function sharedBrowserDbPage(rest: string): boolean {
   if (match[2] === undefined) return true;
   try {
     const table = decodeURIComponent(match[2]);
-    return BROWSER_DB_TABLE_NAME.test(table) && encodeURIComponent(table) === match[2];
+    return (
+      BROWSER_DB_TABLE_NAME.test(table) &&
+      encodeURIComponent(table) === match[2]
+    );
   } catch {
     return false;
   }
@@ -125,7 +128,8 @@ function sharedQueryPage(rest: string): boolean {
     /^\/incidents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/(?:checks|detective)\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/detective\/scenario\/[A-Za-z0-9_-]+$/.test(rest) ||
-    /^\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*$/.test(rest) ||
+    // The router accepts the same logical ID after a browser decodes its folder separators.
+    /^\/query\/[A-Za-z0-9_-]+(?:(?:%2F|\/)[A-Za-z0-9_-]+)*$/.test(rest) ||
     // A DataTug Cloud project's own database browser, chat and unsaved query editor (first-cloud-project-journey).
     rest === '/chat' ||
     rest === '/query' ||

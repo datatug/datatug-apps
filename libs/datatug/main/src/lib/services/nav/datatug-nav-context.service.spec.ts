@@ -23,16 +23,15 @@ import { EnvironmentService } from '../unsorted/environment.service';
 import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
 
 describe('configured project database tables keep their owning route context', () => {
-  const projectUrl =
-    '/store/http-127.0.0.1:55023/project/datatug-demo-project';
+  const projectUrl = '/store/http-127.0.0.1:55023/project/datatug-demo-project';
   const ref = {
     storeId: 'http-127.0.0.1:55023',
     projectId: 'datatug-demo-project',
   };
 
-  function boot(page: string) {
+  function boot(page: string, projectAddress = projectUrl) {
     sessionStorage.clear();
-    window.history.replaceState({}, '', projectUrl + page);
+    window.history.replaceState({}, '', projectAddress + page);
     const events = new Subject<NavigationEnd>();
     const full = new Subject<{ environments: { id: string }[] }>();
     const getFull = vi.fn(() => full);
@@ -47,15 +46,26 @@ describe('configured project database tables keep their owning route context', (
         },
         {
           provide: ProjectContextService,
-          useValue: { current: undefined, current$: of(undefined), setCurrent: vi.fn() },
+          useValue: {
+            current: undefined,
+            current$: of(undefined),
+            setCurrent: vi.fn(),
+          },
         },
         { provide: Router, useValue: { events, navigate: vi.fn() } },
         {
           provide: ProjectService,
-          useValue: { watchProjectSummary: vi.fn(() => NEVER), watchProjectSummaryStatus: vi.fn(() => NEVER), getFull },
+          useValue: {
+            watchProjectSummary: vi.fn(() => NEVER),
+            watchProjectSummaryStatus: vi.fn(() => NEVER),
+            getFull,
+          },
         },
         { provide: EnvironmentService, useValue: { getEnvSummary } },
-        { provide: ErrorLogger, useValue: { logError, logErrorHandler: vi.fn(() => vi.fn()) } },
+        {
+          provide: ErrorLogger,
+          useValue: { logError, logErrorHandler: vi.fn(() => vi.fn()) },
+        },
       ],
     });
     const service = TestBed.inject(DatatugNavContextService);
@@ -65,14 +75,50 @@ describe('configured project database tables keep their owning route context', (
     service.currentEnvDb.subscribe((db) => (seen['db'] = db));
     service.currentEnvDbTable.subscribe((table) => (seen['table'] = table));
     return {
-      seen, getFull, getEnvSummary, logError, full,
+      seen,
+      getFull,
+      getEnvSummary,
+      logError,
+      full,
       go(page: string) {
-        const url = projectUrl + page;
+        const url = projectAddress + page;
         window.history.replaceState({}, '', url);
         events.next(new NavigationEnd(1, url, url));
       },
     };
   }
+
+  it.each(['artists%2Fartists_with_albums', 'artists/artists_with_albums'])(
+    'cold Cloud query %s retains its Space/project context',
+    (id) => {
+      const cloud = '/space/space1/store/firestore/project/copied-project';
+      const state = boot(
+        `/query/${id}?id=artists%2Fartists_with_albums&editor=text`,
+        cloud,
+      );
+      expect(state.seen['project']).toMatchObject({
+        ref: {
+          storeId: 'firestore',
+          projectId: 'copied-project',
+          spaceID: 'space1',
+        },
+      });
+      expect(state.seen['env']).toBeUndefined();
+      expect(state.getFull).not.toHaveBeenCalled();
+      expect(state.getEnvSummary).not.toHaveBeenCalled();
+      state.go(
+        '/query/artists/artists_with_albums?id=artists%2Fartists_with_albums&editor=text',
+      );
+      expect(state.seen['project']).toMatchObject({
+        ref: {
+          storeId: 'firestore',
+          projectId: 'copied-project',
+          spaceID: 'space1',
+        },
+      });
+      expect(state.logError).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     '/database/chinook-postgresql/table/Album',
@@ -88,7 +134,9 @@ describe('configured project database tables keep their owning route context', (
     expect(state.getEnvSummary).not.toHaveBeenCalled();
     expect(state.logError).not.toHaveBeenCalled();
     if (page.includes('projectApi='))
-      expect(state.seen['project']).toMatchObject({ ref: { ...ref, projectApi: 'local', branch: 'main' } });
+      expect(state.seen['project']).toMatchObject({
+        ref: { ...ref, projectApi: 'local', branch: 'main' },
+      });
   });
 
   it('retains explicit environment/table validation and the exact project/database identity', () => {
@@ -106,7 +154,9 @@ describe('configured project database tables keep their owning route context', (
     const state = boot('/env/missing/db/chinook/table/Album');
     expect(state.getFull).toHaveBeenCalledExactlyOnceWith(ref);
     state.full.next({ environments: [] });
-    expect(state.logError).toHaveBeenCalledExactlyOnceWith('unknown environment: missing');
+    expect(state.logError).toHaveBeenCalledExactlyOnceWith(
+      'unknown environment: missing',
+    );
   });
 
   it('clears legacy table context and ignores its late metadata on configured-table navigation', () => {
@@ -1063,7 +1113,6 @@ describe('Space-scoped navigation metadata lifecycle', () => {
     });
     expect(env.getEnvSummary).not.toHaveBeenCalled();
   });
-
 });
 
 describe('Project summary status from the real SharedProjectSummaryService', () => {
@@ -1072,15 +1121,12 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
   async function setUp(backend: () => Observable<unknown>) {
     const { BehaviorSubject } = await import('rxjs');
     const { SneatAuthStateService } = await import('@sneat/auth-core');
-    const { SharedProjectSummaryService } = await import(
-      '../project/shared-project-summary.service'
-    );
-    const { DatatugStoreFirestoreService } = await import(
-      '../repo/datatug-store.service.firestore'
-    );
-    const { ProjectQueryApiService } = await import(
-      '../project/project-query-api.service'
-    );
+    const { SharedProjectSummaryService } =
+      await import('../project/shared-project-summary.service');
+    const { DatatugStoreFirestoreService } =
+      await import('../repo/datatug-store.service.firestore');
+    const { ProjectQueryApiService } =
+      await import('../project/project-query-api.service');
     const auth = new BehaviorSubject<unknown>({
       status: 'authenticating',
       user: null,
