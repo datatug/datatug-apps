@@ -3,7 +3,9 @@ import { ProjectMeaningsService } from '../../../meanings/project-meanings.servi
 import { readFileSync } from 'node:fs';
 import 'fake-indexeddb/auto';
 import { NgTemplateOutlet } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
@@ -12,7 +14,7 @@ import {
   AgentContextService,
   SemanticApiService,
 } from '@sneat/datatug-semantic';
-import { BehaviorSubject, Subject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { QueryPageComponent } from './query-page.component';
 import { IProjectContext } from '../../../nav/nav-models';
 import type { IProjectRef } from '../../../core/project-context';
@@ -147,6 +149,12 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
     await TestBed.configureTestingModule({
       providers: [
         { provide: ProjectMeaningsService, useValue: {} },
+        {
+          provide: ProjectLifecycleService,
+          useValue: {
+            manage: vi.fn(async () => ({ refresh: true, action: 'archive' })),
+          },
+        },
         provideMockErrorLogger(),
         {
           provide: RandomIdService,
@@ -219,7 +227,7 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
     })
       .overrideComponent(QueryPageComponent, {
         set: {
-          imports: [NgTemplateOutlet],
+          imports: [NgTemplateOutlet, ErrorStateComponent],
           providers: [],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           template,
@@ -350,6 +358,64 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
     expect(reads).not.toHaveBeenCalled();
     expect(h.route.snapshot.queryParamMap.get('id')).toBe(definition.id);
     expect(h.page.queryState.id).toBe('');
+    expect(h.browser.execute).not.toHaveBeenCalled();
+    h.fixture.destroy();
+  });
+
+  it('shows a failed active archive refresh in the real read-error view and retries the retained definition without running it', async () => {
+    const h = await setup(true);
+    h.pending.next({ connections: [declaration] });
+    h.pending.complete();
+    await h.fixture.whenStable();
+    const failure = new HttpErrorResponse({
+      status: 500,
+      statusText: 'Unavailable',
+    });
+    vi.spyOn(TestBed.inject(QueriesService), 'getRevision').mockReturnValueOnce(
+      throwError(() => failure),
+    );
+    await h.page.manageQuery();
+    await h.fixture.whenStable();
+    expect(h.page.queryState.id).toBe(definition.id);
+    expect(h.page.queryState.isLoading).toBe(false);
+    expect(h.page.queryLoadError()).toBe(failure);
+    const error = h.fixture.nativeElement.querySelector(
+      '[data-testid="query-load-error"]',
+    ) as HTMLElement | null;
+    expect(error).not.toBeNull();
+    if (!error) throw new Error('Expected the real query read-error view.');
+    expect(error.querySelector('[role="alert"]')).not.toBeNull();
+    const retry = Array.from(error.querySelectorAll('ion-button')).find(
+      (button) => button.textContent?.trim() === 'Retry',
+    ) as HTMLElement | undefined;
+    expect(retry).toBeDefined();
+    if (!retry) throw new Error('Expected the real query read Retry action.');
+    retry.click();
+    await h.fixture.whenStable();
+    expect(h.page.queryLoadError()).toBeUndefined();
+    expect(h.page.queryDef()?.request).toEqual(definition.request);
+    expect(h.fixture.nativeElement.textContent).toContain(definition.title);
+    expect(
+      h.fixture.nativeElement.querySelector('[data-testid="query-load-error"]'),
+    ).toBeNull();
+    expect(h.browser.execute).not.toHaveBeenCalled();
+    h.fixture.destroy();
+  });
+  it('retains the hosted authorization-denial scope clear during an active archive refresh', async () => {
+    const h = await setup(true);
+    h.pending.next({ connections: [declaration] });
+    h.pending.complete();
+    await h.fixture.whenStable();
+    vi.spyOn(TestBed.inject(QueriesService), 'getRevision').mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 403 })),
+    );
+    await h.page.manageQuery();
+    await h.fixture.whenStable();
+    expect(
+      TestBed.inject(QueryEditorStateService).getQueryState(definition.id),
+    ).toBeUndefined();
+    expect(h.page.queryState.id).toBe('');
+    expect(h.page.queryDef()).toBeUndefined();
     expect(h.browser.execute).not.toHaveBeenCalled();
     h.fixture.destroy();
   });
