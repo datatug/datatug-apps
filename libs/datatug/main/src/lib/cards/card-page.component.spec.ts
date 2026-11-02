@@ -897,11 +897,22 @@ describe('CardPageComponent', () => {
           owner.ionViewWillLeave();
           owner.ionViewWillEnter();
         } else select.remove();
+        await fixture.whenStable();
+        if (change !== 'node') expect(select.isConnected).toBe(false);
+        const currentSelect = el().querySelector(
+          'ion-select[data-preview="required"]',
+        ) as (HTMLElement & { value: unknown }) | null;
+        if (currentSelect) {
+          expect(currentSelect).not.toBe(select);
+          expect(currentSelect.value).toBe('');
+        }
+        (select as HTMLElement & { value: unknown }).value = 'false';
         select.dispatchEvent(
           new CustomEvent('ionChange', { detail: { value: 'false' } }),
         );
         await fixture.whenStable();
         expect(view.parameterValues()).not.toHaveProperty('required');
+        if (currentSelect) expect(currentSelect.value).toBe('');
       },
     );
     it.each(['boolean', 'bit'])(
@@ -939,10 +950,11 @@ describe('CardPageComponent', () => {
             },
           ],
         };
+        const loaded = new BehaviorSubject(card);
         await create({
           canWrite: false,
           params: { cardId: 'customer' },
-          service: { getCard: vi.fn(() => of(card)) },
+          service: { getCard: vi.fn(() => loaded) },
           imports: [
             CardParametersEditorComponent,
             CardWidgetEditorComponent,
@@ -956,12 +968,18 @@ describe('CardPageComponent', () => {
         const renderer = () =>
           fixture.debugElement.query(By.directive(BoardRendererStub));
         const choose = async (id: string, value: string) => {
-          q(`[data-preview="${id}"]`).dispatchEvent(new Event('pointerdown'));
+          const node = q(`[data-preview="${id}"]`);
+          node.tabIndex = 0;
+          node.focus();
+          expect(document.activeElement).toBe(node);
+          node.dispatchEvent(new Event('pointerdown'));
           q(`[data-preview="${id}"]`).dispatchEvent(
             new CustomEvent('ionChange', { detail: { value } }),
           );
           await fixture.whenStable();
           fixture.detectChanges();
+          expect(q(`[data-preview="${id}"]`)).toBe(node);
+          expect(document.activeElement).toBe(node);
         };
         for (const id of [
           'required',
@@ -977,6 +995,17 @@ describe('CardPageComponent', () => {
               q(`[data-preview="${id}"]`).querySelectorAll('ion-select-option'),
             ).map((e) => e.getAttribute('value')),
           ).toEqual(['', 'true', 'false']);
+        }
+        for (const [id, label] of [
+          ['required', 'Not supplied'],
+          ['defaultTrue', `Use default: ${type === 'bit' ? '1' : 'true'}`],
+          ['defaultFalse', `Use default: ${type === 'bit' ? '0' : 'false'}`],
+        ]) {
+          expect(
+            q(
+              `[data-preview="${id}"] ion-select-option[value=""]`,
+            ).textContent?.trim(),
+          ).toBe(label);
         }
         expect(qn('form[aria-label="Card inputs"]')).toBeNull();
         expect(renderer()).toBeNull();
@@ -1030,6 +1059,25 @@ describe('CardPageComponent', () => {
         await choose('required', '');
         expect(view.parameterValues()).not.toHaveProperty('required');
         expect(renderer()).toBeNull();
+        const oldNode = q(
+          'ion-select[data-preview="required"]',
+        ) as HTMLElement & { value: unknown };
+        oldNode.dispatchEvent(new Event('pointerdown'));
+        loaded.next(card); // Same object and parameter references: load generation still invalidates the overlay.
+        await settleTimers();
+        const freshNode = q(
+          'ion-select[data-preview="required"]',
+        ) as HTMLElement & { value: unknown };
+        expect(oldNode.isConnected).toBe(false);
+        expect(freshNode).not.toBe(oldNode);
+        expect(freshNode.value).toBe('');
+        oldNode.value = 'false';
+        oldNode.dispatchEvent(
+          new CustomEvent('ionChange', { detail: { value: 'false' } }),
+        );
+        await fixture.whenStable();
+        expect(freshNode.value).toBe('');
+        expect(view.parameterValues()).not.toHaveProperty('required');
       },
     );
     it('has one preview input owner and keeps the real required-value guard through edits and clearing', async () => {

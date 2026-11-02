@@ -460,27 +460,35 @@
             >
               @for (p of previewInputs(); track p.id) {
                 @if (p.boolean) {
-                  <ion-select
-                    [label]="p.title || p.id"
-                    labelPlacement="stacked"
-                    fill="outline"
-                    [attr.data-preview]="p.id"
-                    [value]="previewText()[p.id] ?? ''"
-                    [errorText]="previewInputError()[p.id]"
-                    [class.ion-invalid]="!!previewInputError()[p.id]"
-                    [class.ion-touched]="true"
-                    (pointerdown)="
-                      beginPreviewBooleanSelection(p.id, true, $event)
-                    "
-                    (keydown)="beginPreviewBooleanSelection(p.id, true, $event)"
-                    (click)="beginPreviewBooleanSelection(p.id, false, $event)"
-                    (ionCancel)="cancelPreviewBooleanSelection(p.id)"
-                    (ionChange)="onPreviewBooleanChange(p.id, $event)"
-                  >
-                    <ion-select-option value="">Not supplied</ion-select-option>
-                    <ion-select-option value="true">Yes</ion-select-option>
-                    <ion-select-option value="false">No</ion-select-option>
-                  </ion-select>
+                  @for (owner of previewBooleanOwners(); track owner) {
+                    <ion-select
+                      [label]="p.title || p.id"
+                      labelPlacement="stacked"
+                      fill="outline"
+                      [attr.data-preview]="p.id"
+                      [value]="previewText()[p.id] ?? ''"
+                      [errorText]="previewInputError()[p.id]"
+                      [class.ion-invalid]="!!previewInputError()[p.id]"
+                      [class.ion-touched]="true"
+                      (pointerdown)="
+                        beginPreviewBooleanSelection(p.id, true, $event)
+                      "
+                      (keydown)="
+                        beginPreviewBooleanSelection(p.id, true, $event)
+                      "
+                      (click)="
+                        beginPreviewBooleanSelection(p.id, false, $event)
+                      "
+                      (ionCancel)="cancelPreviewBooleanSelection(p.id)"
+                      (ionChange)="onPreviewBooleanChange(p.id, $event)"
+                    >
+                      <ion-select-option value="">{{
+                        p.emptyChoiceLabel
+                      }}</ion-select-option>
+                      <ion-select-option value="true">Yes</ion-select-option>
+                      <ion-select-option value="false">No</ion-select-option>
+                    </ion-select>
+                  }
                 } @else if (p.multiline) {
                   <ion-textarea
                     [label]="(p.title || p.id) + ' (JSON)'"

@@ -346,8 +346,24 @@ export class CardPageComponent {
       ...p,
       multiline: p.type === 'record' || p.type === 'recordset',
       boolean: p.type === 'boolean' || p.type === 'bit',
+      emptyChoiceLabel:
+        p.defaultValue === undefined
+          ? 'Not supplied'
+          : 'Use default: ' + JSON.stringify(p.defaultValue),
     })),
   );
+  /** Remount only typed selects when their owner changes, never for a picked value. */
+  protected readonly previewBooleanOwners = computed(() => [
+    {
+      draft: this.card(),
+      preview: this.previewCard(),
+      identity: this.publicationIdentity(),
+      credential: this.credentialGeneration(),
+      route: this.cardId(),
+      visit: this.publicationVisit(),
+      load: this.loadGeneration(),
+    },
+  ]);
   protected readonly previewValues = computed<Record<string, unknown>>(() => {
     const out: Record<string, unknown> = {};
     for (const p of this.previewCard()?.parameters ?? []) {
