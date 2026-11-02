@@ -1,3 +1,7 @@
+// @vitest-module-isolation
+// The native-shadow ARIA canary needs a fresh Ionic module-level write queue.
+// In the shared suite, normal RAF ran while Ionic writeTask stayed pending.
+// Keep the original native assertion in its own module realm.
 import {
   CUSTOM_ELEMENTS_SCHEMA,
   signal,
