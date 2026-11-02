@@ -1,0 +1,312 @@
+import { toProjectQueryWire } from '../../project-query-contract';
+import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
+import { readFileSync } from 'node:fs';
+import 'fake-indexeddb/auto';
+import { NgTemplateOutlet } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
+import { RandomIdService } from '@sneat/random';
+import {
+  AgentContextService,
+  SemanticApiService,
+} from '@sneat/datatug-semantic';
+import { BehaviorSubject, Subject, of } from 'rxjs';
+import { QueryPageComponent } from './query-page.component';
+import { IProjectContext } from '../../../nav/nav-models';
+import type { IProjectRef } from '../../../core/project-context';
+import {
+  IQueryDef,
+  ITextQueryRequest,
+  QueryType,
+} from '../../../models/definition/query-def';
+import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
+import { QueryContextSqlService } from '../../query-context-sql.service';
+import { QueriesService } from '../../queries.service';
+import { Coordinator } from '../../../executor/coordinator';
+import { ProjectService } from '../../../services/project/project.service';
+import { QueryEditorStateService } from '../../query-editor-state-service';
+import { EnvironmentService } from '../../../services/unsorted/environment.service';
+import { GitHubProjectActivityService } from '../../../services/project/github-project-activity.service';
+import { DetectiveClientService } from '../../../detective/detective-client.service';
+import { QueryDispatchService } from '../../query-dispatch.service';
+import { ProjectQueryApiService } from '../../../services/project/project-query-api.service';
+import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
+import { BrowserSqliteQueryService } from '../../browser-sqlite-query.service';
+import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
+import {
+  agentContextStub,
+  detectiveClientStub,
+  githubProjectActivityStub,
+  resolve,
+} from './query-page.spec-helper';
+
+describe('cold saved Cloud query catalog readiness in the shipped template', () => {
+  const template = readFileSync(
+    resolve(
+      'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
+    ),
+    'utf8',
+  );
+  const ref: IProjectRef = {
+    storeId: 'firestore',
+    projectId: 'project1',
+    spaceID: 'space1',
+  };
+  const definition: IQueryDef = {
+    id: 'saved-query',
+    title: 'Saved query',
+    connectionId: 'chinook-sqlite',
+    request: {
+      queryType: QueryType.TugQL,
+      text: 'from:\n  name: "Customer"\nlimit: 100\n',
+    } as ITextQueryRequest,
+  };
+  const declaration = {
+    id: 'chinook-sqlite',
+    storage: 'sqlite',
+    fixtureSha256: 'a'.repeat(64),
+    browserFixture: { url: '/assets/showcase/chinook.sqlite', bytes: 1007616 },
+    environments: ['dev'],
+  };
+  beforeEach(() =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('<svg/>')),
+    ),
+  );
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  async function setup() {
+    Object.defineProperty(window, 'history', {
+      value: { ...window.history, state: {} },
+      configurable: true,
+      writable: true,
+    });
+    const project = new BehaviorSubject<IProjectContext | undefined>({ ref });
+    const auth = new BehaviorSubject({
+      status: 'authenticated',
+      user: { uid: 'actor' },
+    });
+    const params = convertToParamMap({
+      id: definition.id,
+      env: 'dev',
+      runtime: 'project',
+    });
+    const routeIds = convertToParamMap({
+      storeId: ref.storeId,
+      projectId: ref.projectId,
+      spaceId: ref.spaceID,
+      queryId: definition.id,
+    });
+    const route = {
+      queryParamMap: of(params),
+      paramMap: of(routeIds),
+      snapshot: { paramMap: routeIds, queryParamMap: params, params: {} },
+    };
+    const pending = new Subject<{ connections: (typeof declaration)[] }>();
+    const catalog = vi.fn(() => pending);
+    const browser = {
+      execute: vi.fn(async () => ({
+        recordset: {
+          columns: [{ name: 'CustomerId', type: 'integer' }],
+          rows: [[{ type: 'integer', value: '1' }]],
+        },
+        limitations: [],
+        bindingsApplied: [],
+        truncated: false,
+        hasMore: false,
+        provenance: {
+          source: 'chinook',
+          mode: 'snapshot',
+          observedAt: '2026-11-02T00:00:00Z',
+        },
+      })),
+      compileTugQL: vi.fn(async () => ({
+        sql: 'SELECT CustomerId FROM Customer',
+        bindings: [],
+      })),
+    };
+    await TestBed.configureTestingModule({
+      providers: [
+        { provide: ProjectMeaningsService, useValue: {} },
+        provideMockErrorLogger(),
+        {
+          provide: RandomIdService,
+          useValue: { newRandomId: () => 'fixture-id' },
+        },
+        { provide: ActivatedRoute, useValue: route },
+        {
+          provide: Router,
+          useValue: {
+            navigate: vi.fn(async () => true),
+            events: of(),
+            currentNavigation: vi.fn(() => null),
+            lastSuccessfulNavigation: vi.fn(() => null),
+            routerState: { root: route },
+          },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: project,
+            currentEnv: of({ id: 'dev' }),
+            setCurrentEnvironment: vi.fn(),
+          },
+        },
+        {
+          provide: QueriesService,
+          useValue: {
+            authentication: () => auth,
+            authorityDenied: () => of(),
+            getQuery: vi.fn(() => of(definition)),
+            getRevision: vi.fn(() =>
+              of({
+                query: toProjectQueryWire(definition),
+                revision: 'fixture-revision',
+              }),
+            ),
+            capabilities: vi.fn(() => of({ querySave: true })),
+            devicePersonal: { list: vi.fn(async () => []) },
+          },
+        },
+        {
+          provide: ProjectService,
+          useValue: {
+            getFull: vi.fn(() => of({ environments: [{ id: 'dev' }] })),
+          },
+        },
+        { provide: QueryEditorStateService, useClass: QueryEditorStateService },
+        {
+          provide: QueryContextSqlService,
+          useValue: { setSql: vi.fn(), setTarget: vi.fn() },
+        },
+        {
+          provide: GitHubProjectActivityService,
+          useValue: githubProjectActivityStub(),
+        },
+        {
+          provide: EnvironmentService,
+          useValue: { getEnvSummary: vi.fn(() => of({ id: 'dev' })) },
+        },
+        { provide: Coordinator, useValue: { execute: vi.fn() } },
+        { provide: SemanticApiService, useValue: { runQuery: vi.fn() } },
+        { provide: DetectiveClientService, useValue: detectiveClientStub() },
+        { provide: AgentContextService, useValue: agentContextStub() },
+        { provide: HttpClient, useValue: { post: vi.fn() } },
+        {
+          provide: ProjectQueryApiService,
+          useValue: { connectionCatalog: catalog },
+        },
+        {
+          provide: GithubProjectReaderService,
+          useValue: { getRawJson: vi.fn() },
+        },
+        { provide: BrowserSqliteQueryService, useValue: browser },
+        { provide: QueryDispatchService, useClass: QueryDispatchService },
+      ],
+    })
+      .overrideComponent(QueryPageComponent, {
+        set: {
+          imports: [NgTemplateOutlet],
+          providers: [],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          template,
+        },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(QueryPageComponent);
+    fixture.detectChanges();
+    fixture.componentInstance.ionViewDidEnter();
+    await fixture.whenStable();
+
+    await vi.waitFor(() => expect(pending.observed).toBe(true));
+    const run = () =>
+      Array.from(
+        fixture.nativeElement.querySelectorAll(
+          'ion-button',
+        ) as NodeListOf<HTMLElement>,
+      ).find(
+        (button) =>
+          button.getAttribute('aria-label') === 'Run query' ||
+          ['Run query', 'Run'].includes(button.textContent?.trim() ?? ''),
+      ) as HTMLElement & { disabled: boolean };
+    return {
+      fixture,
+      page: fixture.componentInstance,
+      project,
+      pending,
+      catalog,
+      browser,
+      run,
+    };
+  }
+  it('waits for a cold saved query current catalog and executes only after an explicit ready click', async () => {
+    const h = await setup();
+    expect(h.run()).not.toBeNull();
+    expect(h.run().disabled).toBe(true);
+    expect(h.browser.execute).not.toHaveBeenCalled();
+    h.pending.next({ connections: [declaration] });
+    h.pending.complete();
+    await vi.waitFor(() =>
+      expect(h.page.browserFixtureLookupPending()).toBe(false),
+    );
+    await h.fixture.whenStable();
+    expect(h.page.nativeRunBlock()).toBeUndefined();
+    expect(h.browser.execute).not.toHaveBeenCalled();
+    expect(h.run().disabled).toBe(false);
+    h.run().click();
+    await vi.waitFor(() => expect(h.browser.execute).toHaveBeenCalledTimes(1));
+    expect(h.page.runResult()?.recordset.rows).toHaveLength(1);
+  });
+  it('does not reopen discovery for an equivalent late summary', async () => {
+    const h = await setup();
+    h.pending.next({ connections: [declaration] });
+    h.pending.complete();
+    await vi.waitFor(() =>
+      expect(h.page.browserFixtureLookupPending()).toBe(false),
+    );
+    await h.fixture.whenStable();
+    const dispatch = TestBed.inject(QueryDispatchService);
+    const reads = vi.spyOn(dispatch, 'connectionCatalog');
+    h.project.next({
+      ref: {
+        spaceID: ref.spaceID,
+        projectId: ref.projectId,
+        storeId: ref.storeId,
+      },
+      summary: {
+        id: ref.projectId,
+        title: 'Late summary',
+        access: 'private',
+        environments: [{ id: 'dev' }],
+      },
+    });
+    await h.fixture.whenStable();
+    // The independent Firestore-source check may read the shared catalog without a signal.
+    // The fixture lookup owns an AbortSignal and must retain the settled admission.
+    expect(
+      reads.mock.calls.filter(([request]) => !!request.signal),
+    ).toHaveLength(0);
+    expect(h.run().disabled).toBe(false);
+    h.fixture.destroy();
+  });
+  it('blocks a changed project before its catalog lookup effect runs', async () => {
+    const h = await setup();
+    h.pending.next({ connections: [declaration] });
+    h.pending.complete();
+    await vi.waitFor(() =>
+      expect(h.page.browserFixtureLookupPending()).toBe(false),
+    );
+    await h.fixture.whenStable();
+    // The route ref changes synchronously; the lookup effect has not run yet.
+    h.page['onProjRefChanged']({ ...ref, projectId: 'different-project' });
+    expect(h.page.nativeRunDisabled()).toBe(true);
+    h.page.runQuery();
+    expect(h.browser.execute).not.toHaveBeenCalled();
+    h.fixture.destroy();
+  });
+});
