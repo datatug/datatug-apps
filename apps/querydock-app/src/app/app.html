@@ -105,6 +105,14 @@
   (cloneRequested)="cloneWorkspace()"
   (handoffRequested)="openInDataTug()"
 >
+  <querydock-offline-panel
+    [locale]="locale()"
+    [editor]="offlineEditor"
+    [busy]="!!workspace.running() || publication.busy() || !!workspace.validationError() || hasParameterError()"
+    [reloadBlocked]="offlineReloadBlocked()"
+    (reloadRequested)="reloadOfflineUpdate()"
+    (recovery)="downloadOfflineRecovery()"
+  />
   @if(lesson(); as guidance){
   <section
     class="lesson-guidance"

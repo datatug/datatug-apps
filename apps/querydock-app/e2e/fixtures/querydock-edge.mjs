@@ -30,7 +30,9 @@ function secure(response, {api=false, embed=false}={}) {
 export default {
  async fetch(request,env) {
   const url=new URL(request.url); const path=url.pathname;
-  if(path==='/') return secure(Response.redirect(new URL('/en/',url),302));
+  // Only the English homepage loses its locale prefix. Keep the same URL's
+  // query bytes; omitting a fragment in Location lets browsers inherit theirs.
+  if(path==='/en'||path==='/en/') { url.pathname='/'; return secure(Response.redirect(url,308)); }
   if(path==='/graphql'||path==='/graphql/') return secure(Response.redirect(new URL('/en/graphql/',url),302));
   if(/^\/(en|ru)(?:(?:\/examples)|(?:\/sql\/(postgres|sqlite|duckdb)\/run))?$/.test(path)) { url.pathname += '/'; return secure(Response.redirect(url,308)); }
   if(isPath(path,'/api/querydock')) {
@@ -44,14 +46,28 @@ export default {
    try { return secure(await fetch(new Request(upstream,{method:request.method,headers,body:['GET','HEAD'].includes(request.method)?undefined:request.body,redirect:'manual'})),{api:true}); }
    catch { return secure(unavailable(),{api:true}); }
   }
-  if(isPath(path,'/sql')||isPath(path,'/_querydock')||/^\/(en|ru)(?:(?:\/examples)|(?:\/sql\/(postgres|sqlite|duckdb)\/run))?\/?$/.test(path)) {
+  // Angular's standard worker has root scope; only these exact controls are
+  // owned by the app. Keep canonical documents, API and all other routes intact.
+  if(['/ngsw-worker.js','/safety-worker.js','/ngsw.json'].includes(path)) {
+   if(!['GET','HEAD'].includes(request.method)) return secure(new Response(null,{status:405,headers:{Allow:'GET, HEAD','Cache-Control':'no-store'}}));
+   if(!env.QUERYDOCK_APP) return secure(new Response('Offline application controls are not available yet.',{status:503,headers:{'Cache-Control':'no-store'}}));
+   return secure(await env.QUERYDOCK_APP.fetch(request));
+  }
+  if(path==='/'||isPath(path,'/sql')||isPath(path,'/_querydock')||/^\/(en|ru)(?:(?:\/examples)|(?:\/sql\/(postgres|sqlite|duckdb)\/run))?\/?$/.test(path)) {
    if(env.QUERYDOCK_APP) return secure(await env.QUERYDOCK_APP.fetch(request),{embed:isEmbed(path)});
+   if(path==='/') {
+    if(!['GET','HEAD'].includes(request.method)) return secure(unavailable(),{api:true});
+    // Astro retains an internal English home asset. Never expose its /en/
+    // address as a second public homepage or redirect the fallback to the app.
+    const fallback=new URL(url); fallback.pathname='/en/';
+    return secure(await env.ASSETS.fetch(new Request(fallback,request)));
+   }
    if(/^\/(en|ru)(?:(?:\/examples)|(?:\/sql\/(postgres|sqlite|duckdb)\/run))?\/?$/.test(path)) return secure(await env.ASSETS.fetch(request));
    if(isPath(path,'/_querydock')) return secure(new Response('Application assets are not available yet.',{status:503,headers:{'Cache-Control':'no-store'}}));
    if(!['GET','HEAD'].includes(request.method)) return secure(unavailable(),{api:true});
    const locale=url.searchParams.get('lang')==='ru'||url.searchParams.get('locale')==='ru'?'ru':'en';
    const engine=path.split('/')[2]; const suffix=['postgres','sqlite','duckdb'].includes(engine)?`sql/${engine}/`:'';
-   return secure(Response.redirect(new URL(`/${locale}/${suffix}`,url),302));
+   return secure(Response.redirect(new URL(locale==='en'&&!suffix?'/':`/${locale}/${suffix}`,url),302));
   }
   return secure(await env.ASSETS.fetch(request));
  }

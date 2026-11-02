@@ -1,3 +1,6 @@
+import { QueryDockOffline } from './offline/offline.service';
+import { OfflineEditor } from './offline/editor-state';
+import { OfflinePanelComponent } from './offline/offline-panel.component';
 import {
   fragmentValues,
   withFragmentValue,
@@ -105,6 +108,7 @@ export const QUERYDOCK_WORKSPACE =
 @Component({
   selector: 'querydock-root',
   imports: [
+    OfflinePanelComponent,
     ThemeSwitcherComponent,
     WebsiteConsentComponent,
     ImproveItFeedbackComponent,
@@ -122,6 +126,13 @@ export const QUERYDOCK_WORKSPACE =
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App extends LocalWorkspaceController {
+  readonly offlineEditor = new OfflineEditor(this);
+  /** Completion of browser recovery and the initial route, including native IDB work. */
+  readonly initialization: Promise<void>;
+  #editorDisposed = false;
+  #importIntent = 0;
+  readonly offline = inject(QueryDockOffline);
+  readonly offlineReloadBlocked = signal(false);
   readonly feedbackConfig = QUERYDOCK_FEEDBACK;
   readonly feedbackHeight = signal(56);
   // The launcher sits 72px above the page bottom. A 48px footer allowance
@@ -314,7 +325,44 @@ export class App extends LocalWorkspaceController {
   );
   constructor() {
     super(inject(QUERYDOCK_WORKSPACE), inject(AlertController));
-    void this.workspace.initialize().then(() => this.openRoute());
+    this.initialization = this.workspace.initialize().then(async () => {
+      await this.offlineEditor.initialize();
+      if (this.#editorDisposed) return;
+      await this.openRoute();
+      this.offlineEditor.changed();
+    });
+    effect(() => {
+      this.workspace.drafts.workspace();
+      this.snapshot();
+      this.parameterBuffers();
+      this.mappingBuffer();
+      this.seedTableIndex();
+      untracked(() => this.offlineEditor.changed());
+    });
+    effect(() => {
+      const engine = this.snapshot().engine,
+        phase = this.workspace.failedPhase();
+      untracked(() => {
+        void this.offline.executionFailed(engine, phase);
+      });
+    });
+    let observedResult = this.workspace.result(),
+      observedPlan = this.workspace.plan();
+    effect(() => {
+      // Explain preserves the previous query result. Always subscribe to both
+      // signals, and admit only a newly completed result/plan, never that old result.
+      const result = this.workspace.result(),
+        plan = this.workspace.plan();
+      const freshSqlite =
+        (result !== observedResult && result?.engine === 'sqlite') ||
+        (plan !== observedPlan && plan?.engine === 'sqlite');
+      observedResult = result;
+      observedPlan = plan;
+      if (freshSqlite && this.snapshot().engine === 'sqlite')
+        untracked(() => {
+          void this.offline.executionSucceeded('sqlite');
+        });
+    });
     void this.publication.initialize();
     effect(() => {
       this.handoffKey();
@@ -387,6 +435,9 @@ export class App extends LocalWorkspaceController {
       });
     });
     inject(DestroyRef).onDestroy(() => {
+      this.#editorDisposed = true;
+      this.#importIntent++;
+      this.offlineEditor.dispose();
       this.websiteAnalytics.dispose();
       this.#handoffGeneration++;
       this.#handoffController?.abort();
@@ -397,13 +448,41 @@ export class App extends LocalWorkspaceController {
       this.publication.dispose();
     });
   }
+  @HostListener('input', ['$event'])
+  @HostListener('change', ['$event'])
+  offlineInputChanged(event: Event): void {
+    // File selection is an asynchronous replacement, not a raw editor edit.
+    // Its immutable File is admitted below after recovery has completed.
+    if (
+      event.target instanceof HTMLInputElement &&
+      event.target.type === 'file'
+    )
+      return;
+    this.#importIntent++;
+    this.offlineEditor.changed(true);
+  }
+  async reloadOfflineUpdate(): Promise<void> {
+    this.offlineReloadBlocked.set(false);
+    const idle = () =>
+      !this.publication.busy() && !this.handoffBusy() && !this.#authActive;
+    if (!idle() || !(await this.offlineEditor.canReload()) || !idle()) {
+      this.offlineReloadBlocked.set(true);
+      return;
+    }
+    location.reload();
+  }
+  downloadOfflineRecovery(): void {
+    this.exportRecovery();
+    this.offlineEditor.downloadStoredRecovery();
+  }
   @HostListener('window:beforeunload', ['$event']) protectUnsaved(
     event: BeforeUnloadEvent,
   ): void {
     if (
       this.hasParameterError() ||
       !!this.workspace.validationError() ||
-      ['saving', 'error'].includes(this.workspace.drafts.status().phase)
+      ['saving', 'error'].includes(this.workspace.drafts.status().phase) ||
+      ['saving', 'error'].includes(this.offlineEditor.status())
     ) {
       event.preventDefault();
       event.returnValue = '';
@@ -638,8 +717,24 @@ export class App extends LocalWorkspaceController {
     event: Event,
     kind: 'snapshot' | 'schema' | 'query' | 'seed',
   ): Promise<void> {
+    const input = event.target as HTMLInputElement,
+      file = input.files?.[0];
+    if (!file) return;
+    const intent = ++this.#importIntent;
+    // Do not reread a mutable FileList after recovery or let an older selection
+    // replace a newer import/raw edit. The inherited reader fences later edits.
+    const selected = {
+      target: { files: [file], value: '' },
+    } as unknown as Event;
+    await this.initialization;
+    if (this.#editorDisposed || intent !== this.#importIntent) return;
+    if (this.offlineEditor.status() === 'error') {
+      this.actionError.set(this.t('editInvalid'));
+      return;
+    }
     const before = this.querySelectionKey();
-    await super.importFile(event, kind);
+    await super.importFile(selected, kind);
+    if (input.files?.[0] === file) input.value = '';
     this.reconcileQuerySelection(before);
   }
   private querySelectionKey(): string {

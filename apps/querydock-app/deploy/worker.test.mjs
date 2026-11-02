@@ -2,6 +2,45 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { localWorker } from './local.mjs';
+import { pwaVersions } from './pwa-versions.mjs';
+test('one owned runtime switches genuine PWA packages A to B and back through the pinned front door', async () => {
+  const owner = await pwaVersions();
+  const inventory = async () => {
+    const response = await fetch(
+      owner.origin + '/_querydock/offline-assets.json',
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  try {
+    const a = await inventory();
+    const flip = async () => {
+      const response = await fetch(
+        owner.origin + '/__pwa_test__/switch-version',
+        { method: 'POST' },
+      );
+      assert.equal(response.status, 204);
+    };
+    await flip();
+    const b = await inventory();
+    assert.notEqual(a.version, b.version);
+    const runtimeAssets = (value) =>
+      value.resources.filter((item) => item.url.startsWith('/_querydock/'));
+    assert.deepEqual(runtimeAssets(a), runtimeAssets(b));
+    const document = await fetch(owner.origin + '/sql/');
+    assert.match(await document.text(), new RegExp(b.version));
+    assert.match(
+      document.headers.get('content-security-policy'),
+      /worker-src 'self'/,
+    );
+    await flip();
+    assert.deepEqual(await inventory(), a);
+    const alias = await fetch(owner.origin + '/en/', { redirect: 'manual' });
+    assert.equal(alias.status, 308);
+  } finally {
+    await owner.dispose();
+  }
+});
 test('feedback CSP allows only the widget script and frame on ordinary documents', async () => {
   const { createHandler } = await import('./serve.mjs');
   const handler = createHandler();
@@ -218,4 +257,61 @@ test('localized homepage, examples and deliberate engine entries have exact serv
   } finally {
     await worker.dispose();
   }
+});
+
+test('root official worker control resources have their own CSP and revalidation policy', async () => {
+  const { createHandler } = await import('./serve.mjs');
+  const paths = [];
+  const env = {
+    ASSETS: {
+      fetch: async (request) => {
+        paths.push(new URL(request.url).pathname);
+        return new Response('official bytes');
+      },
+    },
+  };
+  for (const path of ['/ngsw-worker.js', '/safety-worker.js', '/ngsw.json']) {
+    const response = await createHandler().fetch(
+      new Request('https://querydock.run' + path),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'official bytes');
+    assert.equal(response.headers.get('Cache-Control'), 'no-cache');
+    assert.match(
+      response.headers.get('Content-Type'),
+      path.endsWith('.json') ? /application\/json/ : /javascript/,
+    );
+    assert.equal(
+      response.headers.get('Content-Security-Policy'),
+      "script-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'",
+    );
+    assert.doesNotMatch(
+      response.headers.get('Content-Security-Policy'),
+      /connect-src|default-src|unsafe-eval|wasm-unsafe-eval|https:/,
+    );
+  }
+  assert.deepEqual(paths, [
+    '/ngsw-worker.js',
+    '/safety-worker.js',
+    '/ngsw.json',
+  ]);
+  assert.equal(
+    (
+      await createHandler().fetch(
+        new Request('https://querydock.run/ngsw-worker.js', { method: 'POST' }),
+        env,
+      )
+    ).status,
+    405,
+  );
+  assert.equal(
+    (
+      await createHandler().fetch(
+        new Request('https://querydock.run/ngsw-worker.js/extra'),
+        env,
+      )
+    ).status,
+    404,
+  );
 });

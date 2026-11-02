@@ -1,6 +1,6 @@
 {
   "source": "datatug/querydock-run/worker.mjs",
-  "base": "32578fa823ef8bbd581f73147dc805eb90e038c5",
-  "change": "Account-free /sql/embed route is frameable with the pinned-embed headers; also carries main's API no-store, must-revalidate cache policy; byte-identical owning source (querydock-run branch querydock-hash-embed, pending review)",
-  "sha256": "71049352c206df6293a402188a4958ef0f3c38a532a0f0d20e0afa2f4e4080b1"
+  "base": "2d7209c27ae33af73aa2f278cb99e2b5d4a7c1a8",
+  "change": "Exact source candidate from integration/querydock-offline-pwa: narrowly forwards root Angular SW controls; preserves canonical /en/ 308, API privacy and embed policies; owning source candidate independently reviewed (A0); runtime acceptance recorded separately.",
+  "sha256": "734324afa6dd69ca9ed371bc4e240ed19bb6d2e39765411e08134d8f3f9d254e"
 }

@@ -246,5 +246,18 @@ class AccessDiscoveryContractTest(unittest.TestCase):
         self.assertNotRegex(spec, r"\btest\.skip\s*\(")
 
 
+class QueryDockOfflineLaneContractTest(unittest.TestCase):
+    def test_owning_deploy_lane_checks_offline_before_sharing_the_candidate(self) -> None:
+        job = job_block(WORKFLOW.read_text(encoding="utf-8"), "e2e-querydock")
+        step = "Verify real packaged QueryDock offline SQLite through its owning front door"
+        self.assertIn(step, job)
+        offline = job[job.index(step):job.index("Share the tested QueryDock production candidate")]
+        self.assertIn("matrix.contract == 'deploy'", offline)
+        self.assertIn("timeout-minutes: 10", offline)
+        self.assertIn("run: node apps/querydock-app/deploy/pwa-browser.mjs", offline)
+        self.assertNotIn("nx run", offline)
+        self.assertIn("coverage/apps/querydock-app-pwa/results", job)
+
+
 if __name__ == "__main__":
     unittest.main()

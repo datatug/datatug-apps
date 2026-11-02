@@ -29,6 +29,11 @@
             "glob": "**/*",
             "input": "dist/querydock-engine-assets",
             "output": "."
+          },
+          {
+            "glob": "*.png",
+            "input": "dist/querydock-pwa-icons",
+            "output": "icons"
           }
         ],
         "styles": ["apps/querydock-app/src/styles.scss"],
@@ -41,7 +46,10 @@
         "production": {
           "optimization": {
             "scripts": true,
-            "styles": { "minify": true, "inlineCritical": false },
+            "styles": {
+              "minify": true,
+              "inlineCritical": false
+            },
             "fonts": false
           },
           "budgets": [
@@ -64,7 +72,7 @@
           "sourceMap": true
         }
       },
-      "dependsOn": ["prepare-engines"]
+      "dependsOn": ["prepare-engines", "prepare-pwa-icons"]
     },
     "serve": {
       "continuous": true,
@@ -127,7 +135,7 @@
       "executor": "nx:run-commands",
       "cache": false,
       "options": {
-        "command": "node --test apps/querydock-app/deploy/package.test.mjs apps/querydock-app/deploy/worker.test.mjs"
+        "command": "node --test apps/querydock-app/deploy/package.test.mjs apps/querydock-app/deploy/worker.test.mjs apps/querydock-app/deploy/pwa-probe.test.mjs"
       },
       "dependsOn": ["package-deploy"]
     },
@@ -166,6 +174,21 @@
       ],
       "options": {
         "command": "node apps/querydock-app/deploy/handoff-browser.mjs"
+      }
+    },
+    "prepare-pwa-icons": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist/querydock-pwa-icons"],
+      "options": {
+        "command": "node apps/querydock-app/deploy/icons.mjs"
+      }
+    },
+    "e2e-offline": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["package-deploy", "typecheck-e2e"],
+      "options": {
+        "command": "node apps/querydock-app/deploy/pwa-browser.mjs"
       }
     }
   }
