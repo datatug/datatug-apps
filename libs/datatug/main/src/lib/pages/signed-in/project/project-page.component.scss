@@ -136,6 +136,10 @@
   flex: none;
   font-weight: 500;
 }
+// iOS centres the title between the toolbar's buttons, so the row must not sit at its left edge under them.
+:host-context(.ios) .project-title-row {
+  justify-content: center;
+}
 // A phone toolbar has no width to spare beside the title.
 @media (max-width: 575.98px) {
   .project-title-row {
@@ -148,6 +152,15 @@
   }
   .project-access-badge {
     font-size: 0.65rem;
+  }
+}
+// The iOS title fills a fixed toolbar height rather than growing it: leave room for the badge and the business clock.
+@media (max-width: 575.98px) {
+  :host-context(.ios) .project-toolbar {
+    --min-height: 64px;
+  }
+  :host-context(.ios) .project-title-row {
+    align-items: center;
   }
 }
 
