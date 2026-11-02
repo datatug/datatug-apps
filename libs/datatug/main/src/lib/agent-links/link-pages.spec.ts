@@ -6,7 +6,11 @@ import {
 } from '@angular/common/http/testing';
 import { Type } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import {
+  ActivatedRoute,
+  convertToParamMap,
+  provideRouter,
+} from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { TableRecordPageComponent } from './table-record/table-record.page';
 import { TableRecordsPageComponent } from './table-records/table-records.page';
@@ -40,7 +44,12 @@ function routeStub(table: string, query: Record<string, string>, hash = '') {
   const queryParamMap = convertToParamMap(query);
   // As the router hands the fragment over: decoded once, no leading '#'.
   const fragment = hash ? decodeURIComponent(hash.replace(/^#/, '')) : null;
-  const snapshot = { paramMap, queryParamMap, fragment, pathFromRoot: [] as unknown[] };
+  const snapshot = {
+    paramMap,
+    queryParamMap,
+    fragment,
+    pathFromRoot: [] as unknown[],
+  };
   snapshot.pathFromRoot = [snapshot];
   return {
     snapshot,
@@ -55,7 +64,11 @@ function mount<T>(
   table: string,
   query: Record<string, string>,
   hash = '',
-): { fixture: ComponentFixture<T>; ctrl: HttpTestingController; text: () => string } {
+): {
+  fixture: ComponentFixture<T>;
+  ctrl: HttpTestingController;
+  text: () => string;
+} {
   TestBed.configureTestingModule({
     imports: [component],
     providers: [
@@ -89,20 +102,32 @@ describe('records page (AC:records-link-opens-top-n)', () => {
     ctrl.expectOne(SCHEMA_URL).flush(ALBUM_SCHEMA);
     const select = ctrl.expectOne((r) => r.url === SELECT_URL);
     expect(select.request.method).toBe('GET');
-    expect(select.request.params.keys().sort()).toEqual(['db', 'env', 'from', 'limit', 'proj']);
+    expect(select.request.params.keys().sort()).toEqual([
+      'db',
+      'env',
+      'from',
+      'limit',
+      'proj',
+    ]);
     expect(select.request.params.get('from')).toBe('Album');
     expect(select.request.params.get('limit')).toBe('2');
     select.flush({
       columns: ['AlbumId', 'ArtistId', 'Title'],
       // An agent answering more than asked still shows no more than limit.
       rows: [
-        { AlbumId: 1, ArtistId: 1, Title: 'For Those About To Rock We Salute You' },
+        {
+          AlbumId: 1,
+          ArtistId: 1,
+          Title: 'For Those About To Rock We Salute You',
+        },
         { AlbumId: 2, ArtistId: 2, Title: 'Balls to the Wall' },
         { AlbumId: 3, ArtistId: 2, Title: 'Restless and Wild' },
       ],
     });
     await fixture.whenStable();
-    const rows = fixture.nativeElement.querySelectorAll('[data-testid="records-grid"] tbody tr');
+    const rows = fixture.nativeElement.querySelectorAll(
+      '[data-testid="records-grid"] tbody tr',
+    );
     expect(rows).toHaveLength(2);
     expect(text()).toContain('Balls to the Wall');
     expect(text()).not.toContain('Restless and Wild');
@@ -110,13 +135,20 @@ describe('records page (AC:records-link-opens-top-n)', () => {
   });
 
   it('defaults to 50 and caps at 1000', () => {
-    const { ctrl } = mount(TableRecordsPageComponent, 'Album', { limit: '5000', schema: '' });
+    const { ctrl } = mount(TableRecordsPageComponent, 'Album', {
+      limit: '5000',
+      schema: '',
+    });
     ctrl.expectOne(SCHEMA_URL).flush(ALBUM_SCHEMA);
-    expect(ctrl.expectOne((r) => r.url === SELECT_URL).request.params.get('limit')).toBe('1000');
+    expect(
+      ctrl.expectOne((r) => r.url === SELECT_URL).request.params.get('limit'),
+    ).toBe('1000');
   });
 
   it('names an unknown table and reads no rows', async () => {
-    const { fixture, ctrl, text } = mount(TableRecordsPageComponent, 'Nope', { schema: '' });
+    const { fixture, ctrl, text } = mount(TableRecordsPageComponent, 'Nope', {
+      schema: '',
+    });
     notFound(ctrl.expectOne(SCHEMA_URL), 'table');
     await fixture.whenStable();
     expect(text()).toContain('table-not-found');
@@ -180,28 +212,39 @@ describe('record page (AC:record-link-uses-primary-key-in-fragment, AC:record-lo
     ctrl.expectOne(SCHEMA_URL).flush({
       ...ALBUM_SCHEMA,
       foreignKeys: [
-        { name: 'Album_fk_0', columns: ['ArtistId'], refTable: { schema: 'main', name: 'Artist' }, refColumns: ['ArtistId'] },
+        {
+          name: 'Album_fk_0',
+          columns: ['ArtistId'],
+          refTable: { schema: 'main', name: 'Artist' },
+          refColumns: ['ArtistId'],
+        },
       ],
     });
     ctrl.expectOne(LOOKUP_URL).flush({
       recordset: {
         columns: [{ name: 'AlbumId' }, { name: 'ArtistId' }, { name: 'Title' }],
-        rows: [[
-          { type: 'integer', value: '1' },
-          { type: 'integer', value: '9007199254740993' },
-          { type: 'string', value: 'For Those About To Rock' },
-        ]],
+        rows: [
+          [
+            { type: 'integer', value: '1' },
+            { type: 'integer', value: '9007199254740993' },
+            { type: 'string', value: 'For Those About To Rock' },
+          ],
+        ],
       },
     });
     await fixture.whenStable();
-    const hop = fixture.nativeElement.querySelector('[data-testid="record-hop"]') as HTMLAnchorElement;
+    const hop = fixture.nativeElement.querySelector(
+      '[data-testid="record-hop"]',
+    ) as HTMLAnchorElement;
     expect(hop.textContent).toContain('Artist');
     const href = hop.getAttribute('href') ?? '';
     const [path, fragment] = href.split('#');
     expect(path).toBe(
       '/store/http-127.0.0.1:8989/project/demo/env/local/db/chinook/table/Artist/record?schema=main',
     );
-    expect(decodeURIComponent(fragment)).toBe('pk={"ArtistId":9007199254740993}');
+    expect(decodeURIComponent(fragment)).toBe(
+      'pk={"ArtistId":9007199254740993}',
+    );
     // No row text in the hop's address.
     expect(href).not.toContain('Rock');
   });
@@ -213,8 +256,12 @@ describe('record page (AC:record-link-uses-primary-key-in-fragment, AC:record-lo
       { schema: '' },
       '#pk=' + encodeURIComponent('{"Title":"AT&T=1#x"}'),
     );
-    ctrl.expectOne(SCHEMA_URL).flush({ ...ALBUM_SCHEMA, primaryKey: ['Title'] });
-    expect(ctrl.expectOne(LOOKUP_URL).request.body.key).toEqual({ Title: 'AT&T=1#x' });
+    ctrl
+      .expectOne(SCHEMA_URL)
+      .flush({ ...ALBUM_SCHEMA, primaryKey: ['Title'] });
+    expect(ctrl.expectOne(LOOKUP_URL).request.body.key).toEqual({
+      Title: 'AT&T=1#x',
+    });
   });
 
   it('sends the key 9007199254740993 with every digit', async () => {
@@ -242,7 +289,12 @@ describe('record page (AC:record-link-uses-primary-key-in-fragment, AC:record-lo
     ['an injection-shaped value', '{"AlbumId":"1 OR 1=1"}'],
     ['a non-key column', '{"Title":"x"}'],
   ])('shows bad-key for %s and sends no lookup', async (_name, json) => {
-    const { fixture, ctrl, text } = mount(TableRecordPageComponent, 'Album', { schema: '' }, pk(json));
+    const { fixture, ctrl, text } = mount(
+      TableRecordPageComponent,
+      'Album',
+      { schema: '' },
+      pk(json),
+    );
     ctrl.expectOne(SCHEMA_URL).flush(ALBUM_SCHEMA);
     ctrl.expectNone(LOOKUP_URL);
     await fixture.whenStable();
@@ -252,7 +304,12 @@ describe('record page (AC:record-link-uses-primary-key-in-fragment, AC:record-lo
   it.each(['', '#pk=not-json', '#code=v1.x'])(
     'shows bad-key for the fragment %s without any request',
     async (hash) => {
-      const { fixture, ctrl, text } = mount(TableRecordPageComponent, 'Album', { schema: '' }, hash);
+      const { fixture, ctrl, text } = mount(
+        TableRecordPageComponent,
+        'Album',
+        { schema: '' },
+        hash,
+      );
       ctrl.expectNone(SCHEMA_URL);
       ctrl.expectNone(LOOKUP_URL);
       await fixture.whenStable();
@@ -261,7 +318,12 @@ describe('record page (AC:record-link-uses-primary-key-in-fragment, AC:record-lo
   );
 
   it('names a record that does not exist', async () => {
-    const { fixture, ctrl, text } = mount(TableRecordPageComponent, 'Album', { schema: '' }, pk('{"AlbumId":99999}'));
+    const { fixture, ctrl, text } = mount(
+      TableRecordPageComponent,
+      'Album',
+      { schema: '' },
+      pk('{"AlbumId":99999}'),
+    );
     ctrl.expectOne(SCHEMA_URL).flush(ALBUM_SCHEMA);
     notFound(ctrl.expectOne(LOOKUP_URL), 'key');
     await fixture.whenStable();
@@ -275,11 +337,15 @@ describe('named states on the link pages (AC:unresolvable-link-names-the-problem
     ['source', 'database-not-found'],
     ['table', 'table-not-found'],
   ])('a 404 on %s shows %s and reads no rows', async (field, problem) => {
-    const { fixture, ctrl } = mount(TableRecordsPageComponent, 'Album', { schema: '' });
+    const { fixture, ctrl } = mount(TableRecordsPageComponent, 'Album', {
+      schema: '',
+    });
     notFound(ctrl.expectOne(SCHEMA_URL), field);
     await fixture.whenStable();
     expect(
-      fixture.nativeElement.querySelector('[data-testid="link-problem"]')?.getAttribute('data-problem'),
+      fixture.nativeElement
+        .querySelector('[data-testid="link-problem"]')
+        ?.getAttribute('data-problem'),
     ).toBe(problem);
     ctrl.expectNone((r) => r.url === SELECT_URL);
   });
@@ -294,25 +360,105 @@ describe('named states on the link pages (AC:unresolvable-link-names-the-problem
     ctrl.expectOne(SCHEMA_URL).error(new ProgressEvent('error'), { status: 0 });
     await fixture.whenStable();
     const el: HTMLElement = fixture.nativeElement;
-    expect(el.querySelector('[data-testid="link-problem"]')?.getAttribute('data-problem')).toBe(
-      'agent-unreachable',
-    );
+    expect(
+      el
+        .querySelector('[data-testid="link-problem"]')
+        ?.getAttribute('data-problem'),
+    ).toBe('agent-unreachable');
     expect(el.textContent).toContain('datatug daemon start');
-    (el.querySelector('[data-testid="link-check-again"]') as HTMLElement).click();
+    (
+      el.querySelector('[data-testid="link-check-again"]') as HTMLElement
+    ).click();
     ctrl.expectOne(SCHEMA_URL).flush(ALBUM_SCHEMA);
     ctrl.expectOne(LOOKUP_URL).flush({
-      recordset: { columns: [{ name: 'AlbumId' }], rows: [[{ type: 'integer', value: '1' }]] },
+      recordset: {
+        columns: [{ name: 'AlbumId' }],
+        rows: [[{ type: 'integer', value: '1' }]],
+      },
     });
     await fixture.whenStable();
     expect(el.querySelector('[data-testid="record-fields"]')).not.toBeNull();
   });
 
+  it.each(['schema', 'rows'] as const)(
+    'shows permission denial for a refused %s read, clears old rows, and retries on the same page',
+    async (stage) => {
+      const { fixture, ctrl, text } = mount(
+        TableRecordsPageComponent,
+        'Album',
+        { schema: '' },
+      );
+      ctrl.expectOne(SCHEMA_URL).flush(ALBUM_SCHEMA);
+      ctrl
+        .expectOne((r) => r.url === SELECT_URL)
+        .flush({
+          columns: ['Title'],
+          rows: [{ Title: 'previously-visible-row' }],
+        });
+      await fixture.whenStable();
+      expect(text()).toContain('previously-visible-row');
+
+      fixture.componentInstance.reload();
+      const schema = ctrl.expectOne(SCHEMA_URL);
+      if (stage === 'rows') schema.flush(ALBUM_SCHEMA);
+      const refused =
+        stage === 'schema'
+          ? schema
+          : ctrl.expectOne((r) => r.url === SELECT_URL);
+      refused.flush(
+        {
+          error: {
+            code: 'ACCESS_DENIED',
+            message: 'private-backend-detail',
+            requestId: 'r',
+          },
+        },
+        { status: 403, statusText: 'Forbidden' },
+      );
+      await fixture.whenStable();
+      const el: HTMLElement = fixture.nativeElement;
+      expect(
+        el
+          .querySelector('[data-testid="link-problem"]')
+          ?.getAttribute('data-problem'),
+      ).toBe('access-denied');
+      expect(text()).toContain('You do not have permission to read this view.');
+      expect(text()).not.toContain('cannot be reached');
+      expect(text()).not.toContain('datatug daemon start');
+      expect(text()).not.toContain('private-backend-detail');
+      expect(text()).not.toContain('previously-visible-row');
+      expect(el.querySelector('[data-testid="records-grid"]')).toBeNull();
+      ctrl.expectNone((r) => r.url === SELECT_URL);
+
+      (
+        el.querySelector('[data-testid="link-check-again"]') as HTMLElement
+      ).click();
+      ctrl.expectOne(SCHEMA_URL).flush(ALBUM_SCHEMA);
+      ctrl
+        .expectOne((r) => r.url === SELECT_URL)
+        .flush({
+          columns: ['Title'],
+          rows: [{ Title: 'allowed-after-access-change' }],
+        });
+      await fixture.whenStable();
+      expect(text()).toContain('allowed-after-access-change');
+      expect(el.querySelector('[data-testid="link-problem"]')).toBeNull();
+      ctrl.verify();
+    },
+  );
+
   it('shows link-expired on a 401', async () => {
-    const { fixture, ctrl } = mount(TableRecordsPageComponent, 'Album', { schema: '' });
-    ctrl.expectOne(SCHEMA_URL).flush({}, { status: 401, statusText: 'Unauthorized' });
+    const { fixture, ctrl } = mount(TableRecordsPageComponent, 'Album', {
+      schema: '',
+    });
+    ctrl
+      .expectOne(SCHEMA_URL)
+      .flush({}, { status: 401, statusText: 'Unauthorized' });
     await fixture.whenStable();
     expect(
-      fixture.nativeElement.querySelector('[data-testid="link-problem"]')?.getAttribute('data-problem'),
+      fixture.nativeElement
+        .querySelector('[data-testid="link-problem"]')
+        ?.getAttribute('data-problem'),
     ).toBe('link-expired');
   });
 });

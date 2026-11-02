@@ -7,7 +7,7 @@
     <sneat-datatug-page-title
       [pageTitle]="
         envDb
-          ? envDb.id + ' (' + (env?.id || '') + ')'
+          ? envDb.id + ' (' + (selectedEnvironmentId() || '') + ')'
           : loading()
             ? 'Database: loading...'
             : 'Database: ' + (dbId || 'unavailable')
@@ -23,7 +23,13 @@
       [storage]="storage"
     />
   }
-  @if (loadError(); as error) {
+  @if (catalogProblem(); as problem) {
+    <sneat-datatug-link-problem
+      [problem]="problem"
+      [storeId]="project?.ref?.storeId"
+      (checkAgain)="retry()"
+    />
+  } @else if (loadError(); as error) {
     <ion-card>
       <ion-card-content>
         <p role="alert">{{ error }}</p>
