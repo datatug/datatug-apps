@@ -33,6 +33,7 @@ describe('Teams pages', () => {
   let params: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let teamProjects: ReturnType<typeof vi.fn>;
   let projectTeams: ReturnType<typeof vi.fn>;
+  let setProjectTeam: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     user = new BehaviorSubject(signedIn());
@@ -46,11 +47,15 @@ describe('Teams pages', () => {
     );
     teamProjects = vi.fn(() => new Subject());
     projectTeams = vi.fn(() => new Subject());
+    setProjectTeam = vi.fn(() => new Subject());
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
         { provide: SneatUserService, useValue: { userState: user } },
-        { provide: TeamsApiService, useValue: { teamProjects, projectTeams } },
+        {
+          provide: TeamsApiService,
+          useValue: { teamProjects, projectTeams, setProjectTeam },
+        },
         {
           provide: ActivatedRoute,
           useValue: {
@@ -154,7 +159,7 @@ describe('Teams pages', () => {
     const fixture = TestBed.createComponent(ProjectTeamsPageComponent);
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(projectTeams).toHaveBeenCalledWith({
+    expect(projectTeams).toHaveBeenCalledWith('one', {
       storeId: 'firestore',
       projectId: 'p',
       spaceID: 'owner_space',
@@ -180,5 +185,143 @@ describe('Teams pages', () => {
     await fixture.whenStable();
     expect(teamProjects).not.toHaveBeenCalled();
     expect(fixture.nativeElement.textContent).toContain('unavailable');
+  });
+  function action(root: HTMLElement, label: string): HTMLElement {
+    const button = Array.from(
+      root.querySelectorAll<HTMLElement>('ion-button'),
+    ).find(
+      (b) =>
+        (b.getAttribute('aria-label') ??
+          b.shadowRoot?.querySelector('button')?.getAttribute('aria-label')) ===
+        label,
+    );
+    if (!button) throw new Error('Missing action: ' + label);
+    return button;
+  }
+
+  it('links one project to two teams and removes one without replacing the other or its owning Space', async () => {
+    projectTeams.mockReturnValueOnce(
+      of({ teamIDs: [], manageableTeamIDs: ['a', 'b'] }),
+    );
+    setProjectTeam.mockImplementation(
+      (_actor: string, _ref: unknown, teamID: string, linked: boolean) =>
+        of({ teamID, linked }),
+    );
+    const fixture = TestBed.createComponent(ProjectTeamsPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    action(root, 'Link to Analytics').click();
+    await fixture.whenStable();
+    action(root, 'Link to Business').click();
+    await fixture.whenStable();
+    expect(action(root, 'Remove from Analytics')).toBeTruthy();
+    expect(action(root, 'Remove from Business')).toBeTruthy();
+    action(root, 'Remove from Analytics').click();
+    await fixture.whenStable();
+    expect(action(root, 'Link to Analytics')).toBeTruthy();
+    expect(action(root, 'Remove from Business')).toBeTruthy();
+    expect(setProjectTeam.mock.calls).toEqual([
+      [
+        'one',
+        { storeId: 'firestore', projectId: 'p', spaceID: 'owner_space' },
+        'a',
+        true,
+      ],
+      [
+        'one',
+        { storeId: 'firestore', projectId: 'p', spaceID: 'owner_space' },
+        'b',
+        true,
+      ],
+      [
+        'one',
+        { storeId: 'firestore', projectId: 'p', spaceID: 'owner_space' },
+        'a',
+        false,
+      ],
+    ]);
+    expect(root.textContent).toContain('does not change who can access');
+  });
+
+  it('keeps the linked state after a denied save, disables duplicate requests and retries', async () => {
+    projectTeams.mockReturnValueOnce(
+      of({ teamIDs: ['a'], manageableTeamIDs: ['a'] }),
+    );
+    const denied = new Subject<{ teamID: string; linked: boolean }>();
+    setProjectTeam
+      .mockReturnValueOnce(denied)
+      .mockReturnValueOnce(of({ teamID: 'a', linked: false }));
+    const fixture = TestBed.createComponent(ProjectTeamsPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    action(root, 'Remove from Analytics').click();
+    action(root, 'Remove from Analytics').click();
+    expect(setProjectTeam).toHaveBeenCalledTimes(1);
+    denied.error(new Error('denied'));
+    await fixture.whenStable();
+    expect(action(root, 'Remove from Analytics')).toBeTruthy();
+    expect(root.textContent).toContain('could not be saved');
+    action(root, 'Remove from Analytics').click();
+    await fixture.whenStable();
+    expect(action(root, 'Link to Analytics')).toBeTruthy();
+    expect(root.textContent).not.toContain('could not be saved');
+  });
+
+  it.each(['signout', 'pending', 'account', 'project'])(
+    'ignores late mutations after %s changes',
+    async (mode) => {
+      projectTeams.mockReturnValue(
+        of({ teamIDs: [], manageableTeamIDs: ['a'] }),
+      );
+      const old = new Subject<{ teamID: string; linked: boolean }>();
+      setProjectTeam.mockReturnValueOnce(old);
+      const fixture = TestBed.createComponent(ProjectTeamsPageComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const root = fixture.nativeElement as HTMLElement;
+      action(root, 'Link to Analytics').click();
+      if (mode === 'signout')
+        user.next({
+          status: 'notAuthenticated',
+          user: null,
+        } as ISneatUserState);
+      if (mode === 'pending')
+        user.next({
+          ...signedIn(),
+          status: 'authenticating',
+          loadingPhase: 'getting-token',
+        });
+      if (mode === 'account') user.next(signedIn('two'));
+      if (mode === 'project')
+        params.next(
+          convertToParamMap({
+            storeId: 'firestore',
+            projectId: 'new',
+            spaceId: 'new_owner',
+          }),
+        );
+      await fixture.whenStable();
+      old.next({ teamID: 'a', linked: true });
+      old.error(new Error('old failure'));
+      await fixture.whenStable();
+      expect(root.textContent).not.toContain('could not be saved');
+      expect(
+        root.querySelector('[aria-label="Remove from Analytics"]'),
+      ).toBeNull();
+    },
+  );
+
+  it('explains unsupported local projects without reading or offering mutations', async () => {
+    params.next(convertToParamMap({ storeId: 'local-agent', projectId: 'p' }));
+    const fixture = TestBed.createComponent(ProjectTeamsPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain(
+      'provider cannot be organized',
+    );
+    expect(projectTeams).not.toHaveBeenCalled();
+    expect(setProjectTeam).not.toHaveBeenCalled();
   });
 });

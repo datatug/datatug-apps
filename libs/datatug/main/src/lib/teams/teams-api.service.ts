@@ -11,17 +11,28 @@ export interface TeamProject {
 export class TeamsApiService {
   private readonly api = inject(DatatugApiService);
 
-  teamProjects(teamID: string) {
+  teamProjects(expectedActor: string, teamID: string) {
     return this.api.post<{ readonly projects: readonly TeamProject[] }>(
       'datatug/teams/team_projects',
-      { teamID },
+      { expectedActor, teamID },
     );
   }
 
-  projectTeams(projectRef: IProjectRef) {
-    return this.api.post<{ readonly teamIDs: readonly string[] }>(
-      'datatug/teams/project_teams',
-      { projectRef },
+  projectTeams(expectedActor: string, projectRef: IProjectRef) {
+    return this.api.post<{
+      readonly teamIDs: readonly string[];
+      readonly manageableTeamIDs: readonly string[];
+    }>('datatug/teams/project_teams', { expectedActor, projectRef });
+  }
+  setProjectTeam(
+    expectedActor: string,
+    projectRef: IProjectRef,
+    teamID: string,
+    linked: boolean,
+  ) {
+    return this.api.post<{ readonly teamID: string; readonly linked: boolean }>(
+      'datatug/teams/set_project_team',
+      { expectedActor, projectRef, teamID, linked },
     );
   }
 }

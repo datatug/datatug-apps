@@ -152,7 +152,7 @@ export class TeamPageComponent {
           (t) => t.id === id,
         );
         if (!team) return of<TeamView>({ status: 'unavailable' });
-        return this.api.teamProjects(team.id).pipe(
+        return this.api.teamProjects(state.user?.uid || '', team.id).pipe(
           map(
             (response) =>
               ({
