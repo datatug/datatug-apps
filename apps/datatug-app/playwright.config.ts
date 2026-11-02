@@ -163,6 +163,9 @@ export default defineConfig({
       // under this default project.
       testIgnore: [
         'project-meanings-real.spec.ts',
+        // Project-level ignores replace the top-level list; these need their owned fixtures.
+        'space-access-real.spec.ts',
+        'teams.spec.ts',
         'checkout-journey.spec.ts',
         'hosted-incidents.spec.ts',
         // Real Auth/Firestore + paired Backend prerequisites: dedicated e2e-work profile.
