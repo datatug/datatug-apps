@@ -35,11 +35,9 @@ for (const [screen, action] of cases) {
     expect(target.height).toBeGreaterThanOrEqual(44);
     expect(target.width).toBeGreaterThanOrEqual(44);
     await button.click();
-    const dialog = page
-      .locator('ion-modal')
-      .filter({
-        has: page.getByRole('link', { name: 'Fork on GitHub', exact: true }),
-      });
+    const dialog = page.locator('ion-modal').filter({
+      has: page.getByRole('link', { name: 'Fork on GitHub', exact: true }),
+    });
     await expect(
       dialog.getByRole('link', { name: 'Fork on GitHub', exact: true }),
     ).toBeVisible();
