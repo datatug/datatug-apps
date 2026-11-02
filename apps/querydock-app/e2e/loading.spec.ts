@@ -164,7 +164,12 @@ for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
         path: image,
         contentType: 'image/png',
       });
-      await page.locator('[data-action=cancel-results]').click();
+      const cancel = ru
+        ? page.locator('[data-action=cancel-results]')
+        : page
+            .locator('.query-card-footer')
+            .getByRole('button', { name: 'Cancel', exact: true });
+      await cancel.click();
       await expect(page.locator('.engine-progress[role=status]')).toHaveCount(
         0,
       );
