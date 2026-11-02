@@ -61,8 +61,8 @@ for (const pkg of packages) {
     const parserManifest = JSON.parse(
       await readFile(join(dirname(parserRoot), 'package.json'), 'utf8'),
     );
-    if (parserManifest.version !== '1.6.2')
-      throw new Error('PostgreSQL parser must be exactly 1.6.2');
+    if (parserManifest.version !== '1.6.3')
+      throw new Error('PostgreSQL parser must be exactly 1.6.3');
     await build({
       entryPoints: [join(parserRoot, 'v18/index.js')],
       plugins: [

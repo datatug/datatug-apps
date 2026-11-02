@@ -6,7 +6,7 @@ Pins are separate from the actual engine versions:
 | ---------------------- | ---------------- | ---------------------------- |
 | `@duckdb/duckdb-wasm`  | `1.33.1-dev57.0` | DuckDB `1.5.4`               |
 | `@electric-sql/pglite` | `0.5.12`         | PostgreSQL `18.6`            |
-| `@pgsql/parser`        | `1.6.2`          | PostgreSQL 18 native grammar |
+| `@pgsql/parser`        | `1.6.3`          | PostgreSQL 18 native grammar |
 
 PGlite 0.5.12 satisfies the existing dependency release-age policy. No policy
 exclusion was added. Both adapters check actual engine versions and reject
