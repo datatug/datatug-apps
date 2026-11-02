@@ -3,7 +3,9 @@ import { ProjectMeaningsService } from '../../../meanings/project-meanings.servi
 import { readFileSync } from 'node:fs';
 import 'fake-indexeddb/auto';
 import { NgTemplateOutlet } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
@@ -12,7 +14,7 @@ import {
   AgentContextService,
   SemanticApiService,
 } from '@sneat/datatug-semantic';
-import { BehaviorSubject, Subject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { QueryPageComponent } from './query-page.component';
 import { IProjectContext } from '../../../nav/nav-models';
 import type { IProjectRef } from '../../../core/project-context';
@@ -80,7 +82,7 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  async function setup() {
+  async function setup(wildcard = false) {
     Object.defineProperty(window, 'history', {
       value: { ...window.history, state: {} },
       configurable: true,
@@ -100,12 +102,26 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
       storeId: ref.storeId,
       projectId: ref.projectId,
       spaceId: ref.spaceID,
-      queryId: definition.id,
+      ...(wildcard ? {} : { queryId: definition.id }),
     });
+    const queryParameters = new BehaviorSubject(params);
     const route = {
-      queryParamMap: of(params),
+      children: [],
+      queryParamMap: queryParameters.asObservable(),
       paramMap: of(routeIds),
       snapshot: { paramMap: routeIds, queryParamMap: params, params: {} },
+    };
+    const router = {
+      navigate: vi.fn<
+        (
+          commands: unknown[],
+          options?: { queryParams?: Record<string, unknown> },
+        ) => Promise<boolean>
+      >(async () => true),
+      events: new Subject(),
+      currentNavigation: vi.fn(() => null),
+      lastSuccessfulNavigation: vi.fn(() => null),
+      routerState: { root: route },
     };
     const pending = new Subject<{ connections: (typeof declaration)[] }>();
     const catalog = vi.fn(() => pending);
@@ -133,6 +149,12 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
     await TestBed.configureTestingModule({
       providers: [
         { provide: ProjectMeaningsService, useValue: {} },
+        {
+          provide: ProjectLifecycleService,
+          useValue: {
+            manage: vi.fn(async () => ({ refresh: true, action: 'archive' })),
+          },
+        },
         provideMockErrorLogger(),
         {
           provide: RandomIdService,
@@ -141,13 +163,7 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
         { provide: ActivatedRoute, useValue: route },
         {
           provide: Router,
-          useValue: {
-            navigate: vi.fn(async () => true),
-            events: of(),
-            currentNavigation: vi.fn(() => null),
-            lastSuccessfulNavigation: vi.fn(() => null),
-            routerState: { root: route },
-          },
+          useValue: router,
         },
         {
           provide: DatatugNavContextService,
@@ -211,7 +227,7 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
     })
       .overrideComponent(QueryPageComponent, {
         set: {
-          imports: [NgTemplateOutlet],
+          imports: [NgTemplateOutlet, ErrorStateComponent],
           providers: [],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           template,
@@ -239,6 +255,9 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
       page: fixture.componentInstance,
       project,
       pending,
+      router,
+      route,
+      queryParameters,
       catalog,
       browser,
       run,
@@ -264,6 +283,143 @@ describe('cold saved Cloud query catalog readiness in the shipped template', () 
       expect(h.page.runResult()?.recordset.rows).toHaveLength(1);
     });
   });
+  it.each(['before enter', 'after enter'] as const)(
+    'reopens a cached wildcard saved query when its cleared project returns %s without a new query-param emission',
+    async (timing) => {
+      const h = await setup(true);
+      h.pending.next({ connections: [declaration] });
+      h.pending.complete();
+      await h.fixture.whenStable();
+      expect(h.page.queryState.id).toBe(definition.id);
+      const expectedParams = h.route.snapshot.queryParamMap;
+      h.page.ionViewWillLeave();
+      h.router.routerState.root = {
+        ...h.route,
+        snapshot: { ...h.route.snapshot },
+      };
+      h.project.next(undefined);
+      await h.fixture.whenStable();
+      expect(h.page.queryState.id).toBe('');
+      h.router.navigate.mockClear();
+      h.router.navigate.mockImplementation(async (_commands, options) => {
+        const merged = Object.fromEntries(
+          expectedParams.keys.map((key) => [key, expectedParams.get(key)]),
+        );
+        for (const [key, value] of Object.entries(options?.queryParams ?? {})) {
+          if (value === undefined || value === null) delete merged[key];
+          else merged[key] = String(value);
+        }
+        h.route.snapshot.queryParamMap = convertToParamMap(merged);
+        h.queryParameters.next(h.route.snapshot.queryParamMap);
+        return true;
+      });
+      if (timing === 'before enter') h.project.next({ ref });
+      h.router.routerState.root = h.route;
+      h.page.ionViewWillEnter();
+      h.page.ionViewDidEnter();
+      if (timing === 'after enter') {
+        expect(
+          h.router.navigate.mock.calls.some(
+            ([, options]) => options?.queryParams?.['id'] === '',
+          ),
+        ).toBe(false);
+        h.project.next({ ref });
+      }
+      await h.fixture.whenStable();
+      expect(h.route.snapshot.queryParamMap.get('id')).toBe(definition.id);
+      expect(h.page.queryState.id).toBe(definition.id);
+      expect(h.page.queryDef()?.request).toEqual(definition.request);
+      expect(h.fixture.nativeElement.textContent).toContain(definition.title);
+      expect(h.browser.execute).not.toHaveBeenCalled();
+      h.fixture.destroy();
+    },
+  );
+
+  it('keeps a reentered saved address intact without reading from a different current project', async () => {
+    const h = await setup(true);
+    h.pending.next({ connections: [declaration] });
+    h.pending.complete();
+    await h.fixture.whenStable();
+    h.page.ionViewWillLeave();
+    h.router.routerState.root = {
+      ...h.route,
+      snapshot: { ...h.route.snapshot },
+    };
+    h.project.next(undefined);
+    const reads = vi.spyOn(TestBed.inject(QueriesService), 'getRevision');
+    reads.mockClear();
+    h.project.next({ ref: { ...ref, projectId: 'different-project' } });
+    h.router.routerState.root = h.route;
+    h.router.navigate.mockClear();
+    h.page.ionViewWillEnter();
+    h.page.ionViewDidEnter();
+    await h.fixture.whenStable();
+    expect(h.router.navigate).not.toHaveBeenCalled();
+    expect(reads).not.toHaveBeenCalled();
+    expect(h.route.snapshot.queryParamMap.get('id')).toBe(definition.id);
+    expect(h.page.queryState.id).toBe('');
+    expect(h.browser.execute).not.toHaveBeenCalled();
+    h.fixture.destroy();
+  });
+
+  it('shows a failed active archive refresh in the real read-error view and retries the retained definition without running it', async () => {
+    const h = await setup(true);
+    h.pending.next({ connections: [declaration] });
+    h.pending.complete();
+    await h.fixture.whenStable();
+    const failure = new HttpErrorResponse({
+      status: 500,
+      statusText: 'Unavailable',
+    });
+    vi.spyOn(TestBed.inject(QueriesService), 'getRevision').mockReturnValueOnce(
+      throwError(() => failure),
+    );
+    await h.page.manageQuery();
+    await h.fixture.whenStable();
+    expect(h.page.queryState.id).toBe(definition.id);
+    expect(h.page.queryState.isLoading).toBe(false);
+    expect(h.page.queryLoadError()).toBe(failure);
+    const error = h.fixture.nativeElement.querySelector(
+      '[data-testid="query-load-error"]',
+    ) as HTMLElement | null;
+    expect(error).not.toBeNull();
+    if (!error) throw new Error('Expected the real query read-error view.');
+    expect(error.querySelector('[role="alert"]')).not.toBeNull();
+    const retry = Array.from(error.querySelectorAll('ion-button')).find(
+      (button) => button.textContent?.trim() === 'Retry',
+    ) as HTMLElement | undefined;
+    expect(retry).toBeDefined();
+    if (!retry) throw new Error('Expected the real query read Retry action.');
+    retry.click();
+    await h.fixture.whenStable();
+    expect(h.page.queryLoadError()).toBeUndefined();
+    expect(h.page.queryDef()?.request).toEqual(definition.request);
+    expect(h.fixture.nativeElement.textContent).toContain(definition.title);
+    expect(
+      h.fixture.nativeElement.querySelector('[data-testid="query-load-error"]'),
+    ).toBeNull();
+    expect(h.browser.execute).not.toHaveBeenCalled();
+    h.fixture.destroy();
+  });
+  it('retains the hosted authorization-denial scope clear during an active archive refresh', async () => {
+    const h = await setup(true);
+    h.pending.next({ connections: [declaration] });
+    h.pending.complete();
+    await h.fixture.whenStable();
+    vi.spyOn(TestBed.inject(QueriesService), 'getRevision').mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 403 })),
+    );
+    await h.page.manageQuery();
+    await h.fixture.whenStable();
+    expect(
+      TestBed.inject(QueryEditorStateService).getQueryState(definition.id),
+    ).toBeUndefined();
+    expect(h.page.queryState.id).toBe('');
+    expect(h.page.queryDef()).toBeUndefined();
+    expect(h.browser.execute).not.toHaveBeenCalled();
+    h.fixture.destroy();
+  });
+
   it('does not reopen discovery for an equivalent late summary', async () => {
     const h = await setup();
     h.pending.next({ connections: [declaration] });
