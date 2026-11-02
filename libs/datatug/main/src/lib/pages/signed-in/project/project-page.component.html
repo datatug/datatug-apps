@@ -85,7 +85,6 @@
       [source]="project()?.summary?.cloneSource"
     />
     <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
-    <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
     <!-- One wrapping row, so no project action takes a whole line of the page. -->
     <div class="overview-actions">
       @if (projectMetadata().length) {
