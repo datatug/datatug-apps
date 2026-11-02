@@ -34,12 +34,23 @@
       <sneat-datatug-local-project-actions
         [projectRef]="project()?.ref"
         [projectTitle]="actionsProjectTitle()"
+        [extraActions]="menuActions()"
       />
       <sneat-datatug-cloud-project-actions
         [projectRef]="project()?.ref"
         [projectTitle]="actionsProjectTitle()"
         [environmentCount]="environments()?.length"
+        [extraActions]="menuActions()"
       />
+      <!-- Not everyone gets the archive menus above, and the graph is for anyone who can read the project. -->
+      @if (!projectMenuShown() && project()?.ref) {
+        <ion-button
+          aria-label="Project actions"
+          data-testid="project-more-actions"
+          (click)="openMoreActions()"
+          ><ion-icon slot="icon-only" name="ellipsis-vertical"
+        /></ion-button>
+      }
     </ion-buttons>
   </ion-toolbar>
   <!-- Beside the toolbar, not in it: ion-toolbar clips its content, which would cut off the suggestions panel. -->
@@ -96,21 +107,6 @@
         />
       }
       <sneat-datatug-project-share-action [projectRef]="project()?.ref" />
-      <!-- A DataTug Cloud project has Manage access on each row of its Databases tab; other Space projects list none. -->
-      @if (
-        sectionHref().access &&
-        spaceOverview() &&
-        !cloudProject() &&
-        metadataState() === 'available'
-      ) {
-        <ion-button
-          fill="outline"
-          size="small"
-          class="data-access-link"
-          [routerLink]="sectionHref().access"
-          >Data access</ion-button
-        >
-      }
       @if (publicDataHref(); as href) {
         <ion-button
           fill="clear"
@@ -120,8 +116,12 @@
           >Public data lookup</ion-button
         >
       }
-      <sneat-datatug-graph-actions [projectRef]="project()?.ref" />
     </div>
+    <sneat-datatug-graph-actions
+      class="overview-graph"
+      [projectRef]="project()?.ref"
+      [launcher]="false"
+    />
     @if (metadataState() === 'unavailable' && !metadataReadError()) {
       <p class="project-metadata-unavailable" role="status">
         Project details are unavailable. Showing the project identity from its

@@ -621,6 +621,20 @@ describe('ProjectPage rendering a local-agent store project', () => {
     expect(el.querySelector('.public-data-link')).not.toBeNull();
   });
 
+  it('offers the CodeGrapher graph from the actions menu, with no launch button on the page', async () => {
+    const fixture = await createPage('localhost:8989');
+    fixture.detectChanges();
+    const page = fixture.componentInstance as unknown as {
+      menuActions(): readonly { text: string }[];
+    };
+    expect(page.menuActions().map((action) => action.text)).toEqual([
+      'Open project graph in CodeGrapher',
+    ]);
+    expect(
+      fixture.nativeElement.querySelector('.overview-graph ion-button'),
+    ).toBeNull();
+  });
+
   it('puts the GitHub banner and the sandbox offer in one row container', async () => {
     const fixture = await createPage(
       'github.com',
@@ -1363,37 +1377,10 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     expect(doubles.logError).not.toHaveBeenCalled();
   });
 
-  it('moves Data access to the database rows of a DataTug Cloud project', async () => {
+  it('has no page-level Data access link: it is Manage access on each database row', async () => {
     const { fixture } = await createSpacePage();
     expect(fixture.nativeElement.querySelector('.data-access-link')).toBeNull();
   });
-
-  it.each([false])(
-    'keeps Data access reachable in the same Space/project for dedicatedSpace=%s',
-    async (dedicatedSpace) => {
-      const { fixture } = await createSpacePage(undefined, {
-        ...summary,
-        dedicatedSpace,
-      });
-      const link = fixture.debugElement.query(By.css('.data-access-link'));
-      expect(link).not.toBeNull();
-      expect(link.nativeElement.textContent).toContain('Data access');
-      const router = TestBed.inject(Router);
-      router.createUrlTree = vi.fn((commands) =>
-        new DefaultUrlSerializer().parse(String(commands[0])),
-      );
-      link.nativeElement.click();
-      expect(
-        String(vi.mocked(router.navigateByUrl).mock.calls.at(-1)?.[0]),
-      ).toBe('/space/space-1/store/firestore/project/proj-1/access');
-      expect(
-        fixture.nativeElement.querySelector('ion-segment.overview-tabs'),
-      ).not.toBeNull();
-      expect(
-        fixture.nativeElement.querySelectorAll('.data-access-link'),
-      ).toHaveLength(1);
-    },
-  );
 
   it("hands the Databases tab's first database to the intro panel, for this project only", async () => {
     const { fixture } = await createSpacePage();

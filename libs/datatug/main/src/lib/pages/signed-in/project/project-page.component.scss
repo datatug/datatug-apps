@@ -136,9 +136,13 @@
   align-items: center;
   gap: 4px 8px;
   margin: 8px 16px 12px;
+}
 
-  // The graph actions pad themselves for the pages where they stand alone.
-  sneat-datatug-graph-actions ::ng-deep section {
+// Pads itself for the pages where it stands alone; here it is empty until a graph is opened from the ⋯ menu.
+.overview-graph {
+  margin-inline: 16px;
+
+  ::ng-deep section {
     padding: 0;
   }
 }

@@ -12,7 +12,14 @@ import { ProjectChallengesComponent } from '../../../challenges/project-challeng
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
-import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  OnDestroy,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { merge, race, Subject, of, Observable } from 'rxjs';
 import { catchError, shareReplay, switchMap, takeUntil } from 'rxjs/operators';
@@ -21,6 +28,7 @@ import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IRecord } from '@sneat/data';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
+  ActionSheetController,
   IonBackButton,
   IonBadge,
   IonButton,
@@ -110,6 +118,7 @@ import { ListCardComponent } from '../../../components/list-card/list-card.compo
 import { matchesListFilter } from '../../../components/list-card/list-filter';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { CloudProjectActionsComponent } from '../../../project/cloud-project-actions.component';
+import { ProjectMenuAction } from '../../../project/project-menu-action';
 import { ProjectQuickSearchBoxComponent } from '../../../quick-search/project-quick-search-box.component';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { GitHubReauthorizationBannerComponent } from '../../../project/new-project/github-reauthorization-banner.component';
@@ -310,6 +319,31 @@ export class ProjectPageComponent
     this.searchInHeader.set(event.matches);
   /** Quick Search sits in the page header on wide screens and is the first row of the page on narrow ones. */
   protected readonly searchInHeader = signal(this.wideQuery.matches);
+  private readonly graphActions = viewChild(GraphActionsComponent);
+  private readonly localActions = viewChild(LocalProjectActionsComponent);
+  private readonly cloudActions = viewChild(CloudProjectActionsComponent);
+  private readonly actionSheets = inject(ActionSheetController);
+  /** Added to whichever ⋯ menu the project gets. */
+  protected readonly menuActions = computed(
+    (): readonly ProjectMenuAction[] => [
+      {
+        text: 'Open project graph in CodeGrapher',
+        handler: () => void this.graphActions()?.open(),
+      },
+    ],
+  );
+  protected readonly projectMenuShown = computed(
+    () =>
+      !!this.localActions()?.available() ||
+      !!this.cloudActions()?.showActions(),
+  );
+  protected async openMoreActions(): Promise<void> {
+    const sheet = await this.actionSheets.create({
+      header: this.projectTitle(),
+      buttons: [...this.menuActions(), { text: 'Cancel', role: 'cancel' }],
+    });
+    await sheet.present();
+  }
   /** The overview Quick Search text; cleared when the project changes. */
   readonly quickSearchQuery = signal('');
 
