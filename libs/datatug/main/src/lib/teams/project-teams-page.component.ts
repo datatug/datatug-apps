@@ -4,6 +4,7 @@ import {
   OnDestroy,
   inject,
   signal,
+  computed,
 } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
@@ -90,8 +91,18 @@ interface ProjectTeamsView {
       ><sneat-datatug-page-content>
         <ion-card>
           <ion-item-divider color="light"
-            ><ion-label>Teams</ion-label></ion-item-divider
-          >
+            ><ion-label>Project teams</ion-label>
+            @if (view().status === 'ready') {
+              <ion-button
+                slot="end"
+                fill="clear"
+                aria-label="Add team"
+                [disabled]="choosingTeam() || eligibleTeams().length === 0"
+                (click)="choosingTeam.set(true)"
+                >Add team</ion-button
+              >
+            }
+          </ion-item-divider>
           @switch (view().status) {
             @case ('loading') {
               <ion-card-content
@@ -126,14 +137,11 @@ interface ProjectTeamsView {
                 it.</ion-card-content
               >
               <ion-list>
-                @for (team of view().teams; track team.id) {
+                @for (team of linkedTeams(); track team.id) {
                   <ion-item>
                     <ion-label class="ion-text-wrap"
                       ><a [routerLink]="['/team', team.id]">{{ team.title }}</a>
-                      <p>
-                        {{ team.type }} ·
-                        {{ isLinked(team.id) ? 'Linked' : 'Not linked' }}
-                      </p>
+                      <p>{{ team.type }} · Linked</p>
                       @if (saveErrors()[team.id]) {
                         <p role="alert">{{ saveErrors()[team.id] }}</p>
                       }
@@ -143,37 +151,70 @@ interface ProjectTeamsView {
                         slot="end"
                         fill="outline"
                         [disabled]="!!pending()[team.id]"
-                        [attr.aria-label]="
-                          (isLinked(team.id) ? 'Remove from ' : 'Link to ') +
-                          team.title
-                        "
-                        (click)="setLinked(team.id, !isLinked(team.id))"
+                        [attr.aria-label]="'Remove from ' + team.title"
+                        (click)="setLinked(team.id, false)"
                       >
                         @if (pending()[team.id]) {
                           <ion-spinner name="lines-small" />
                         }
-                        {{
-                          saveErrors()[team.id]
-                            ? 'Retry'
-                            : isLinked(team.id)
-                              ? 'Remove'
-                              : 'Link'
-                        }}
+                        {{ saveErrors()[team.id] ? 'Retry' : 'Remove' }}
                       </ion-button>
                     } @else {
-                      <ion-note slot="end">{{
-                        isLinked(team.id) ? 'Linked' : 'Team admin only'
-                      }}</ion-note>
+                      <ion-note slot="end">{{ 'Linked' }}</ion-note>
                     }
                   </ion-item>
                 } @empty {
                   <ion-item
                     ><ion-label class="ion-text-wrap"
-                      >You do not belong to any business teams yet.</ion-label
+                      >No teams are linked to this project yet.</ion-label
                     ></ion-item
                   >
                 }
               </ion-list>
+              @if (choosingTeam()) {
+                <ion-item-divider color="light"
+                  ><ion-label>Choose a team</ion-label>
+                  <ion-button
+                    slot="end"
+                    fill="clear"
+                    aria-label="Cancel adding team"
+                    [disabled]="hasPending()"
+                    (click)="choosingTeam.set(false)"
+                    >Cancel</ion-button
+                  >
+                </ion-item-divider>
+                <ion-list aria-label="Available teams">
+                  @for (team of eligibleTeams(); track team.id) {
+                    <ion-item>
+                      <ion-label class="ion-text-wrap"
+                        >{{ team.title }}
+                        <p>{{ team.type }}</p>
+                        @if (saveErrors()[team.id]) {
+                          <p role="alert">{{ saveErrors()[team.id] }}</p>
+                        }
+                      </ion-label>
+                      <ion-button
+                        slot="end"
+                        fill="outline"
+                        [disabled]="hasPending()"
+                        [attr.aria-label]="'Add ' + team.title"
+                        (click)="setLinked(team.id, true)"
+                      >
+                        @if (pending()[team.id]) {
+                          <ion-spinner name="lines-small" />
+                        }
+                        {{ saveErrors()[team.id] ? 'Retry' : 'Add' }}
+                      </ion-button>
+                    </ion-item>
+                  } @empty {
+                    <ion-item
+                      ><ion-label
+                        >No more teams are available to add.</ion-label
+                      ></ion-item
+                    >
+                  }
+                </ion-list>
+              }
               <ion-card-content
                 ><ion-button fill="clear" routerLink="/teams"
                   >All your teams</ion-button
@@ -198,6 +239,19 @@ export class ProjectTeamsPageComponent implements OnDestroy {
   protected readonly pending = signal<Readonly<Record<string, boolean>>>({});
   protected readonly saveErrors = signal<Readonly<Record<string, string>>>({});
   protected readonly view = signal<ProjectTeamsView>({ status: 'loading' });
+  protected readonly choosingTeam = signal(false);
+  protected readonly linkedTeams = computed(
+    () => this.view().teams?.filter((team) => this.isLinked(team.id)) ?? [],
+  );
+  protected readonly eligibleTeams = computed(
+    () =>
+      this.view().teams?.filter(
+        (team) => !this.isLinked(team.id) && this.canManage(team.id),
+      ) ?? [],
+  );
+  protected readonly hasPending = computed(() =>
+    Object.values(this.pending()).some(Boolean),
+  );
 
   constructor() {
     combineLatest([
@@ -209,6 +263,7 @@ export class ProjectTeamsPageComponent implements OnDestroy {
         tap(() => {
           this.generation++;
           this.contextChanged.next();
+          this.choosingTeam.set(false);
           this.pending.set({});
           this.saveErrors.set({});
         }),
@@ -273,6 +328,7 @@ export class ProjectTeamsPageComponent implements OnDestroy {
             }));
             return;
           }
+          if (linked) this.choosingTeam.set(false);
           this.view.update((current) => ({
             ...current,
             teamIDs: linked

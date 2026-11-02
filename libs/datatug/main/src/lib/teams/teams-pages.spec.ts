@@ -186,6 +186,16 @@ describe('Teams pages', () => {
     expect(teamProjects).not.toHaveBeenCalled();
     expect(fixture.nativeElement.textContent).toContain('unavailable');
   });
+  function renderedText(root: Element | ShadowRoot): string {
+    return (
+      (root.textContent ?? '') +
+      Array.from(root.querySelectorAll('*'))
+        .map((element) =>
+          element.shadowRoot ? renderedText(element.shadowRoot) : '',
+        )
+        .join('')
+    );
+  }
   function action(root: HTMLElement, label: string): HTMLElement {
     const button = Array.from(
       root.querySelectorAll<HTMLElement>('ion-button'),
@@ -211,15 +221,19 @@ describe('Teams pages', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const root = fixture.nativeElement as HTMLElement;
-    action(root, 'Link to Analytics').click();
+    action(root, 'Add team').click();
     await fixture.whenStable();
-    action(root, 'Link to Business').click();
+    action(root, 'Add Analytics').click();
+    await fixture.whenStable();
+    action(root, 'Add team').click();
+    await fixture.whenStable();
+    action(root, 'Add Business').click();
     await fixture.whenStable();
     expect(action(root, 'Remove from Analytics')).toBeTruthy();
     expect(action(root, 'Remove from Business')).toBeTruthy();
     action(root, 'Remove from Analytics').click();
     await fixture.whenStable();
-    expect(action(root, 'Link to Analytics')).toBeTruthy();
+    expect(root.querySelector('a[href="/team/a"]')).toBeNull();
     expect(action(root, 'Remove from Business')).toBeTruthy();
     expect(setProjectTeam.mock.calls).toEqual([
       [
@@ -241,7 +255,64 @@ describe('Teams pages', () => {
         false,
       ],
     ]);
-    expect(root.textContent).toContain('does not change who can access');
+    expect(renderedText(root)).toContain('does not change who can access');
+  });
+
+  it('hides unlinked memberships until Add team and offers only manageable teams; Cancel writes nothing', async () => {
+    const loaded = new Subject<{
+      teamIDs: string[];
+      manageableTeamIDs: string[];
+    }>();
+    projectTeams.mockReturnValueOnce(loaded);
+    const fixture = TestBed.createComponent(ProjectTeamsPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    loaded.next({ teamIDs: ['b'], manageableTeamIDs: ['a'] });
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(renderedText(root)).toContain('Business');
+    expect(renderedText(root)).not.toContain('Analytics');
+    action(root, 'Add team').click();
+    await fixture.whenStable();
+    expect(action(root, 'Add Analytics')).toBeTruthy();
+    expect(
+      root.querySelector('ion-list[aria-label="Available teams"]')?.textContent,
+    ).not.toContain('Business');
+    expect(renderedText(root)).not.toContain('Household');
+    action(root, 'Cancel adding team').click();
+    await fixture.whenStable();
+    expect(renderedText(root)).not.toContain('Analytics');
+    expect(setProjectTeam).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed add in the chooser for retry and closes it only after success', async () => {
+    const loaded = new Subject<{
+      teamIDs: string[];
+      manageableTeamIDs: string[];
+    }>();
+    projectTeams.mockReturnValueOnce(loaded);
+    const failed = new Subject<{ teamID: string; linked: boolean }>();
+    setProjectTeam
+      .mockReturnValueOnce(failed)
+      .mockReturnValueOnce(of({ teamID: 'a', linked: true }));
+    const fixture = TestBed.createComponent(ProjectTeamsPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    loaded.next({ teamIDs: [], manageableTeamIDs: ['a'] });
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(renderedText(root)).toContain('No teams are linked');
+    action(root, 'Add team').click();
+    await fixture.whenStable();
+    action(root, 'Add Analytics').click();
+    failed.error(new Error('denied'));
+    await fixture.whenStable();
+    expect(renderedText(root)).toContain('Choose a team');
+    expect(renderedText(root)).toContain('could not be saved');
+    action(root, 'Add Analytics').click();
+    await fixture.whenStable();
+    expect(renderedText(root)).not.toContain('Choose a team');
+    expect(action(root, 'Remove from Analytics')).toBeTruthy();
   });
 
   it('keeps the linked state after a denied save, disables duplicate requests and retries', async () => {
@@ -262,11 +333,11 @@ describe('Teams pages', () => {
     denied.error(new Error('denied'));
     await fixture.whenStable();
     expect(action(root, 'Remove from Analytics')).toBeTruthy();
-    expect(root.textContent).toContain('could not be saved');
+    expect(renderedText(root)).toContain('could not be saved');
     action(root, 'Remove from Analytics').click();
     await fixture.whenStable();
-    expect(action(root, 'Link to Analytics')).toBeTruthy();
-    expect(root.textContent).not.toContain('could not be saved');
+    expect(root.querySelector('a[href="/team/a"]')).toBeNull();
+    expect(renderedText(root)).not.toContain('could not be saved');
   });
 
   it.each(['signout', 'pending', 'account', 'project'])(
@@ -281,7 +352,9 @@ describe('Teams pages', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       const root = fixture.nativeElement as HTMLElement;
-      action(root, 'Link to Analytics').click();
+      action(root, 'Add team').click();
+      await fixture.whenStable();
+      action(root, 'Add Analytics').click();
       if (mode === 'signout')
         user.next({
           status: 'notAuthenticated',
@@ -306,7 +379,7 @@ describe('Teams pages', () => {
       old.next({ teamID: 'a', linked: true });
       old.error(new Error('old failure'));
       await fixture.whenStable();
-      expect(root.textContent).not.toContain('could not be saved');
+      expect(renderedText(root)).not.toContain('could not be saved');
       expect(
         root.querySelector('[aria-label="Remove from Analytics"]'),
       ).toBeNull();

@@ -140,20 +140,32 @@ test('organizes a project into two business teams without changing project ident
       'Organizing a project here does not change who can access it.',
     ),
   ).toBeVisible();
+  await expect(projectPage.getByText('Analytics', { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(projectPage.getByText('Company', { exact: true })).toHaveCount(
+    0,
+  );
   await projectPage
-    .getByRole('button', { name: 'Link to Analytics', exact: true })
+    .getByRole('button', { name: 'Add team', exact: true })
+    .click();
+  await projectPage
+    .getByRole('button', { name: 'Add Analytics', exact: true })
     .click();
   await expect(projectPage.getByRole('alert')).toContainText(
     'could not be saved',
   );
   await expect(
-    projectPage.getByRole('button', { name: 'Link to Analytics', exact: true }),
+    projectPage.getByRole('button', { name: 'Add Analytics', exact: true }),
   ).toBeVisible();
   await projectPage
-    .getByRole('button', { name: 'Link to Analytics', exact: true })
+    .getByRole('button', { name: 'Add Analytics', exact: true })
     .click();
   await projectPage
-    .getByRole('button', { name: 'Link to Company', exact: true })
+    .getByRole('button', { name: 'Add team', exact: true })
+    .click();
+  await projectPage
+    .getByRole('button', { name: 'Add Company', exact: true })
     .click();
   await expect(
     projectPage.getByRole('button', {
