@@ -25,7 +25,7 @@ const STATES: [LinkProblem, string, string][] = [
     'You do not have permission to read this view.',
     'Ask the person who manages this agent to review your access',
   ],
-  ['link-expired', 'expired or was already used', 'fresh link'],
+  ['link-expired', 'needs a fresh link from this agent', 'fresh link'],
   ['project-not-found', 'no project demo', 'datatug daemon start'],
   [
     'database-not-found',

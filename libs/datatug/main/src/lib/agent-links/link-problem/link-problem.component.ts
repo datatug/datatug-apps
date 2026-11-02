@@ -77,10 +77,8 @@ export function linkProblemText(
       };
     case 'link-expired':
       return {
-        title: 'This link has expired or was already used.',
-        hints: [
-          'Press Check again on the card in Claude Code for a fresh link.',
-        ],
+        title: 'Your connection needs a fresh link from this agent.',
+        hints: ['Open a fresh link from the running agent to reconnect.'],
       };
     case 'project-not-found':
       return {

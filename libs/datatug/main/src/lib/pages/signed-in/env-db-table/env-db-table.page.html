@@ -25,15 +25,7 @@
     </ion-header>
 
     <ion-content>
-      @if (tableReadProblem(); as problem) {
-      <sneat-datatug-link-problem
-        [problem]="problem"
-        [tableRef]="tableRef()"
-        (checkAgain)="retryTableRead()"
-      />
-      } @else if (tableReadLoading()) {
-      <ion-item role="status"><ion-label>Loading records…</ion-label></ion-item>
-      } @else { @if (sessionContextNotice()) {
+      @if (sessionContextNotice()) {
       <ion-item color="warning" role="status"
         ><ion-label>{{ sessionContextNotice() }}</ion-label>@if
         (!sessionViewAll()) {
@@ -47,7 +39,7 @@
         class="sql-editor ion-margin ion-no-padding"
         style="min-height: 0"
       >
-        <sneat-datatug-sql [sql]="sql" [readonly]="true" />
+        <sneat-datatug-sql [sql]="sql()" [readonly]="true" />
         <ion-buttons slot="end" class="ion-no-margin">
           <ion-button color="medium">Columns</ion-button>
           <ion-button color="medium">Group</ion-button>
@@ -201,8 +193,16 @@
           <ion-card-title>Stored procedures</ion-card-title>
         </ion-card-header>
       </ion-card>
-      }
-
+      } @if (tab === 'grid' || tab === 'record') { @if (tableReadProblem(); as
+      problem) {
+      <sneat-datatug-link-problem
+        [problem]="problem"
+        [tableRef]="tableRef()"
+        (checkAgain)="retryTableRead()"
+      />
+      } @else if (tableReadLoading()) {
+      <ion-item role="status"><ion-label>Loading records…</ion-label></ion-item>
+      } @else {
       <ion-card [style]="{display: tab === 'grid' ? 'block' : 'none'}">
         @if (groupByFks?.length) {
         <ion-item>
@@ -332,7 +332,7 @@
         <p>No known references.</p>
         } }
       </div>
-      }
+      } }
     </ion-content>
   </div>
   @if (paneOpen() && !contextSessionId) {

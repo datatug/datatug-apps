@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
   Injector,
@@ -258,7 +259,7 @@ export class EnvDbTablePageComponent implements OnDestroy {
     index: number;
     data?: Record<string, unknown>;
   };
-  public sql = 'select * from';
+  readonly sql = signal('select * from');
 
   public step = 'initial';
   public recordset?: ISelectResponse;
@@ -279,6 +280,8 @@ export class EnvDbTablePageComponent implements OnDestroy {
   readonly tableReadLoading = signal(false);
   private tableRead?: Subscription;
   private tableReadGeneration = 0;
+  private semanticRead?: Subscription;
+  private semanticReadGeneration = 0;
   private readonly destroyed = new Subject<void>();
 
   constructor() {
@@ -357,6 +360,7 @@ export class EnvDbTablePageComponent implements OnDestroy {
           next: (currentTable) => {
             try {
               this.resetTableRead();
+              this.resetSemanticRead();
               this.table = currentTable;
               if (!currentTable) {
                 return;
@@ -364,8 +368,8 @@ export class EnvDbTablePageComponent implements OnDestroy {
               this.groupByFks = currentTable.meta?.foreignKeys?.filter(
                 (fk) => fk.columns.length === 1,
               );
-              this.sql = `select *
-from ${this.tableFromClause(currentTable)}`;
+              this.sql.set(`select *
+from ${this.tableFromClause(currentTable)}`);
               // this.codemirrorComponent?.codeMirror?.refresh();
               // Row fetch and the initial grid scaffold only ever need the
               // table's schema+name, never gated on `currentTable.meta`.
@@ -405,6 +409,7 @@ from ${this.tableFromClause(currentTable)}`;
 
   ngOnDestroy(): void {
     this.resetTableRead();
+    this.resetSemanticRead();
     this.destroyed.next();
     this.destroyed.complete();
   }
@@ -469,13 +474,44 @@ from ${this.tableFromClause(currentTable)}`;
     }));
   }
 
-  // REQ:semantic-markers-in-grid, REQ:context-basket (INTEGRATION.md §2-3).
+  private resetSemanticRead(): number {
+    this.semanticRead?.unsubscribe();
+    this.semanticRead = undefined;
+    this.semanticColumns.set([]);
+    return ++this.semanticReadGeneration;
+  }
+
+  private semanticScopeKey(): string {
+    return JSON.stringify([
+      this.project?.ref.storeId,
+      this.project?.ref.projectId,
+      this.envId,
+      this.dbId,
+      this.table?.schema,
+      this.table?.name,
+    ]);
+  }
+
+  private semanticReadCurrent(
+    generation: number,
+    scope: string,
+    context?: string,
+  ): boolean {
+    return (
+      generation === this.semanticReadGeneration &&
+      scope === this.semanticScopeKey() &&
+      (!context || context === this.agentContext.securityContextId())
+    );
+  }
+
+  // Semantic metadata has its own lifetime: a row refusal/retry must not cancel a fresh schema read.
   private loadSemanticColumns(collection: string): void {
+    const generation = this.resetSemanticRead();
     const projectId = this.project?.ref.projectId;
     const environment = this.envId;
-    if (!projectId || !environment) {
-      return;
-    }
+    if (!projectId || !environment) return;
+    const scope = this.semanticScopeKey();
+    this.semanticRead = new Subscription();
     const securityContextId = this.agentContext.securityContextId();
     if (securityContextId) {
       this.fetchSemanticColumns(
@@ -483,38 +519,32 @@ from ${this.tableFromClause(currentTable)}`;
         environment,
         securityContextId,
         collection,
+        generation,
+        scope,
       );
       return;
     }
-    // `securityContextId` (the Task 15 scope gate every Scope-bearing call
-    // must carry) resolves asynchronously from `GET /agent-info`
-    // (AgentContextService), independently of — and, in practice, often
-    // later than — this table-load path. A single synchronous read here
-    // raced it and lost every time in production: `GET
-    // /datatug/semantic/columns` was never requested at all (confirmed
-    // live), even though `/datatug/agent-info` always eventually resolved a
-    // few requests later. Nothing re-triggered this call once the context
-    // became available, so `semanticColumns` stayed empty forever,
-    // `onGridRowClick` never found a mapping, and
-    // `sneat-datatug-context-panel` never opened (journey J2/J3, lane S90).
-    // `toObservable()` never emits synchronously even when the signal
-    // already has a value (it always defers at least one microtask via its
-    // own `effect()`), so this fallback path is deliberately only reached
-    // when the fast, synchronous check above found nothing yet — taking it
-    // unconditionally would add a needless async delay to the common case
-    // (and silently break every caller that reads `semanticColumns()`
-    // synchronously right after construction, as this file's own earlier
-    // tests do).
-    toObservable(this.agentContext.securityContextId, {
-      injector: this.injector,
-    })
-      .pipe(
-        filter((id): id is string => !!id),
-        first(),
-      )
-      .subscribe((id) =>
-        this.fetchSemanticColumns(projectId, environment, id, collection),
-      );
+    // A cold agent context may resolve later. Cancel this wait when its table changes.
+    this.semanticRead.add(
+      toObservable(this.agentContext.securityContextId, {
+        injector: this.injector,
+      })
+        .pipe(
+          filter((id): id is string => !!id),
+          first(),
+        )
+        .subscribe((id) => {
+          if (this.semanticReadCurrent(generation, scope))
+            this.fetchSemanticColumns(
+              projectId,
+              environment,
+              id,
+              collection,
+              generation,
+              scope,
+            );
+        }),
+    );
   }
 
   private fetchSemanticColumns(
@@ -522,27 +552,36 @@ from ${this.tableFromClause(currentTable)}`;
     environment: string,
     securityContextId: string,
     collection: string,
+    generation: number,
+    scope: string,
   ): void {
-    this.semanticApi
-      .getSemanticColumns({
-        project: projectId,
-        environment,
-        securityContextId,
-        // ASSUMPTION (S9b): "source" is this page's db catalog id (the same value
-        // already passed to AgentService.select's `db` param above) — the closest
-        // identifier this page has on hand.
-        source: this.dbId || '',
-        collection,
-      })
-      .pipe(first())
-      .subscribe({
-        next: (response) => {
-          this.semanticColumns.set(response.columns);
-          this.refreshColumnMarkers();
-        },
-        error: (err) =>
-          this.errorLogger.logError(err, 'Failed to load semantic columns'),
-      });
+    if (!this.semanticReadCurrent(generation, scope, securityContextId)) return;
+    this.semanticRead?.add(
+      this.semanticApi
+        .getSemanticColumns({
+          project: projectId,
+          environment,
+          securityContextId,
+          source: this.dbId || '',
+          collection,
+        })
+        .pipe(first())
+        .subscribe({
+          next: (response) => {
+            if (!this.semanticReadCurrent(generation, scope, securityContextId))
+              return;
+            this.semanticColumns.set(response.columns);
+            this.refreshColumnMarkers();
+          },
+          error: () => {
+            if (this.semanticReadCurrent(generation, scope, securityContextId))
+              this.errorLogger.logError(
+                new Error('Semantic metadata read failed'),
+                'Failed to load semantic columns',
+              );
+          },
+        }),
+    );
   }
 
   /** Re-derives every column's `title` from its clean `colName` base plus the
@@ -826,7 +865,13 @@ from ${this.tableFromClause(currentTable)}`;
       if (generation !== this.tableReadGeneration) return;
       // Reset again on refusal so no old row, selection or card panel survives the failed read.
       this.resetTableRead();
-      this.tableReadProblem.set(classifyAgentError(err));
+      const problem = classifyAgentError(err);
+      this.tableReadProblem.set(problem);
+      if (!(err instanceof HttpErrorResponse))
+        this.errorLogger.logError(
+          new Error(`Table read failed (${problem})`),
+          'Failed to read table',
+        );
     };
     try {
       this.step = 'loadData';
