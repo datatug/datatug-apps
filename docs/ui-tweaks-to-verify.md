@@ -1,0 +1,27 @@
+# UI tweaks to verify (home and project overview)
+
+Temporary checklist for the `ui-tweaks-home-overview` branch; delete it before landing. Nothing here has been seen in a browser yet.
+
+## /home
+
+- [ ] DataTug.app in the header goes to `/`. No code change: all three brand links already had `routerLink="/"`, and `/` redirects to `/home`, so a click on /home looks like nothing happened.
+- [ ] My projects and Project stores headers are bold and use the standard `ion-item-divider`; the Incident card header has the same weight.
+- [ ] Theme switcher is three icons with no label, in the header at 992px and wider.
+- [ ] Below 992px the icon-only switcher stays in the footer, because the header there comes from the app shell.
+- [ ] Terminal and AI Agents cards show a short "Explore ↗" link on the right of the header; screen readers still get the full link name.
+- [ ] Terminal card lists CLI (shell commands), TUI and Project files validator, all marked Available.
+
+## Project overview
+
+- [ ] One wrapping row holds the Store and Branch badges, Share, Data access, Public data lookup and the CodeGrapher button; none takes a whole line.
+- [ ] Share is no longer pinned to the right edge.
+- [ ] CodeGrapher's follow-up content (Download, messages, publish form) still lays out properly in that row after opening a graph.
+- [ ] Space badge is gone; the Access badge sits beside the title in the header. Check a long title on a phone.
+- [ ] Boards/Queries/Meanings/Databases tabs sit on the page background, outside the card.
+- [ ] Suggest an improvement is a card with text and a button at the very bottom of the page.
+- [ ] Also visit the other pages that use the CodeGrapher button: their padding should be unchanged.
+
+## Side menu
+
+- [ ] "Powered by DALgo" is gone from the side menu. The home footer badge stays.
+- [ ] "Plans and pricing" is gone, including the `?checkout=test` link handling that only it used.

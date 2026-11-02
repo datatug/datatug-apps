@@ -256,7 +256,7 @@ describe('DatatugMenuComponent', () => {
       expect(peek(c).isHomePage()).toBe(false);
     });
 
-    it('hides the store-selector card, the version card and the DALgo credit on /home', () => {
+    it('hides the store-selector card and the version card on /home', () => {
       const fixture = createComponent('/home');
       fixture.detectChanges();
       expect(
@@ -298,7 +298,7 @@ describe('DatatugMenuComponent', () => {
       ).toBeTruthy();
     });
 
-    it('keeps the version card and the DALgo credit on non-home pages', () => {
+    it('keeps the version card on non-home pages', () => {
       const fixture = createComponent('/login');
       fixture.detectChanges();
       expect(
@@ -306,7 +306,7 @@ describe('DatatugMenuComponent', () => {
       ).toBeTruthy();
       expect(
         fixture.nativeElement.querySelector('[data-testid="powered-by-dalgo"]'),
-      ).toBeTruthy();
+      ).toBeNull();
     });
   });
 
@@ -330,51 +330,6 @@ describe('DatatugMenuComponent', () => {
       expect(
         fixture.nativeElement.querySelector('sneat-app-version'),
       ).toBeTruthy();
-    });
-  });
-
-  describe('Powered by DALgo credit', () => {
-    const credit = (fixture: ComponentFixture<DatatugMenuComponent>) =>
-      fixture.nativeElement.querySelector(
-        '[data-testid="powered-by-dalgo"]',
-      ) as HTMLAnchorElement | null;
-
-    it('links to dalgo.io in a new tab, with the full accessible name, under the datatug profile', () => {
-      const fixture = createComponent('/');
-      fixture.detectChanges();
-      const link = credit(fixture);
-      expect(link).toBeTruthy();
-      expect(link?.getAttribute('href')).toBe('https://dalgo.io');
-      expect(link?.getAttribute('target')).toBe('_blank');
-      expect(link?.getAttribute('rel')).toBe('noopener');
-      expect(link?.getAttribute('aria-label')).toBe(
-        'Powered by DALgo, the database abstraction layer for Go',
-      );
-      expect(link?.textContent).toContain('Powered by DALgo');
-    });
-
-    it('is a standalone attribution line, outside the version card (UX brief §14)', () => {
-      const fixture = createComponent('/');
-      fixture.detectChanges();
-      const version = fixture.nativeElement.querySelector('sneat-app-version');
-      expect(version.closest('ion-card')?.contains(credit(fixture))).toBe(
-        false,
-      );
-    });
-
-    it('is on the login page too', () => {
-      const fixture = createComponent('/login');
-      fixture.detectChanges();
-      expect(credit(fixture)).toBeTruthy();
-    });
-
-    it('reads the declarative showPoweredByDalgo field: absent under incidentius', () => {
-      TestBed.overrideProvider(PRODUCT_PROFILE, {
-        useValue: PRODUCT_PROFILES.incidentius,
-      });
-      const fixture = createComponent('/');
-      fixture.detectChanges();
-      expect(credit(fixture)).toBeNull();
     });
   });
 

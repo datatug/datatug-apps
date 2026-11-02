@@ -12,26 +12,21 @@ import { ProjectChallengesComponent } from '../../../challenges/project-challeng
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
-import {
-  Component,
-  Injector,
-  OnDestroy,
-  computed,
-  inject,
-  signal,
-} from '@angular/core';
+import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { merge, race, Subject, of, Observable } from 'rxjs';
 import { catchError, shareReplay, switchMap, takeUntil } from 'rxjs/operators';
-import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IRecord } from '@sneat/data';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   IonBackButton,
+  IonBadge,
   IonButton,
   IonButtons,
   IonCard,
+  IonCardContent,
   IonChip,
   IonContent,
   IonHeader,
@@ -184,6 +179,8 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     IonTitle,
     IonContent,
     IonCard,
+    IonCardContent,
+    IonBadge,
     IonChip,
     IonSegment,
     IonSegmentButton,
@@ -222,9 +219,6 @@ export class ProjectPageComponent
     Observable<IQueryFolder | null | undefined> | undefined
   >(undefined);
   private readonly navController = inject(NavController);
-  private readonly injector = inject(Injector);
-  /** The title of a Space project's Space, from the signed-in user's `spaces` map; shown in the header. */
-  protected readonly spaceTitle = signal<string | undefined>(undefined);
   /**
    * A DataTug Cloud project in its Space (not a branch or project API view): its Overview has the tab strip, each tab
    * reading through the Space-scoped backend reads (journey REQ space-project-routes-and-overview).
@@ -305,14 +299,12 @@ export class ProjectPageComponent
         ? { label: 'Store', value: this.storeDisplayLabel(ref.storeId) }
         : undefined,
       ref.branch ? { label: 'Branch', value: ref.branch } : undefined,
-      ref.spaceID
-        ? { label: 'Space', value: this.spaceTitle() || ref.spaceID }
-        : undefined,
-      project.brief?.access
-        ? { label: 'Access', value: project.brief.access }
-        : undefined,
     ].filter((value): value is MetaBadge => !!value);
   });
+  /** The project's access level, as a badge beside its title in the header. */
+  protected readonly projectAccess = computed(
+    () => this.project()?.brief?.access,
+  );
   /** The overview Quick Search text; cleared when the project changes. */
   readonly quickSearchQuery = signal('');
 
@@ -491,7 +483,6 @@ export class ProjectPageComponent
       this.boardError.set(false);
       this.boardErrorMessage.set(undefined);
       this.boardFailure.set(undefined);
-      this.spaceTitle.set(undefined);
       // These fixed-asset reads use the complete project ref so branch and
       // connection selectors stay aligned. Shared Space asset shortcuts remain
       // excluded because that API does not expose these asset collections.
@@ -630,20 +621,6 @@ export class ProjectPageComponent
     );
     this.spaceCancel = cancel$;
     this.spaceBoardsRequested = false;
-    const spaceID = ref.spaceID;
-    if (!spaceID) return;
-    try {
-      this.injector
-        .get(SneatUserService)
-        .userState.pipe(takeUntil(cancel$))
-        .subscribe((state) =>
-          this.spaceTitle.set(
-            state?.record?.spaces?.[spaceID]?.title?.trim() || undefined,
-          ),
-        );
-    } catch {
-      // The Space name is a header nicety; the Space id stays in its place.
-    }
   }
 
   /**

@@ -51,7 +51,12 @@ function requiredRead(path: string): Subject<unknown> {
 describe('real cold shared overview route and metadata read', () => {
   let auth: BehaviorSubject<{ status: string; user: { uid: string } | null }>;
   const http = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };
-  const api = { get: vi.fn(), post: vi.fn(), put: vi.fn(), getResponse: vi.fn() };
+  const api = {
+    get: vi.fn(),
+    post: vi.fn(),
+    put: vi.fn(),
+    getResponse: vi.fn(),
+  };
   /** Environment-state answers by Space; the Overview tabs' own reads (boards, queries, catalog) answer empty. */
   let environmentStates: Record<string, Subject<EnvironmentState>> = {};
   let archiveCatalogs: Record<string, Subject<ProjectLifecycleCatalog>> = {};
@@ -196,7 +201,6 @@ describe('real cold shared overview route and metadata read', () => {
     first.next(metadata('First title'));
     await settle(h);
     expect(title(h)).toBe('First title');
-    expect(h.routeNativeElement?.textContent).toContain('Space: S1');
     expect(
       h.routeNativeElement?.querySelector(
         'a[href="/space/S1/store/firestore/project/same/shipping"], ion-item[href="/space/S1/store/firestore/project/same/shipping"]',
@@ -265,7 +269,6 @@ describe('real cold shared overview route and metadata read', () => {
     await settle(h);
     expect(currentEnvironments()).toEqual([]);
     expect(title(h)).toBe('Second title');
-    expect(h.routeNativeElement?.textContent).toContain('Space: S2');
     expect(docMock.mock.calls.map((c) => c[1])).toEqual([
       path('S1'),
       path('S2'),

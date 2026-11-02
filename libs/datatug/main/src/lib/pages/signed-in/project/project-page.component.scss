@@ -66,12 +66,10 @@
   }
 }
 
+// A row of its own above the card it switches, not part of the card.
 .overview-tabs {
-  margin: 8px 16px -8px;
+  margin: 8px 16px 0;
   width: auto;
-  padding: 6px 8px;
-  background: var(--ion-card-background, var(--ion-background-color, #fff));
-  border-radius: 8px 8px 0 0;
 
   // Four tabs stay on one row down to 320px: no upper-casing, tight padding,
   // and a label that clips instead of ellipsising "Databases".
@@ -90,6 +88,7 @@
 }
 
 .project-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   margin: 0;
@@ -98,8 +97,32 @@
   white-space: nowrap;
 }
 
-.project-context-meta {
+.project-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.project-access-badge {
+  flex: none;
+  font-weight: 500;
+}
+
+.overview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   margin: 8px 16px 12px;
+
+  // The graph actions pad themselves for the pages where they stand alone.
+  sneat-datatug-graph-actions ::ng-deep section {
+    padding: 0;
+  }
+}
+
+.overview-feedback p {
+  margin: 0 0 12px;
 }
 .public-data-link {
   margin: 0;

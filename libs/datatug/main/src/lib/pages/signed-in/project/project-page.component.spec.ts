@@ -1558,17 +1558,21 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     expect(fixture.nativeElement.textContent).toContain('Sales dashboard');
   });
 
-  it('names the Space and the project access in the header', async () => {
+  it('shows the project access beside the title and no Space badge', async () => {
     const { fixture } = await createSpacePage();
     const page = fixture.componentInstance as unknown as {
       projectMetadata(): readonly { label: string; value: string }[];
     };
-    expect(page.projectMetadata()).toEqual(
-      expect.arrayContaining([
-        { label: 'Space', value: 'My first project Space' },
-        { label: 'Access', value: 'private' },
-      ]),
+    expect(page.projectMetadata().map((item) => item.label)).not.toContain(
+      'Space',
     );
+    expect(page.projectMetadata().map((item) => item.label)).not.toContain(
+      'Access',
+    );
+    expect(
+      fixture.nativeElement.querySelector('ion-title .project-access-badge')
+        ?.textContent,
+    ).toContain('private');
   });
 
   it('keeps a legacy Space project (no dedicatedSpace mark) on its previous default and reads', async () => {
