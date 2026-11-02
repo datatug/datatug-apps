@@ -348,8 +348,8 @@ importers:
         specifier: 0.1.0
         version: 0.1.0(@dalgo/core@0.8.1)
       '@pgsql/parser':
-        specifier: 1.6.2
-        version: 1.6.2
+        specifier: 1.6.3
+        version: 1.6.3
       '@sentry/angular':
         specifier: 11.10.0
         version: 11.10.0(@angular/common@22.2.4(@angular/core@22.2.4(@angular/compiler@22.2.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.4(@angular/compiler@22.2.4)(rxjs@7.8.2))(@angular/router@22.2.4(@angular/common@22.2.4(@angular/core@22.2.4(@angular/compiler@22.2.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.4(@angular/compiler@22.2.4)(rxjs@7.8.2))(@angular/platform-browser@22.2.4(@angular/animations@22.2.4(@angular/core@22.2.4(@angular/compiler@22.2.4)(rxjs@7.8.2)))(@angular/common@22.2.4(@angular/core@22.2.4(@angular/compiler@22.2.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.4(@angular/compiler@22.2.4)(rxjs@7.8.2)))(rxjs@7.8.2))(rxjs@7.8.2)
@@ -4694,8 +4694,8 @@ packages:
     resolution: {integrity: sha512-C2Xj8FZ0uHWeCXXqX5B4/gVFQmtSkiuOolzAgutjTfseNOHT3pUjljDZsTSxXFGgio54bCzVFqmEOUrIVk8RDA==}
     engines: {node: '>=20.0.0'}
 
-  '@pgsql/parser@1.6.2':
-    resolution: {integrity: sha512-P5JIkF3L2tSQ1zJPTczI7tFXUO9lYhma/+OIpLjRvFFccFwImd5lyEV0Mu6QjyzslS6mBUWJ//0X7in1mItXhQ==}
+  '@pgsql/parser@1.6.3':
+    resolution: {integrity: sha512-c6ufGcrXPdNgnPyKBnesFit3rbBPnyq52kqXHMzEDENrGwWzxBfrEeAW2jnznk27oaRfmVjtLCXCGadO+ahXBA==}
 
   '@phenomnomnominal/tsquery@6.2.0':
     resolution: {integrity: sha512-Vo9nkhfZxDB/sBiqIY3pjDC4mOSyure+AFlEW5hcy/tRE82MqCXjRN4InnVNMldinRt0dLYqg4HAU2XPq5e1LA==}
@@ -16011,7 +16011,7 @@ snapshots:
       tsyringe: 4.10.0
     optional: true
 
-  '@pgsql/parser@1.6.2': {}
+  '@pgsql/parser@1.6.3': {}
 
   '@phenomnomnominal/tsquery@6.2.0(typescript@6.0.3)':
     dependencies:
