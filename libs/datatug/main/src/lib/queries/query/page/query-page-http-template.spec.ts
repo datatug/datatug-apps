@@ -2,8 +2,11 @@ import template from './query-page.component.html?raw';
 
 describe('query page template for HTTP queries', () => {
   it('hides the Run query / parameters card for an HTTP query, unless a selection or context binds its parameters', () => {
-    expect(template).toContain(
-      "@if ((!isTextQueryWorkspace() && queryState.queryType !== 'HTTP') || httpSemanticRun()) {",
+    expect(template.replace(/\s/gu, '')).toContain(
+      "@if ((!isTextQueryWorkspace() && queryState.queryType !== 'HTTP') || httpSemanticRun()) {".replace(
+        /\s/gu,
+        '',
+      ),
     );
   });
 

@@ -20,7 +20,7 @@ import {
   IonPopover,
 } from '@ionic/angular';
 import { ErrorLogger } from '@sneat/core';
-import { DEMO_PROJECT_REF } from '@datatug/project-address';
+import { DEMO_PROJECT_REF, projectUrl } from '@datatug/project-address';
 import { of, Subject } from 'rxjs';
 import { DatatugNavContextService } from '../../services/nav/datatug-nav-context.service';
 import { isReadOnlyDemoProject } from '../../services/project/project-mutation-policy';
@@ -75,7 +75,9 @@ function popupTemplate(): string {
   return template[1].replaceAll('ion-popover', 'sneat-test-popup');
 }
 
-async function harness(copy = true, demo = true) {
+const savedQueryUrl = `${projectUrl(DEMO_PROJECT_REF, ['query', 'q'])}?id=q&editor=text`;
+
+async function harness(copy = true, demo = true, url = savedQueryUrl) {
   const events = new Subject<NavigationStart>();
   const navigate = vi.fn(async () => true);
   const mutations = {
@@ -87,7 +89,7 @@ async function harness(copy = true, demo = true) {
     providers: [
       {
         provide: Router,
-        useValue: { events, url: '/project/demo/query/q', navigate },
+        useValue: { events, url, navigate },
       },
       {
         provide: ErrorLogger,
@@ -173,7 +175,7 @@ it('offers one real Cloud-copy entry and carries the verified source intent befo
     queryParams: {
       store: 'cloud',
       source: JSON.stringify(source),
-      returnUrl: '/project/demo/query/q',
+      returnUrl: savedQueryUrl,
     },
   });
   h.events.next(new NavigationStart(1, '/new-project'));
@@ -258,4 +260,22 @@ it('preserves the default legacy caller labels and mutation handoff', async () =
     DEMO_PROJECT_REF,
     'Edit query',
   );
+});
+
+it('keeps refusing an invalid synthetic query return route', async () => {
+  resolveSource.mockResolvedValueOnce(source);
+  const h = await harness(true, true, '/project/demo/query/q');
+  await h.open();
+  h.fixture.nativeElement
+    .querySelector('[data-testid="project-copy-cloud"]')
+    .click();
+  await h.fixture.whenStable();
+  expect(h.navigate).toHaveBeenCalledWith(['/new-project'], {
+    queryParams: {
+      store: 'cloud',
+      source: JSON.stringify(source),
+      returnUrl: '/',
+    },
+  });
+  expect(h.mutations.allow).not.toHaveBeenCalled();
 });
