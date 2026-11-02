@@ -16,10 +16,11 @@
       </ion-buttons>
     }
     <ion-title>
+      <!-- A full page load: the landing is served on `/`, and the router would redirect `/` back here. -->
       @if (showBrand()) {
         <a
           class="brand-home-link home-header-brand"
-          routerLink="/"
+          href="/"
           [attr.aria-label]="profile.brandName + ' home'"
           >{{ profile.brandName }}</a
         >
@@ -28,7 +29,10 @@
         <span class="home-header-motto">{{ motto() }}</span>
       }
     </ion-title>
-    <ion-buttons slot="end"><sneat-datatug-header-auth /></ion-buttons>
+    <ion-buttons slot="end">
+      <sneat-theme-switcher class="home-header-theme" />
+      <sneat-datatug-header-auth />
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>
 
@@ -77,9 +81,9 @@
     <ion-card-content>
       <div class="incident-copy">
         <p>
-          Set up a private project, then create an Incident first.
-          Start a separate Detective Case when you are ready to investigate. No
-          local agent or purchase is needed.
+          Set up a private project, then create an Incident first. Start a
+          separate Detective Case when you are ready to investigate. No local
+          agent or purchase is needed.
         </p>
         <sneat-datatug-detective-demo-starter destination="incidents" />
       </div>
@@ -94,8 +98,7 @@
     </ion-card-content>
   </ion-card>
   <!--
-  Consolidated footer: one copyright/version row in main content (the sidebar
-  drops its copy on home), with the DALgo credit presented as a trailing badge.
+  Consolidated footer: one copyright/version row in main content, with the DALgo credit presented as a trailing badge.
 -->
   <footer class="home-footer">
     @if (feedback.available()) {
@@ -113,8 +116,8 @@
       >
     }
     <sneat-app-version />
+    <!-- The wide header holds the switcher; the narrow shell header has no room for it, so it stays here below 992px. -->
     <div class="home-theme-row">
-      <span class="home-theme-label">Theme</span>
       <sneat-theme-switcher />
     </div>
     @if (profile.showPoweredByDalgo) {

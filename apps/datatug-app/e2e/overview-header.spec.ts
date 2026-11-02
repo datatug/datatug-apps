@@ -47,8 +47,9 @@ for (const width of [390, 1280]) {
       });
       await expect(fork).toBeVisible();
       const geometry = await title.evaluate((node) => {
-        const headerElement = node.closest('ion-header');
-        if (!headerElement) throw new Error('Expected the project header.');
+        // The toolbar, not ion-header: on narrow screens the header also holds the Quick Search row.
+        const headerElement = node.closest('ion-toolbar');
+        if (!headerElement) throw new Error('Expected the project toolbar.');
         const title = node.getBoundingClientRect(),
           header = headerElement.getBoundingClientRect();
         return {

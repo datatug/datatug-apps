@@ -14,24 +14,27 @@ import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-l
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
 import {
   Component,
-  Injector,
   OnDestroy,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { merge, race, Subject, of, Observable } from 'rxjs';
 import { catchError, shareReplay, switchMap, takeUntil } from 'rxjs/operators';
-import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IRecord } from '@sneat/data';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
+  ActionSheetController,
   IonBackButton,
+  IonBadge,
   IonButton,
   IonButtons,
   IonCard,
+  IonCardContent,
   IonChip,
   IonContent,
   IonHeader,
@@ -115,6 +118,7 @@ import { ListCardComponent } from '../../../components/list-card/list-card.compo
 import { matchesListFilter } from '../../../components/list-card/list-filter';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { CloudProjectActionsComponent } from '../../../project/cloud-project-actions.component';
+import { ProjectMenuAction } from '../../../project/project-menu-action';
 import { ProjectQuickSearchBoxComponent } from '../../../quick-search/project-quick-search-box.component';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { GitHubReauthorizationBannerComponent } from '../../../project/new-project/github-reauthorization-banner.component';
@@ -184,6 +188,8 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     IonTitle,
     IonContent,
     IonCard,
+    IonCardContent,
+    IonBadge,
     IonChip,
     IonSegment,
     IonSegmentButton,
@@ -222,9 +228,6 @@ export class ProjectPageComponent
     Observable<IQueryFolder | null | undefined> | undefined
   >(undefined);
   private readonly navController = inject(NavController);
-  private readonly injector = inject(Injector);
-  /** The title of a Space project's Space, from the signed-in user's `spaces` map; shown in the header. */
-  protected readonly spaceTitle = signal<string | undefined>(undefined);
   /**
    * A DataTug Cloud project in its Space (not a branch or project API view): its Overview has the tab strip, each tab
    * reading through the Space-scoped backend reads (journey REQ space-project-routes-and-overview).
@@ -252,6 +255,13 @@ export class ProjectPageComponent
       ? read.connectionId
       : undefined;
   });
+  /** The Databases tab has answered for this project, with or without a database. */
+  protected readonly firstConnectionKnown = computed(() =>
+    equalProjectRef(
+      this.firstConnectionRead()?.projectRef,
+      this.project()?.ref,
+    ),
+  );
   private spaceBoardsRequested = false;
   private spaceCancel?: Observable<unknown>;
 
@@ -305,14 +315,37 @@ export class ProjectPageComponent
         ? { label: 'Store', value: this.storeDisplayLabel(ref.storeId) }
         : undefined,
       ref.branch ? { label: 'Branch', value: ref.branch } : undefined,
-      ref.spaceID
-        ? { label: 'Space', value: this.spaceTitle() || ref.spaceID }
-        : undefined,
-      project.brief?.access
-        ? { label: 'Access', value: project.brief.access }
-        : undefined,
     ].filter((value): value is MetaBadge => !!value);
   });
+  /** The project's access level, as a badge beside its title in the header. */
+  protected readonly projectAccess = computed(
+    () => this.project()?.brief?.access,
+  );
+  private readonly graphActions = viewChild(GraphActionsComponent);
+  private readonly localActions = viewChild(LocalProjectActionsComponent);
+  private readonly cloudActions = viewChild(CloudProjectActionsComponent);
+  private readonly actionSheets = inject(ActionSheetController);
+  /** Added to whichever ⋯ menu the project gets. */
+  protected readonly menuActions = computed(
+    (): readonly ProjectMenuAction[] => [
+      {
+        text: 'Open project graph in CodeGrapher',
+        handler: () => void this.graphActions()?.open(),
+      },
+    ],
+  );
+  protected readonly projectMenuShown = computed(
+    () =>
+      !!this.localActions()?.available() ||
+      !!this.cloudActions()?.showActions(),
+  );
+  protected async openMoreActions(): Promise<void> {
+    const sheet = await this.actionSheets.create({
+      header: this.projectTitle(),
+      buttons: [...this.menuActions(), { text: 'Cancel', role: 'cancel' }],
+    });
+    await sheet.present();
+  }
   /** The overview Quick Search text; cleared when the project changes. */
   readonly quickSearchQuery = signal('');
 
@@ -491,7 +524,6 @@ export class ProjectPageComponent
       this.boardError.set(false);
       this.boardErrorMessage.set(undefined);
       this.boardFailure.set(undefined);
-      this.spaceTitle.set(undefined);
       // These fixed-asset reads use the complete project ref so branch and
       // connection selectors stay aligned. Shared Space asset shortcuts remain
       // excluded because that API does not expose these asset collections.
@@ -630,20 +662,6 @@ export class ProjectPageComponent
     );
     this.spaceCancel = cancel$;
     this.spaceBoardsRequested = false;
-    const spaceID = ref.spaceID;
-    if (!spaceID) return;
-    try {
-      this.injector
-        .get(SneatUserService)
-        .userState.pipe(takeUntil(cancel$))
-        .subscribe((state) =>
-          this.spaceTitle.set(
-            state?.record?.spaces?.[spaceID]?.title?.trim() || undefined,
-          ),
-        );
-    } catch {
-      // The Space name is a header nicety; the Space id stays in its place.
-    }
   }
 
   /**

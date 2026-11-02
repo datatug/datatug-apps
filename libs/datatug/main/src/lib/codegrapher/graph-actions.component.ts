@@ -36,19 +36,23 @@ export const CODEGRAPHER_ORIGIN = new InjectionToken<string>(
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [IonButton, IonInput, IonTextarea],
   template: ` <section class="ion-padding" aria-label="CodeGrapher graph">
-    <ion-button
-      size="small"
-      fill="outline"
-      [disabled]="busy() || !projectRef()"
-      (click)="open()"
-      >{{
-        busy()
-          ? 'Preparing graph…'
-          : storage()
-            ? 'Open database graph in CodeGrapher'
-            : 'Open project graph in CodeGrapher'
-      }}</ion-button
-    >
+    @if (launcher()) {
+      <ion-button
+        size="small"
+        fill="outline"
+        [disabled]="busy() || !projectRef()"
+        (click)="open()"
+        >{{
+          busy()
+            ? 'Preparing graph…'
+            : storage()
+              ? 'Open database graph in CodeGrapher'
+              : 'Open project graph in CodeGrapher'
+        }}</ion-button
+      >
+    } @else if (busy()) {
+      <p role="status">Preparing graph…</p>
+    }
     @if (graph()) {
       <ion-button size="small" fill="clear" (click)="download()"
         >Download graph snapshot</ion-button
@@ -153,6 +157,8 @@ export const CODEGRAPHER_ORIGIN = new InjectionToken<string>(
 export class GraphActionsComponent {
   readonly projectRef = input<IProjectRef | undefined>();
   readonly storage = input<StorageGraphInput | undefined>();
+  /** False when the page starts `open()` from elsewhere (a menu): only what follows opening the graph shows here. */
+  readonly launcher = input(true);
   readonly graph = signal<DataGraph | undefined>(undefined);
   readonly busy = signal(false);
   readonly error = signal('');

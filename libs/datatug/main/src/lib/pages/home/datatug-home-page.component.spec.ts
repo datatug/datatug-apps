@@ -213,6 +213,13 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
     expect(credit.closest('ion-card')).toBeNull();
   });
 
+  it('links the header brand to the landing with a full page load', () => {
+    const fixture = configure(undefined);
+    const brand = fixture.nativeElement.querySelector('.home-header-brand');
+    expect(brand.getAttribute('href')).toBe('/');
+    expect(brand.hasAttribute('routerLink')).toBe(false);
+  });
+
   it('drops the legacy static sneat-copyright block', () => {
     const fixture = configure(undefined);
     expect(fixture.nativeElement.querySelector('sneat-copyright')).toBeNull();

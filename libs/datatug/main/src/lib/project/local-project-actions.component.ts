@@ -24,6 +24,7 @@ import {
   IonIcon,
 } from '@ionic/angular';
 import { IProjectRef } from '../core/project-context';
+import { ProjectMenuAction } from './project-menu-action';
 import {
   LocalProjectApiService,
   localProjectStoreId,
@@ -52,6 +53,7 @@ import {
 export class LocalProjectActionsComponent {
   readonly projectRef = input<IProjectRef>();
   readonly projectTitle = input('');
+  readonly extraActions = input<readonly ProjectMenuAction[]>([]);
   readonly archived = signal(false);
   readonly available = signal(false);
   readonly busy = signal(false);
@@ -143,6 +145,7 @@ export class LocalProjectActionsComponent {
       subHeader:
         'Archive hides this project from active lists. References, access and execution are preserved. Restore returns it to active lists.',
       buttons: [
+        ...this.extraActions(),
         {
           text: archived ? 'Archive project' : 'Restore project',
           handler: () => {
@@ -184,8 +187,11 @@ export class LocalProjectActionsComponent {
       .pipe(
         // A replay acknowledges its historical command. Current registry state
         // decides the badge if another tab has since restored the project.
-        switchMap(() => generation === this.generation && scope === this.scope()
-          ? this.injector.get(LocalProjectApiService).registry(ref.storeId) : EMPTY),
+        switchMap(() =>
+          generation === this.generation && scope === this.scope()
+            ? this.injector.get(LocalProjectApiService).registry(ref.storeId)
+            : EMPTY,
+        ),
         map((registry) => {
           const project = registry.projects.find(
             (item) => item.id === ref.projectId,

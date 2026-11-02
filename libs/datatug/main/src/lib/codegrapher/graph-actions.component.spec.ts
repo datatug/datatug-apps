@@ -52,6 +52,14 @@ afterEach(() => {
   TestBed.resetTestingModule();
 });
 describe('graph launch lifecycle', () => {
+  it('leaves the launch button to the page when launcher is false', async () => {
+    const { fx } = await harness(() => Promise.resolve(undefined));
+    expect(fx.nativeElement.querySelector('ion-button')).not.toBeNull();
+    fx.componentRef.setInput('launcher', false);
+    fx.detectChanges();
+    expect(fx.nativeElement.querySelector('ion-button')).toBeNull();
+  });
+
   it('retains a downloadable snapshot when the browser blocks the popup', async () => {
     const { fx } = await harness(async () => parseDataGraph(fixture));
     vi.spyOn(window, 'open').mockReturnValue(null);
@@ -188,7 +196,12 @@ it.each([true, false])(
     const { fx, navigation } = await harness(project, privateRef);
     navigation.next({
       ref: privateRef,
-      summary: { id: 'project', title: 'Project', access: 'protected', dedicatedSpace },
+      summary: {
+        id: 'project',
+        title: 'Project',
+        access: 'protected',
+        dedicatedSpace,
+      },
     });
     await fx.whenStable();
     vi.spyOn(window, 'open').mockReturnValue(null);

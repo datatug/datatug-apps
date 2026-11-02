@@ -41,6 +41,8 @@ interface DatabaseRow {
   readonly title: string;
   readonly detail: string;
   readonly href: string;
+  /** The Data access page; the row's connection is passed as its `connectionId` query parameter. */
+  readonly accessHref: string;
 }
 
 function databaseRow(
@@ -62,6 +64,7 @@ function databaseRow(
       .filter(Boolean)
       .join(' · '),
     href: projectPageHref(ref, ['browser-db', id]),
+    accessHref: projectPageHref(ref, 'access'),
   };
 }
 
@@ -127,6 +130,17 @@ function databaseRow(
                   <p>{{ row.detail }}</p>
                 }
               </ion-label>
+              <!-- The row itself opens the tables, so this click must not reach it. -->
+              <ion-button
+                slot="end"
+                size="small"
+                fill="clear"
+                [attr.data-testid]="'manage-access-' + row.id"
+                [routerLink]="row.accessHref"
+                [queryParams]="{ connectionId: row.id }"
+                (click)="$event.stopPropagation()"
+                >Manage access</ion-button
+              >
             </ion-item>
           } @empty {
             <ion-item lines="none" data-testid="databases-empty">
@@ -197,7 +211,7 @@ export class SpaceProjectDatabasesComponent {
       next: (catalog) => {
         if (!equalProjectRef(ref, this.projectRef())) return;
         const rows = catalog.connections
-          .filter(connection => !connection.archived)
+          .filter((connection) => !connection.archived)
           .map((connection) => databaseRow(ref, connection))
           .filter((row): row is DatabaseRow => !!row);
         this.rows.set(rows);

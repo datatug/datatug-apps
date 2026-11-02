@@ -1,9 +1,28 @@
+// A row under the toolbar on narrow screens, over the middle of the toolbar on wide ones (the title gives way, see
+// .project-title-row). One element at every width, so resizing keeps its focus and open suggestions.
 .overview-quick-search {
   display: block;
-  margin: 16px;
-  // The suggestions panel floats over the cards below it.
   position: relative;
-  z-index: 10;
+  z-index: 11;
+  padding: 8px 16px;
+  background: var(--ion-color-light);
+
+  @media (min-width: 992px) {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: min(30%, 28rem);
+    padding: 0;
+    background: none;
+    transform: translate(-50%, -50%);
+
+    ::ng-deep .field {
+      min-height: 36px;
+    }
+    ::ng-deep input {
+      padding-block: 6px;
+    }
+  }
 }
 
 .overview-source-entries {
@@ -66,12 +85,10 @@
   }
 }
 
+// A row of its own above the card it switches, not part of the card.
 .overview-tabs {
-  margin: 8px 16px -8px;
+  margin: 8px 16px 0;
   width: auto;
-  padding: 6px 8px;
-  background: var(--ion-card-background, var(--ion-background-color, #fff));
-  border-radius: 8px 8px 0 0;
 
   // Four tabs stay on one row down to 320px: no upper-casing, tight padding,
   // and a label that clips instead of ellipsising "Databases".
@@ -90,6 +107,7 @@
 }
 
 .project-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   margin: 0;
@@ -98,8 +116,73 @@
   white-space: nowrap;
 }
 
-.project-context-meta {
+.project-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+
+  @media (min-width: 992px) {
+    max-width: 28%;
+  }
+}
+@media (min-width: 992px) {
+  .project-toolbar sneat-datatug-business-clock {
+    display: block;
+    max-width: 28%;
+  }
+}
+.project-access-badge {
+  flex: none;
+  font-weight: 500;
+}
+// iOS centres the title between the toolbar's buttons, so the row must not sit at its left edge under them.
+:host-context(.ios) .project-title-row {
+  justify-content: center;
+}
+// A phone toolbar has no width to spare beside the title.
+@media (max-width: 575.98px) {
+  .project-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .project-title {
+    align-self: stretch;
+  }
+  .project-access-badge {
+    font-size: 0.65rem;
+  }
+}
+// The iOS title fills a fixed toolbar height rather than growing it: leave room for the badge and the business clock.
+@media (max-width: 575.98px) {
+  :host-context(.ios) .project-toolbar {
+    --min-height: 64px;
+  }
+  :host-context(.ios) .project-title-row {
+    align-items: center;
+  }
+}
+
+.overview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   margin: 8px 16px 12px;
+}
+
+// Pads itself for the pages where it stands alone; here it is empty until a graph is opened from the ⋯ menu.
+.overview-graph {
+  margin-inline: 16px;
+
+  ::ng-deep section {
+    padding: 0;
+  }
+}
+
+.overview-feedback p {
+  margin: 0 0 12px;
 }
 .public-data-link {
   margin: 0;
