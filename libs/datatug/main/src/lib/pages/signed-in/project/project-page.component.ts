@@ -255,6 +255,13 @@ export class ProjectPageComponent
       ? read.connectionId
       : undefined;
   });
+  /** The Databases tab has answered for this project, with or without a database. */
+  protected readonly firstConnectionKnown = computed(() =>
+    equalProjectRef(
+      this.firstConnectionRead()?.projectRef,
+      this.project()?.ref,
+    ),
+  );
   private spaceBoardsRequested = false;
   private spaceCancel?: Observable<unknown>;
 
@@ -314,11 +321,6 @@ export class ProjectPageComponent
   protected readonly projectAccess = computed(
     () => this.project()?.brief?.access,
   );
-  private readonly wideQuery = window.matchMedia('(min-width: 992px)');
-  private readonly onWideChange = (event: MediaQueryListEvent) =>
-    this.searchInHeader.set(event.matches);
-  /** Quick Search sits in the page header on wide screens and is the first row of the page on narrow ones. */
-  protected readonly searchInHeader = signal(this.wideQuery.matches);
   private readonly graphActions = viewChild(GraphActionsComponent);
   private readonly localActions = viewChild(LocalProjectActionsComponent);
   private readonly cloudActions = viewChild(CloudProjectActionsComponent);
@@ -476,7 +478,6 @@ export class ProjectPageComponent
   private readonly projectTracker: ProjectTracker;
 
   constructor() {
-    this.wideQuery.addEventListener('change', this.onWideChange);
     const route = this.route;
     console.log(
       'ProjectPageComponent.constructor()',
@@ -717,7 +718,6 @@ export class ProjectPageComponent
   }
 
   ngOnDestroy(): void {
-    this.wideQuery.removeEventListener('change', this.onWideChange);
     this.scopeChanged.next();
     this.scopeChanged.complete();
     this.destroyed.next(true);

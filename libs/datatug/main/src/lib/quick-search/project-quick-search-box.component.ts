@@ -704,7 +704,7 @@ export class ProjectQuickSearchBoxComponent {
     if (link) void this.router.navigateByUrl(link);
   }
 
-  /** `/` focuses the field, unless the person is typing somewhere or this box's page is in the background of the stack. */
+  /** `/` focuses the field, unless the person is typing somewhere, an overlay is open, or this box's page is in the background of the stack. */
   onDocumentKeydown(event: KeyboardEvent): void {
     if (
       !this.compact() ||
@@ -722,7 +722,13 @@ export class ProjectQuickSearchBoxComponent {
     )
       return;
     const host = this.host.nativeElement;
-    if (host.closest('.ion-page-hidden')) return;
+    if (
+      host.closest('.ion-page-hidden') ||
+      document.querySelector(
+        'ion-modal:not(.overlay-hidden), ion-alert:not(.overlay-hidden), ion-action-sheet:not(.overlay-hidden), ion-popover:not(.overlay-hidden)',
+      )
+    )
+      return;
     event.preventDefault();
     host.querySelector('input')?.focus();
   }

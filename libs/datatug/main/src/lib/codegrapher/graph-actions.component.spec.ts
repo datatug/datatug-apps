@@ -53,7 +53,7 @@ afterEach(() => {
 });
 describe('graph launch lifecycle', () => {
   it('leaves the launch button to the page when launcher is false', async () => {
-    const { fx } = await harness();
+    const { fx } = await harness(() => Promise.resolve(undefined));
     expect(fx.nativeElement.querySelector('ion-button')).not.toBeNull();
     fx.componentRef.setInput('launcher', false);
     fx.detectChanges();

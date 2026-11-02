@@ -157,6 +157,17 @@ describe('ProjectIntroPanelComponent', () => {
     );
   });
 
+  it('stays collapsed until the page has read the databases', async () => {
+    setup();
+    await create();
+    fixture.componentRef.setInput('databasesPending', true);
+    await fixture.whenStable();
+    expect(q('project-intro-stages')).toBeNull();
+    fixture.componentRef.setInput('databasesPending', false);
+    await fixture.whenStable();
+    expect(q('project-intro-stages')).not.toBeNull();
+  });
+
   it('takes the first database as an input, making no catalog read, and opens New query', async () => {
     setup();
     await create();

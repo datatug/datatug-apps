@@ -181,6 +181,8 @@ export class ProjectIntroPanelComponent {
    * the Databases tab until it is known. The panel makes no catalog read of its own.
    */
   readonly firstConnectionId = input<string | undefined>();
+  /** The page has not read the project's databases yet: stay collapsed, so a project in use does not flash the film. */
+  readonly databasesPending = input(false);
 
   private readonly overviewSet = configuredIntroVideoSet(this.config.overview);
   private readonly language = currentUiLanguage();
@@ -202,7 +204,8 @@ export class ProjectIntroPanelComponent {
   protected readonly expanded = computed(
     () =>
       this.panel.state() === 'expanded' &&
-      (this.panel.chosen() || !this.firstConnectionId()),
+      (this.panel.chosen() ||
+        (!this.databasesPending() && !this.firstConnectionId())),
   );
 
   protected readonly stages = computed((): readonly IntroStage[] => {
