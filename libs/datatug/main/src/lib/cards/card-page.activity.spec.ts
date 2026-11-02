@@ -143,6 +143,121 @@ describe('CardPage product activity publications', () => {
     };
   }
 
+  it.each([
+    ['boolean', 'credential'],
+    ['bit', 'credential'],
+    ['boolean', 'first-read'],
+    ['bit', 'first-read'],
+    ['boolean', 'draft-id'],
+    ['bit', 'draft-id'],
+  ])(
+    'keeps fresh saved-route %s preview local after %s without saved activity',
+    async (type, change) => {
+      const card: ProjectCard = {
+        ...saved,
+        parameters: [
+          {
+            id: 'active',
+            type,
+            isRequired: true,
+            defaultValue: type === 'bit' ? 1 : true,
+          },
+        ],
+      };
+      const pending = new Subject<ProjectCard>();
+      const h = await mount({
+        getCard: () => (change === 'first-read' ? pending : of(card)),
+      });
+      if (change === 'first-read') {
+        h.authState.next({ status: 'authenticated', user: { uid: 'sarah' } });
+        pending.next(card);
+      }
+      await vi.waitFor(() => expect(h.probe.previewCard()?.id).toBe(saved.id));
+      await h.fixture.whenStable();
+      if (change === 'credential') {
+        const old = h.fixture.nativeElement.querySelector(
+          'ion-select[data-preview="active"]',
+        ) as HTMLElement & { value: unknown };
+        old.dispatchEvent(new Event('pointerdown'));
+        h.authState.next({ status: 'authenticated', user: { uid: 'sarah' } });
+        await h.fixture.whenStable();
+        expect(old.isConnected).toBe(false);
+        old.value = 'false';
+        old.dispatchEvent(
+          new CustomEvent('ionChange', { detail: { value: 'false' } }),
+        );
+        expect(h.probe.previewValues()).not.toHaveProperty('active');
+      } else if (change === 'draft-id') {
+        h.probe.onJson(JSON.stringify({ ...card, id: 'editable-draft' }));
+        await vi.waitFor(() =>
+          expect(h.probe.previewCard()?.id).toBe('editable-draft'),
+        );
+        await h.fixture.whenStable();
+      }
+      h.seen.length = 0;
+      const select = h.fixture.nativeElement.querySelector(
+        'ion-select[data-preview="active"]',
+      ) as HTMLElement & { value: unknown };
+      expect(select.textContent).toContain(
+        type === 'bit' ? 'Use default: 1' : 'Use default: true',
+      );
+      select.dispatchEvent(new Event('pointerdown'));
+      select.dispatchEvent(
+        new CustomEvent('ionChange', { detail: { value: 'false' } }),
+      );
+      await h.fixture.whenStable();
+      expect(h.probe.previewValues()['active']).toBe(false);
+      expect(select.value).toBe('false');
+      expect(h.seen).toEqual([]);
+      h.unmount();
+    },
+  );
+
+  it.each(['actor', 'ref', 'route'])(
+    'refuses a fresh Boolean gesture while its %s replacement read is unsettled',
+    async (change) => {
+      const card: ProjectCard = {
+        ...saved,
+        parameters: [
+          {
+            id: 'active',
+            type: 'boolean',
+            isRequired: true,
+            defaultValue: true,
+          },
+        ],
+      };
+      const pending = new Subject<ProjectCard>();
+      let settled = true;
+      const h = await mount({ getCard: () => (settled ? of(card) : pending) });
+      await vi.waitFor(() => expect(h.probe.previewCard()?.id).toBe(saved.id));
+      await h.fixture.whenStable();
+      settled = false;
+      h.seen.length = 0;
+      if (change === 'actor')
+        h.authState.next({
+          status: 'authenticated',
+          user: { uid: 'other-actor' },
+        });
+      else if (change === 'ref') h.project.next({ ref: otherRef });
+      else h.route.paramMap.next(convertToParamMap({ cardId: 'other-card' }));
+      await h.fixture.whenStable();
+      const fresh = h.fixture.nativeElement.querySelector(
+        'ion-select[data-preview="active"]',
+      ) as HTMLElement | null;
+      if (fresh) {
+        fresh.dispatchEvent(new Event('pointerdown'));
+        fresh.dispatchEvent(
+          new CustomEvent('ionChange', { detail: { value: 'false' } }),
+        );
+        await h.fixture.whenStable();
+      }
+      expect(h.probe.previewValues()).not.toHaveProperty('active');
+      expect(h.seen).toEqual([]);
+      h.unmount();
+    },
+  );
+
   it.each(['boolean', 'bit'])(
     'keeps unsaved new-card %s preview choices local and publishes no saved-card activity',
     async (type) => {

@@ -347,7 +347,7 @@ export class CardPageComponent {
       multiline: p.type === 'record' || p.type === 'recordset',
       boolean: p.type === 'boolean' || p.type === 'bit',
       emptyChoiceLabel:
-        p.defaultValue === undefined
+        p.defaultValue == null
           ? 'Not supplied'
           : 'Use default: ' + JSON.stringify(p.defaultValue),
     })),
@@ -843,12 +843,7 @@ export class CardPageComponent {
     // A debounced older preview cannot admit an edit for a replacement draft.
     if (preview !== this.finished() || draft.id !== preview.id)
       return undefined;
-    if (
-      this.isNew
-        ? routeCardId !== ''
-        : !this.publicationStamp(identity, preview.id)
-    )
-      return undefined;
+    if (!this.isCurrentPreviewRead()) return undefined;
     return {
       identity,
       draft,
@@ -884,10 +879,14 @@ export class CardPageComponent {
         (stamp.node instanceof Node && !stamp.node.isConnected))
     )
       return false;
-    // Saved input activity retains its separate, stricter admitted-route check.
+    return this.isCurrentPreviewRead();
+  }
+
+  /** Local preview needs the current settled read, not saved-activity admission. */
+  private isCurrentPreviewRead(): boolean {
     return this.isNew
-      ? stamp.routeCardId === ''
-      : !!this.publicationStamp(stamp.identity, stamp.preview.id);
+      ? this.cardId() === ''
+      : !!this.cardId() && this.loadedScope()?.() === true;
   }
 
   protected cancelPreviewBooleanSelection(id: string): void {

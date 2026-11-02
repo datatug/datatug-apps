@@ -8,7 +8,10 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { convertToParamMap } from '@angular/router';
 import { AlertController } from '@ionic/angular';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
-import type { ProjectCard } from '@datatug/board-models';
+import {
+  type ProjectCard,
+  validBoardParameterDefinitions,
+} from '@datatug/board-models';
 import { QueriesService } from '../queries/queries.service';
 import { ProjectCardViewComponent } from './project-card-view.component';
 import { BoardCardComponent } from '../board/ui/components/board-card/board-card.component';
@@ -748,6 +751,58 @@ describe('CardPageComponent', () => {
   });
 
   describe('preview', () => {
+    it.each(['boolean', 'bit'])(
+      'labels valid required %s null defaults as not supplied and retains the actual required gate',
+      async (type) => {
+        TestBed.overrideComponent(ProjectCardViewComponent, {
+          remove: {
+            imports: [BoardCardComponent, ParameterLookupButtonComponent],
+          },
+          add: { imports: [BoardRendererStub, PreviewLookupStub] },
+        });
+        const card: ProjectCard = {
+          ...saved,
+          parameters: [
+            { id: 'required', type, isRequired: true, defaultValue: null },
+          ],
+        };
+        expect(validBoardParameterDefinitions(card.parameters)).toBe(true);
+        await create({
+          canWrite: false,
+          params: { cardId: saved.id },
+          service: { getCard: vi.fn(() => of(card)) },
+          imports: [
+            CardParametersEditorComponent,
+            CardWidgetEditorComponent,
+            ProjectCardViewComponent,
+          ],
+        });
+        await settleTimers();
+        const view = fixture.debugElement.query(
+          By.directive(ProjectCardViewComponent),
+        ).componentInstance as ProjectCardViewComponent;
+        const select = q('ion-select[data-preview="required"]');
+        expect(
+          select
+            .querySelector('ion-select-option[value=""]')
+            ?.textContent?.trim(),
+        ).toBe('Not supplied');
+        expect(view.missing().map((p) => p.id)).toEqual(['required']);
+        expect(
+          fixture.debugElement.query(By.directive(BoardRendererStub)),
+        ).toBeNull();
+        select.dispatchEvent(new Event('pointerdown'));
+        select.dispatchEvent(
+          new CustomEvent('ionChange', { detail: { value: 'false' } }),
+        );
+        await fixture.whenStable();
+        expect(view.parameterValues()['required']).toBe(false);
+        expect(view.missing()).toEqual([]);
+        expect(
+          fixture.debugElement.query(By.directive(BoardRendererStub)),
+        ).not.toBeNull();
+      },
+    );
     it.each(['boolean', 'bit'])(
       'accepts typed %s choices on the actual unsaved new-card route without a saved route ID',
       async (type) => {
