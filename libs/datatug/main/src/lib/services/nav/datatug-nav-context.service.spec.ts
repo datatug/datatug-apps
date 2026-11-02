@@ -7,7 +7,7 @@ import { datatugProjectRoutes } from '../../routes/datatug-routing-proj';
 import { incidentProjectRouteScope } from '../../incidents/incident-navigation';
 import { resolveIncidentRouteScope } from '../../incidents/incident-route-context';
 import { ErrorLogger } from '@sneat/core';
-import { NEVER, Observable, Subject, map, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, map, of } from 'rxjs';
 import {
   emitAuthRestore,
   emitAuthTokenRefresh,

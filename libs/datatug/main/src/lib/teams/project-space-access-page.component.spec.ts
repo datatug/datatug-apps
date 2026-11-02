@@ -187,11 +187,13 @@ describe('Project team access deliberate Owner journey', () => {
   }
   function directEditor(
     fixture: Awaited<ReturnType<typeof opened>>,
-  ): ContactRoleAssignmentComponent | undefined {
-    return fixture.debugElement
+  ): ContactRoleAssignmentComponent {
+    const component = fixture.debugElement
       .queryAll(By.directive(ContactRoleAssignmentComponent))
       .map((debug) => debug.componentInstance as ContactRoleAssignmentComponent)
       .find((component) => component.endpointKind() === 'contact');
+    if (!component) throw new Error('Direct contact role editor is missing');
+    return component;
   }
   function clickButton(root: HTMLElement, label: string): void {
     const button = [...root.querySelectorAll('ion-button')].find(
@@ -624,7 +626,7 @@ describe('Project team access deliberate Owner journey', () => {
     const root = fixture.nativeElement as HTMLElement;
     clickButton(root, 'Edit direct roles');
     await fixture.whenStable();
-    const assignment = directEditor(fixture)!;
+    const assignment = directEditor(fixture);
     expect(assignment.draft()).toHaveLength(1);
     expect(assignment.draft()[0].roleIDs).toEqual(['viewer']);
     assignment.setRole(assignment.draft()[0], 'owner', true);
@@ -689,7 +691,7 @@ describe('Project team access deliberate Owner journey', () => {
     const root = fixture.nativeElement as HTMLElement;
     clickButton(root, 'Add direct contact');
     await fixture.whenStable();
-    const assignment = directEditor(fixture)!;
+    const assignment = directEditor(fixture);
     expect(assignment.draft()).toEqual([]);
     const adding = assignment.addContact();
     await fixture.whenStable();
@@ -747,7 +749,7 @@ describe('Project team access deliberate Owner journey', () => {
     const root = fixture.nativeElement as HTMLElement;
     clickButton(root, 'Edit direct roles');
     await fixture.whenStable();
-    const assignment = directEditor(fixture)!;
+    const assignment = directEditor(fixture);
     assignment.remove(assignment.draft()[0]);
     const saving = assignment.save();
     await fixture.whenStable();
@@ -801,7 +803,7 @@ describe('Project team access deliberate Owner journey', () => {
     const root = fixture.nativeElement as HTMLElement;
     clickButton(root, 'Edit direct roles');
     await fixture.whenStable();
-    const assignment = directEditor(fixture)!;
+    const assignment = directEditor(fixture);
     expect(assignment.draft()).toHaveLength(1);
     expect(assignment.draft()[0].roleIDs).toEqual(['future_role', 'viewer']);
     expect(assignment.readonly()).toBe(true);
@@ -863,7 +865,7 @@ describe('Project team access deliberate Owner journey', () => {
 
     clickButton(root, 'Edit direct roles');
     await fixture.whenStable();
-    const contactEditor = directEditor(fixture)!;
+    const contactEditor = directEditor(fixture);
     expect(contactEditor.busy()).toBe(false);
     contactEditor.setRole(contactEditor.draft()[0], 'contributor', true);
     const directSaving = contactEditor.save();

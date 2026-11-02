@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  inject,
   OnDestroy,
   signal,
 } from '@angular/core';
@@ -60,8 +61,8 @@ export class ProjectTeamsPageComponent implements OnDestroy {
   private readonly destroyed = new Subject<void>();
   private readonly projectRef = signal<IProjectRef | undefined>(undefined);
 
-  constructor(route: ActivatedRoute) {
-    new ProjectTracker(this.destroyed, route).projectRef
+  constructor() {
+    new ProjectTracker(this.destroyed, inject(ActivatedRoute)).projectRef
       .pipe(takeUntil(this.destroyed))
       .subscribe((ref) => this.projectRef.set(ref));
   }
