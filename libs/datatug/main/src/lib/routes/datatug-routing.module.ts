@@ -3,7 +3,13 @@ import { projectMeaningsRoutes } from '../meanings/meanings-routes';
 import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
 import { walkthroughStoryEntryRoutes } from '../walkthroughs/walkthrough-story-entry.routes';
 import { inject, NgModule } from '@angular/core';
-import { Router, RouterModule, Routes } from '@angular/router';
+import {
+  Router,
+  RouterModule,
+  Routes,
+  UrlSegment,
+  type UrlMatcher,
+} from '@angular/router';
 import { SNEAT_AUTH_GUARDS } from '@sneat/auth-core';
 import {
   routingParamIncidentId,
@@ -24,6 +30,24 @@ import {
   profileStartPageGuard,
   START_PAGE_PATH,
 } from './profile-home-redirect.guard';
+
+// Keep the existing Cloud query-ID alphabet for both encoded and decoded split paths.
+function sharedProjectQueryId(segments: UrlSegment[]): string | undefined {
+  if (
+    !segments.length ||
+    segments.some((segment) => Object.keys(segment.parameters).length)
+  )
+    return undefined;
+  const id = segments.map((segment) => segment.path).join('/');
+  return /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(id) ? id : undefined;
+}
+
+const sharedProjectQueryMatcher: UrlMatcher = (segments) => {
+  const id = sharedProjectQueryId(segments);
+  return id
+    ? { consumed: segments, posParams: { queryId: new UrlSegment(id, {}) } }
+    : null;
+};
 
 const loadDatatugHomePage = () =>
   import('../pages/home/datatug-home-page.component').then(
@@ -275,9 +299,9 @@ export const datatugRoutes: Routes = [
             segments[6].path === 'detective' &&
             segments[7].path === 'scenario' &&
             /^[A-Za-z0-9_-]+$/.test(segments[8].path)) ||
-          (segments.length === 8 &&
+          (segments.length >= 8 &&
             segments[6].path === 'query' &&
-            /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(segments[7].path)) ||
+            !!sharedProjectQueryId(segments.slice(7))) ||
           // A DataTug Cloud project's own database and chat (first-cloud-project-journey REQ space-project-routes-and-overview).
           (segments.length === 7 &&
             ['chat', 'query'].includes(segments[6].path)) ||
@@ -733,7 +757,7 @@ export const datatugRoutes: Routes = [
               ),
           },
           {
-            path: ':queryId',
+            matcher: sharedProjectQueryMatcher,
             loadComponent: () =>
               import('../queries/query/page/query-page.component').then(
                 (m) => m.QueryPageComponent,
