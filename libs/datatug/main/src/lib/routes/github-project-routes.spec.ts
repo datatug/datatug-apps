@@ -11,6 +11,7 @@ import {
   Router,
   Routes,
   UrlSegment,
+  UrlSegmentGroup,
 } from '@angular/router';
 import { PRODUCT_PROFILE, PRODUCT_PROFILES } from '@datatug/product-profiles';
 import { filter, firstValueFrom, of, throwError } from 'rxjs';
@@ -258,11 +259,36 @@ describe('the routes as registered', () => {
       pathMatch: 'full',
       redirectTo: 'sources/shipping-working-copy',
     });
+    const queryChildren = shared?.children?.find(
+      (route) => route.path === 'query',
+    )?.children;
+    expect(queryChildren).toHaveLength(2);
+    expect(queryChildren?.[0].path).toBe('');
+    const savedQueryRoute = queryChildren?.[1];
+    if (!savedQueryRoute?.matcher)
+      throw new Error('The saved-query UrlMatcher is required.');
+    expect(savedQueryRoute.path).toBeUndefined();
+    const nested = [
+      new UrlSegment('artists', {}),
+      new UrlSegment('artists_with_albums', {}),
+    ];
+    const matched = savedQueryRoute.matcher(
+      nested,
+      new UrlSegmentGroup(nested, {}),
+      savedQueryRoute,
+    );
+    expect(matched?.consumed).toEqual(nested);
+    expect(matched?.posParams?.['queryId'].path).toBe(
+      'artists/artists_with_albums',
+    );
+    const invalid = [new UrlSegment('..', {})];
     expect(
-      shared?.children
-        ?.find((route) => route.path === 'query')
-        ?.children?.map((r) => r.path),
-    ).toEqual(['', ':queryId']);
+      savedQueryRoute.matcher(
+        invalid,
+        new UrlSegmentGroup(invalid, {}),
+        savedQueryRoute,
+      ),
+    ).toBeNull();
     expect(shared?.loadChildren).toBeUndefined();
     expect(shared?.redirectTo).toBeUndefined();
   });
@@ -1265,7 +1291,14 @@ describe('the retired raw space explorer', () => {
     const strip = (table: Routes): Routes =>
       table.map((route) => {
         const stripped: Record<string, unknown> = { ...route };
-        for (const key of ['canActivate', 'canActivateChild', 'canMatch', 'resolve', 'loadComponent', 'loadChildren'])
+        for (const key of [
+          'canActivate',
+          'canActivateChild',
+          'canMatch',
+          'resolve',
+          'loadComponent',
+          'loadChildren',
+        ])
           delete stripped[key];
         return {
           ...stripped,

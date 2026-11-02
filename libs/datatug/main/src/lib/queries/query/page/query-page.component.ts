@@ -4403,6 +4403,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private authorRowDetailsShowEditorAfterDismiss = false;
   private authorRowDetailsFocusGeneration = 0;
   private authorViewActive = true;
+  private savedQueryReentryPending = false;
+  private navigationProjectRef?: IProjectRef;
   private savedQueryNavigationVisit = 0;
   private savedQueryAddressNavigation?: {
     queryId: string;
@@ -4846,6 +4848,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public ionViewWillLeave(): void {
+    this.savedQueryReentryPending = true;
     ++this.savedQueryNavigationVisit;
     ++this.activityVisit;
     this.routeLoadedVisible = false;
@@ -8176,6 +8179,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (this.challengeActive()) return;
     if (!this.authorViewActive || !this.isCurrentRoute()) return;
     try {
+      this.restoreSavedQueryReentry();
       this.updateUrl(); // If called in constructor breaks back button
       const semanticCopy = QueryPageComponent.pendingSemanticCopy;
       if (semanticCopy && semanticCopy.id === this.queryState.id) {
@@ -8679,6 +8683,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.datatugNavContextService.currentProject
       .pipe(takeUntil(this.destroyed))
       .subscribe((currentProject) => {
+        this.navigationProjectRef = currentProject?.ref;
         if (!currentProject) {
           if (this.challengeOwnsHost())
             this.challengeCoordinator?.setProject(undefined);
@@ -8707,6 +8712,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         ) {
           this.restoreNavigationDraft(currentProject.ref);
           void this.restoreDemoTableDraft();
+          this.restoreSavedQueryReentry();
           return;
         }
         if (
@@ -8778,6 +8784,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         if (this.queryDef()?.federation?.nativeGraph)
           void this.refreshLocalHistory();
         this.syncScopeAndBindings();
+        this.restoreSavedQueryReentry();
         const summary = currentProject?.summary;
         if (!summary) {
           return;
@@ -9638,6 +9645,49 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     });
   }
 
+  /** Ionic retains a page after leaving, but the shared editor clears on project/actor scope changes. */
+  private restoreSavedQueryReentry(): void {
+    if (
+      !this.savedQueryReentryPending ||
+      !this.authorViewActive ||
+      !this.isCurrentRoute() ||
+      this.challengeActive() ||
+      this.challengeRouteIdentity()
+    )
+      return;
+    const query = this.route.snapshot.queryParamMap;
+    if (
+      this.route.snapshot.fragment ||
+      ['draft', 'result', 'demoDraft', 'q', 'queryType'].some((key) =>
+        query.has(key),
+      )
+    ) {
+      this.savedQueryReentryPending = false;
+      return;
+    }
+    const routeId = this.route.snapshot.paramMap.get('queryId');
+    const parameterId = query.get('id');
+    if (routeId && parameterId && routeId !== parameterId) return;
+    const id = routeId || parameterId;
+    if (!id) {
+      this.savedQueryReentryPending = false;
+      return;
+    }
+    // A stale cached project object alone cannot admit a read. Wait for the
+    // current navigation context, including transport/ref/Space, to agree.
+    if (
+      !this.navigationProjectRef ||
+      !equalProjectRef(
+        this.navigationProjectRef,
+        this.comparisonRouteProjectRef,
+      ) ||
+      !equalProjectRef(this.navigationProjectRef, this.project?.ref)
+    )
+      return;
+    this.setQueryId(id);
+    if (this.queryId === id) this.savedQueryReentryPending = false;
+  }
+
   private setQueryId(id?: string | null, isNew = false): void {
     if (this.challengeActive()) return;
     const pendingNavigation = this.pendingAuthorLookupNavigation;
@@ -9825,6 +9875,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   updateUrl(confirmedSave = false): void {
     if (this.challengeActive()) return;
     if (!this.authorViewActive || !this.isCurrentRoute()) return;
+    if (this.savedQueryReentryPending && !confirmedSave) {
+      const incomingId =
+        this.route.snapshot.paramMap.get('queryId') ||
+        this.route.snapshot.queryParamMap.get('id');
+      if (incomingId && incomingId !== this.queryId) return;
+    }
     // Ionic can enter before asynchronous catalog admission has created the draft.
     // Do not normalize an empty editor over its incoming query handoff.
     if (

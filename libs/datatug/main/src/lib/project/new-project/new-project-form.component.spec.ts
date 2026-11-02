@@ -1,3 +1,4 @@
+import { NewProjectService } from './new-project.service';
 import { GitHubReauthorizationBannerComponent } from './github-reauthorization-banner.component';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { LocalProjectApiService } from '../../services/project/local-project-api.service';
@@ -1399,6 +1400,41 @@ describe('New project through authenticated common API', () => {
       commandID: expect.any(String),
       title: 'Business project',
     });
+  });
+
+  it('carries the real Cloud-copy service return identity through the form and Cancel without creating', async () => {
+    const path =
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/artists%2Fartists_with_albums';
+    const original =
+      path +
+      '?id=artists%2Fartists_with_albums&ref=feature%2Fread&projectApi=cloud&branch=work&editor=text&run=1&code=secret#fragment';
+    await harness(false, {}, false);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+    const service = TestBed.runInInjectionContext(
+      () => new NewProjectService(),
+    );
+    service.navigateToNewProjectPage('cloud', original);
+    const route = navigate.mock.calls[0]?.[1]?.queryParams;
+    if (!route || typeof route['returnUrl'] !== 'string')
+      throw new Error('The real service must supply a return identity.');
+    const expected =
+      path +
+      '?id=artists%2Fartists_with_albums&ref=feature%2Fread&projectApi=cloud&branch=work&editor=text';
+    expect(route['returnUrl']).toBe(expected);
+    const form = await harness(
+      false,
+      { store: 'cloud', returnUrl: route['returnUrl'] },
+      false,
+    );
+    form.fixture.detectChanges();
+    await form.fixture.whenStable();
+    form.component.cancel();
+    expect(form.router.navigateByUrl).toHaveBeenCalledWith(expected, {
+      replaceUrl: true,
+    });
+    expect(form.createCloud).not.toHaveBeenCalled();
+    expect(form.create).not.toHaveBeenCalled();
+    expect(form.local.create).not.toHaveBeenCalled();
   });
 
   it('loads a GitHub deep link from URL context and returns to its safe internal page', async () => {

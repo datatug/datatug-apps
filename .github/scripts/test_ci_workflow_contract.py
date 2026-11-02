@@ -109,6 +109,22 @@ class BrowserProviderLaneContractTest(unittest.TestCase):
 
 
 class FiddleFeedbackLaneContractTest(unittest.TestCase):
+    def test_routed_candidate_blocks_service_workers_but_pwa_acceptance_allows_them(self) -> None:
+        root = WORKFLOW.parents[2]
+        helper = (root / "apps/datatug-app/fiddle-e2e/feedback-acceptance.mjs").read_text()
+        context = re.search(
+            r"const context = await browser\.newContext\(\{(.*?)\n  \}\);",
+            helper,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(context, "the routed candidate must create its own browser context")
+        self.assertEqual(re.findall(r"serviceWorkers:\s*'([^']+)'", context.group(1)), ["block"])
+        self.assertLess(context.end(), helper.index("await context.route('**/*'"))
+        pwa = (root / "apps/querydock-app/playwright.pwa.config.ts").read_text()
+        use = re.search(r"\n  use: \{(.*?)\n  \},", pwa, re.DOTALL)
+        self.assertIsNotNone(use, "owning offline acceptance must configure its browser contexts")
+        self.assertEqual(re.findall(r"serviceWorkers:\s*'([^']+)'", use.group(1)), ["allow"])
+
     def test_live_acceptance_reuses_the_real_production_bundle(self) -> None:
         job = job_block(WORKFLOW.read_text(encoding="utf-8"), "e2e-fiddle-feedback")
         self.assertIn("needs: [preflight, app-bundle-production, e2e-querydock]", job)
@@ -244,6 +260,19 @@ class AccessDiscoveryContractTest(unittest.TestCase):
         self.assertIn("playwright test -c apps/datatug-app/playwright.access.config.ts --forbid-only", target["options"]["command"])
         spec = (root / "apps/datatug-app/e2e/access-connection-journey.spec.ts").read_text()
         self.assertNotRegex(spec, r"\btest\.skip\s*\(")
+
+
+class QueryDockOfflineLaneContractTest(unittest.TestCase):
+    def test_owning_deploy_lane_checks_offline_before_sharing_the_candidate(self) -> None:
+        job = job_block(WORKFLOW.read_text(encoding="utf-8"), "e2e-querydock")
+        step = "Verify real packaged QueryDock offline SQLite through its owning front door"
+        self.assertIn(step, job)
+        offline = job[job.index(step):job.index("Share the tested QueryDock production candidate")]
+        self.assertIn("matrix.contract == 'deploy'", offline)
+        self.assertIn("timeout-minutes: 10", offline)
+        self.assertIn("run: node apps/querydock-app/deploy/pwa-browser.mjs", offline)
+        self.assertNotIn("nx run", offline)
+        self.assertIn("coverage/apps/querydock-app-pwa/results", job)
 
 
 if __name__ == "__main__":
