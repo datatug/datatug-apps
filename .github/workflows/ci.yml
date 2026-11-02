@@ -1752,6 +1752,12 @@ jobs:
             pnpm nx run querydock-app:e2e-handoff
           fi
 
+      - name: Verify real packaged QueryDock offline SQLite through its owning front door
+        if: ${{ success() && matrix.contract == 'deploy' && needs.preflight.outputs.mode == 'full' }}
+        timeout-minutes: 10
+        # The deploy contract already built/packaged the candidate. Do not build another matrix.
+        run: node apps/querydock-app/deploy/pwa-browser.mjs
+
       - name: Share the tested QueryDock production candidate with feedback acceptance
         if: ${{ success() && matrix.contract == 'deploy' && needs.preflight.outputs.mode == 'full' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1786,6 +1792,7 @@ jobs:
           path: |
             coverage/apps/querydock-app-e2e/results
             coverage/apps/querydock-app-deploy-e2e/results
+            coverage/apps/querydock-app-pwa/results
             coverage/apps/querydock-embed/results
           if-no-files-found: ignore
           retention-days: 7

@@ -1,4 +1,5 @@
 import { localizedDocument } from './documents.mjs';
+import { packageOffline } from './offline.mjs';
 import { parse } from 'parse5';
 import { createHash } from 'node:crypto';
 import {
@@ -72,7 +73,10 @@ export async function packageApp(input, output) {
   // Angular's production critical-CSS loader is an inline script. Authorize
   // the text parsed by the browser rather than allowing arbitrary inline scripts.
   const html = await readFile(join(input, 'index.html'), 'utf8');
-  await writeFile(join(output, 'assets/index.html'), localizedDocument(html, 'en'));
+  await writeFile(
+    join(output, 'assets/index.html'),
+    localizedDocument(html, 'en'),
+  );
   for (const locale of ['en', 'ru']) {
     for (const [kind, engine] of [
       ['home', ''],
@@ -100,6 +104,9 @@ export async function packageApp(input, output) {
     join(output, 'worker.mjs'),
     `import { createHandler } from './serve.mjs';\nexport default createHandler(${JSON.stringify(scriptHashes)});\n`,
   );
+  await packageOffline(output, [
+    ...(await Array.fromAsync(files(join(output, 'assets')))),
+  ]);
   await verifyApp(input, output);
   return { omitted: OMIT, sha256: PIN };
 }

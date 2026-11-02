@@ -43,8 +43,38 @@ export function createHandler(scriptHashes = []) {
           headers: { Allow: 'GET, HEAD' },
         });
       const url = new URL(request.url);
+      if (
+        ['/ngsw-worker.js', '/safety-worker.js', '/ngsw.json'].includes(
+          url.pathname,
+        )
+      ) {
+        const asset = await env.ASSETS.fetch(request);
+        const headers = new Headers(asset.headers);
+        headers.set(
+          'Content-Type',
+          url.pathname.endsWith('.json')
+            ? 'application/json; charset=utf-8'
+            : 'text/javascript; charset=utf-8',
+        );
+        headers.set('Cache-Control', 'no-cache');
+        headers.set('X-Content-Type-Options', 'nosniff');
+        headers.set('Referrer-Policy', 'no-referrer');
+        // The official SW passes through already-authorized requests. Do not
+        // apply the database worker's connect-src to authentication/scripts.
+        // Document and engine policies still govern their initiating requests.
+        headers.set(
+          'Content-Security-Policy',
+          "script-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'",
+        );
+        return new Response(asset.body, {
+          status: asset.status,
+          statusText: asset.statusText,
+          headers,
+        });
+      }
       const localized =
-        url.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+        url.pathname === '/' ||
+        /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
           url.pathname,
         );
       const publicRoute =
@@ -61,7 +91,9 @@ export function createHandler(scriptHashes = []) {
         (!!publicRoute &&
           (!publicRoute[1] || Number.isSafeInteger(Number(publicRoute[1]))));
       const website =
-        (url.pathname === '/' || /^\/(en|ru)\/(?:examples\/)?$/.test(url.pathname)) && !url.search;
+        (url.pathname === '/' ||
+          /^\/(en|ru)\/(?:examples\/)?$/.test(url.pathname)) &&
+        !url.search;
       if (localized || sql) {
         url.pathname = localized
           ? `${url.pathname}index.html`

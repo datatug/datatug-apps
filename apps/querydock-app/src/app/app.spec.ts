@@ -1,3 +1,5 @@
+import { IDBFactory } from 'fake-indexeddb';
+import { EditorRepository } from './offline/editor-state';
 import { gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -54,7 +56,9 @@ function fileEvent(source: string): Event {
 async function mounted(
   login: () => Promise<PublicationSession | null> = async () => null,
   feedbackDocument?: Document,
+  beforeStable?: (component: App, dispose: () => void) => Promise<void>,
 ) {
+  vi.stubGlobal('indexedDB', new IDBFactory());
   let stored: QueryDockDraftWorkspace | null = null;
   const repository = {
     load: async () => stored,
@@ -118,7 +122,17 @@ async function mounted(
     .compileComponents();
   const fixture = TestBed.createComponent(App);
   fixture.detectChanges();
+  await beforeStable?.(fixture.componentInstance, () => fixture.destroy());
+  if (fixture.componentRef.hostView.destroyed)
+    return {
+      fixture,
+      component: fixture.componentInstance,
+      controller,
+      repository,
+      run,
+    };
   await controller.initialize();
+  await fixture.componentInstance.initialization;
   await controller.drafts.flush();
   await fixture.whenStable();
   fixture.detectChanges();
@@ -1944,3 +1958,188 @@ it('imports a readable embed fragment as a new local draft without running it', 
   history.replaceState(null, '', '/sql/');
   fixture.destroy();
 });
+
+it('observes a fresh successful SQLite Explain after startup failure while retaining an older query result', async () => {
+  const { component, controller, fixture, run } = await mounted();
+  controller.changeEngine('sqlite');
+  const result: QueryDockRunResult = {
+    engine: 'sqlite',
+    engineVersion: '3.54.1',
+    columns: [{ name: 'n', type: 'number' }],
+    rows: [[7]],
+    durationMs: 1,
+    changes: 0,
+    truncated: false,
+  };
+  const success = vi
+    .spyOn(component.offline, 'executionSucceeded')
+    .mockResolvedValue(undefined);
+  run.mockResolvedValueOnce(result);
+  await controller.run();
+  await fixture.whenStable();
+  expect(controller.result()).toBe(result);
+  expect(success).toHaveBeenCalledWith('sqlite');
+  success.mockClear();
+  run.mockRejectedValueOnce(new Error('Engine initialization failed'));
+  await controller.run('explain');
+  await fixture.whenStable();
+  expect(controller.failedPhase()).toBe('initializing');
+  expect(controller.result()).toBe(result);
+  expect(controller.plan()).toBeNull();
+  expect(success).not.toHaveBeenCalled();
+  const plan = {
+    ...result,
+    columns: [{ name: 'detail', type: 'text' }],
+    rows: [['SCAN CONSTANT ROW']],
+  };
+  run.mockResolvedValueOnce(plan);
+  await controller.run('explain');
+  await fixture.whenStable();
+  expect(controller.result()).toBe(result);
+  expect(controller.plan()).toBe(plan);
+  expect(success).toHaveBeenCalledExactlyOnceWith('sqlite');
+  fixture.destroy();
+});
+
+it('queues a captured file until native recovery finishes, then durably saves the imported complete editor', async () => {
+  const started = deferred<void>(),
+    release = deferred<void>();
+  const transaction = EditorRepository.prototype.transaction;
+  vi.spyOn(EditorRepository.prototype, 'transaction').mockImplementation(
+    async function (this: EditorRepository, write) {
+      const stored = await transaction.call(this, write);
+      if (!write) {
+        started.resolve();
+        await release.promise;
+      }
+      return stored;
+    },
+  );
+  const imported = { ...SAMPLE_SNAPSHOT, title: 'Captured local import' };
+  const { component, fixture, controller, run } = await mounted(
+    undefined,
+    undefined,
+    async (app) => {
+      await started.promise;
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      document.body.append(picker);
+      const generation = app.offlineEditor.generation();
+      for (const type of ['input', 'change']) {
+        const event = new Event(type);
+        picker.dispatchEvent(event);
+        app.offlineInputChanged(event);
+      }
+      expect(app.offlineEditor.generation()).toBe(generation);
+      const event = fileEvent(exportSnapshot(imported));
+      const pending = app.importFile(event, 'snapshot');
+      // A mutable FileList/event target is not the queued operation's payload.
+      (event.target as HTMLInputElement).files = null;
+      expect(app.snapshot().title).toBe(SAMPLE_SNAPSHOT.title);
+      release.resolve();
+      await pending;
+      picker.remove();
+    },
+  );
+  await fixture.whenStable();
+  expect(component.snapshot().title).toBe(imported.title);
+  expect(await component.offlineEditor.flush()).toBe(true);
+  expect(component.offlineEditor.status()).toBe('saved');
+  const persisted = await new EditorRepository().transaction();
+  expect(persisted?.state.snapshot).toEqual(controller.snapshot());
+  expect(persisted?.state.snapshot.title).toBe(imported.title);
+  expect(run).not.toHaveBeenCalled();
+  fixture.destroy();
+});
+
+it('admits only the newest import queued during recovery', async () => {
+  const started = deferred<void>(),
+    release = deferred<void>();
+  const transaction = EditorRepository.prototype.transaction;
+  vi.spyOn(EditorRepository.prototype, 'transaction').mockImplementation(
+    async function (this: EditorRepository, write) {
+      const stored = await transaction.call(this, write);
+      if (!write) {
+        started.resolve();
+        await release.promise;
+      }
+      return stored;
+    },
+  );
+  const { component, fixture } = await mounted(
+    undefined,
+    undefined,
+    async (app) => {
+      await started.promise;
+      const first = app.importFile(
+        fileEvent(
+          exportSnapshot({ ...SAMPLE_SNAPSHOT, title: 'Superseded import' }),
+        ),
+        'snapshot',
+      );
+      const second = app.importFile(
+        fileEvent(
+          exportSnapshot({ ...SAMPLE_SNAPSHOT, title: 'Newest import' }),
+        ),
+        'snapshot',
+      );
+      release.resolve();
+      await Promise.all([first, second]);
+    },
+  );
+  expect(component.snapshot().title).toBe('Newest import');
+  expect(
+    component.workspace.drafts
+      .workspace()
+      .drafts.some((draft) => draft.snapshot.title === 'Superseded import'),
+  ).toBe(false);
+  expect(await component.offlineEditor.flush()).toBe(true);
+  fixture.destroy();
+});
+
+it.each(['raw edit', 'disposal', 'storage failure'] as const)(
+  'cancels a queued import after %s while recovery is held',
+  async (cause) => {
+    const started = deferred<void>(),
+      release = deferred<void>();
+    const transaction = EditorRepository.prototype.transaction;
+    vi.spyOn(EditorRepository.prototype, 'transaction').mockImplementation(
+      async function (this: EditorRepository, write) {
+        const stored = await transaction.call(this, write);
+        if (!write) {
+          started.resolve();
+          await release.promise;
+          if (cause === 'storage failure')
+            throw new Error('Unavailable storage');
+        }
+        return stored;
+      },
+    );
+    const { component, fixture, run } = await mounted(
+      undefined,
+      undefined,
+      async (app, dispose) => {
+        await started.promise;
+        const pending = app.importFile(
+          fileEvent(
+            exportSnapshot({ ...SAMPLE_SNAPSHOT, title: 'Must not import' }),
+          ),
+          'snapshot',
+        );
+        if (cause === 'raw edit') {
+          app.setParameterValue('minimum', 'raw invalid number');
+          app.offlineInputChanged(new Event('input'));
+        } else if (cause === 'disposal') dispose();
+        release.resolve();
+        await pending;
+      },
+    );
+    expect(component.snapshot().title).not.toBe('Must not import');
+    expect(run).not.toHaveBeenCalled();
+    if (cause === 'raw edit')
+      expect(component.parameterBuffers()['minimum']).toBe(
+        'raw invalid number',
+      );
+    fixture.destroy();
+  },
+);
