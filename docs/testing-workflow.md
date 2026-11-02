@@ -73,7 +73,7 @@ bundled bytes only in focused browser journeys. Bump a pin deliberately, togethe
 Run `DATATUG_BIN=/absolute/path/to/current/datatug wb run -- pnpm nx run datatug-app:e2e-meanings` with a CLI that supports the Meanings catalog/change endpoints and canonical query references. The app build may require `GH_TOKEN` for its verified release dependency; keep the token in the environment. This focused lane owns an isolated browser, app server, temporary Git project, agent port and foreground CLI child, and removes them on teardown. Its dedicated configuration and fixture own the temporary Git project, agent and teardown; CI supplies the same verified CLI pin as the general real-agent journey.
 
 The required `journey` CI job runs this owning target with its checksum-verified
-`DATATUG_CLI_REF` (`v0.135.3`) alongside the native query-folder, public OVDB
+`DATATUG_CLI_REF` (`v0.135.4`) alongside the native query-folder, public OVDB
 connection and Incident management journeys. Session continuity retains its
 separate pin and fixture on `v0.133.0`. This wiring is separate from an
 actual passing exact-head browser receipt.
