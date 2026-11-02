@@ -1,4 +1,4 @@
-import { Component, inject, Injector, signal } from '@angular/core';
+import { Component, inject, Injector, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { combineLatest, of } from 'rxjs';
 import { ActivatedRoute, Params, Router } from '@angular/router';
@@ -17,11 +17,8 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
-import {
-  ViewDidEnter,
-  ViewDidLeave,
-  ViewWillEnter,
-} from '@ionic/angular';
+import { ViewDidEnter, ViewDidLeave, ViewWillEnter } from '@ionic/angular';
+import { equalProjectRef } from '../../core/project-context';
 import { DatatugCoreModule } from '../../core/datatug-core.module';
 import { IProjectContext } from '../../nav/nav-models';
 import { projectPageHref } from '../../nav/project-page-href';
@@ -33,7 +30,6 @@ import { QueriesTabComponent } from './queries-tab.component';
 import { PageContentComponent } from '../../components/page-content/page-content.component';
 import { ProjectQueriesPreviewComponent } from '../../pages/signed-in/project/project-queries-preview.component';
 import { SneatDatatugPageTitleComponent } from '../../components/page-title/sneat-datatug-page-title.component';
-
 
 const views = ['all', 'folders'] as const;
 type View = (typeof views)[number];
@@ -80,8 +76,8 @@ type Source = (typeof sources)[number];
     IonSegmentButton,
     IonLabel,
     IonCard,
-        IonItemDivider,
-        QueriesTabComponent,
+    IonItemDivider,
+    QueriesTabComponent,
     ProjectQueriesPreviewComponent,
     PageContentComponent,
     IonSegment,
@@ -97,6 +93,9 @@ export class QueriesPageComponent
   private readonly projectContext = inject(ProjectContextService);
   private readonly injector = inject(Injector);
   public isActiveView = false;
+  private hasEntered = false;
+  private readonly preview = viewChild(ProjectQueriesPreviewComponent);
+  private readonly folderTab = viewChild(QueriesTabComponent);
 
   /**
    * "All" is the flat list of every shared query; "By folder" is the folder tree of one source. A legacy
@@ -118,11 +117,18 @@ export class QueriesPageComponent
   }
 
   constructor() {
-    combineLatest([this.route.queryParamMap, this.route.fragment ?? of(null)]).subscribe(([q, fragment]) => {
+    combineLatest([
+      this.route.queryParamMap,
+      this.route.fragment ?? of(null),
+    ]).subscribe(([q, fragment]) => {
       const tab = q.get('tab');
       const legacySource = sources.find((source) => source === tab);
-      const fragmentView = fragment?.startsWith('view=') ? fragment.slice(5) : undefined;
-      const view = views.find((candidate) => candidate === fragmentView) ?? views.find((candidate) => candidate === q.get('view'));
+      const fragmentView = fragment?.startsWith('view=')
+        ? fragment.slice(5)
+        : undefined;
+      const view =
+        views.find((candidate) => candidate === fragmentView) ??
+        views.find((candidate) => candidate === q.get('view'));
       // A legacy `?tab=` link or a `?folder=` deep link is a folder-tree address.
       this.view.set(
         view ?? (legacySource || q.get('folder') ? 'folders' : 'all'),
@@ -134,7 +140,9 @@ export class QueriesPageComponent
   protected newQuery(): void {
     const ref = this.currentProjectRef();
     if (ref) {
-      this.injector.get(QueriesUiService).openNewQuery(ref)
+      this.injector
+        .get(QueriesUiService)
+        .openNewQuery(ref)
         .catch(this.errorLogger.logErrorHandler('failed to open new query'));
     }
   }
@@ -143,14 +151,20 @@ export class QueriesPageComponent
     const view = views.find((candidate) => candidate === value);
     if (!view || view === this.view()) return;
     this.view.set(view);
-    this.setUrlParams({ view: null, tab: null, folder: null }, view === 'folders' ? 'view=folders' : undefined);
+    this.setUrlParams(
+      { view: null, tab: null, folder: null },
+      view === 'folders' ? 'view=folders' : undefined,
+    );
   }
 
   public setSource(value: unknown): void {
     const source = sources.find((candidate) => candidate === value);
     if (!source || source === this.source()) return;
     this.source.set(source);
-    this.setUrlParams({ view: null, tab: source, folder: null }, 'view=folders');
+    this.setUrlParams(
+      { view: null, tab: source, folder: null },
+      'view=folders',
+    );
   }
 
   private setUrlParams(queryParams: Params, fragment?: string): void {
@@ -169,6 +183,8 @@ export class QueriesPageComponent
   }
 
   ionViewWillEnter(): void {
+    if (this.hasEntered && !this.isActiveView) this.reloadQueries();
+    this.hasEntered = true;
     this.isActiveView = true;
   }
 
@@ -181,6 +197,11 @@ export class QueriesPageComponent
   }
 
   reloadQueries(): void {
-    // this.loadQueries();
+    const ref = this.currentProjectRef();
+    if (!ref) return;
+    this.preview()?.reload(ref);
+    const folder = this.folderTab();
+    if (folder && equalProjectRef(ref, folder.project()?.ref))
+      folder.retryLoad();
   }
 }
