@@ -631,8 +631,9 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
         ? this.href('entity')
         : this.href();
   }
-  sourceLabel(entity: MeaningEntity): string {
-    const source = this.field()?.source ?? entity.source;
+  sourceLabel(entity: MeaningEntity, useFieldSource = true): string {
+    const source =
+      (useFieldSource ? this.field()?.source : undefined) ?? entity.source;
     if (source)
       return `${source.kind === 'core' ? 'Core meaning' : source.kind === 'custom' ? 'Custom meaning' : 'Project repository'} · ${source.repository.replace('https://github.com/', '')} @ ${source.revision.length === 40 ? source.revision.slice(0, 7) : source.revision}`;
     return entity.origin === 'project'

@@ -140,6 +140,11 @@
                 } @else if (row.description) {
                   <p class="clamp">{{ row.description }}</p>
                 }
+                @if (row.meaning; as meaning) {
+                  <p data-testid="meaning-row-source">
+                    {{ sourceLabel(meaning, false) }}
+                  </p>
+                }
               </ion-label>
             </ion-item>
           } @empty {

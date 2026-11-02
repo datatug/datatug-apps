@@ -196,6 +196,85 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
       'No meanings are declared',
     );
   });
+  it('distinguishes admitted same-name rows with their own escaped source labels without extra reads', async () => {
+    project.next({
+      ref: {
+        storeId: 'github.com',
+        projectId: 'datatug-demo-project@datatug@demo-project-1',
+      },
+    });
+    const entities = [
+      {
+        ...catalog.entities[0],
+        documentId: 'repo-one',
+        source: {
+          kind: 'custom' as const,
+          repository: 'https://github.com/example/one',
+          revision: 'a'.repeat(40),
+        },
+      },
+      {
+        ...catalog.entities[0],
+        documentId: 'repo-two',
+        source: {
+          kind: 'core' as const,
+          repository: 'https://github.com/example/two',
+          revision: 'b'.repeat(40),
+        },
+      },
+      {
+        ...catalog.entities[0],
+        documentId: 'query-source',
+        origin: 'external' as const,
+        resources: [
+          {
+            kind: 'query' as const,
+            id: 'reports/customer',
+            title: 'Saved <b>query</b>',
+          },
+        ],
+      },
+      { ...catalog.entities[0], documentId: 'project-source' },
+    ];
+    service.catalog.mockReturnValue(of({ ...catalog, entities }));
+    const fixture = await render();
+    const rows = fixture.debugElement.queryAll(
+      By.css('[data-testid="meaning-row"]'),
+    );
+    expect(rows).toHaveLength(4);
+    const labels = rows.map((row) =>
+      (row.nativeElement as HTMLElement)
+        .querySelector('[data-testid="meaning-row-source"]')
+        ?.textContent?.trim(),
+    );
+    expect(labels).toEqual([
+      'Custom meaning · example/one @ aaaaaaa',
+      'Core meaning · example/two @ bbbbbbb',
+      'Defined in Saved <b>query</b>',
+      'Project definition',
+    ]);
+    for (const [index, row] of rows.entries()) {
+      expect(
+        (row.nativeElement as HTMLElement).querySelector('strong')?.textContent,
+      ).toBe('Customer');
+      expect(
+        (row.nativeElement as HTMLElement).querySelector('.identity')
+          ?.textContent,
+      ).toContain('Customer ID');
+      expect(
+        (row.nativeElement as HTMLElement).querySelector(
+          '[data-testid="meaning-row-source"] b',
+        ),
+      ).toBeNull();
+      const href = fixture.componentInstance.rowHref(
+        fixture.componentInstance.rows()[index],
+      );
+      expect(href).toContain(`document=${entities[index].documentId}`);
+      expect(href).toContain('concept=customer');
+      expect(row.injector.get(RouterLink).urlTree).toBeTruthy();
+    }
+    expect(service.catalog).toHaveBeenCalledTimes(1);
+  });
   it('keeps cross-repository field links and source provenance distinct on a cold URL with consistent gutters', async () => {
     const source = {
       repository: 'https://github.com/example/graph',
@@ -238,6 +317,8 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         'ion-content > sneat-datatug-page-content',
       ),
     ).not.toBeNull();
+    expect(page.sourceLabel(entity, false)).toContain('example/graph');
+    expect(page.sourceLabel(entity)).toContain('example/child');
     expect(page.href('field', entity, entity.fields[0])).toContain(
       'fieldDocument=meaning%3Achild',
     );
