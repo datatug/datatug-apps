@@ -395,6 +395,66 @@ describe('ProjectMenuTopComponent — Incidents link (UX brief §13)', () => {
     });
   });
 
+  it.each([
+    [
+      {
+        storeId: 'github.com',
+        projectId: 'datatug-demo-project@datatug@demo-project-1',
+      },
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-',
+      '',
+    ],
+    [
+      {
+        storeId: 'github.com',
+        projectId: 'repo@owner@folder/deep@release/context',
+      },
+      '/project/github.com/owner/repo/folder/deep/-',
+      '?ref=release%2Fcontext',
+    ],
+  ])(
+    'keeps rendered sample Session sidebar links in the full project scope for %j',
+    async (ref, base, query) => {
+      const fixture = render(PRODUCT_PROFILES.datatug);
+      const router = TestBed.inject(Router);
+      router.resetConfig([{ path: '**', component: MenuRoutePage }]);
+      storeId$.next(ref.storeId);
+      project$.next({ ref });
+      const linkTree = (title: string) => {
+        const item = fixture.debugElement
+          .queryAll(By.directive(RouterLink))
+          .find(
+            (item) =>
+              item.nativeElement
+                .querySelector('ion-label')
+                ?.textContent.trim() === title,
+          );
+        if (!item) throw new Error(`Missing rendered ${title} project link.`);
+        const tree = item.injector.get(RouterLink).urlTree;
+        if (!tree) throw new Error(`Missing ${title} project URL.`);
+        return tree;
+      };
+      for (const source of [
+        'sessions/examples/customer-coverage-investigation',
+        'sessions',
+      ]) {
+        await router.navigateByUrl(`${base}/${source}${query}`);
+        await fixture.whenStable();
+        for (const [title, page] of [
+          ['Queries', 'queries'],
+          ['Overview', 'overview'],
+        ]) {
+          const tree = linkTree(title);
+          expect(router.serializeUrl(tree)).toBe(`${base}/${page}${query}`);
+          await router.navigateByUrl(tree);
+          expect(router.url).toBe(`${base}/${page}${query}`);
+          await router.navigateByUrl(`${base}/${source}${query}`);
+          await fixture.whenStable();
+        }
+      }
+    },
+  );
+
   it('keeps every project Incident link project-qualified, including an agent project without an environment', () => {
     const fixture = render(PRODUCT_PROFILES.datatug);
     project$.next({ ref: DEMO_PROJECT_REF });
