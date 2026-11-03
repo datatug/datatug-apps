@@ -203,6 +203,7 @@ export class DataAccessPageComponent {
   protected readonly loading = signal(false);
   protected readonly busy = signal(false);
   protected readonly error = signal('');
+  protected readonly scopeError = signal('');
   protected readonly submitted = signal(false);
   protected readonly scopeKey = accessScopeKey;
   protected readonly scopeLabel = accessScopeLabel;
@@ -241,6 +242,11 @@ export class DataAccessPageComponent {
 
   constructor() {
     const destroy = inject(DestroyRef);
+    this.form.controls.scope.valueChanges
+      .pipe(takeUntilDestroyed(destroy))
+      .subscribe(() => {
+        if (this.requestScope()) this.scopeError.set('');
+      });
     destroy.onDestroy(() => {
       this.actions.abort();
       this.refresh.abort();
@@ -269,6 +275,7 @@ export class DataAccessPageComponent {
         if (this.draftOwner() !== owner) {
           this.form.reset({ reason: '', duration: 0, scope: 'connection' });
           this.scopeRestored.set(false);
+          this.scopeError.set('');
           this.note.reset('');
           this.configuration.reset({
             readPosture: 'all',
@@ -477,7 +484,13 @@ export class DataAccessPageComponent {
       return;
     const scope = this.requestScope();
     if (!scope) {
-      this.error.set('Choose an available access scope before submitting.');
+      if (
+        protection.protection.readPosture !== 'exact-v1' ||
+        protection.objectScopes?.length
+      )
+        this.scopeError.set(
+          'Choose an available access scope before submitting.',
+        );
       return;
     }
     const priorGrant = this.priorGrantId();
@@ -613,26 +626,40 @@ export class DataAccessPageComponent {
       this.protection.set(protection);
       this.requests.set(requests);
       const readPosture = protection.protection.readPosture;
+      let restoredPrior = false;
       if (this.creating() && !this.scopeRestored()) {
         const prior = requests?.grants.find(
           (view) => view.grant.id === this.priorGrantId(),
         );
-        if (prior)
+        if (prior) {
+          restoredPrior = true;
           this.form.controls.scope.setValue(
             prior.grant.scope.objects?.length
               ? accessScopeKey(prior.grant.scope)
               : 'connection',
           );
+        }
         this.scopeRestored.set(true);
       }
       // Revalidate the existing intent; a refresh must never choose another
       // table or broaden a table request to the entire connection.
+      const noExactChoices =
+        readPosture === 'exact-v1' && !protection.objectScopes?.length;
       if (!this.requestScope()) {
+        const choice = this.form.controls.scope.value;
+        const invalidatedChoice =
+          !!choice &&
+          (choice !== 'connection' ||
+            this.form.controls.scope.dirty ||
+            restoredPrior);
         if (readPosture === 'exact-v1') this.form.controls.scope.setValue('');
-        if (this.creating())
-          this.error.set('Choose an available access scope before submitting.');
-      }
-      if (readPosture === 'exact-v1' && !protection.objectScopes?.length)
+        if (this.creating() && invalidatedChoice && !noExactChoices)
+          this.scopeError.set(
+            'Choose an available access scope before submitting.',
+          );
+      } else this.scopeError.set('');
+      if (noExactChoices) this.scopeError.set('');
+      if (noExactChoices)
         this.form.controls.scope.disable({ emitEvent: false });
       else this.form.controls.scope.enable({ emitEvent: false });
       if (readPosture === 'all' || readPosture === 'none') {

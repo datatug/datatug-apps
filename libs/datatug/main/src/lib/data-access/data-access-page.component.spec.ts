@@ -545,6 +545,7 @@ describe('Data access page', () => {
     }));
     const page = fixture.componentInstance;
     expect(page['form'].controls.scope.value).toBe('');
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain(
       'Entire connection',
     );
@@ -596,6 +597,7 @@ describe('Data access page', () => {
   it('shows no additional tables and refuses forged selections when the exact catalog is absent', async () => {
     const { fixture, transport } = await ownedRequestPage(exactSettings);
     const page = fixture.componentInstance;
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain(
       'No additional tables are available to request.',
     );
@@ -763,8 +765,49 @@ describe('Data access page', () => {
       page['form'].enable();
       await page['submit']();
       expect(transport.post).not.toHaveBeenCalled();
+      page['form'].controls.scope.setValue(accessScopeKey(tableA));
+      await fixture.whenStable();
+      expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+      expect(page['requestScope']()).toEqual(tableA);
     },
   );
+
+  it('clears corrected scope feedback without clearing a server error', async () => {
+    const table = accessObjectScopeFixture();
+    const { fixture, transport } = await ownedRequestPage(() => ({
+      ...exactSettings(),
+      objectScopes: [table],
+    }));
+    const page = fixture.componentInstance;
+    page['form'].setValue({
+      scope: accessScopeKey(table),
+      reason: 'Inspect this table',
+      duration: 300,
+    });
+    transport.post.mockImplementationOnce(() => {
+      throw Object.assign(new Error('Unavailable'), { status: 503 });
+    });
+    await page['submit']();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Access requests are unavailable here. Try again later.',
+    );
+    page['form'].controls.scope.setValue('unknown');
+    await page['submit']();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Choose an available access scope before submitting.',
+    );
+    page['form'].controls.scope.setValue(accessScopeKey(table));
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Choose an available access scope before submitting.',
+    );
+    expect(
+      fixture.nativeElement.querySelector('[role="alert"]').textContent,
+    ).toBe('Access requests are unavailable here. Try again later.');
+    expect(transport.post).toHaveBeenCalledOnce();
+  });
 
   it('requires an explicit table when re-requesting an earlier whole-connection grant under exact mode', async () => {
     query.next(

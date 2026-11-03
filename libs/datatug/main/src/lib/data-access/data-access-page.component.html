@@ -22,6 +22,9 @@
       @if (error()) {
         <p role="alert">{{ error() }}</p>
       }
+      @if (scopeError()) {
+        <p role="alert">{{ scopeError() }}</p>
+      }
       @if (loading()) {
         <p role="status"><ion-spinner name="dots" /> Loading…</p>
       }
