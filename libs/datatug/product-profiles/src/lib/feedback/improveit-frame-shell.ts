@@ -190,7 +190,15 @@ export class ImproveItFrameShell {
     const value = data as Record<string, unknown>;
     const keys = Object.keys(value);
     if (!Object.hasOwn(value, 'type')) return;
-    if (value['type'] === 'improveit:ready' && keys.length === 1) {
+    // Guest initialization is unchanged; the new ready correlation is bounded
+    // but is not an authentication credential or an outbound payload field.
+    const readyShape =
+      keys.length === 1 ||
+      (keys.length === 2 &&
+        Object.hasOwn(value, 'challenge') &&
+        typeof value['challenge'] === 'string' &&
+        /^[-a-zA-Z0-9_]{16,100}$/.test(value['challenge']));
+    if (value['type'] === 'improveit:ready' && readyShape) {
       if (attempt.initSent) return;
       this.win.clearTimeout(attempt.timer);
       attempt.timer = undefined;
