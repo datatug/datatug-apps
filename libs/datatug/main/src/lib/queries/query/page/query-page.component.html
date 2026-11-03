@@ -981,7 +981,9 @@
                   </ion-label>
                   <ion-buttons slot="end">
                     @if (queryGraphInput()) {
-                      <ng-container *ngTemplateOutlet="graphPanelControl()?.entry() ?? null" />
+                      <ng-container
+                        *ngTemplateOutlet="graphPanelControl()?.entry() ?? null"
+                      />
                     }
                     @if (workspaceTab() === 'tugql') {
                       <ion-button
@@ -1440,7 +1442,9 @@
               /></ion-label>
               @if (queryGraphInput()) {
                 <ion-buttons slot="end">
-                  <ng-container *ngTemplateOutlet="graphPanelControl()?.entry() ?? null" />
+                  <ng-container
+                    *ngTemplateOutlet="graphPanelControl()?.entry() ?? null"
+                  />
                 </ion-buttons>
               }
               <ion-button
@@ -1448,6 +1452,7 @@
                 class="workspace-run"
                 data-testid="workspace-run"
                 aria-label="Run query"
+                title="Run query"
                 size="default"
                 color="primary"
                 [disabled]="nativeRunDisabled()"
@@ -1459,7 +1464,19 @@
                 @if (running()) {
                   <ion-spinner name="dots" slot="start" />
                 }
-                Run
+                @if (!running()) {
+                  <svg
+                    class="workspace-run-icon"
+                    aria-hidden="true"
+                    focusable="false"
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                  >
+                    <path d="M8 5v14l11-7z" fill="currentColor" />
+                  </svg>
+                }
+                <span class="narrow-hidden">Run</span>
               </ion-button>
               @if (browserProviderCancelAvailable()) {
                 <ion-button

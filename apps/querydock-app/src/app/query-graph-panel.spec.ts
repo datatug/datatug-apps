@@ -21,8 +21,15 @@ import type {
   standalone: true,
   imports: [QueryGraphPanelComponent, NgTemplateOutlet],
   template: `
-    <datatug-query-graph-panel #panel [compactEntry]="true" [analysisInput]="source" [locale]="locale">
-      <header><ng-container *ngTemplateOutlet="panel.entry() ?? null" /></header>
+    <datatug-query-graph-panel
+      #panel
+      [compactEntry]="true"
+      [analysisInput]="source"
+      [locale]="locale"
+    >
+      <header>
+        <ng-container *ngTemplateOutlet="panel.entry() ?? null" />
+      </header>
       <textarea aria-label="Query">SELECT :unbound FROM private_table</textarea>
     </datatug-query-graph-panel>
   `,
@@ -103,33 +110,47 @@ async function mounted() {
 }
 
 describe('shared query graph panel', () => {
-  it.each(['en', 'ru'] as const)('keeps a compact %s header entry and expands only after explicit Graph', async (locale) => {
-    const h = await mounted();
-    h.fixture.destroy();
-    const fixture = TestBed.createComponent(CompactEditorHost);
-    fixture.componentInstance.locale = locale;
-    fixture.detectChanges();
-    await fixture.whenStable();
-    const panel = fixture.componentInstance.panel();
-    const editor = fixture.nativeElement.querySelector('textarea');
-    const entry = fixture.nativeElement.querySelector('header ion-button') as HTMLElement;
-    expect(entry).toBeTruthy();
-    expect(entry.getAttribute('aria-label')).toBe(panel.copy().analyze);
-    expect(entry.getAttribute('title')).toBe(panel.copy().noExecution);
-    expect(fixture.nativeElement.querySelector('[data-testid="query-graph-body"]')).toBeNull();
-    expect(h.analyzer.analyze).not.toHaveBeenCalled();
-    entry.click();
-    await fixture.whenStable();
-    expect(h.analyzer.analyze).toHaveBeenCalledExactlyOnceWith(source);
-    expect(fixture.nativeElement.querySelector('[data-testid="query-graph-body"]')).toBeTruthy();
-    expect(fixture.nativeElement.textContent).toContain(panel.copy().analyzing);
-    h.pending.resolve({ status: 'ready', graph });
-    await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('iframe')).toBeTruthy();
-    expect(fixture.nativeElement.querySelector('textarea')).toBe(editor);
-    expect(editor.value).toBe(source.source);
-    fixture.destroy();
-  });
+  it.each(['en', 'ru'] as const)(
+    'keeps a compact %s header entry and expands only after explicit Graph',
+    async (locale) => {
+      const h = await mounted();
+      h.fixture.destroy();
+      const fixture = TestBed.createComponent(CompactEditorHost);
+      fixture.componentInstance.locale = locale;
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const panel = fixture.componentInstance.panel();
+      const editor = fixture.nativeElement.querySelector('textarea');
+      const entry = fixture.nativeElement.querySelector(
+        'header ion-button',
+      ) as HTMLElement;
+      expect(entry).toBeTruthy();
+      // Ionic forwards the host aria label to its actual native button.
+      const control = entry.shadowRoot?.querySelector('button');
+      expect(control).toBeTruthy();
+      expect(control?.getAttribute('aria-label')).toBe(panel.copy().analyze);
+      expect(entry.getAttribute('title')).toBe(panel.copy().noExecution);
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="query-graph-body"]'),
+      ).toBeNull();
+      expect(h.analyzer.analyze).not.toHaveBeenCalled();
+      control!.click();
+      await fixture.whenStable();
+      expect(h.analyzer.analyze).toHaveBeenCalledExactlyOnceWith(source);
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="query-graph-body"]'),
+      ).toBeTruthy();
+      expect(fixture.nativeElement.textContent).toContain(
+        panel.copy().analyzing,
+      );
+      h.pending.resolve({ status: 'ready', graph });
+      await fixture.whenStable();
+      expect(fixture.nativeElement.querySelector('iframe')).toBeTruthy();
+      expect(fixture.nativeElement.querySelector('textarea')).toBe(editor);
+      expect(editor.value).toBe(source.source);
+      fixture.destroy();
+    },
+  );
 
   it('waits for explicit Graph, then renders the labelled iframe without another action', async () => {
     const h = await mounted();

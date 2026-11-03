@@ -40,33 +40,44 @@ interface GridFold {
   readonly horizontalOverflow: number;
 }
 const gridFold = (page: Page): Promise<GridFold> =>
-  page.getByRole('grid').first().evaluate((gridElement): GridFold => {
-    const host = gridElement.closest('.dt-rg-host');
-    const box = (element: Element | null | undefined): Box => {
-      if (!element) throw new Error('results grid part not rendered');
-      const { top, bottom, left, right } = element.getBoundingClientRect();
-      return { top, bottom, left, right };
-    };
-    const toolbar = box(host?.parentElement?.querySelector('[data-testid="results-grid-toolbar"]'));
-    const firstRow = box(host?.querySelector('.ag-row[row-index="0"]'));
-    const grid = box(host?.querySelector('.ag-root'));
-    const panning = host?.querySelector<HTMLElement>('.ag-body-horizontal-scroll-viewport');
-    return {
-      toolbar,
-      header: box(host?.querySelector('.ag-header-row-column')),
-      filter: box(host?.querySelector('.ag-header-row-filter')),
-      firstRow,
-      grid,
-      chromeBeforeFirstRow: firstRow.top - toolbar.top,
-      horizontalOverflow: Math.max(
-        firstRow.right - grid.right,
-        panning ? panning.scrollWidth - panning.clientWidth : 0,
-      ),
-    };
-  });
+  page
+    .getByRole('grid')
+    .first()
+    .evaluate((gridElement): GridFold => {
+      const host = gridElement.closest('.dt-rg-host');
+      const box = (element: Element | null | undefined): Box => {
+        if (!element) throw new Error('results grid part not rendered');
+        const { top, bottom, left, right } = element.getBoundingClientRect();
+        return { top, bottom, left, right };
+      };
+      const toolbar = box(
+        host?.parentElement?.querySelector(
+          '[data-testid="results-grid-toolbar"]',
+        ),
+      );
+      const firstRow = box(host?.querySelector('.ag-row[row-index="0"]'));
+      const grid = box(host?.querySelector('.ag-root'));
+      const panning = host?.querySelector<HTMLElement>(
+        '.ag-body-horizontal-scroll-viewport',
+      );
+      return {
+        toolbar,
+        header: box(host?.querySelector('.ag-header-row-column')),
+        filter: box(host?.querySelector('.ag-header-row-filter')),
+        firstRow,
+        grid,
+        chromeBeforeFirstRow: firstRow.top - toolbar.top,
+        horizontalOverflow: Math.max(
+          firstRow.right - grid.right,
+          panning ? panning.scrollWidth - panning.clientWidth : 0,
+        ),
+      };
+    });
 /** Cell text as the data: the grid shows numbers with locale grouping ("3,290"); the fixtures hold 3290. */
 const cellData = (texts: string[]): string[] =>
-  texts.map((text) => (/^-?\d{1,3}(,\d{3})+$/u.test(text) ? text.replace(/,/gu, '') : text));
+  texts.map((text) =>
+    /^-?\d{1,3}(,\d{3})+$/u.test(text) ? text.replace(/,/gu, '') : text,
+  );
 
 const DEMO_REPO = process.env['DATATUG_E2E_GITHUB_FAKE'];
 const JOIN_DEMO_REPO = process.env['DATATUG_E2E_GITHUB_JOIN'] ?? DEMO_REPO;
@@ -101,7 +112,9 @@ const generateAuthorPreview = async (author: Locator): Promise<void> => {
   // tab is idempotent, so click again until it is selected; a tab that never selects still fails here.
   await expect(async () => {
     await previewTab.click();
-    await expect(previewTab).toHaveClass(/segment-button-checked/u, { timeout: 1_500 });
+    await expect(previewTab).toHaveClass(/segment-button-checked/u, {
+      timeout: 1_500,
+    });
   }).toPass({ timeout: 15_000 });
   const nativeButton = author.getByTestId('author-preview').locator('button');
   await expect(nativeButton).toBeVisible();
@@ -179,7 +192,7 @@ const setIonicCheckbox = async (
 
 const installQueryExecutionMessageProbe = async (
   page: Page,
-): Promise<(() => Promise<number>)> => {
+): Promise<() => Promise<number>> => {
   await page.addInitScript(() => {
     const originalPostMessage = Worker.prototype.postMessage;
     Worker.prototype.postMessage = new Proxy(originalPostMessage, {
@@ -226,7 +239,9 @@ const expectAuthorMode = async (
 
 const openCustomerId = async (author: Locator): Promise<Locator> => {
   await author.getByTestId('workspace-parameters-tab').click();
-  const input = author.getByTestId('author-customer-id').locator('input:not(.cloned-input)');
+  const input = author
+    .getByTestId('author-customer-id')
+    .locator('input:not(.cloned-input)');
   await expect(input).toBeVisible();
   return input;
 };
@@ -256,7 +271,9 @@ const codeMirrorMod = async (page: Page): Promise<'Meta' | 'ControlOrMeta'> =>
 const savedQuerySource = (queryId: string, repository = DEMO_REPO): string => {
   const dir = join(repository ?? '', 'demo-project-1', 'queries', 'demodb');
   // A TugQL body is either `<id>.query.tugql` (text) or `<id>.query.tugql.yaml` (structured YAML).
-  const file = [`${queryId}.query.tugql`, `${queryId}.query.tugql.yaml`].find((name) => existsSync(join(dir, name)));
+  const file = [`${queryId}.query.tugql`, `${queryId}.query.tugql.yaml`].find(
+    (name) => existsSync(join(dir, name)),
+  );
   return readFileSync(join(dir, file ?? `${queryId}.query.tugql`), 'utf8');
 };
 
@@ -273,7 +290,16 @@ const savedSqlSource = (queryId: string, repository = DEMO_REPO): string =>
   );
 
 const savedLegacyTugqlSource = (repository = DEMO_REPO): string =>
-  readFileSync(join(repository ?? '', 'demo-project-1', 'queries', 'customers', 'customer-invoices.query.tugql.yaml'), 'utf8');
+  readFileSync(
+    join(
+      repository ?? '',
+      'demo-project-1',
+      'queries',
+      'customers',
+      'customer-invoices.query.tugql.yaml',
+    ),
+    'utf8',
+  );
 
 const installLongHeaderMetadataVariant = async (page: Page): Promise<void> => {
   if (!DEMO_REPO) throw new Error('The canonical DemoDB fixture is required');
@@ -714,11 +740,14 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
   let undoSource = editedSource;
   for (
     let step = 0;
-    undoSource !== beforeTyping && step < editedSource.length - beforeTyping.length;
+    undoSource !== beforeTyping &&
+    step < editedSource.length - beforeTyping.length;
     step++
   ) {
     await editor.press(`${mod}+Z`);
-    await expect.poll(() => copyEditorSource(page, editor)).not.toBe(undoSource);
+    await expect
+      .poll(() => copyEditorSource(page, editor))
+      .not.toBe(undoSource);
     const nextSource = await copyEditorSource(page, editor);
     expect(nextSource.startsWith(beforeTyping)).toBe(true);
     expect(editedSource.startsWith(nextSource)).toBe(true);
@@ -760,7 +789,8 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
   expect(selectedBeforeLayout).toBe('x');
 
   const sourceDiscovery = author.getByTestId('author-source-discovery');
-  await author.getByTestId('author-view-tabs')
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="related"]')
     .click();
   await expect(sourceDiscovery).toContainText('Invoice', { timeout: 20_000 });
@@ -828,21 +858,23 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
       })
       .toBe(true);
     const mobileCodeTab = await codeTabGeometry();
-    expect(mobileCodeTab.textLeft - mobileCodeTab.tabLeft).toBeGreaterThanOrEqual(8);
+    expect(
+      mobileCodeTab.textLeft - mobileCodeTab.tabLeft,
+    ).toBeGreaterThanOrEqual(8);
     expect(mobileCodeTab.textRight).toBeLessThanOrEqual(
       mobileCodeTab.tabRight - 8,
     );
     expect(mobileCodeTab.visibleTitleCount).toBe(0);
     expect(mobileCodeTab.tabWidth).toBeGreaterThanOrEqual(80);
-    const moreButton = await author.locator('.author-code-overflow').boundingBox();
+    const moreButton = await author
+      .locator('.author-code-overflow')
+      .boundingBox();
     expect(moreButton?.width).toBeGreaterThanOrEqual(44);
     expect(moreButton?.height).toBeGreaterThanOrEqual(44);
     await page.getByTestId('workspace-jump-to-results').click();
     await expect(page.locator('#author-results-heading')).toBeFocused();
     const mobileHeader = await author.evaluate((element) => {
-      const tab = element.querySelector(
-        '[data-testid="author-code-tab"]',
-      );
+      const tab = element.querySelector('[data-testid="author-code-tab"]');
       const tabs = element.querySelectorAll(
         '[data-testid="author-view-tabs"] ion-segment-button',
       );
@@ -865,7 +897,9 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
     expect(mobileHeader.resultHeadingWidth).toBeGreaterThanOrEqual(60);
     expect(mobileHeader.buttons).toHaveLength(6);
     for (const button of mobileHeader.buttons) {
-      expect(button.label).toMatch(/Compose|Source|Preview SQL|Parameters|Sources|Related/u);
+      expect(button.label).toMatch(
+        /Compose|Source|Preview SQL|Parameters|Sources|Related/u,
+      );
       expect(button.width).toBeGreaterThan(0);
       expect(button.textWidth).toBeLessThanOrEqual(button.textClientWidth + 1);
     }
@@ -1048,49 +1082,74 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
     const selection = editorHost.locator('.cm-selectionBackground').first();
     // CodeMirror keeps the primary iOS selection native for touch handles.
     // Assert the complete real DOM selection; do not require a desktop-only layer.
-    const nativeSelection = (await editor.getAttribute('data-sql-native-selection')) === 'true';
-    if (/iPhone|iPad|iPod/u.test(await page.evaluate(() => navigator.userAgent))) expect(nativeSelection).toBe(true);
-    await expect.poll(() => editor.evaluate((element) => element.ownerDocument.getSelection()?.toString().replace(/\r\n|\r/gu, '\n'))).toBe(await copyEditorSource(page, editor));
+    const nativeSelection =
+      (await editor.getAttribute('data-sql-native-selection')) === 'true';
+    if (
+      /iPhone|iPad|iPod/u.test(await page.evaluate(() => navigator.userAgent))
+    )
+      expect(nativeSelection).toBe(true);
+    await expect
+      .poll(() =>
+        editor.evaluate((element) =>
+          element.ownerDocument
+            .getSelection()
+            ?.toString()
+            .replace(/\r\n|\r/gu, '\n'),
+        ),
+      )
+      .toBe(await copyEditorSource(page, editor));
     if (!nativeSelection) await expect(selection).toBeVisible();
     const measure = async (focus: 'focused' | 'unfocused'): Promise<void> => {
-      const pair = nativeSelection ? await editor.locator('.sql-token-identifier').first().evaluate((token) => {
-        const surface = token.closest('.cm-editor');
-        if (!surface) throw new Error('SQL editor surface is missing.');
-        const styles = getComputedStyle(token, '::selection');
-        return {
-          foregroundColor: styles.color,
-          selectionBackgroundColor: styles.backgroundColor,
-          backgroundLayers: [styles.backgroundColor, getComputedStyle(surface).backgroundColor],
-          selectionOutline: styles.outline,
-          selectionOutlineColor: styles.outlineColor,
-          selectionOutlineStyle: styles.outlineStyle,
-          selectionOutlineWidth: styles.outlineWidth,
-          surfaceColor: getComputedStyle(surface).backgroundColor,
-        };
-      }) : await selection.evaluate((element) => {
-        const token = element
-          .closest('.cm-editor')
-          ?.querySelector('.sql-token-identifier');
-        if (!token) throw new Error('SQL editor identifier token is missing.');
-        const backgroundLayers: string[] = [];
-        let surface: Element | null = element;
-        while (surface) {
-          backgroundLayers.push(getComputedStyle(surface).backgroundColor);
-          if (surface.classList.contains('cm-editor')) break;
-          surface = surface.parentElement;
-        }
-        const styles = getComputedStyle(element);
-        return {
-          foregroundColor: getComputedStyle(token).color,
-          selectionBackgroundColor: getComputedStyle(element).backgroundColor,
-          backgroundLayers,
-          selectionOutline: styles.outline,
-          selectionOutlineColor: styles.outlineColor,
-          selectionOutlineStyle: styles.outlineStyle,
-          selectionOutlineWidth: styles.outlineWidth,
-          surfaceColor: getComputedStyle(element.closest('.cm-editor') ?? element).backgroundColor,
-        };
-      });
+      const pair = nativeSelection
+        ? await editor
+            .locator('.sql-token-identifier')
+            .first()
+            .evaluate((token) => {
+              const surface = token.closest('.cm-editor');
+              if (!surface) throw new Error('SQL editor surface is missing.');
+              const styles = getComputedStyle(token, '::selection');
+              return {
+                foregroundColor: styles.color,
+                selectionBackgroundColor: styles.backgroundColor,
+                backgroundLayers: [
+                  styles.backgroundColor,
+                  getComputedStyle(surface).backgroundColor,
+                ],
+                selectionOutline: styles.outline,
+                selectionOutlineColor: styles.outlineColor,
+                selectionOutlineStyle: styles.outlineStyle,
+                selectionOutlineWidth: styles.outlineWidth,
+                surfaceColor: getComputedStyle(surface).backgroundColor,
+              };
+            })
+        : await selection.evaluate((element) => {
+            const token = element
+              .closest('.cm-editor')
+              ?.querySelector('.sql-token-identifier');
+            if (!token)
+              throw new Error('SQL editor identifier token is missing.');
+            const backgroundLayers: string[] = [];
+            let surface: Element | null = element;
+            while (surface) {
+              backgroundLayers.push(getComputedStyle(surface).backgroundColor);
+              if (surface.classList.contains('cm-editor')) break;
+              surface = surface.parentElement;
+            }
+            const styles = getComputedStyle(element);
+            return {
+              foregroundColor: getComputedStyle(token).color,
+              selectionBackgroundColor:
+                getComputedStyle(element).backgroundColor,
+              backgroundLayers,
+              selectionOutline: styles.outline,
+              selectionOutlineColor: styles.outlineColor,
+              selectionOutlineStyle: styles.outlineStyle,
+              selectionOutlineWidth: styles.outlineWidth,
+              surfaceColor: getComputedStyle(
+                element.closest('.cm-editor') ?? element,
+              ).backgroundColor,
+            };
+          });
       console.info(
         `[native-sql-selection-colors] ${JSON.stringify({ theme, focus, ...pair })}`,
       );
@@ -1104,11 +1163,17 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
         if (nativeSelection) {
           // Native ::selection does not support outlines: its system-color fill
           // must instead visibly contrast with the editor surface.
-          outlineContrast = contrastBetweenColors(pair.selectionBackgroundColor, [pair.surfaceColor]);
+          outlineContrast = contrastBetweenColors(
+            pair.selectionBackgroundColor,
+            [pair.surfaceColor],
+          );
         } else {
           expect(pair.selectionOutlineStyle).toBe('solid');
           expect(pair.selectionOutlineWidth).toBe('2px');
-          outlineContrast = contrastBetweenColors(pair.selectionOutlineColor, pair.backgroundLayers);
+          outlineContrast = contrastBetweenColors(
+            pair.selectionOutlineColor,
+            pair.backgroundLayers,
+          );
         }
         expect(outlineContrast.ratio).toBeGreaterThanOrEqual(3);
       }
@@ -1132,7 +1197,10 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await expect(keyword).toBeVisible();
   await expect(identifier).toBeVisible();
   await expect(number).toBeVisible();
-  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(17, 24, 39)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS(
+    'background-color',
+    'rgb(17, 24, 39)',
+  );
   const contrastSample = `${source}\n-- contrast sample\nSELECT 'sample', 42;`;
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('system-dark');
@@ -1141,7 +1209,10 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await expectEditorSource(page, editor, source);
 
   await page.emulateMedia({ colorScheme: 'light' });
-  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS(
+    'background-color',
+    'rgb(255, 255, 255)',
+  );
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('system-light');
   await logSelectionContrast('system-light');
@@ -1151,7 +1222,10 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await page
     .locator('ion-app')
     .evaluate((app) => app.classList.add('ion-palette-dark'));
-  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(17, 24, 39)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS(
+    'background-color',
+    'rgb(17, 24, 39)',
+  );
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('class-dark');
   await logSelectionContrast('class-dark');
@@ -1256,13 +1330,18 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
 });
 
 // query-workspace#ac:shared-text-workspace — read-only structural transfer never changes the SQL request.
-test('native SQL keeps one reachable workspace row and a read-only TugQL representation of a fully parsed draft', async ({ page }, testInfo) => {
+test('native SQL keeps one reachable workspace row and a read-only TugQL representation of a fully parsed draft', async ({
+  page,
+}, testInfo) => {
   test.setTimeout(60_000);
   const writes: string[] = [];
   let workersStarted = 0;
   page.on('worker', () => workersStarted++);
   page.on('request', (request) => {
-    if (/^https:\/\/api\.github\.com\//u.test(request.url()) && !['GET', 'OPTIONS'].includes(request.method()))
+    if (
+      /^https:\/\/api\.github\.com\//u.test(request.url()) &&
+      !['GET', 'OPTIONS'].includes(request.method())
+    )
       writes.push(request.url());
   });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1270,7 +1349,9 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
   const workspace = page.getByTestId('unified-text-workspace');
   const tabs = workspace.getByTestId('author-view-tabs');
   const sourceTab = tabs.locator('ion-segment-button[value="sql"]');
-  const editor = workspace.getByTestId('query-body-text').locator('.cm-content');
+  const editor = workspace
+    .getByTestId('query-body-text')
+    .locator('.cm-content');
   const saved = savedSqlSource('chinook-playlist-composition');
   await expect(editor).toBeVisible({ timeout: 20_000 });
   await expectEditorSource(page, editor, saved);
@@ -1279,27 +1360,63 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
   const openView = async (view: string) => {
     await workspace.getByTestId('workspace-more-tab').click();
     await page.getByTestId(`workspace-more-${view}`).click();
-    await expect(page.locator('ion-popover[data-testid="workspace-more-menu"]')).toBeHidden();
+    await expect(
+      page.locator('ion-popover[data-testid="workspace-more-menu"]'),
+    ).toBeHidden();
   };
   await expect(tabs).toHaveClass(/\bmd\b/u);
   await expect(sourceTab).toHaveClass(/\bmd\b/u);
-  await expect(tabs.locator('ion-segment-button[value="parameters"] ion-chip')).toHaveText('0');
-  await expect.poll(() => tabs.evaluate((segment) => {
-    const selected = segment.querySelector('ion-segment-button[value="sql"]');
-    if (!selected) return false;
-    const viewport = segment.getBoundingClientRect();
-    const button = selected.getBoundingClientRect();
-    return button.left >= viewport.left - 1 && button.right <= viewport.right + 1 &&
-      button.height >= 44 && segment.getBoundingClientRect().height <= 56 &&
-      document.documentElement.scrollWidth <= innerWidth + 1;
-  })).toBe(true);
-  await expect.poll(() => tabs.evaluate((segment) => segment.scrollWidth - segment.clientWidth)).toBeLessThanOrEqual(1);
+  await expect(
+    tabs.locator('ion-segment-button[value="parameters"] ion-chip'),
+  ).toHaveText('0');
+  await expect
+    .poll(() =>
+      tabs.evaluate((segment) => {
+        const selected = segment.querySelector(
+          'ion-segment-button[value="sql"]',
+        );
+        if (!selected) return false;
+        const viewport = segment.getBoundingClientRect();
+        const button = selected.getBoundingClientRect();
+        return (
+          button.left >= viewport.left - 1 &&
+          button.right <= viewport.right + 1 &&
+          button.height >= 44 &&
+          segment.getBoundingClientRect().height <= 56 &&
+          document.documentElement.scrollWidth <= innerWidth + 1
+        );
+      }),
+    )
+    .toBe(true);
+  await expect
+    .poll(() =>
+      tabs.evaluate((segment) => segment.scrollWidth - segment.clientWidth),
+    )
+    .toBeLessThanOrEqual(1);
+  for (const action of [
+    workspace.getByRole('button', { name: 'Graph', exact: true }),
+    workspace.getByRole('button', { name: 'Run query', exact: true }),
+  ]) {
+    await expect(action).toBeInViewport({ ratio: 0.999 });
+    const bounds = await action.boundingBox();
+    expect(bounds?.width).toBeGreaterThanOrEqual(44);
+    expect(bounds?.height).toBeGreaterThanOrEqual(44);
+  }
+
   await page.screenshot({ path: testInfo.outputPath('unified-sql-390.png') });
-  testInfo.annotations.push({ type: 'screenshot', description: 'unified-sql-390.png: expected the initially selected SQL source tab fully visible within one 48px scrollable Ionic row; observed it in view with the editable saved SQL below and no page overflow.' });
+  testInfo.annotations.push({
+    type: 'screenshot',
+    description:
+      'unified-sql-390.png: expected the initially selected SQL source tab fully visible within one 48px scrollable Ionic row; observed it in view with the editable saved SQL below and no page overflow.',
+  });
   // A short desktop viewport so the page scrolls; resizing must keep the reader's place.
   await page.setViewportSize({ width: 1280, height: 400 });
   // The tab row shares its line with More and Run.
-  await expect.poll(() => tabs.evaluate((segment) => segment.getBoundingClientRect().width)).toBeGreaterThan(600);
+  await expect
+    .poll(() =>
+      tabs.evaluate((segment) => segment.getBoundingClientRect().width),
+    )
+    .toBeGreaterThan(600);
   const content = page.locator('sneat-datatug-sql-editor ion-content');
   const verticalBefore = await content.evaluate(async (host) => {
     const scroll = await (host as HTMLIonContentElement).getScrollElement();
@@ -1308,44 +1425,74 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
   });
   expect(verticalBefore).toBeGreaterThan(20);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(() => tabs.evaluate((segment) => {
-    const selected = segment.querySelector('ion-segment-button[value="sql"]');
-    if (!selected) return false;
-    const viewport = segment.getBoundingClientRect();
-    const button = selected.getBoundingClientRect();
-    return button.left >= viewport.left - 1 && button.right <= viewport.right + 1 &&
-      button.height >= 44 &&
-      document.documentElement.scrollWidth <= innerWidth + 1;
-  })).toBe(true);
+  await expect
+    .poll(() =>
+      tabs.evaluate((segment) => {
+        const selected = segment.querySelector(
+          'ion-segment-button[value="sql"]',
+        );
+        if (!selected) return false;
+        const viewport = segment.getBoundingClientRect();
+        const button = selected.getBoundingClientRect();
+        return (
+          button.left >= viewport.left - 1 &&
+          button.right <= viewport.right + 1 &&
+          button.height >= 44 &&
+          document.documentElement.scrollWidth <= innerWidth + 1
+        );
+      }),
+    )
+    .toBe(true);
   const verticalAfterResize = await content.evaluate(async (host) => {
     const scroll = await (host as HTMLIonContentElement).getScrollElement();
-    return { top: scroll.scrollTop, max: scroll.scrollHeight - scroll.clientHeight };
+    return {
+      top: scroll.scrollTop,
+      max: scroll.scrollHeight - scroll.clientHeight,
+    };
   });
   // Compact cards can fit the taller phone viewport: retain the reading position
   // where scrolling remains possible, otherwise expect the browser's end clamp.
-  if (verticalAfterResize.max > 20) expect(verticalAfterResize.top).toBeGreaterThan(20);
+  if (verticalAfterResize.max > 20)
+    expect(verticalAfterResize.top).toBeGreaterThan(20);
   else expect(verticalAfterResize.top).toBeCloseTo(verticalAfterResize.max, 0);
   // Two tabs fit at 390px: the selected Source tab needs no horizontal reveal,
   // and a view opened from More is added after Parameters.
-  await expect.poll(() => tabs.evaluate((segment) => segment.scrollWidth - segment.clientWidth)).toBeLessThanOrEqual(1);
+  await expect
+    .poll(() =>
+      tabs.evaluate((segment) => segment.scrollWidth - segment.clientWidth),
+    )
+    .toBeLessThanOrEqual(1);
   await expectEditorSource(page, editor, saved);
 
   await openView('tugql');
   await expect(tabs.locator('ion-segment-button')).toHaveCount(3);
-  expect(await tabs.locator('ion-segment-button').evaluateAll((buttons) =>
-    buttons.map((b) => b.getAttribute('value')))).toEqual(['sql', 'parameters', 'tugql']);
-  await expect(workspace.getByTestId('workspace-derived-tugql')).toContainText('unavailable');
-  await expect(workspace.getByTestId('workspace-derived-tugql')).toContainText(/function|subquery|expression/iu);
+  expect(
+    await tabs
+      .locator('ion-segment-button')
+      .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('value'))),
+  ).toEqual(['sql', 'parameters', 'tugql']);
+  await expect(workspace.getByTestId('workspace-derived-tugql')).toContainText(
+    'unavailable',
+  );
+  await expect(workspace.getByTestId('workspace-derived-tugql')).toContainText(
+    /function|subquery|expression/iu,
+  );
   await sourceTab.click();
   const simple = 'SELECT AlbumId, Title FROM Album ORDER BY AlbumId LIMIT 10;';
-  const editorElement = workspace.getByTestId('query-body-text').locator('.cm-editor');
+  const editorElement = workspace
+    .getByTestId('query-body-text')
+    .locator('.cm-editor');
   await editorElement.evaluate((element) => {
-    (window as unknown as { __sqlWorkspaceEditor?: Element }).__sqlWorkspaceEditor = element;
+    (
+      window as unknown as { __sqlWorkspaceEditor?: Element }
+    ).__sqlWorkspaceEditor = element;
   });
   await pasteCode(page, editor, simple);
   await expectEditorSource(page, editor, simple);
   await openView('sources');
-  await expect(tabs.locator('ion-segment-button[value="sources"] ion-chip')).toHaveText('1');
+  await expect(
+    tabs.locator('ion-segment-button[value="sources"] ion-chip'),
+  ).toHaveText('1');
   await openView('tugql');
   const derived = workspace.getByTestId('workspace-derived-tugql');
   await expect(derived).toContainText('Read-only TugQL representation');
@@ -1353,7 +1500,14 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
   await expect(derived.locator('pre')).toContainText('LIMIT 10');
   await expect(workspace.getByTestId('workspace-sql-pane')).toBeHidden();
   await sourceTab.click();
-  expect(await editorElement.evaluate((element) => element === (window as unknown as { __sqlWorkspaceEditor?: Element }).__sqlWorkspaceEditor)).toBe(true);
+  expect(
+    await editorElement.evaluate(
+      (element) =>
+        element ===
+        (window as unknown as { __sqlWorkspaceEditor?: Element })
+          .__sqlWorkspaceEditor,
+    ),
+  ).toBe(true);
   await expectEditorSource(page, editor, simple);
   const mod = await codeMirrorMod(page);
   await editor.focus();
@@ -1365,13 +1519,18 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
 });
 
 // query-workspace#ac:shared-text-workspace — the saved YAML form remains the authoritative editable source.
-test('legacy TugQL YAML opens in its native source pane through a cold link and refresh', async ({ page }) => {
+test('legacy TugQL YAML opens in its native source pane through a cold link and refresh', async ({
+  page,
+}) => {
   const source = savedLegacyTugqlSource();
   const writes: string[] = [];
   let workersStarted = 0;
   page.on('worker', () => workersStarted++);
   page.on('request', (request) => {
-    if (/^https:\/\/api\.github\.com\//u.test(request.url()) && !['GET', 'OPTIONS'].includes(request.method()))
+    if (
+      /^https:\/\/api\.github\.com\//u.test(request.url()) &&
+      !['GET', 'OPTIONS'].includes(request.method())
+    )
       writes.push(request.url());
   });
   await page.goto(LEGACY_TUGQL_URL);
@@ -1380,22 +1539,36 @@ test('legacy TugQL YAML opens in its native source pane through a cold link and 
   const sourceTab = tabs.locator('ion-segment-button[value="tugql-yaml"]');
   const parametersTab = tabs.locator('ion-segment-button[value="parameters"]');
   // TugQL shares the SQL source's code component.
-  const editor = workspace.getByTestId('query-body-text').locator('.cm-content');
+  const editor = workspace
+    .getByTestId('query-body-text')
+    .locator('.cm-content');
   // A required CustomerId opens the workspace on Parameters, so Run is never a dead end.
-  await expect(parametersTab).toHaveClass(/segment-button-checked/u, { timeout: 20_000 });
-  await expect(workspace.getByRole('textbox', { name: 'CustomerId value' })).toBeVisible();
-  await expect(tabs.locator('ion-segment-button[value="parameters"] ion-chip')).toHaveText('1');
+  await expect(parametersTab).toHaveClass(/segment-button-checked/u, {
+    timeout: 20_000,
+  });
+  await expect(
+    workspace.getByRole('textbox', { name: 'CustomerId value' }),
+  ).toBeVisible();
+  await expect(
+    tabs.locator('ion-segment-button[value="parameters"] ion-chip'),
+  ).toHaveText('1');
   await sourceTab.click();
   await expect(editor).toBeVisible();
   await expectEditorSource(page, editor, source);
   await page.reload();
-  await expect(parametersTab).toHaveClass(/segment-button-checked/u, { timeout: 20_000 });
+  await expect(parametersTab).toHaveClass(/segment-button-checked/u, {
+    timeout: 20_000,
+  });
   await sourceTab.click();
   await expectEditorSource(page, editor, source);
   await workspace.getByTestId('workspace-more-tab').click();
   await page.getByTestId('workspace-more-tugql').click();
-  await expect(page.locator('ion-popover[data-testid="workspace-more-menu"]')).toBeHidden();
-  await expect(workspace.getByTestId('workspace-derived-tugql')).toContainText(/written as TugQL YAML.*conversion to the TugQL text form is unavailable/iu);
+  await expect(
+    page.locator('ion-popover[data-testid="workspace-more-menu"]'),
+  ).toBeHidden();
+  await expect(workspace.getByTestId('workspace-derived-tugql')).toContainText(
+    /written as TugQL YAML.*conversion to the TugQL text form is unavailable/iu,
+  );
   await sourceTab.click();
   await pasteCode(page, editor, `${source}limit: 2\n`);
   await expect(sourceTab).toHaveClass(/segment-button-checked/u);
@@ -1433,27 +1606,46 @@ test('TugQL suggestions are explicit, source-safe, and touch reachable', async (
     await expect
       .poll(() =>
         author.getByTestId('author-customer-id').evaluate(async (host) => {
-          const tab = document.querySelector('[data-testid="author-preview-tab"]');
-          const content = document.querySelector('sneat-datatug-sql-editor ion-content');
-          const scroller = content?.shadowRoot?.querySelector('[part="scroll"]');
-          const input = host.querySelector<HTMLInputElement>('input:not(.cloned-input)') ??
-            host.shadowRoot?.querySelector<HTMLInputElement>('input:not(.cloned-input)');
-          if (!tab || !scroller || !input ||
-            (host as HTMLElement).style.pointerEvents === 'none' || input.style.transform) return false;
+          const tab = document.querySelector(
+            '[data-testid="author-preview-tab"]',
+          );
+          const content = document.querySelector(
+            'sneat-datatug-sql-editor ion-content',
+          );
+          const scroller =
+            content?.shadowRoot?.querySelector('[part="scroll"]');
+          const input =
+            host.querySelector<HTMLInputElement>('input:not(.cloned-input)') ??
+            host.shadowRoot?.querySelector<HTMLInputElement>(
+              'input:not(.cloned-input)',
+            );
+          if (
+            !tab ||
+            !scroller ||
+            !input ||
+            (host as HTMLElement).style.pointerEvents === 'none' ||
+            input.style.transform
+          )
+            return false;
           const beforeTop = tab.getBoundingClientRect().top;
           const beforeScroll = scroller.scrollTop;
           await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-          return (host as HTMLElement).style.pointerEvents !== 'none' &&
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          return (
+            (host as HTMLElement).style.pointerEvents !== 'none' &&
             !input.style.transform &&
             Math.abs(tab.getBoundingClientRect().top - beforeTop) < 1 &&
-            Math.abs(scroller.scrollTop - beforeScroll) < 1;
+            Math.abs(scroller.scrollTop - beforeScroll) < 1
+          );
         }),
       )
       .toBe(true);
   }
   await generateAuthorPreview(author);
-  await expect(author.getByTestId('author-preview-pane')).toContainText('CustomerId');
+  await expect(author.getByTestId('author-preview-pane')).toContainText(
+    'CustomerId',
+  );
   await expectIonicButtonDisabled(runButton, false);
   await author.getByTestId('author-run').click();
   if (isMobile) await page.locator('#workspace-jump-to-results').click();
@@ -1574,9 +1766,7 @@ test('TugQL suggestions are explicit, source-safe, and touch reachable', async (
         .locator('ion-label')
     : suggestionsControl;
   if (!buttonHint) throw new Error('The Suggestions label is not available.');
-  const buttonHintContrast = await completionContrast(
-    buttonHint,
-  );
+  const buttonHintContrast = await completionContrast(buttonHint);
   for (const colors of [headerContrast, buttonContrast, buttonHintContrast]) {
     expect(colors.ratio).toBeGreaterThanOrEqual(4.5);
   }
@@ -1651,14 +1841,17 @@ test('TugQL suggestions are explicit, source-safe, and touch reachable', async (
   // context, even while the draft still contains an incomplete @C reference.
   await editor.press(`${mod}+Home`);
   await expect
-    .poll(() => editor.evaluate((element) => {
-      const selection = window.getSelection();
-      if (!selection?.focusNode || !element.contains(selection.focusNode)) return -1;
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      range.setEnd(selection.focusNode, selection.focusOffset);
-      return range.toString().length;
-    }))
+    .poll(() =>
+      editor.evaluate((element) => {
+        const selection = window.getSelection();
+        if (!selection?.focusNode || !element.contains(selection.focusNode))
+          return -1;
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        range.setEnd(selection.focusNode, selection.focusOffset);
+        return range.toString().length;
+      }),
+    )
     .toBe(0);
   await editor.press('Escape');
   await expect(popup).toHaveCount(0);
@@ -1745,7 +1938,9 @@ test('Compose HAVING edits replace the shared draft before Preview and worker Ru
   const rejectedNegativeDraft = original.replace('limit 100\n', 'limit 10\n');
   await author.getByTestId('author-code-tab').click();
   const editor = author.getByTestId('query-body-text').locator('.cm-content');
-  await expect.poll(() => copyEditorSource(page, editor)).toBe(rejectedNegativeDraft);
+  await expect
+    .poll(() => copyEditorSource(page, editor))
+    .toBe(rejectedNegativeDraft);
   await expect(author.getByTestId('author-execution-receipt')).toHaveCount(0);
   expect(await queryExecutionMessages()).toBe(0);
 
@@ -1834,7 +2029,15 @@ test('Customer count CTE previews without values and runs against the pinned fix
   await lastNameCell.press('ArrowRight');
   const resultGrid = page.getByRole('grid');
   await expect(
-    resultGrid.getByRole('columnheader').filter({ has: page.getByRole('button', { name: 'Map meaning of Email', exact: true }) }).getByText('Email', { exact: true }),
+    resultGrid
+      .getByRole('columnheader')
+      .filter({
+        has: page.getByRole('button', {
+          name: 'Map meaning of Email',
+          exact: true,
+        }),
+      })
+      .getByText('Email', { exact: true }),
   ).toBeVisible();
   await expect(
     resultGrid.getByRole('gridcell', {
@@ -1914,7 +2117,15 @@ test('bounded CTE graph previews, runs, preserves results while stale, and runs 
   await lastNameCell.press('ArrowRight');
   const resultGrid = page.getByRole('grid');
   await expect(
-    resultGrid.getByRole('columnheader').filter({ has: page.getByRole('button', { name: 'Map meaning of Email', exact: true }) }).getByText('Email', { exact: true }),
+    resultGrid
+      .getByRole('columnheader')
+      .filter({
+        has: page.getByRole('button', {
+          name: 'Map meaning of Email',
+          exact: true,
+        }),
+      })
+      .getByText('Email', { exact: true }),
   ).toBeVisible();
   await expect(
     resultGrid.getByRole('gridcell', {
@@ -1954,12 +2165,27 @@ test('bounded CTE graph previews, runs, preserves results while stale, and runs 
   await retainedCountCell.click();
   await retainedCountCell.press('ArrowLeft');
   await expect(
-    resultGrid.getByRole('columnheader').filter({ has: page.getByRole('button', { name: 'Map meaning of CustomerId', exact: true }) }).getByText('CustomerId', { exact: true }),
+    resultGrid
+      .getByRole('columnheader')
+      .filter({
+        has: page.getByRole('button', {
+          name: 'Map meaning of CustomerId',
+          exact: true,
+        }),
+      })
+      .getByText('CustomerId', { exact: true }),
   ).toBeVisible();
   await expect(
-    resultGrid.getByRole('gridcell', { name: 'Current row, position 1 1', exact: true }),
+    resultGrid.getByRole('gridcell', {
+      name: 'Current row, position 1 1',
+      exact: true,
+    }),
   ).toBeVisible();
-  await expect(resultGrid.locator('[col-id="result_0"] .author-inspected-cell > span').last()).toHaveText('1');
+  await expect(
+    resultGrid
+      .locator('[col-id="result_0"] .author-inspected-cell > span')
+      .last(),
+  ).toHaveText('1');
 
   await generateAuthorPreview(author);
   await expect(
@@ -2065,9 +2291,7 @@ test('Code formats TugQL reversibly before explicit Preview and worker Run', asy
     '327',
     '382',
   ].entries()) {
-    await expect(
-      dataCells(rows.nth(index + 1)).first(),
-    ).toHaveText(invoiceId);
+    await expect(dataCells(rows.nth(index + 1)).first()).toHaveText(invoiceId);
   }
   await expect(author.getByTestId('author-format-status')).toHaveText(
     'TugQL formatted.',
@@ -2106,12 +2330,17 @@ test('mobile editor actions format, undo, and open completion without executing'
     await expect(moreButton).toBeVisible();
     const moreBounds = await moreButton.boundingBox();
     expect(moreBounds).not.toBeNull();
-    if (!moreBounds) throw new Error('The editor actions button has no bounds.');
+    if (!moreBounds)
+      throw new Error('The editor actions button has no bounds.');
     expect(moreBounds.width).toBeGreaterThanOrEqual(44);
     expect(moreBounds.height).toBeGreaterThanOrEqual(44);
-    expect(moreBounds.x + moreBounds.width).toBeLessThanOrEqual(viewportWidth + 1);
+    expect(moreBounds.x + moreBounds.width).toBeLessThanOrEqual(
+      viewportWidth + 1,
+    );
 
-    const tabs = author.getByTestId('author-view-tabs').locator('ion-segment-button');
+    const tabs = author
+      .getByTestId('author-view-tabs')
+      .locator('ion-segment-button');
     await expect(tabs).toHaveCount(6);
     for (const tab of await tabs.all()) {
       await tab.click();
@@ -2134,10 +2363,16 @@ test('mobile editor actions format, undo, and open completion without executing'
           textRight: textBounds.right,
         };
       });
-      expect(textGeometry.label).toMatch(/Compose|Source|Preview SQL|Parameters|Sources|Related/u);
+      expect(textGeometry.label).toMatch(
+        /Compose|Source|Preview SQL|Parameters|Sources|Related/u,
+      );
       expect(textGeometry.hostHeight).toBeGreaterThanOrEqual(44);
-      expect(textGeometry.hostLeft).toBeGreaterThanOrEqual(textGeometry.segmentLeft - 1);
-      expect(textGeometry.hostRight).toBeLessThanOrEqual(textGeometry.segmentRight + 1);
+      expect(textGeometry.hostLeft).toBeGreaterThanOrEqual(
+        textGeometry.segmentLeft - 1,
+      );
+      expect(textGeometry.hostRight).toBeLessThanOrEqual(
+        textGeometry.segmentRight + 1,
+      );
       expect(textGeometry.textLeft).toBeGreaterThanOrEqual(
         textGeometry.hostLeft - 1,
       );
@@ -2234,7 +2469,8 @@ test('Format diagnostics navigate the unchanged draft without another run', asyn
   const preview = author.getByTestId('author-sql-preview');
   await expect(preview).toContainText('Preview · Not executed');
   expect(await queryExecutionMessages()).toBe(0);
-  await author.getByTestId('author-view-tabs')
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="parameters"]')
     .click();
   const customerId = author
@@ -2380,7 +2616,9 @@ test('Look up invoices opens on a mouse click held as long as a person holds it,
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   await (await openCustomerId(author)).fill('1');
   await author.getByTestId('author-run').click();
-  await expect(page.getByTestId('author-execution-receipt')).toContainText('7 rows');
+  await expect(page.getByTestId('author-execution-receipt')).toContainText(
+    '7 rows',
+  );
   const row = gridRows(page).nth(3);
   await expect(row).not.toHaveClass(/author-inspected-row/u);
   // Pressing the button makes its row the inspected one while the mouse is still down. The press has to outlast that
@@ -2764,9 +3002,11 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expect
     .poll(() => new URL(page.url()).searchParams.get('id'))
     .toBe('demodb/chinook-invoice-author');
-  await expect(page.getByRole('dialog').filter({
-    has: page.getByRole('heading', { name: 'Edit query', exact: true }),
-  })).toHaveCount(0);
+  await expect(
+    page.getByRole('dialog').filter({
+      has: page.getByRole('heading', { name: 'Edit query', exact: true }),
+    }),
+  ).toHaveCount(0);
   await expect(invoiceAuthorPage).toHaveCount(1, { timeout: 20_000 });
   await expect(activePage(page)).toHaveCount(1);
   const initialHeader = invoiceAuthorPage.locator(
@@ -2780,7 +3020,9 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     const compactTitle = invoiceAuthorPage.locator('.query-mobile-title');
     await expect(compactTitle).toBeVisible();
     // The compact title is the query's own name, and the page's h1 (#513).
-    expect(await compactTitle.ariaSnapshot()).toContain(`heading "${LONG_HEADER_QUERY_TITLE}" [level=1]`);
+    expect(await compactTitle.ariaSnapshot()).toContain(
+      `heading "${LONG_HEADER_QUERY_TITLE}" [level=1]`,
+    );
   } else {
     const initialHeaderAccessibility = await initialHeader.ariaSnapshot();
     expect(initialHeaderAccessibility).toContain(LONG_HEADER_QUERY_TITLE);
@@ -2794,11 +3036,14 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     count: number,
     accessibleName: string,
   ): Promise<void> => {
-    const tab = author.getByTestId('author-view-tabs')
+    const tab = author
+      .getByTestId('author-view-tabs')
       .locator(`ion-segment-button[value="${value}"]`);
     await expect(tab.locator('ion-chip')).toHaveCount(1);
     await expect(tab.locator('ion-chip')).toHaveText(String(count));
-    await expect(tab.locator('button')).toHaveAccessibleName(`${value[0].toUpperCase()}${value.slice(1)}, ${accessibleName}`);
+    await expect(tab.locator('button')).toHaveAccessibleName(
+      `${value[0].toUpperCase()}${value.slice(1)}, ${accessibleName}`,
+    );
   };
   await expect(author).toBeVisible({ timeout: 20_000 });
   await expect(author.getByTestId('author-compose-tab')).toBeVisible();
@@ -2850,7 +3095,9 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     .getByTestId('query-body-text')
     .locator('.cm-content');
   await expect(coldEditor).toBeVisible();
-  await expect(author.getByTestId('author-code-tab')).toHaveClass(/segment-button-checked/u);
+  await expect(author.getByTestId('author-code-tab')).toHaveClass(
+    /segment-button-checked/u,
+  );
   await expectEditorSource(page, coldEditor, originalDraft);
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   await expect(page.getByTestId('query-view-author')).toHaveClass(/is-active/u);
@@ -2859,14 +3106,18 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   const resultsPane = invoiceAuthorPage.locator('#workspace-results-pane');
   if (isMobile) {
     await invoiceAuthorPage.locator('#workspace-jump-to-results').click();
-    await expect(invoiceAuthorPage.getByTestId('author-results-empty')).toBeVisible();
+    await expect(
+      invoiceAuthorPage.getByTestId('author-results-empty'),
+    ).toBeVisible();
     await expect(resultsPane).toBeVisible();
     await expect(editorPane).toBeVisible();
     await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
     await expect(editorPane).toBeVisible();
     await expect(resultsPane).toBeVisible();
   } else {
-    await expect(invoiceAuthorPage.getByTestId('author-results-empty')).toBeVisible();
+    await expect(
+      invoiceAuthorPage.getByTestId('author-results-empty'),
+    ).toBeVisible();
     await expect(editorPane).toBeVisible();
     await expect(resultsPane).toBeVisible();
   }
@@ -2885,22 +3136,33 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
 
   await author.getByTestId('author-code-tab').click();
   const sourceDiscovery = author.getByTestId('author-source-discovery');
-  await author.getByTestId('author-view-tabs')
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="sources"]')
     .click();
   const sourceInventory = author.getByTestId('author-participating-sources');
   await expect(sourceInventory).toContainText('Invoice');
   await expect(sourceInventory).toContainText('Invoice as i');
-  await expect(sourceInventory).toContainText('Required source · cannot remove');
-  await sourceInventory.getByTestId('author-participating-source').nth(0).click();
-  await expect(sourceInventory.getByTestId('author-participating-source-details'))
-    .toContainText('InvoiceId');
-  await expect(sourceInventory.getByTestId('author-participating-source-details'))
-    .toContainText(/integer/iu);
-  await author.getByTestId('author-view-tabs')
+  await expect(sourceInventory).toContainText(
+    'Required source · cannot remove',
+  );
+  await sourceInventory
+    .getByTestId('author-participating-source')
+    .nth(0)
+    .click();
+  await expect(
+    sourceInventory.getByTestId('author-participating-source-details'),
+  ).toContainText('InvoiceId');
+  await expect(
+    sourceInventory.getByTestId('author-participating-source-details'),
+  ).toContainText(/integer/iu);
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="related"]')
     .click();
-  await expect(sourceDiscovery.getByTestId('author-related-customer')).toBeVisible({ timeout: 20_000 });
+  await expect(
+    sourceDiscovery.getByTestId('author-related-customer'),
+  ).toBeVisible({ timeout: 20_000 });
   await expectContextCount('related', 1, '1 available related source');
   await expect(sourceDiscovery).toContainText('FirstName');
   await expect(sourceDiscovery).toContainText('Email');
@@ -2936,26 +3198,33 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expect(editor).toContainText(/join Customer as c/u);
   await expectContextCount('sources', 2, '2 participating sources');
   await expectAuthorMode(author, 'code');
-  await expect(author.getByTestId('workspace-related-tab').locator('ion-chip')).toHaveText('…');
+  await expect(
+    author.getByTestId('workspace-related-tab').locator('ion-chip'),
+  ).toHaveText('…');
   await author.getByTestId('workspace-related-tab').click();
   await expectContextCount('related', 0, '0 available related sources');
-  await expect(sourceDiscovery.getByTestId('author-related-empty')).toBeVisible();
+  await expect(
+    sourceDiscovery.getByTestId('author-related-empty'),
+  ).toBeVisible();
   await expect(editor).not.toContainText(/c\.FirstName/u);
   await expect(author.getByTestId('author-sql-preview')).toHaveCount(0);
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   expect(workersStarted).toBe(0);
-  await author.getByTestId('author-view-tabs')
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="sources"]')
     .click();
   const joinedInvoiceSource = sourceInventory
     .getByTestId('author-participating-source')
     .filter({ hasText: 'Invoice as i' });
-  if (await joinedInvoiceSource.getAttribute('aria-expanded') !== 'true') {
+  if ((await joinedInvoiceSource.getAttribute('aria-expanded')) !== 'true') {
     await joinedInvoiceSource.click();
   }
-  await expect(sourceInventory.getByTestId('author-participating-source-details'))
-    .toContainText('InvoiceId');
-  await author.getByTestId('author-view-tabs')
+  await expect(
+    sourceInventory.getByTestId('author-participating-source-details'),
+  ).toContainText('InvoiceId');
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="related"]')
     .click();
   await author.getByTestId('author-code-tab').click();
@@ -2966,14 +3235,22 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expectContextCount('related', 1, '1 available related source');
   const relatedPaneGeometry = await author.evaluate((element) => {
     const card = element as HTMLElement;
-    const panel = card.querySelector('[data-testid="author-related-panel"]') as HTMLElement | null;
-    const discovery = card.querySelector('[data-testid="author-source-discovery"]') as HTMLElement | null;
+    const panel = card.querySelector(
+      '[data-testid="author-related-panel"]',
+    ) as HTMLElement | null;
+    const discovery = card.querySelector(
+      '[data-testid="author-source-discovery"]',
+    ) as HTMLElement | null;
     const cardBounds = card.getBoundingClientRect();
     const panelBounds = panel?.getBoundingClientRect();
     return {
-      panelInsideCard: !!panelBounds && panelBounds.bottom <= cardBounds.bottom + 1,
-      noInternalScroll: !!discovery && discovery.scrollHeight <= discovery.clientHeight + 1,
-      noPageOverflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+      panelInsideCard:
+        !!panelBounds && panelBounds.bottom <= cardBounds.bottom + 1,
+      noInternalScroll:
+        !!discovery && discovery.scrollHeight <= discovery.clientHeight + 1,
+      noPageOverflow:
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth + 1,
     };
   });
   expect(relatedPaneGeometry).toEqual({
@@ -3000,8 +3277,10 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expect(review).toContainText('Current LIMIT');
   await expect(author.getByTestId('author-sql-preview')).toHaveCount(0);
   await sourceDiscovery.getByTestId('author-source-apply').click();
-  await expect(author.getByTestId('author-format-status'))
-    .toContainText('Applied the admitted join with FirstName outputs', { timeout: 20_000 });
+  await expect(author.getByTestId('author-format-status')).toContainText(
+    'Applied the admitted join with FirstName outputs',
+    { timeout: 20_000 },
+  );
   await expectContextCount('sources', 2, '2 participating sources');
   await expectAuthorMode(author, 'code');
   await author.getByTestId('workspace-related-tab').click();
@@ -3049,7 +3328,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expectEditorSource(page, editor, limitedWithDate);
   expect(workersStarted).toBe(0);
 
-  await author.getByTestId('author-view-tabs')
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="parameters"]')
     .click();
   const customerId = author
@@ -3215,7 +3495,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expect(preview.locator('pre')).toHaveText(previewSql ?? '');
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   await author.getByTestId('author-run').click();
-  if (isMobile) await invoiceAuthorPage.locator('#workspace-jump-to-results').click();
+  if (isMobile)
+    await invoiceAuthorPage.locator('#workspace-jump-to-results').click();
   const receipt = page.getByTestId('author-execution-receipt');
   await expect(receipt).toBeVisible({ timeout: 20_000 });
   await expect(receipt).toContainText('Executed');
@@ -3255,37 +3536,48 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await dataCells(rows.nth(1)).first().click();
   await page.keyboard.press('ArrowDown');
   await expect(currentRow).toContainText('Position 2 of 7');
-  if (isMobile) await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
-  await author.getByTestId('author-view-tabs')
+  if (isMobile)
+    await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="sources"]')
     .click();
-  const participatingSources = author.getByTestId('author-participating-sources');
+  const participatingSources = author.getByTestId(
+    'author-participating-sources',
+  );
   const joinedCustomer = participatingSources
     .getByTestId('author-participating-source')
     .filter({ hasText: 'Customer as c' });
   await expect(joinedCustomer).toBeVisible({ timeout: 20_000 });
-  await joinedCustomer
-    .locator('ion-label h3')
-    .click();
+  await joinedCustomer.locator('ion-label h3').click();
   const joinedCustomerDetails = participatingSources.getByTestId(
     'author-participating-source-details',
   );
   await expect(joinedCustomerDetails).toContainText(/FirstName · string/iu);
-  await expect(joinedCustomerDetails).toContainText('Database: default · Schema: main');
-  await author.getByTestId('author-view-tabs')
+  await expect(joinedCustomerDetails).toContainText(
+    'Database: default · Schema: main',
+  );
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="related"]')
     .click();
   const relatedSources = author.getByTestId('author-source-discovery');
-  await expect(relatedSources.getByTestId('author-related-empty')).toBeVisible();
+  await expect(
+    relatedSources.getByTestId('author-related-empty'),
+  ).toBeVisible();
   await expectContextCount('related', 0, '0 available related sources');
-  await expect(author.getByTestId('author-related-parameter-status')).toHaveCount(0);
+  await expect(
+    author.getByTestId('author-related-parameter-status'),
+  ).toHaveCount(0);
   expect(workersStarted).toBe(workerCountBeforeInspection);
   if (isMobile) {
     await invoiceAuthorPage.locator('#workspace-jump-to-results').click();
     await expect(currentRow).toContainText('Position 2 of 7');
   }
-  if (isMobile) await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
-  await author.getByTestId('author-view-tabs')
+  if (isMobile)
+    await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="parameters"]')
     .click();
   await expect(author.getByTestId('author-customer-id')).toBeVisible();
@@ -3314,29 +3606,51 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     await expect(author.getByTestId('author-compose-tab')).toHaveCount(1);
     await expect(author.getByTestId('author-code-tab')).toHaveCount(1);
     await expect(author.locator('.cm-editor')).toHaveCount(1);
-    await expect(invoiceAuthorPage.locator('#author-results-heading')).toHaveCount(1);
+    await expect(
+      invoiceAuthorPage.locator('#author-results-heading'),
+    ).toHaveCount(1);
     // This held result has no published source-rights evidence, so disabled
     // chart controls must not push the first query row below the viewport.
-    await expect(invoiceAuthorPage.getByRole('region', { name: 'Result chart' })).toHaveCount(0);
-    await expect(invoiceAuthorPage.getByText(
-      'No chart for this result. DataTug can’t confirm that the data’s source allows charting it. The rows are still in the grid.',
-    )).toHaveCount(1);
-    await expect(invoiceAuthorPage.locator(
-      '.author-results > .ion-padding-horizontal > sneat-datatug-source-rights-notice',
-    )).toHaveCount(1);
+    await expect(
+      invoiceAuthorPage.getByRole('region', { name: 'Result chart' }),
+    ).toHaveCount(0);
+    await expect(
+      invoiceAuthorPage.getByText(
+        'No chart for this result. DataTug can’t confirm that the data’s source allows charting it. The rows are still in the grid.',
+      ),
+    ).toHaveCount(1);
+    await expect(
+      invoiceAuthorPage.locator(
+        '.author-results > .ion-padding-horizontal > sneat-datatug-source-rights-notice',
+      ),
+    ).toHaveCount(1);
     // The shared results grid carries its own chrome before row 1 (toolbar 65px, column header 64px, floating-filter row 40px
     // = 171px, measured on this page at 1280x720 in Chromium), so the first row is no longer above 698px without scrolling
     // here: its bottom was 828.4 (848.4 with the former 64px filter row). Ratchet that, before any scrolling: the column
     // header is on screen, the chrome does not grow, the first row stays under the measured ceiling and the three-column
     // result fits the grid without a horizontal scrollbar (it overflowed by 8.4px with the 61px row-number column).
     const fold = await gridFold(page);
-    expect(fold.header.top, 'column header starts inside the viewport').toBeLessThan(720);
+    expect(
+      fold.header.top,
+      'column header starts inside the viewport',
+    ).toBeLessThan(720);
     expect(fold.header.bottom - fold.header.top).toBeLessThanOrEqual(64);
     expect(fold.filter.bottom - fold.filter.top).toBeLessThanOrEqual(40);
-    expect(fold.chromeBeforeFirstRow, 'toolbar + header + filter row before row 1').toBeLessThanOrEqual(175);
-    expect(fold.firstRow.bottom, 'first result row bottom without scrolling').toBeLessThanOrEqual(835);
-    expect(fold.horizontalOverflow, 'three-column result fits the grid width').toBeLessThanOrEqual(0.5);
-    await rows.nth(1).evaluate((row) => row.scrollIntoView({ block: 'center' }));
+    expect(
+      fold.chromeBeforeFirstRow,
+      'toolbar + header + filter row before row 1',
+    ).toBeLessThanOrEqual(175);
+    expect(
+      fold.firstRow.bottom,
+      'first result row bottom without scrolling',
+    ).toBeLessThanOrEqual(835);
+    expect(
+      fold.horizontalOverflow,
+      'three-column result fits the grid width',
+    ).toBeLessThanOrEqual(0.5);
+    await rows
+      .nth(1)
+      .evaluate((row) => row.scrollIntoView({ block: 'center' }));
     const firstRowBounds = await rows.nth(1).evaluate((row) => {
       const bounds = row.getBoundingClientRect();
       return { top: bounds.top, bottom: bounds.bottom };
@@ -3348,7 +3662,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   }
   expect(errors).toEqual([]);
 
-  if (isMobile) await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
+  if (isMobile)
+    await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
   await author.getByTestId('author-compose-tab').click();
   await expect(joinedLimit).toHaveValue('75');
   await joinedLimit.fill('3');
@@ -3356,10 +3671,12 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await author.getByTestId('author-code-tab').click();
   const reducedSource = limitedWithDate.replace('limit 75', 'limit 3');
   await expectEditorSource(page, editor, reducedSource);
-  if (isMobile) await invoiceAuthorPage.locator('#workspace-jump-to-results').click();
+  if (isMobile)
+    await invoiceAuthorPage.locator('#workspace-jump-to-results').click();
   await expect(receipt).toBeVisible();
   await expect(receipt).toContainText('7 rows');
-  if (isMobile) await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
+  if (isMobile)
+    await invoiceAuthorPage.locator('#workspace-back-to-editor').click();
   await expect(author.getByTestId('author-run')).toHaveAttribute(
     'disabled',
     '',
@@ -3376,7 +3693,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   expect(reducedPreviewSql).toContain('"c"."FirstName"');
   expect(workersStarted).toBe(1);
   await author.getByTestId('author-run').click();
-  if (isMobile) await invoiceAuthorPage.locator('#workspace-jump-to-results').click();
+  if (isMobile)
+    await invoiceAuthorPage.locator('#workspace-jump-to-results').click();
   await expect(receipt).toContainText('Executed', { timeout: 20_000 });
   await expect(receipt).toContainText('3 rows');
   await expect.poll(() => workersStarted).toBe(2);
@@ -3392,16 +3710,24 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     await page.setViewportSize({ width, height: 844 });
     const resultsView = invoiceAuthorPage.locator('#workspace-jump-to-results');
     await resultsView.click();
-    await expect(invoiceAuthorPage.locator('#author-results-heading')).toBeFocused();
-    await expect(invoiceAuthorPage.locator('#workspace-results-pane')).toBeVisible();
-    await expect(invoiceAuthorPage.locator('#workspace-editor-pane')).toBeVisible();
+    await expect(
+      invoiceAuthorPage.locator('#author-results-heading'),
+    ).toBeFocused();
+    await expect(
+      invoiceAuthorPage.locator('#workspace-results-pane'),
+    ).toBeVisible();
+    await expect(
+      invoiceAuthorPage.locator('#workspace-editor-pane'),
+    ).toBeVisible();
     await expect(receipt).toBeVisible();
     const retainedReceiptText = await receipt.textContent();
     const retainedRows = await gridRows(page).allTextContents();
     const editorView = invoiceAuthorPage.locator('#workspace-back-to-editor');
     await editorView.click();
     await expect(author.locator('[data-workspace-heading]')).toBeFocused();
-    await expect(invoiceAuthorPage.locator('#workspace-results-pane')).toBeVisible();
+    await expect(
+      invoiceAuthorPage.locator('#workspace-results-pane'),
+    ).toBeVisible();
     await expect(author).toBeVisible();
     const currentPreview = author.getByTestId('author-sql-preview');
     await expect(currentPreview).toBeVisible();
@@ -3464,9 +3790,7 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     expect(workersStarted).toBe(2);
     await resultsView.click();
     await expect(receipt).toBeVisible();
-    expect(
-      await gridRows(page).allTextContents(),
-    ).toEqual(retainedRows);
+    expect(await gridRows(page).allTextContents()).toEqual(retainedRows);
     const header = await activePage(page).evaluate((active) => {
       const bounds = (selector: string): DOMRect | undefined =>
         active.querySelector(selector)?.getBoundingClientRect();
@@ -3474,17 +3798,22 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
       const mobileTitle = active.querySelector('.query-mobile-title');
       const titleRange = document.createRange();
       if (mobileTitle) titleRange.selectNodeContents(mobileTitle);
-      const title = mobileTitle ? titleRange.getBoundingClientRect() : undefined;
+      const title = mobileTitle
+        ? titleRange.getBoundingClientRect()
+        : undefined;
       const end = bounds('ion-toolbar ion-buttons[slot="end"]');
       return {
         startRight: start?.right,
         titleLeft: title?.left,
         // A title longer than its room must be clipped with an ellipsis, never run over the buttons or the page.
         titleEllipsis: (() => {
-          const inner = mobileTitle?.shadowRoot?.querySelector('.toolbar-title');
+          const inner =
+            mobileTitle?.shadowRoot?.querySelector('.toolbar-title');
           if (!inner) return false;
           const style = getComputedStyle(inner);
-          return style.textOverflow === 'ellipsis' && style.overflow === 'hidden';
+          return (
+            style.textOverflow === 'ellipsis' && style.overflow === 'hidden'
+          );
         })(),
         // The title text is clipped to its element (ellipsis); measure the part that is drawn.
         titleRight:
@@ -3508,7 +3837,9 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await page.goto(`${AUTHOR_URL}&ionic:mode=ios`);
   await waitForAngularRoot(page);
   await expect(invoiceAuthorPage).toBeVisible();
-  const queryToolbar = activePage(page).locator('ion-toolbar:has(.query-mobile-title)');
+  const queryToolbar = activePage(page).locator(
+    'ion-toolbar:has(.query-mobile-title)',
+  );
   const authorPageTitle = activePage(page).locator('sneat-datatug-page-title');
   await expect(queryToolbar).toHaveClass(/\bios\b/u);
   for (const width of [390, 320]) {
@@ -3516,9 +3847,13 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     await expect(authorPageTitle).toContainText(LONG_HEADER_QUERY_TITLE);
     await expect(authorPageTitle).toContainText(LONG_HEADER_PROJECT_TITLE);
     await expect(activePage(page).locator('.query-mobile-title')).toBeVisible();
-    const titleAccessibility = await activePage(page).locator('.query-mobile-title').ariaSnapshot();
+    const titleAccessibility = await activePage(page)
+      .locator('.query-mobile-title')
+      .ariaSnapshot();
     // Narrow screens keep the query's own name as the page's h1 (truncated if needed).
-    expect(titleAccessibility).toContain(`heading "${LONG_HEADER_QUERY_TITLE}" [level=1]`);
+    expect(titleAccessibility).toContain(
+      `heading "${LONG_HEADER_QUERY_TITLE}" [level=1]`,
+    );
     const header = await activePage(page).evaluate((active) => {
       const bounds = (selector: string): DOMRect | undefined =>
         active.querySelector(selector)?.getBoundingClientRect();
@@ -3526,17 +3861,22 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
       const mobileTitle = active.querySelector('.query-mobile-title');
       const titleRange = document.createRange();
       if (mobileTitle) titleRange.selectNodeContents(mobileTitle);
-      const title = mobileTitle ? titleRange.getBoundingClientRect() : undefined;
+      const title = mobileTitle
+        ? titleRange.getBoundingClientRect()
+        : undefined;
       const end = bounds('ion-toolbar ion-buttons[slot="end"]');
       return {
         startRight: start?.right,
         titleLeft: title?.left,
         // A title longer than its room must be clipped with an ellipsis, never run over the buttons or the page.
         titleEllipsis: (() => {
-          const inner = mobileTitle?.shadowRoot?.querySelector('.toolbar-title');
+          const inner =
+            mobileTitle?.shadowRoot?.querySelector('.toolbar-title');
           if (!inner) return false;
           const style = getComputedStyle(inner);
-          return style.textOverflow === 'ellipsis' && style.overflow === 'hidden';
+          return (
+            style.textOverflow === 'ellipsis' && style.overflow === 'hidden'
+          );
         })(),
         // The title text is clipped to its element (ellipsis); measure the part that is drawn.
         titleRight:
@@ -3564,7 +3904,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   const workersBeforeSecondEmailApply = workersStarted;
   expect(workersBeforeSecondEmailApply).toBe(2);
   const secondDiscovery = secondAuthor.getByTestId('author-source-discovery');
-  await secondAuthor.getByTestId('author-view-tabs')
+  await secondAuthor
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="related"]')
     .click();
   await expect(secondDiscovery).toContainText('Email', {
@@ -3583,8 +3924,10 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     true,
   );
   await secondDiscovery.getByTestId('author-source-apply').click();
-  await expect(secondAuthor.getByTestId('author-format-status'))
-    .toContainText('Applied the admitted join with Email outputs', { timeout: 20_000 });
+  await expect(secondAuthor.getByTestId('author-format-status')).toContainText(
+    'Applied the admitted join with Email outputs',
+    { timeout: 20_000 },
+  );
   expect(workersStarted).toBe(workersBeforeSecondEmailApply);
   await generateAuthorPreview(secondAuthor);
   const secondPreview = secondAuthor.getByTestId('author-sql-preview');
@@ -3592,7 +3935,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   const secondPreviewSql = await secondPreview.locator('pre').textContent();
   expect(secondPreviewSql).toContain('"c"."Email"');
   expect(workersStarted).toBe(workersBeforeSecondEmailApply);
-  await secondAuthor.getByTestId('author-view-tabs')
+  await secondAuthor
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="parameters"]')
     .click();
   await secondAuthor
@@ -3615,8 +3959,18 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   const secondRows = gridRows(page);
   await expect(secondRows).toHaveCount(8);
   // Through secondRows: the floating-filter row has a result_0 cell too.
-  const secondInvoiceIds = secondRows.locator('[role="gridcell"][col-id="result_0"]');
-  const expectedSecondInvoiceIds = ['98', '121', '143', '195', '316', '327', '382'];
+  const secondInvoiceIds = secondRows.locator(
+    '[role="gridcell"][col-id="result_0"]',
+  );
+  const expectedSecondInvoiceIds = [
+    '98',
+    '121',
+    '143',
+    '195',
+    '316',
+    '327',
+    '382',
+  ];
   // InvoiceId uses a custom cell renderer. Its cells may exist before their
   // values render, so capture the preservation baseline only once all are ready.
   await expect(secondInvoiceIds).toHaveText(expectedSecondInvoiceIds);
@@ -3628,10 +3982,13 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   )?.[1];
   expect(secondExecutionId).toBeTruthy();
   const secondRowsBeforeRemoval = await secondRows.allTextContents();
-  const secondEditor = secondAuthor.getByTestId('query-body-text').locator('.cm-content');
+  const secondEditor = secondAuthor
+    .getByTestId('query-body-text')
+    .locator('.cm-content');
   const emailSource = await copyEditorSource(page, secondEditor);
   await secondAuthor.getByTestId('author-code-tab').click();
-  await secondAuthor.getByTestId('author-view-tabs')
+  await secondAuthor
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="sources"]')
     .click();
   const sources = secondAuthor.getByTestId('author-participating-sources');
@@ -3648,7 +4005,9 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expectEditorSource(page, secondEditor, emailSource);
   await removeJoin.click();
   await expect(removalConfirmation).toBeVisible();
-  await removalConfirmation.getByRole('button', { name: 'Remove source' }).click();
+  await removalConfirmation
+    .getByRole('button', { name: 'Remove source' })
+    .click();
   const unjoinedEmailSource = emailSource
     .replace(/join Customer as c\n\s+on i\.CustomerId = c\.CustomerId\n/u, '')
     .replace(', c.Email', '');
@@ -3657,27 +4016,38 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   expect(unjoinedEmailSource).not.toContain('c.Email');
   expect(unjoinedEmailSource).toContain('@CustomerId integer required');
   await expect(secondReceipt).toContainText('7 rows');
-  await expect(secondReceipt).toContainText(`execution ID ${secondExecutionId}`);
+  await expect(secondReceipt).toContainText(
+    `execution ID ${secondExecutionId}`,
+  );
   await expect(secondInvoiceIds).toHaveText(expectedSecondInvoiceIds);
   expect(await secondRows.allTextContents()).toEqual(secondRowsBeforeRemoval);
   expect(workersStarted).toBe(3);
   await clickEditorAction(page, secondAuthor, 'Undo');
   await expectEditorSource(page, secondEditor, emailSource);
   await expect(secondReceipt).toContainText('7 rows');
-  await expect(secondReceipt).toContainText(`execution ID ${secondExecutionId}`);
+  await expect(secondReceipt).toContainText(
+    `execution ID ${secondExecutionId}`,
+  );
   expect(workersStarted).toBe(3);
   expect(errors).toEqual([]);
 });
 
-test('related count arriving later keeps the focused workspace tab and native keyboard navigation', async ({ page }) => {
+test('related count arriving later keeps the focused workspace tab and native keyboard navigation', async ({
+  page,
+}) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   let releaseMetadata!: () => void;
   let metadataRequested!: () => void;
-  const metadataGate = new Promise<void>((resolve) => { releaseMetadata = resolve; });
-  const requestSeen = new Promise<void>((resolve) => { metadataRequested = resolve; });
+  const metadataGate = new Promise<void>((resolve) => {
+    releaseMetadata = resolve;
+  });
+  const requestSeen = new Promise<void>((resolve) => {
+    metadataRequested = resolve;
+  });
   await page.route(
-    (url) => url.hostname === 'raw.githubusercontent.com' &&
+    (url) =>
+      url.hostname === 'raw.githubusercontent.com' &&
       url.pathname.endsWith('/dbmodels/chinook/chinook.refs.json'),
     async (route) => {
       metadataRequested();
@@ -3698,17 +4068,29 @@ test('related count arriving later keeps the focused workspace tab and native ke
   const nativeRelated = related.locator('button');
   await nativeRelated.focus();
   await expect(nativeRelated).toBeFocused();
-  await expect(nativeRelated).toHaveAccessibleName('Related, Related source count unavailable');
+  await expect(nativeRelated).toHaveAccessibleName(
+    'Related, Related source count unavailable',
+  );
   releaseMetadata();
   await expect(related.locator('ion-chip')).toHaveText('1');
-  await expect(nativeRelated).toHaveAccessibleName('Related, 1 available related source');
+  await expect(nativeRelated).toHaveAccessibleName(
+    'Related, 1 available related source',
+  );
   await expect(nativeRelated).toBeFocused();
   await expect(related).toHaveClass(/segment-button-checked/u);
-  await expect.poll(() => related.evaluate((tab) => {
-    const bounds = tab.getBoundingClientRect();
-    const viewport = tab.parentElement?.getBoundingClientRect();
-    return !!viewport && bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1;
-  })).toBe(true);
+  await expect
+    .poll(() =>
+      related.evaluate((tab) => {
+        const bounds = tab.getBoundingClientRect();
+        const viewport = tab.parentElement?.getBoundingClientRect();
+        return (
+          !!viewport &&
+          bounds.left >= viewport.left - 1 &&
+          bounds.right <= viewport.right + 1
+        );
+      }),
+    )
+    .toBe(true);
   await nativeRelated.press('ArrowLeft');
   const sources = author.getByTestId('workspace-sources-tab');
   await expect(sources.locator('button')).toBeFocused();
@@ -3720,7 +4102,9 @@ test('related count arriving later keeps the focused workspace tab and native ke
   await expect(related).toHaveClass(/segment-button-checked/u);
   expect(await source.textContent()).toBe(originalSource);
   expect(workersStarted).toBe(0);
-  await expect(activePage(page).getByTestId('author-results-empty')).toBeVisible();
+  await expect(
+    activePage(page).getByTestId('author-results-empty'),
+  ).toBeVisible();
 });
 
 test('Preview syntax errors navigate to the exact unchanged draft without running it', async ({
@@ -3774,7 +4158,8 @@ test('Preview syntax errors navigate to the exact unchanged draft without runnin
     await immutableReceiptDetails.allTextContents();
   expect(retainedReceiptDetails).toHaveLength(4);
   const retainedSql = await retainedReceipt
-    .getByTestId('author-receipt-sql').locator('pre')
+    .getByTestId('author-receipt-sql')
+    .locator('pre')
     .textContent();
   const retainedRows = await gridRows(page).allTextContents();
   expect(retainedRows).toHaveLength(8);
@@ -3910,9 +4295,7 @@ test('Preview syntax errors navigate to the exact unchanged draft without runnin
     retainedReceipt.getByTestId('author-receipt-sql').locator('pre'),
   ).toHaveText(retainedSql ?? '');
   await expect(gridRows(page)).toHaveCount(8);
-  expect(
-    await gridRows(page).allTextContents(),
-  ).toEqual(retainedRows);
+  expect(await gridRows(page).allTextContents()).toEqual(retainedRows);
   if (isMobile) await page.locator('#workspace-back-to-editor').click();
   await openCustomerId(author);
   await customerId.fill('');
@@ -3948,7 +4331,9 @@ test('Preview syntax errors navigate to the exact unchanged draft without runnin
 });
 
 // query-workspace#ac:author-workspace-clarity — preview text and SQL geometry.
-test('query workspace clarity keeps the Preview heading and SQL readable at desktop and phone widths', async ({ page }, testInfo) => {
+test('query workspace clarity keeps the Preview heading and SQL readable at desktop and phone widths', async ({
+  page,
+}, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(AUTHOR_URL);
   const author = page.getByTestId('tugql-author');
@@ -3966,22 +4351,44 @@ test('query workspace clarity keeps the Preview heading and SQL readable at desk
     { width: 320, height: 720 },
   ]) {
     await page.setViewportSize({ width, height });
-    await activePage(page).evaluate(active => {
-      const scroller = active.querySelector('ion-content')?.shadowRoot?.querySelector('.inner-scroll');
+    await activePage(page).evaluate((active) => {
+      const scroller = active
+        .querySelector('ion-content')
+        ?.shadowRoot?.querySelector('.inner-scroll');
       if (scroller) scroller.scrollTop = 0;
     });
-    await expect.poll(
-      () => preview.locator('.author-preview-heading').evaluate(heading => heading.getBoundingClientRect().width),
-      { message: `Preview heading reaches its expected width at ${width}px` },
-    ).toBeGreaterThanOrEqual(width === 1280 ? 300 : 220);
-    const geometry = await preview.evaluate(root => {
+    await expect
+      .poll(
+        () =>
+          preview
+            .locator('.author-preview-heading')
+            .evaluate((heading) => heading.getBoundingClientRect().width),
+        { message: `Preview heading reaches its expected width at ${width}px` },
+      )
+      .toBeGreaterThanOrEqual(width === 1280 ? 300 : 220);
+    const geometry = await preview.evaluate((root) => {
       const heading = root.querySelector('.author-preview-heading');
       const title = heading?.querySelector('h3');
       const actions = root.querySelector('.author-preview-actions');
       const sqlScroll = root.querySelector('.author-sql-scroll');
-      const controls = ['author-preview', 'author-wrap-sql', 'author-copy-sql']
-        .map(id => root.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect().toJSON());
-      if (!heading || !title || !actions || !sqlScroll || controls.some(bounds => !bounds)) return undefined;
+      const controls = [
+        'author-preview',
+        'author-wrap-sql',
+        'author-copy-sql',
+      ].map((id) =>
+        root
+          .querySelector(`[data-testid="${id}"]`)
+          ?.getBoundingClientRect()
+          .toJSON(),
+      );
+      if (
+        !heading ||
+        !title ||
+        !actions ||
+        !sqlScroll ||
+        controls.some((bounds) => !bounds)
+      )
+        return undefined;
       const titleRange = document.createRange();
       titleRange.selectNodeContents(title);
       return {
@@ -3996,19 +4403,37 @@ test('query workspace clarity keeps the Preview heading and SQL readable at desk
       };
     });
     expect(geometry, `Preview geometry at ${width}px`).toBeDefined();
-    expect(geometry?.heading.width).toBeGreaterThanOrEqual(width === 1280 ? 300 : 220);
+    expect(geometry?.heading.width).toBeGreaterThanOrEqual(
+      width === 1280 ? 300 : 220,
+    );
     expect(geometry?.titleLines).toBe(1);
-    expect(geometry?.title.left).toBeGreaterThanOrEqual((geometry?.heading.left ?? 0) - 1);
-    expect(geometry?.title.right).toBeLessThanOrEqual((geometry?.heading.right ?? 0) + 1);
-    expect(geometry?.actions.top).toBeGreaterThanOrEqual((geometry?.heading.bottom ?? 0) - 1);
-    expect(geometry?.sql.top).toBeGreaterThanOrEqual((geometry?.actions.bottom ?? 0) - 1);
-    expect(geometry?.sql.top).toBeLessThan((geometry?.viewportHeight ?? 0) - 32);
-    expect(geometry?.sql.right).toBeLessThanOrEqual((geometry?.preview.right ?? 0) + 1);
+    expect(geometry?.title.left).toBeGreaterThanOrEqual(
+      (geometry?.heading.left ?? 0) - 1,
+    );
+    expect(geometry?.title.right).toBeLessThanOrEqual(
+      (geometry?.heading.right ?? 0) + 1,
+    );
+    expect(geometry?.actions.top).toBeGreaterThanOrEqual(
+      (geometry?.heading.bottom ?? 0) - 1,
+    );
+    expect(geometry?.sql.top).toBeGreaterThanOrEqual(
+      (geometry?.actions.bottom ?? 0) - 1,
+    );
+    expect(geometry?.sql.top).toBeLessThan(
+      (geometry?.viewportHeight ?? 0) - 32,
+    );
+    expect(geometry?.sql.right).toBeLessThanOrEqual(
+      (geometry?.preview.right ?? 0) + 1,
+    );
     for (const control of geometry?.controls ?? []) {
       expect(control?.height).toBeGreaterThanOrEqual(44);
-      expect(control?.right).toBeLessThanOrEqual((geometry?.preview.right ?? 0) + 1);
+      expect(control?.right).toBeLessThanOrEqual(
+        (geometry?.preview.right ?? 0) + 1,
+      );
     }
-    await page.screenshot({ path: testInfo.outputPath(`preview-readable-${width}.png`) });
+    await page.screenshot({
+      path: testInfo.outputPath(`preview-readable-${width}.png`),
+    });
     await expect(sql).toHaveText(originalSql);
   }
   const wrap = preview.getByTestId('author-wrap-sql');
@@ -4019,41 +4444,56 @@ test('query workspace clarity keeps the Preview heading and SQL readable at desk
   if (testInfo.project.use.browserName === 'webkit') {
     await copy.tap();
   } else {
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page
+      .context()
+      .grantPermissions(['clipboard-read', 'clipboard-write']);
     await copy.focus();
     await copy.press('Enter');
   }
-  await expect(preview.getByTestId('author-copy-sql-status')).toContainText('Preview SQL copied');
+  await expect(preview.getByTestId('author-copy-sql-status')).toContainText(
+    'Preview SQL copied',
+  );
 });
 
 // query-workspace#ac:author-workspace-clarity — cold desktop action visibility.
-test('query workspace clarity shows the cold Related Join action inside the desktop sidebar', async ({ page }) => {
+test('query workspace clarity shows the cold Related Join action inside the desktop sidebar', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(AUTHOR_URL);
   const author = page.getByTestId('tugql-author');
   await expect(author).toBeVisible({ timeout: 20_000 });
   await author.getByTestId('author-code-tab').click();
-  await author.getByTestId('author-view-tabs')
+  await author
+    .getByTestId('author-view-tabs')
     .locator('ion-segment-button[value="related"]')
     .click();
   const join = author.getByTestId('author-related-join');
   await expect(join).toBeVisible({ timeout: 20_000 });
   await expectIonicButtonDisabled(join, false);
-  const geometry = await join.evaluate(element => {
+  const geometry = await join.evaluate((element) => {
     const sidebar = element.closest('.author-code-sidebar-row');
     if (!sidebar) return undefined;
     const button = element.getBoundingClientRect();
     const viewport = sidebar.getBoundingClientRect();
     return {
-      button: button.toJSON(), viewport: viewport.toJSON(),
-      scrollTop: sidebar.scrollTop, windowHeight: innerHeight,
+      button: button.toJSON(),
+      viewport: viewport.toJSON(),
+      scrollTop: sidebar.scrollTop,
+      windowHeight: innerHeight,
     };
   });
   expect(geometry).toBeDefined();
   expect(geometry?.scrollTop).toBe(0);
-  expect(geometry?.button.top).toBeGreaterThanOrEqual((geometry?.viewport.top ?? 0) - 1);
-  expect(geometry?.button.bottom).toBeLessThanOrEqual((geometry?.viewport.bottom ?? 0) + 1);
-  expect(geometry?.button.bottom).toBeLessThanOrEqual(geometry?.windowHeight ?? 0);
+  expect(geometry?.button.top).toBeGreaterThanOrEqual(
+    (geometry?.viewport.top ?? 0) - 1,
+  );
+  expect(geometry?.button.bottom).toBeLessThanOrEqual(
+    (geometry?.viewport.bottom ?? 0) + 1,
+  );
+  expect(geometry?.button.bottom).toBeLessThanOrEqual(
+    geometry?.windowHeight ?? 0,
+  );
 });
 
 // query-workspace#ac:inline-context-count-chips — native tabs retain full labels and compact raised counts.
@@ -4084,13 +4524,19 @@ test('query context counts stay inline through two digits and unavailable drafts
   const parameters = tabs.locator('ion-segment-button[value="parameters"]');
   const parameterCount = parameters.locator('ion-chip');
   await expect(parameterCount).toHaveText('12');
-  await expect(parameters.locator('button')).toHaveAccessibleName('Parameters, 12 parameters');
+  await expect(parameters.locator('button')).toHaveAccessibleName(
+    'Parameters, 12 parameters',
+  );
   const contextTabGeometry = () =>
     tabs.evaluate((element) => {
       const segment = element.getBoundingClientRect();
-      const allButtons = Array.from(element.querySelectorAll('ion-segment-button'));
+      const allButtons = Array.from(
+        element.querySelectorAll('ion-segment-button'),
+      );
       const buttons = Array.from(
-        element.querySelectorAll('ion-segment-button[value="parameters"], ion-segment-button[value="sources"], ion-segment-button[value="related"]'),
+        element.querySelectorAll(
+          'ion-segment-button[value="parameters"], ion-segment-button[value="sources"], ion-segment-button[value="related"]',
+        ),
       );
       const tabGeometry = buttons.map((button) => {
         const value = button.getAttribute('value');
@@ -4116,7 +4562,8 @@ test('query context counts stay inline through two digits and unavailable drafts
           touchTarget: Math.round(tab.height) >= 48,
           horizontalAdjacency:
             count.left - words.right >= 3.5 && count.left - words.right <= 6,
-          mutedCount: chip.querySelector('ion-text')?.getAttribute('color') === 'medium',
+          mutedCount:
+            chip.querySelector('ion-text')?.getAttribute('color') === 'medium',
           raisedWithOverlap:
             (count.top + count.bottom) / 2 < (row.top + row.bottom) / 2 &&
             count.top < words.bottom &&
@@ -4154,9 +4601,18 @@ test('query context counts stay inline through two digits and unavailable drafts
       const checks = {
         threeTabs: buttons.length === 3,
         sixMainTabs: allButtons.length === 6,
-        oneRow: segment.height <= 56 && allButtons.every((button) =>
-          Math.abs(button.getBoundingClientRect().top - allButtons[0].getBoundingClientRect().top) <= 1),
-        allTouchTargets: allButtons.every((button) => button.getBoundingClientRect().height >= 44),
+        oneRow:
+          segment.height <= 56 &&
+          allButtons.every(
+            (button) =>
+              Math.abs(
+                button.getBoundingClientRect().top -
+                  allButtons[0].getBoundingClientRect().top,
+              ) <= 1,
+          ),
+        allTouchTargets: allButtons.every(
+          (button) => button.getBoundingClientRect().height >= 44,
+        ),
         segmentInViewport: segment.right <= innerWidth + 1,
         noPageOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
       };
@@ -4218,11 +4674,21 @@ test('query context counts stay inline through two digits and unavailable drafts
     for (const value of ['parameters', 'sources', 'related']) {
       const button = tabs.locator(`ion-segment-button[value="${value}"]`);
       await button.click();
-      await expect.poll(() => button.evaluate((selected) => {
-        const viewport = selected.closest('ion-segment')?.getBoundingClientRect();
-        const tab = selected.getBoundingClientRect();
-        return !!viewport && tab.left >= viewport.left - 1 && tab.right <= viewport.right + 1;
-      })).toBe(true);
+      await expect
+        .poll(() =>
+          button.evaluate((selected) => {
+            const viewport = selected
+              .closest('ion-segment')
+              ?.getBoundingClientRect();
+            const tab = selected.getBoundingClientRect();
+            return (
+              !!viewport &&
+              tab.left >= viewport.left - 1 &&
+              tab.right <= viewport.right + 1
+            );
+          }),
+        )
+        .toBe(true);
     }
     await page.screenshot({
       path: testInfo.outputPath(`context-inline-12-${width}.png`),
@@ -4266,7 +4732,9 @@ test('query context counts stay inline through two digits and unavailable drafts
   await author.getByTestId('author-code-tab').click();
   await pasteCode(page, editor, noParameters);
   await expect(parameterCount).toHaveText('0');
-  await expect(parameters.locator('button')).toHaveAccessibleName('Parameters, 0 parameters');
+  await expect(parameters.locator('button')).toHaveAccessibleName(
+    'Parameters, 0 parameters',
+  );
   await expectContextTabGeometry('Zero parameters remain inline at 320px');
   await page.screenshot({
     path: testInfo.outputPath('context-inline-0-320.png'),
@@ -4279,7 +4747,9 @@ test('query context counts stay inline through two digits and unavailable drafts
   await author.getByTestId('author-code-tab').click();
   await pasteCode(page, editor, '');
   await expect(parameterCount).toHaveText('…');
-  await expect(parameters.locator('button')).toHaveAccessibleName('Parameters, Parameter count unavailable');
+  await expect(parameters.locator('button')).toHaveAccessibleName(
+    'Parameters, Parameter count unavailable',
+  );
   await expectContextTabGeometry(
     'Unavailable parameter count remains inline at 320px',
   );
@@ -4296,7 +4766,9 @@ test('query context counts stay inline through two digits and unavailable drafts
 });
 
 // query-workspace#ac:author-workspace-clarity — real worker, native Ionic controls.
-test('query workspace clarity preserves active context, inspected row and explicit execution through reflow', async ({ page }, testInfo) => {
+test('query workspace clarity preserves active context, inspected row and explicit execution through reflow', async ({
+  page,
+}, testInfo) => {
   test.setTimeout(90_000);
   const executionCount = await installQueryExecutionMessageProbe(page);
   await page.goto(AUTHOR_URL);
@@ -4307,20 +4779,43 @@ test('query workspace clarity preserves active context, inspected row and explic
   await tabs.locator('ion-segment-button[value="related"]').click();
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   await author.getByTestId('author-run').click();
-  await expect(author.getByTestId('author-run-parameter-warning')).toBeVisible();
+  await expect(
+    author.getByTestId('author-run-parameter-warning'),
+  ).toBeVisible();
   await author.getByTestId('author-run-recovery').click();
-  await expect(author.getByTestId('author-customer-id').locator('input:not(.cloned-input)')).toBeFocused();
-  await author.getByTestId('author-customer-id').locator('input:not(.cloned-input)').fill('1');
+  await expect(
+    author
+      .getByTestId('author-customer-id')
+      .locator('input:not(.cloned-input)'),
+  ).toBeFocused();
+  await author
+    .getByTestId('author-customer-id')
+    .locator('input:not(.cloned-input)')
+    .fill('1');
   await tabs.locator('ion-segment-button[value="related"]').click();
   await author.getByTestId('author-related-join').click();
-  await expect(tabs.locator('ion-segment-button[value="sources"] ion-chip')).toHaveText('2');
+  await expect(
+    tabs.locator('ion-segment-button[value="sources"] ion-chip'),
+  ).toHaveText('2');
   await expectAuthorMode(author, 'code');
   await tabs.locator('ion-segment-button[value="related"]').click();
-  await expect(author.getByTestId('author-related-empty')).toContainText('Customer is already included');
-  await author.getByTestId('author-related-metadata-details').getByText('Metadata coverage and cost').click();
-  await expect(author.getByTestId('author-related-metadata-details')).toContainText(/Cross-source cost\s*unknown/u);
-  await author.getByTestId('author-related-metadata-details').getByText('Metadata coverage and cost').click();
-  await expect(author.getByTestId('author-run-readiness')).toContainText('Preview the current draft');
+  await expect(author.getByTestId('author-related-empty')).toContainText(
+    'Customer is already included',
+  );
+  await author
+    .getByTestId('author-related-metadata-details')
+    .getByText('Metadata coverage and cost')
+    .click();
+  await expect(
+    author.getByTestId('author-related-metadata-details'),
+  ).toContainText(/Cross-source cost\s*unknown/u);
+  await author
+    .getByTestId('author-related-metadata-details')
+    .getByText('Metadata coverage and cost')
+    .click();
+  await expect(author.getByTestId('author-run-readiness')).toContainText(
+    'Preview the current draft',
+  );
   await author.getByTestId('author-run-recovery').click();
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   await expect(author.getByTestId('author-format-status')).toHaveCount(0);
@@ -4329,19 +4824,35 @@ test('query workspace clarity preserves active context, inspected row and explic
   const receipt = page.getByTestId('author-execution-receipt');
   await expect(receipt).toContainText('7 rows', { timeout: 20_000 });
   await author.getByTestId('author-code-tab').click();
-  const cells = page.getByRole('grid').locator('.ag-row[row-index="0"] [col-id="result_0"]');
+  const cells = page
+    .getByRole('grid')
+    .locator('.ag-row[row-index="0"] [col-id="result_0"]');
   await cells.click();
   await page.keyboard.press('ArrowDown');
   const inlineRow = page.getByTestId('author-current-row');
   await expect(inlineRow).toContainText('Position 2 of 7');
   // The Current row is the focused row (class author-inspected-row); aria-selected now belongs to the grid's checkboxes (#366).
-  await expect(page.getByRole('grid').locator('.ag-row[row-index="1"]')).toHaveClass(/author-inspected-row/);
-  await expect(page.getByRole('grid').locator('.ag-row[row-index="0"]')).not.toHaveClass(/author-inspected-row/);
-  await expect(page.getByRole('grid').locator('.ag-row[row-index="1"]')).toHaveAttribute('aria-selected', 'false');
+  await expect(
+    page.getByRole('grid').locator('.ag-row[row-index="1"]'),
+  ).toHaveClass(/author-inspected-row/);
+  await expect(
+    page.getByRole('grid').locator('.ag-row[row-index="0"]'),
+  ).not.toHaveClass(/author-inspected-row/);
+  await expect(
+    page.getByRole('grid').locator('.ag-row[row-index="1"]'),
+  ).toHaveAttribute('aria-selected', 'false');
   await page.locator('#author-results-heading').focus();
-  await expect(page.locator('.author-inspected-row-marker')).toHaveAttribute('aria-label', 'Current row, position 2');
-  const retainedSource = await copyEditorSource(page, author.locator('.cm-content'));
-  const retainedReceipt = await receipt.locator('.author-receipt-summary').innerText();
+  await expect(page.locator('.author-inspected-row-marker')).toHaveAttribute(
+    'aria-label',
+    'Current row, position 2',
+  );
+  const retainedSource = await copyEditorSource(
+    page,
+    author.locator('.cm-content'),
+  );
+  const retainedReceipt = await receipt
+    .locator('.author-receipt-summary')
+    .innerText();
   await tabs.locator('ion-segment-button[value="related"]').click();
   await receipt.scrollIntoViewIfNeeded();
   await expect(receipt).toBeInViewport();
@@ -4350,7 +4861,15 @@ test('query workspace clarity preserves active context, inspected row and explic
   const widths = [320, 1100, 1280, 390, 1440, 1024];
   for (const width of widths) {
     await page.setViewportSize({ width, height: width === 1024 ? 560 : 720 });
-    await expect.poll(() => tabs.locator('ion-segment-button[value="related"]').evaluate(element => element.classList.contains('segment-button-checked'))).toBe(true);
+    await expect
+      .poll(() =>
+        tabs
+          .locator('ion-segment-button[value="related"]')
+          .evaluate((element) =>
+            element.classList.contains('segment-button-checked'),
+          ),
+      )
+      .toBe(true);
     await tabs.scrollIntoViewIfNeeded();
     for (const value of ['parameters', 'sources', 'related']) {
       const tab = tabs.locator(`ion-segment-button[value="${value}"]`);
@@ -4363,36 +4882,74 @@ test('query workspace clarity preserves active context, inspected row and explic
         const chip = element.querySelector('ion-chip');
         if (!segmentElement || !label || !chip) return { fits: false };
         const segment = segmentElement.getBoundingClientRect();
-        const text = Array.from(label.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
+        const text = Array.from(label.childNodes).find(
+          (node) =>
+            node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+        );
         if (!text) return { fits: false };
         const range = document.createRange();
         range.selectNodeContents(text);
         const textBounds = range.getBoundingClientRect();
         const count = chip.getBoundingClientRect();
         const tab = element.getBoundingClientRect();
-        const fits = tab.left >= segment.left - 1 && tab.right <= segment.right + 1 &&
-          textBounds.left >= tab.left - 1 && textBounds.right <= tab.right + 1 &&
-          textBounds.top >= tab.top - 1 && textBounds.bottom <= tab.bottom + 1 &&
+        const fits =
+          tab.left >= segment.left - 1 &&
+          tab.right <= segment.right + 1 &&
+          textBounds.left >= tab.left - 1 &&
+          textBounds.right <= tab.right + 1 &&
+          textBounds.top >= tab.top - 1 &&
+          textBounds.bottom <= tab.bottom + 1 &&
           range.getClientRects().length === 1 &&
-          count.left >= tab.left - 1 && count.right <= tab.right + 1 &&
-          count.top >= tab.top - 1 && count.bottom <= tab.bottom + 1 &&
-          count.left >= textBounds.right && count.top < textBounds.bottom && count.bottom > textBounds.top &&
-          tab.height >= 44 && segment.height <= 56 && segment.right <= innerWidth + 1 &&
+          count.left >= tab.left - 1 &&
+          count.right <= tab.right + 1 &&
+          count.top >= tab.top - 1 &&
+          count.bottom <= tab.bottom + 1 &&
+          count.left >= textBounds.right &&
+          count.top < textBounds.bottom &&
+          count.bottom > textBounds.top &&
+          tab.height >= 44 &&
+          segment.height <= 56 &&
+          segment.right <= innerWidth + 1 &&
           document.documentElement.scrollWidth <= innerWidth + 1;
-        return { fits, text: textBounds.toJSON(), count: count.toJSON(), tab: tab.toJSON(), segment: segment.toJSON(), lines: range.getClientRects().length, font: getComputedStyle(label).font, padding: getComputedStyle(element.shadowRoot?.querySelector('button') ?? element).padding };
+        return {
+          fits,
+          text: textBounds.toJSON(),
+          count: count.toJSON(),
+          tab: tab.toJSON(),
+          segment: segment.toJSON(),
+          lines: range.getClientRects().length,
+          font: getComputedStyle(label).font,
+          padding: getComputedStyle(
+            element.shadowRoot?.querySelector('button') ?? element,
+          ).padding,
+        };
       });
-      expect(fits.fits, `${value} label and count are fully visible in the selected tab at ${width}px: ${JSON.stringify(fits)}`).toBe(true);
+      expect(
+        fits.fits,
+        `${value} label and count are fully visible in the selected tab at ${width}px: ${JSON.stringify(fits)}`,
+      ).toBe(true);
     }
     await expect(inlineRow).toContainText('Position 2 of 7');
-    expect(await copyEditorSource(page, author.locator('.cm-content'))).toBe(retainedSource);
-    expect(await receipt.locator('.author-receipt-summary').innerText()).toBe(retainedReceipt);
+    expect(await copyEditorSource(page, author.locator('.cm-content'))).toBe(
+      retainedSource,
+    );
+    expect(await receipt.locator('.author-receipt-summary').innerText()).toBe(
+      retainedReceipt,
+    );
     expect(await executionCount()).toBe(1);
-    await page.screenshot({ path: testInfo.outputPath(`clarity-reflow-${width}.png`) });
-    testInfo.annotations.push({ type: 'screenshot', description: `clarity-reflow-${width}.png: expected all three context tabs reachable in the one-row scroller; observed each selected label/count wholly visible, retained draft/receipt/row, and one explicit execution.` });
+    await page.screenshot({
+      path: testInfo.outputPath(`clarity-reflow-${width}.png`),
+    });
+    testInfo.annotations.push({
+      type: 'screenshot',
+      description: `clarity-reflow-${width}.png: expected all three context tabs reachable in the one-row scroller; observed each selected label/count wholly visible, retained draft/receipt/row, and one explicit execution.`,
+    });
   }
   await page.setViewportSize({ width: 1280, height: 720 });
-  await activePage(page).evaluate(active => {
-    const scroller = active.querySelector('ion-content')?.shadowRoot?.querySelector('.inner-scroll');
+  await activePage(page).evaluate((active) => {
+    const scroller = active
+      .querySelector('ion-content')
+      ?.shadowRoot?.querySelector('.inner-scroll');
     if (scroller) scroller.scrollTop = 0;
   });
   const graphEntry = author.getByRole('button', { name: 'Graph', exact: true });
@@ -4402,44 +4959,100 @@ test('query workspace clarity preserves active context, inspected row and explic
   expect(graphEntryBounds?.height).toBeGreaterThanOrEqual(44);
   await expect(page.getByTestId('query-graph-body')).toHaveCount(0);
   const firstRow = page.getByRole('grid').locator('.ag-row[row-index="0"]');
-  const geometry = await firstRow.evaluate(row => {
+  const geometry = await firstRow.evaluate((row) => {
     const bounds = row.getBoundingClientRect();
-    return { top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right, height: innerHeight, width: innerWidth };
+    return {
+      top: bounds.top,
+      bottom: bounds.bottom,
+      left: bounds.left,
+      right: bounds.right,
+      height: innerHeight,
+      width: innerWidth,
+    };
   });
   console.log('clarity first row geometry', geometry);
   await page.screenshot({ path: testInfo.outputPath('clarity-desktop.png') });
-  testInfo.annotations.push({ type: 'screenshot', description: `clarity-desktop.png: expected the selected Related tab and first result row visible at1280x720; observed first row top${geometry.top}/bottom${geometry.bottom}, with every context tab reachable in the preceding bounds assertions.` });
+  testInfo.annotations.push({
+    type: 'screenshot',
+    description: `clarity-desktop.png: expected the selected Related tab and first result row visible at1280x720; observed first row top${geometry.top}/bottom${geometry.bottom}, with every context tab reachable in the preceding bounds assertions.`,
+  });
   // Measured at 1280x720, scrollTop 0, Chromium: toolbar 65px + column header 64px + floating-filter row 40px = 171px before
   // row 1, whose bottom is 707.4 (it was 731.4 with a 64px filter row and 8.4px of horizontal overflow). The first inspected
   // row must be fully on screen without scrolling, so nothing here scrolls before the assertions.
   const fold = await gridFold(page);
-  expect(fold.header.top, 'column header is inside the viewport').toBeGreaterThanOrEqual(0);
-  expect(fold.header.bottom, 'column header is fully inside the viewport').toBeLessThanOrEqual(720);
-  expect(fold.chromeBeforeFirstRow, 'toolbar + header + filter row before row 1').toBeLessThanOrEqual(175);
-  expect(fold.firstRow.bottom, 'first result row bottom without scrolling').toBeLessThanOrEqual(712);
-  expect(fold.horizontalOverflow, 'two-column result fits the grid width').toBeLessThanOrEqual(0.5);
-  await expect(page.getByRole('searchbox', { name: 'Filter rows' })).toBeInViewport();
+  expect(
+    fold.header.top,
+    'column header is inside the viewport',
+  ).toBeGreaterThanOrEqual(0);
+  expect(
+    fold.header.bottom,
+    'column header is fully inside the viewport',
+  ).toBeLessThanOrEqual(720);
+  expect(
+    fold.chromeBeforeFirstRow,
+    'toolbar + header + filter row before row 1',
+  ).toBeLessThanOrEqual(175);
+  expect(
+    fold.firstRow.bottom,
+    'first result row bottom without scrolling',
+  ).toBeLessThanOrEqual(712);
+  expect(
+    fold.horizontalOverflow,
+    'two-column result fits the grid width',
+  ).toBeLessThanOrEqual(0.5);
+  await expect(
+    page.getByRole('searchbox', { name: 'Filter rows' }),
+  ).toBeInViewport();
   await expect(firstRow).toBeInViewport({ ratio: 0.999 });
   await tabs.locator('ion-segment-button[value="tugql"]').click();
   // The editor appears with the tab transition: poll its height instead of reading it on the click's tick (0 then).
-  await expect.poll(() => author.locator('.cm-scroller').evaluate(element => element.clientHeight)).toBeGreaterThan(160);
+  await expect
+    .poll(() =>
+      author
+        .locator('.cm-scroller')
+        .evaluate((element) => element.clientHeight),
+    )
+    .toBeGreaterThan(160);
   await tabs.locator('ion-segment-button[value="related"]').click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#workspace-jump-to-results').click();
   const open = page.getByTestId('author-row-details-open');
   const sheet = page.getByTestId('author-row-details-sheet');
-  const presented = sheet.evaluate(element => new Promise<void>(resolve => element.addEventListener('ionModalDidPresent', () => resolve(), { once: true })));
+  const presented = sheet.evaluate(
+    (element) =>
+      new Promise<void>((resolve) =>
+        element.addEventListener('ionModalDidPresent', () => resolve(), {
+          once: true,
+        }),
+      ),
+  );
   await open.click();
   await presented;
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByTestId('author-current-row')).toContainText('Position 2 of 7');
+  await expect(sheet.getByTestId('author-current-row')).toContainText(
+    'Position 2 of 7',
+  );
   await expect(sheet.getByTestId('author-current-row')).toContainText('121');
   await page.getByTestId('author-row-details-close').click({ trial: true });
   const sheetFields = sheet.getByTestId('author-current-row-field');
-  await expect(sheetFields.filter({ hasText: 'InvoiceId' }).locator('.author-current-row-value')).toBeInViewport({ ratio: 0.999 });
-  await expect(sheetFields.filter({ hasText: 'InvoiceDate' }).locator('.author-current-row-value')).toBeInViewport({ ratio: 0.999 });
-  await page.screenshot({ path: testInfo.outputPath('clarity-phone-row-sheet.png') });
-  testInfo.annotations.push({ type: 'screenshot', description: 'clarity-phone-row-sheet.png: expected native sheet to show the same raw row as inline Current row; observed native didPresent, position2 of7, InvoiceId121 and rawInvoiceDate both fully inside viewport, with native Close action.' });
+  await expect(
+    sheetFields
+      .filter({ hasText: 'InvoiceId' })
+      .locator('.author-current-row-value'),
+  ).toBeInViewport({ ratio: 0.999 });
+  await expect(
+    sheetFields
+      .filter({ hasText: 'InvoiceDate' })
+      .locator('.author-current-row-value'),
+  ).toBeInViewport({ ratio: 0.999 });
+  await page.screenshot({
+    path: testInfo.outputPath('clarity-phone-row-sheet.png'),
+  });
+  testInfo.annotations.push({
+    type: 'screenshot',
+    description:
+      'clarity-phone-row-sheet.png: expected native sheet to show the same raw row as inline Current row; observed native didPresent, position2 of7, InvoiceId121 and rawInvoiceDate both fully inside viewport, with native Close action.',
+  });
   await page.getByTestId('author-row-details-close').click();
   await expect(sheet).toBeHidden();
   await expect(sheet).not.toHaveClass(/show-modal/u);
@@ -4460,10 +5073,14 @@ test('query workspace clarity preserves active context, inspected row and explic
   expect(await executionCount()).toBe(1);
   // Exact timestamps remain in the collapsed receipt and retained history details.
   await receipt.getByText('Execution details').click();
-  await expect(receipt.getByTestId('author-receipt-observed')).toContainText(/Observed\s*\d{4}-/u);
+  await expect(receipt.getByTestId('author-receipt-observed')).toContainText(
+    /Observed\s*\d{4}-/u,
+  );
 });
 
-test('expanding source metadata grows the author card without scrolling the context pane or changing the draft', async ({ page }, testInfo) => {
+test('expanding source metadata grows the author card without scrolling the context pane or changing the draft', async ({
+  page,
+}, testInfo) => {
   test.setTimeout(90_000);
   const executionCount = await installQueryExecutionMessageProbe(page);
   for (const viewport of [
@@ -4477,7 +5094,8 @@ test('expanding source metadata grows the author card without scrolling the cont
     const author = page.getByTestId('tugql-author');
     await expect(author).toBeVisible({ timeout: 20_000 });
     await author.getByTestId('author-code-tab').click();
-    await author.getByTestId('author-view-tabs')
+    await author
+      .getByTestId('author-view-tabs')
       .locator('ion-segment-button[value="sources"]')
       .click();
     const source = author.getByTestId('author-participating-source').first();
@@ -4492,16 +5110,22 @@ test('expanding source metadata grows the author card without scrolling the cont
     const editor = author.locator('.cm-content');
     const originalSource = await copyEditorSource(page, editor);
     const saveState = await saveStateText(page);
-    const collapsedHeight = await author.evaluate(element => element.getBoundingClientRect().height);
-    await expect(author.getByTestId('query-body-text').locator('.cm-editor')).toBeHidden();
+    const collapsedHeight = await author.evaluate(
+      (element) => element.getBoundingClientRect().height,
+    );
+    await expect(
+      author.getByTestId('query-body-text').locator('.cm-editor'),
+    ).toBeHidden();
 
     await source.click();
     await expect(source).toHaveAttribute('aria-expanded', 'true');
     const details = author.getByTestId('author-participating-source-details');
     await expect(details).toContainText('InvoiceId');
-    const geometry = await author.evaluate(element => {
+    const geometry = await author.evaluate((element) => {
       const sidebar = element.querySelector('.author-code-sidebar-row');
-      const details = element.querySelector('[data-testid="author-participating-source-details"]');
+      const details = element.querySelector(
+        '[data-testid="author-participating-source-details"]',
+      );
       if (!sidebar || !details) return undefined;
       const card = element.getBoundingClientRect();
       const pane = sidebar.getBoundingClientRect();
@@ -4512,7 +5136,9 @@ test('expanding source metadata grows the author card without scrolling the cont
         paneHeight: pane.height,
         paneBottom: pane.bottom,
         fieldsBottom: fields.bottom,
-        editorHeight: element.querySelector('.cm-editor')?.getBoundingClientRect().height ?? 0,
+        editorHeight:
+          element.querySelector('.cm-editor')?.getBoundingClientRect().height ??
+          0,
         paneScrollHeight: sidebar.scrollHeight,
         paneClientHeight: sidebar.clientHeight,
         pageScrollWidth: document.documentElement.scrollWidth,
@@ -4524,24 +5150,45 @@ test('expanding source metadata grows the author card without scrolling the cont
     expect(geometry.editorHeight).toBe(0);
     expect(geometry.fieldsBottom).toBeLessThanOrEqual(geometry.cardBottom + 1);
     expect(geometry.fieldsBottom).toBeLessThanOrEqual(geometry.paneBottom + 1);
-    expect(geometry.paneScrollHeight).toBeLessThanOrEqual(geometry.paneClientHeight + 1);
-    expect(geometry.pageScrollWidth).toBeLessThanOrEqual(geometry.viewportWidth + 1);
+    expect(geometry.paneScrollHeight).toBeLessThanOrEqual(
+      geometry.paneClientHeight + 1,
+    );
+    expect(geometry.pageScrollWidth).toBeLessThanOrEqual(
+      geometry.viewportWidth + 1,
+    );
     expect(await copyEditorSource(page, editor)).toBe(originalSource);
     expect(await saveStateText(page)).toBe(saveState);
     await expect(author.getByTestId('author-sql-preview')).toHaveCount(0);
     expect(await executionCount()).toBe(0);
-    await page.screenshot({ path: testInfo.outputPath(`expanded-source-${viewport.label}.png`), fullPage: true });
-    testInfo.annotations.push({ type: 'screenshot', description: `expanded-source-${viewport.label}.png: expected Invoice metadata inside the naturally taller full-card Sources pane, with the Code editor retained but hidden and no horizontal overflow; observed card height ${geometry.cardHeight}, field bottom ${geometry.fieldsBottom} within card bottom ${geometry.cardBottom}.` });
+    await page.screenshot({
+      path: testInfo.outputPath(`expanded-source-${viewport.label}.png`),
+      fullPage: true,
+    });
+    testInfo.annotations.push({
+      type: 'screenshot',
+      description: `expanded-source-${viewport.label}.png: expected Invoice metadata inside the naturally taller full-card Sources pane, with the Code editor retained but hidden and no horizontal overflow; observed card height ${geometry.cardHeight}, field bottom ${geometry.fieldsBottom} within card bottom ${geometry.cardBottom}.`,
+    });
     await details.locator('ion-item').last().scrollIntoViewIfNeeded();
-    await expect(details.locator('ion-item').last()).toBeInViewport({ ratio: 0.98 });
-    await page.screenshot({ path: testInfo.outputPath(`expanded-source-fields-${viewport.label}.png`) });
-    testInfo.annotations.push({ type: 'screenshot', description: `expanded-source-fields-${viewport.label}.png: expected the final Invoice field to remain readable inside the expanded author card after page scrolling; observed that field fully in the viewport and the context pane has no internal vertical scroll.` });
+    await expect(details.locator('ion-item').last()).toBeInViewport({
+      ratio: 0.98,
+    });
+    await page.screenshot({
+      path: testInfo.outputPath(`expanded-source-fields-${viewport.label}.png`),
+    });
+    testInfo.annotations.push({
+      type: 'screenshot',
+      description: `expanded-source-fields-${viewport.label}.png: expected the final Invoice field to remain readable inside the expanded author card after page scrolling; observed that field fully in the viewport and the context pane has no internal vertical scroll.`,
+    });
 
     await source.click();
     await expect(source).toHaveAttribute('aria-expanded', 'false');
     await expect(details).toHaveCount(0);
-    const restoredHeight = await author.evaluate(element => element.getBoundingClientRect().height);
-    await expect(author.getByTestId('query-body-text').locator('.cm-editor')).toBeHidden();
+    const restoredHeight = await author.evaluate(
+      (element) => element.getBoundingClientRect().height,
+    );
+    await expect(
+      author.getByTestId('query-body-text').locator('.cm-editor'),
+    ).toBeHidden();
     expect(restoredHeight).toBeLessThan(geometry.cardHeight - 24);
     expect(Math.abs(restoredHeight - collapsedHeight)).toBeLessThanOrEqual(2);
     expect(await copyEditorSource(page, editor)).toBe(originalSource);
@@ -4553,13 +5200,17 @@ test('expanding source metadata grows the author card without scrolling the cont
   }
 });
 
-test('Run validates a missing Customer ID only after an explicit attempt, without previewing or executing', async ({ page }, testInfo) => {
+test('Run validates a missing Customer ID only after an explicit attempt, without previewing or executing', async ({
+  page,
+}, testInfo) => {
   test.setTimeout(90_000);
   const executionCount = await installQueryExecutionMessageProbe(page);
   const githubWrites: string[] = [];
-  page.on('request', request => {
-    if (new URL(request.url()).hostname === 'api.github.com' &&
-        !['GET', 'OPTIONS'].includes(request.method()))
+  page.on('request', (request) => {
+    if (
+      new URL(request.url()).hostname === 'api.github.com' &&
+      !['GET', 'OPTIONS'].includes(request.method())
+    )
       githubWrites.push(request.method());
   });
   await page.goto(AUTHOR_URL);
@@ -4567,12 +5218,17 @@ test('Run validates a missing Customer ID only after an explicit attempt, withou
   await expect(author).toBeVisible({ timeout: 20_000 });
   const run = author.getByTestId('author-run');
   const warning = author.getByTestId('author-run-parameter-warning');
-  const input = author.getByTestId('author-customer-id').locator('input:not(.cloned-input)');
+  const input = author
+    .getByTestId('author-customer-id')
+    .locator('input:not(.cloned-input)');
   const codeSurface = author.locator('.author-code-surface');
   const composeControls = author.locator('sneat-author-compose-controls');
   await expect(codeSurface).toBeVisible();
   await expect(composeControls).toHaveCount(0);
-  const source = await copyEditorSource(page, author.getByTestId('query-body-text').locator('.cm-content'));
+  const source = await copyEditorSource(
+    page,
+    author.getByTestId('query-body-text').locator('.cm-content'),
+  );
   await author.getByTestId('author-compose-tab').click();
   await expect(composeControls).toBeVisible();
   await expect(codeSurface).toBeHidden();
@@ -4594,15 +5250,31 @@ test('Run validates a missing Customer ID only after an explicit attempt, withou
   await run.click();
   await expect(warning).toContainText('Customer ID is required to Run.');
   await expect(warning).toHaveAttribute('color', 'warning');
-  await expect(warning.getByTestId('author-run-readiness')).toHaveAttribute('role', 'alert');
-  await expect(warning.getByTestId('author-run-recovery')).toContainText('Set parameter');
+  await expect(warning.getByTestId('author-run-readiness')).toHaveAttribute(
+    'role',
+    'alert',
+  );
+  await expect(warning.getByTestId('author-run-recovery')).toContainText(
+    'Set parameter',
+  );
   await expect(author.getByTestId('author-sql-preview')).toHaveCount(0);
   expect(await executionCount()).toBe(0);
   expect(githubWrites).toEqual([]);
-  expect(await copyEditorSource(page, author.getByTestId('query-body-text').locator('.cm-content'))).toBe(source);
+  expect(
+    await copyEditorSource(
+      page,
+      author.getByTestId('query-body-text').locator('.cm-content'),
+    ),
+  ).toBe(source);
   expect(await saveStateText(page)).toBe(saveState);
-  await page.screenshot({ path: testInfo.outputPath('run-missing-binding-warning.png') });
-  testInfo.annotations.push({ type: 'screenshot', description: 'run-missing-binding-warning.png: expected no cold warning until Run, then native Ionic warning color and Set parameter action; observed warning only after the click, with no SQL preview, execution message, GitHub write or draft change.' });
+  await page.screenshot({
+    path: testInfo.outputPath('run-missing-binding-warning.png'),
+  });
+  testInfo.annotations.push({
+    type: 'screenshot',
+    description:
+      'run-missing-binding-warning.png: expected no cold warning until Run, then native Ionic warning color and Set parameter action; observed warning only after the click, with no SQL preview, execution message, GitHub write or draft change.',
+  });
 
   await warning.getByTestId('author-run-recovery').click();
   await expect(input).toBeFocused();
@@ -4620,31 +5292,50 @@ test('Run validates a missing Customer ID only after an explicit attempt, withou
   await input.fill('1');
   await expect(warning).toHaveCount(0);
   await expectIonicButtonDisabled(run, true);
-  await expect(author.getByTestId('author-run-readiness')).toContainText('Preview the current draft');
+  await expect(author.getByTestId('author-run-readiness')).toContainText(
+    'Preview the current draft',
+  );
   await generateAuthorPreview(author);
   await expectIonicButtonDisabled(run, false);
   expect(await executionCount()).toBe(0);
   await run.click();
-  if (testInfo.project.use.isMobile) await page.locator('#workspace-jump-to-results').click();
-  await expect(page.getByTestId('author-execution-receipt')).toContainText('7 rows', { timeout: 20_000 });
+  if (testInfo.project.use.isMobile)
+    await page.locator('#workspace-jump-to-results').click();
+  await expect(page.getByTestId('author-execution-receipt')).toContainText(
+    '7 rows',
+    { timeout: 20_000 },
+  );
   expect(await executionCount()).toBe(1);
   expect(githubWrites).toEqual([]);
 });
 
 // The admitted CTE projects enough real fields to exercise horizontal virtualization.
-test('query workspace clarity keeps inspected row visible through horizontal pan and outside focus', async ({ page }) => {
+test('query workspace clarity keeps inspected row visible through horizontal pan and outside focus', async ({
+  page,
+}) => {
   const executionCount = await installQueryExecutionMessageProbe(page);
   await page.goto(CTE_AUTHOR_URL);
   const author = page.getByTestId('tugql-author');
   await expect(author).toBeVisible({ timeout: 20_000 });
   await author.getByTestId('workspace-parameters-tab').click();
-  await author.getByTestId('author-customer-id').locator('input:not(.cloned-input)').fill('1');
-  await author.getByTestId('author-customer-id').locator('input:not(.cloned-input)').press('Tab');
+  await author
+    .getByTestId('author-customer-id')
+    .locator('input:not(.cloned-input)')
+    .fill('1');
+  await author
+    .getByTestId('author-customer-id')
+    .locator('input:not(.cloned-input)')
+    .press('Tab');
   await generateAuthorPreview(author);
-  await expect(author.getByTestId('author-sql-preview')).toContainText('Preview · Not executed');
+  await expect(author.getByTestId('author-sql-preview')).toContainText(
+    'Preview · Not executed',
+  );
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   await author.getByTestId('author-run').click();
-  await expect(page.getByTestId('author-execution-receipt')).toContainText('1 row', { timeout: 20_000 });
+  await expect(page.getByTestId('author-execution-receipt')).toContainText(
+    '1 row',
+    { timeout: 20_000 },
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#workspace-jump-to-results').click();
   const grid = page.getByRole('grid');
@@ -4653,26 +5344,41 @@ test('query workspace clarity keeps inspected row visible through horizontal pan
   await expect(current).toContainText('Position 1 of 1');
   const raw = await current.innerText();
   // Pan the actual data viewport, rather than AG Grid's mirrored scrollbar.
-  const horizontal = page.locator('.author-result-grid-viewport .ag-grid-viewport');
-  await horizontal.evaluate(element => { element.scrollLeft = element.scrollWidth; });
-  await expect.poll(() => horizontal.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
-  await expect.poll(() => grid.evaluate(element => {
-    const marker = element.querySelector('.author-inspected-row-marker');
-    if (!marker) return true;
-    const bounds = marker.getBoundingClientRect();
-    return bounds.right <= element.getBoundingClientRect().left;
-  })).toBe(true);
+  const horizontal = page.locator(
+    '.author-result-grid-viewport .ag-grid-viewport',
+  );
+  await horizontal.evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+  });
+  await expect
+    .poll(() => horizontal.evaluate((element) => element.scrollLeft))
+    .toBeGreaterThan(0);
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => {
+        const marker = element.querySelector('.author-inspected-row-marker');
+        if (!marker) return true;
+        const bounds = marker.getBoundingClientRect();
+        return bounds.right <= element.getBoundingClientRect().left;
+      }),
+    )
+    .toBe(true);
   await page.locator('#author-results-heading').focus();
   const row = grid.locator('.ag-row[row-index="0"]');
   await expect(row).toHaveClass(/author-inspected-row/u);
-  const style = await row.evaluate(element => ({ weight: getComputedStyle(element).fontWeight, cue: getComputedStyle(element).boxShadow }));
+  const style = await row.evaluate((element) => ({
+    weight: getComputedStyle(element).fontWeight,
+    cue: getComputedStyle(element).boxShadow,
+  }));
   expect(Number(style.weight)).toBeGreaterThanOrEqual(600);
   expect(style.cue).not.toBe('none');
   expect(await current.innerText()).toBe(raw);
   expect(await executionCount()).toBe(1);
 });
 
-test('query workspace six polish filters a verified InvoiceId through explicit Preview and Run', async ({ page }, testInfo) => {
+test('query workspace six polish filters a verified InvoiceId through explicit Preview and Run', async ({
+  page,
+}, testInfo) => {
   test.setTimeout(90_000);
   const executionCount = await installQueryExecutionMessageProbe(page);
   const mobile = testInfo.project.use.isMobile === true;
@@ -4680,9 +5386,16 @@ test('query workspace six polish filters a verified InvoiceId through explicit P
   const author = page.getByTestId('tugql-author');
   await expect(author).toBeVisible({ timeout: 20_000 });
   await (await openCustomerId(author)).fill('1');
-  await author.getByTestId('author-view-tabs').locator('ion-segment-button[value="related"]').click();
+  await author
+    .getByTestId('author-view-tabs')
+    .locator('ion-segment-button[value="related"]')
+    .click();
   await author.getByTestId('author-related-join').click();
-  await expect(author.getByTestId('author-view-tabs').locator('ion-segment-button[value="sources"] ion-chip')).toHaveText('2');
+  await expect(
+    author
+      .getByTestId('author-view-tabs')
+      .locator('ion-segment-button[value="sources"] ion-chip'),
+  ).toHaveText('2');
   await generateAuthorPreview(author);
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   expect(await executionCount()).toBe(0);
@@ -4690,20 +5403,40 @@ test('query workspace six polish filters a verified InvoiceId through explicit P
   if (mobile) await page.locator('#workspace-jump-to-results').click();
   const receipt = page.getByTestId('author-execution-receipt');
   await expect(receipt).toContainText('7 rows', { timeout: 20_000 });
-  await page.getByRole('grid').locator('.ag-row[row-index="0"] [col-id="result_0"]').click();
-  const current = page.getByTestId('author-current-row').filter({ visible: true });
+  await page
+    .getByRole('grid')
+    .locator('.ag-row[row-index="0"] [col-id="result_0"]')
+    .click();
+  const current = page
+    .getByTestId('author-current-row')
+    .filter({ visible: true });
   await expect(current).toContainText('Position 1 of 7');
-  await expect(current.getByTestId('author-current-row-field').first().locator('.author-current-row-value')).toHaveText('98');
-  await current.getByRole('button', { name: 'Use InvoiceId as filter' }).click();
+  await expect(
+    current
+      .getByTestId('author-current-row-field')
+      .first()
+      .locator('.author-current-row-value'),
+  ).toHaveText('98');
+  await current
+    .getByRole('button', { name: 'Use InvoiceId as filter' })
+    .click();
   await expect(current).toContainText('InvoiceId 98 added to TugQL Query');
   await expect(receipt).toContainText('Previous run');
   expect(await executionCount()).toBe(1);
   if (mobile) await page.locator('#workspace-back-to-editor').click();
   await expectAuthorMode(author, 'code');
-  await expect(author.getByTestId('query-body-text').locator('.cm-content')).toContainText('where i.CustomerId = @CustomerId and i.InvoiceId = 98');
+  await expect(
+    author.getByTestId('query-body-text').locator('.cm-content'),
+  ).toContainText('where i.CustomerId = @CustomerId and i.InvoiceId = 98');
   await expectIonicButtonDisabled(author.getByTestId('author-run'), true);
-  await page.screenshot({ path: testInfo.outputPath('invoice-filter-draft.png') });
-  testInfo.annotations.push({ type: 'screenshot', description: 'invoice-filter-draft.png: expected explicit local InvoiceId 98 predicate, previous-run receipt, and disabled Run pending Preview; observed those states with one worker execution so far.' });
+  await page.screenshot({
+    path: testInfo.outputPath('invoice-filter-draft.png'),
+  });
+  testInfo.annotations.push({
+    type: 'screenshot',
+    description:
+      'invoice-filter-draft.png: expected explicit local InvoiceId 98 predicate, previous-run receipt, and disabled Run pending Preview; observed those states with one worker execution so far.',
+  });
 
   await generateAuthorPreview(author);
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
@@ -4717,12 +5450,16 @@ test('query workspace six polish filters a verified InvoiceId through explicit P
   if (mobile) await page.locator('#workspace-back-to-editor').click();
   await author.getByTestId('author-code-tab').click();
   await clickEditorAction(page, author, 'Undo');
-  await expect(author.getByTestId('query-body-text').locator('.cm-content')).not.toContainText('InvoiceId = 98');
+  await expect(
+    author.getByTestId('query-body-text').locator('.cm-content'),
+  ).not.toContainText('InvoiceId = 98');
   await expect(receipt).toContainText('Previous run');
   expect(await executionCount()).toBe(2);
 });
 
-test('query workspace six polish filters untouched plain Invoice results without a JOIN', async ({ page }, testInfo) => {
+test('query workspace six polish filters untouched plain Invoice results without a JOIN', async ({
+  page,
+}, testInfo) => {
   test.setTimeout(90_000);
   const executionCount = await installQueryExecutionMessageProbe(page);
   const mobile = testInfo.project.use.isMobile === true;
@@ -4732,36 +5469,69 @@ test('query workspace six polish filters untouched plain Invoice results without
   await (await openCustomerId(author)).fill('1');
   await generateAuthorPreview(author);
   await expect(author.getByTestId('author-preview-pane')).toBeVisible();
-  await expect(author.getByTestId('author-preview-pane').locator('pre'))
-    .toContainText('WHERE "i"."CustomerId" = ?');
+  await expect(
+    author.getByTestId('author-preview-pane').locator('pre'),
+  ).toContainText('WHERE "i"."CustomerId" = ?');
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   await author.getByTestId('author-run').click();
   if (mobile) await page.locator('#workspace-jump-to-results').click();
   const receipt = page.getByTestId('author-execution-receipt');
   await expect(receipt).toContainText('7 rows', { timeout: 20_000 });
-  await page.getByRole('grid').locator('.ag-row[row-index="0"] [col-id="result_0"]').click();
-  const current = page.getByTestId('author-current-row').filter({ visible: true });
-  const invoiceId = (await current.getByTestId('author-current-row-field').first().locator('.author-current-row-value').innerText()).trim();
+  await page
+    .getByRole('grid')
+    .locator('.ag-row[row-index="0"] [col-id="result_0"]')
+    .click();
+  const current = page
+    .getByTestId('author-current-row')
+    .filter({ visible: true });
+  const invoiceId = (
+    await current
+      .getByTestId('author-current-row-field')
+      .first()
+      .locator('.author-current-row-value')
+      .innerText()
+  ).trim();
   expect(invoiceId).toMatch(/^[1-9]\d*$/u);
   if (mobile) {
     await page.getByTestId('author-row-details-open').click();
     const sheet = page.getByTestId('author-row-details-sheet');
     await expect(sheet).toBeVisible();
-    await sheet.getByRole('button', { name: 'Use InvoiceId as filter' }).click();
+    await sheet
+      .getByRole('button', { name: 'Use InvoiceId as filter' })
+      .click();
     await expect(sheet).toBeHidden();
-    await expect.poll(() => page.locator('#workspace-editor-pane').evaluate((pane) => pane.contains(document.activeElement))).toBe(true);
+    await expect
+      .poll(() =>
+        page
+          .locator('#workspace-editor-pane')
+          .evaluate((pane) => pane.contains(document.activeElement)),
+      )
+      .toBe(true);
   } else {
-    await current.getByRole('button', { name: 'Use InvoiceId as filter' }).click();
-    await expect(current).toContainText(`InvoiceId ${invoiceId} added to TugQL Query`);
+    await current
+      .getByRole('button', { name: 'Use InvoiceId as filter' })
+      .click();
+    await expect(current).toContainText(
+      `InvoiceId ${invoiceId} added to TugQL Query`,
+    );
   }
   await expect(receipt).toContainText('Previous run');
   expect(await executionCount()).toBe(1);
-  if (mobile) await expect(page.locator('#workspace-editor-pane')).toBeInViewport();
-  await expect(author.getByTestId('query-body-text').locator('.cm-content'))
-    .toContainText(`where i.CustomerId = @CustomerId and i.InvoiceId = ${invoiceId}`);
+  if (mobile)
+    await expect(page.locator('#workspace-editor-pane')).toBeInViewport();
+  await expect(
+    author.getByTestId('query-body-text').locator('.cm-content'),
+  ).toContainText(
+    `where i.CustomerId = @CustomerId and i.InvoiceId = ${invoiceId}`,
+  );
   await expectIonicButtonDisabled(author.getByTestId('author-run'), true);
-  await page.screenshot({ path: testInfo.outputPath('plain-invoice-filter-draft.png') });
-  testInfo.annotations.push({ type: 'screenshot', description: `plain-invoice-filter-draft.png: expected untouched plain Invoice run followed by an explicit local InvoiceId ${invoiceId} draft filter, no JOIN, previous-run receipt, and disabled Run; observed those states with one worker execution.` });
+  await page.screenshot({
+    path: testInfo.outputPath('plain-invoice-filter-draft.png'),
+  });
+  testInfo.annotations.push({
+    type: 'screenshot',
+    description: `plain-invoice-filter-draft.png: expected untouched plain Invoice run followed by an explicit local InvoiceId ${invoiceId} draft filter, no JOIN, previous-run receipt, and disabled Run; observed those states with one worker execution.`,
+  });
   await generateAuthorPreview(author);
   await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
   expect(await executionCount()).toBe(1);
@@ -4773,11 +5543,15 @@ test('query workspace six polish filters untouched plain Invoice results without
   if (mobile) await page.locator('#workspace-back-to-editor').click();
   await author.getByTestId('author-code-tab').click();
   await clickEditorAction(page, author, 'Undo');
-  await expect(author.getByTestId('query-body-text').locator('.cm-content')).not.toContainText(`InvoiceId = ${invoiceId}`);
+  await expect(
+    author.getByTestId('query-body-text').locator('.cm-content'),
+  ).not.toContainText(`InvoiceId = ${invoiceId}`);
   expect(await executionCount()).toBe(2);
 });
 
-test('Undo clears the Current row filter confirmation when it restores the draft', async ({ page }) => {
+test('Undo clears the Current row filter confirmation when it restores the draft', async ({
+  page,
+}) => {
   const executionCount = await installQueryExecutionMessageProbe(page);
   await page.goto(AUTHOR_URL);
   const author = page.getByTestId('tugql-author');
@@ -4785,15 +5559,29 @@ test('Undo clears the Current row filter confirmation when it restores the draft
   await (await openCustomerId(author)).fill('1');
   await generateAuthorPreview(author);
   await author.getByTestId('author-run').click();
-  await expect(page.getByTestId('author-execution-receipt')).toContainText('7 rows', { timeout: 20_000 });
-  await page.getByRole('grid').locator('.ag-row[row-index="0"] [col-id="result_0"]').click();
-  const current = page.getByTestId('author-current-row').filter({ visible: true });
-  await current.getByRole('button', { name: 'Use InvoiceId as filter' }).click();
+  await expect(page.getByTestId('author-execution-receipt')).toContainText(
+    '7 rows',
+    { timeout: 20_000 },
+  );
+  await page
+    .getByRole('grid')
+    .locator('.ag-row[row-index="0"] [col-id="result_0"]')
+    .click();
+  const current = page
+    .getByTestId('author-current-row')
+    .filter({ visible: true });
+  await current
+    .getByRole('button', { name: 'Use InvoiceId as filter' })
+    .click();
   await expect(current).toContainText('added to TugQL Query. Undo available.');
   await author.getByTestId('author-code-tab').click();
-  await expect(author.getByTestId('query-body-text').locator('.cm-content')).toContainText('i.InvoiceId =');
+  await expect(
+    author.getByTestId('query-body-text').locator('.cm-content'),
+  ).toContainText('i.InvoiceId =');
   await clickEditorAction(page, author, 'Undo');
   await expect(current).not.toContainText('Undo available.');
-  await expect(author.getByTestId('query-body-text').locator('.cm-content')).not.toContainText('i.InvoiceId =');
+  await expect(
+    author.getByTestId('query-body-text').locator('.cm-content'),
+  ).not.toContainText('i.InvoiceId =');
   expect(await executionCount()).toBe(1);
 });

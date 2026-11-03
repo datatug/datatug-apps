@@ -24,6 +24,9 @@
   flex: none;
   margin: 0;
 }
+.workspace-run-icon {
+  display: none;
+}
 .author-receipt-details ion-note[slot='end'] {
   max-width: 55%;
   white-space: normal;
@@ -54,7 +57,9 @@
   padding: 0;
 }
 @media (max-width: 991px) {
-  .results-placement { display: none; }
+  .results-placement {
+    display: none;
+  }
 }
 .author-card-title-row {
   --min-height: 2.75rem;
@@ -348,6 +353,22 @@
   --padding-end: 10px;
 }
 @media (max-width: 575.98px) {
+  // Keep both source tabs visible beside the explicit Graph, More and Run actions.
+  // Only horizontal padding changes; the existing 48px tab touch height remains.
+  .workspace-tab-row ion-segment-button {
+    --padding-start: 4px;
+    --padding-end: 4px;
+  }
+  .workspace-run {
+    width: 2.75rem;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    --padding-start: 0;
+    --padding-end: 0;
+  }
+  .workspace-run-icon {
+    display: inline-block;
+  }
   .narrow-hidden {
     display: none;
   }
