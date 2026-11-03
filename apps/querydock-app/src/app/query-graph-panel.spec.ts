@@ -128,13 +128,14 @@ describe('shared query graph panel', () => {
       // Ionic forwards the host aria label to its actual native button.
       const control = entry.shadowRoot?.querySelector('button');
       expect(control).toBeTruthy();
-      expect(control?.getAttribute('aria-label')).toBe(panel.copy().analyze);
+      if (!control) throw new Error('Graph entry native button is missing.');
+      expect(control.getAttribute('aria-label')).toBe(panel.copy().analyze);
       expect(entry.getAttribute('title')).toBe(panel.copy().noExecution);
       expect(
         fixture.nativeElement.querySelector('[data-testid="query-graph-body"]'),
       ).toBeNull();
       expect(h.analyzer.analyze).not.toHaveBeenCalled();
-      control!.click();
+      control.click();
       await fixture.whenStable();
       expect(h.analyzer.analyze).toHaveBeenCalledExactlyOnceWith(source);
       expect(
