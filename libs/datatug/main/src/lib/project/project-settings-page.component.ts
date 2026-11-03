@@ -91,7 +91,8 @@ import { ProjectTeamsSectionComponent } from '../teams/project-teams-section.com
               <sneat-datatug-local-project-actions [projectRef]="ref" />
               @if (noActions()) {
                 <p class="no-actions" data-testid="project-settings-no-actions">
-                  Archive and delete are available to the project's owner.
+                  There are no project actions for you here: only the project's
+                  owner can archive it.
                 </p>
               }
             } @else {

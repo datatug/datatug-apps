@@ -692,27 +692,7 @@ it('does not present a late emptiness result for a different personal project', 
   expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
 });
 
-describe('Project menu graph composition', () => {
-  it.each(['viewer', undefined])(
-    'opens the Project menu page directly without granting lifecycle actions (%s)',
-    async (role) => {
-      const h = await spaceHarness(role ? { role } : undefined);
-      expect(h.menu()).toBeNull();
-      h.fixture.componentRef.setInput('menuLink', true);
-      await h.fixture.whenStable();
-      expect(h.menu()).not.toBeNull();
-      h.menu()?.click();
-      await vi.waitFor(() =>
-        expect(h.router.navigateByUrl).toHaveBeenCalledExactlyOnceWith(
-          '/space/S1/store/firestore/project/p1/settings',
-        ),
-      );
-      expect(h.sheets).toEqual([]);
-      expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
-      expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
-    },
-  );
-
+describe('Project settings page composition', () => {
   it('shows a viewer the project Settings page with no archive actions and no graph control', async () => {
     const params = convertToParamMap({
       storeId: spaceRef.storeId,
@@ -792,7 +772,7 @@ describe('Project menu graph composition', () => {
         fixture.nativeElement.querySelector(
           '[data-testid="project-settings-no-actions"]',
         )?.textContent,
-      ).toContain("available to the project's owner");
+      ).toContain("only the project's owner can archive it");
       // The graph opens from the project header's ⋯ menu now, not from Settings.
       expect(
         fixture.debugElement.query(By.directive(GraphActionsComponent)),

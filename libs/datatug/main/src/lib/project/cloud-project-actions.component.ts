@@ -43,8 +43,6 @@ import {
   readGithubProjectId,
 } from '@datatug/project-address';
 
-import { ProjectMenuAction } from './project-menu-action';
-
 const isGithub = (ref: IProjectRef | undefined): boolean =>
   !!ref && ['github', 'github.com'].includes(ref.storeId);
 
@@ -94,7 +92,7 @@ const isNotEmptyRefusal = (error: unknown): boolean =>
     }
     @if (showActions() && !badgeOnly()) {
       <ion-button
-        [attr.aria-label]="menuLink() ? 'Project menu' : 'Project actions'"
+        aria-label="Project actions"
         data-testid="project-actions"
         [disabled]="busy()"
         (click)="openActions()"
@@ -115,16 +113,8 @@ export class CloudProjectActionsComponent {
   readonly projectTitle = input('');
   /** The environments the page loaded; undefined while loading. Delete needs a loaded, empty list. */
   readonly environmentCount = input<number | undefined>(undefined);
-  /**
-   * A bounded navigation mode for the project overview header: the ⋯ button opens the Project menu (where this
-   * component's lifecycle menu still lives) instead of opening the lifecycle sheet in place. It is offered for any
-   * supported cloud/GitHub project reference, not only to a project owner, and never converts a local reference into
-   * a cloud mutation.
-   */
-  readonly menuLink = input(false);
   /** Only the Archived badge, for a page header whose ⋯ menu is the project header menu. */
   readonly badgeOnly = input(false);
-  readonly extraActions = input<readonly ProjectMenuAction[]>([]);
 
   private readonly projects = inject(ProjectService);
   // Resolved only for a cloud project (personal or Space): constructing these touches Firestore.
@@ -201,19 +191,11 @@ export class CloudProjectActionsComponent {
     () => this.space() && this.brief()?.role === 'owner',
   );
 
-  private readonly menuSupported = computed(() => {
-    const ref = this.projectRef();
-    return (
-      !!ref && (isPersonalCloud(ref) || isSpaceCloud(ref) || isGithub(ref))
-    );
-  });
-
-  readonly showActions = computed(() =>
-    this.menuLink()
-      ? this.menuSupported()
-      : this.personal() ||
-        this.spaceOwner() ||
-        (isGithub(this.projectRef()) && !!this.brief()),
+  readonly showActions = computed(
+    () =>
+      this.personal() ||
+      this.spaceOwner() ||
+      (isGithub(this.projectRef()) && !!this.brief()),
   );
 
   /** The Space menu's header: the page's title, or the brief's snapshot from create or join time while the page has none. */
@@ -261,12 +243,6 @@ export class CloudProjectActionsComponent {
   }
 
   protected async openActions(): Promise<void> {
-    if (this.menuLink()) {
-      const ref = this.projectRef();
-      if (!ref || !this.menuSupported()) return;
-      void this.router.navigateByUrl(projectPageHref(ref, 'settings'));
-      return;
-    }
     const current = this.captureScope();
     if (isGithub(this.projectRef()) && this.brief()) {
       if (this.busy()) return;
@@ -276,7 +252,6 @@ export class CloudProjectActionsComponent {
         subHeader:
           'Archive hides this project from your active DataTug list. The GitHub repository, references, access and execution stay unchanged. Restore returns it to your active list.',
         buttons: [
-          ...this.extraActions(),
           {
             text: archived ? 'Restore project' : 'Archive project',
             handler: () => {
@@ -305,7 +280,6 @@ export class CloudProjectActionsComponent {
     const sheet = await this.actionSheets.create({
       header: this.projectTitle() || 'Project',
       buttons: [
-        ...this.extraActions(),
         {
           text: archived ? 'Restore project' : 'Archive project',
           handler: () => {
@@ -387,7 +361,6 @@ export class CloudProjectActionsComponent {
         ? undefined
         : "Archive hides it from every member's lists. Members keep access, and you can restore it.",
       buttons: [
-        ...this.extraActions(),
         {
           text: archived ? 'Restore project' : 'Archive project',
           handler: () => {

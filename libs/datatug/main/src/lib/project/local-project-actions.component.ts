@@ -24,7 +24,6 @@ import {
   IonIcon,
 } from '@ionic/angular';
 import { IProjectRef } from '../core/project-context';
-import { ProjectMenuAction } from './project-menu-action';
 import {
   LocalProjectApiService,
   localProjectStoreId,
@@ -57,7 +56,6 @@ export class LocalProjectActionsComponent {
   readonly projectTitle = input('');
   /** Only the Archived badge, for a page header whose ⋯ menu is the project header menu. */
   readonly badgeOnly = input(false);
-  readonly extraActions = input<readonly ProjectMenuAction[]>([]);
   readonly archived = signal(false);
   readonly available = signal(false);
   readonly busy = signal(false);
@@ -149,7 +147,6 @@ export class LocalProjectActionsComponent {
       subHeader:
         'Archive hides this project from active lists. References, access and execution are preserved. Restore returns it to active lists.',
       buttons: [
-        ...this.extraActions(),
         {
           text: archived ? 'Archive project' : 'Restore project',
           handler: () => {

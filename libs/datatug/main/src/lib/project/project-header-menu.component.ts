@@ -5,6 +5,7 @@ import {
   inject,
   input,
   output,
+  signal,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import {
@@ -58,6 +59,7 @@ let nextMenuId = 0;
         [id]="triggerId"
         aria-label="Project menu"
         aria-haspopup="menu"
+        [attr.aria-expanded]="open()"
         data-testid="project-actions"
         ><ion-icon slot="icon-only" name="ellipsis-vertical" aria-hidden="true"
       /></ion-button>
@@ -66,6 +68,8 @@ let nextMenuId = 0;
         triggerAction="click"
         alignment="end"
         [dismissOnSelect]="true"
+        (willPresent)="open.set(true)"
+        (didDismiss)="open.set(false)"
         data-testid="project-menu"
       >
         <ng-template>
@@ -137,6 +141,7 @@ export class ProjectHeaderMenuComponent {
   /** Opening the graph needs the click's user activation for its new tab, so the page opens it on this event. */
   readonly openGraph = output<void>();
   protected readonly triggerId = `project-menu-trigger-${++nextMenuId}`;
+  protected readonly open = signal(false);
 
   protected readonly shareHref = computed(() => {
     const ref = this.projectRef();

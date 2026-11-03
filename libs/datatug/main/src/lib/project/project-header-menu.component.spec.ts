@@ -54,6 +54,7 @@ describe('ProjectHeaderMenuComponent', () => {
     ) as HTMLElement;
     expect(button.getAttribute('aria-label')).toBe('Project menu');
     expect(button.getAttribute('aria-haspopup')).toBe('menu');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(menu.shareHref()?.toString()).toBe(
       '/space/space1/store/firestore/project/proj1/share',
     );

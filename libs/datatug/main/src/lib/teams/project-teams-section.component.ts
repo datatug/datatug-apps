@@ -277,11 +277,9 @@ export class ProjectTeamsSectionComponent implements OnDestroy {
           this.saveErrors.set({});
         }),
         switchMap(([state, ref]) => {
-          const status = teamMembershipStatus(state);
+          const status = projectTeamsStatus(state, ref);
           if (status !== 'ready') return of<ProjectTeamsView>({ status, ref });
           const actor = state.user?.uid || '';
-          if (!supportsTeamOrganization(ref))
-            return of<ProjectTeamsView>({ status: 'unsupported', ref });
           return this.api.projectTeams(actor, ref).pipe(
             map(
               (response) =>
@@ -371,6 +369,15 @@ export class ProjectTeamsSectionComponent implements OnDestroy {
 }
 
 /** Hosted metadata cannot safely validate a machine-local project selector. */
+/** What the Teams section can show before reading teams: a project that can never have teams says so to everyone, signed in or not. */
+export function projectTeamsStatus(
+  state: Parameters<typeof teamMembershipStatus>[0],
+  ref: IProjectRef | undefined,
+): ProjectTeamsView['status'] {
+  if (ref && !supportsTeamOrganization(ref)) return 'unsupported';
+  return teamMembershipStatus(state);
+}
+
 export function supportsTeamOrganization(ref: IProjectRef): boolean {
   return (
     (ref.storeId === 'firestore' && !ref.projectApi) ||
