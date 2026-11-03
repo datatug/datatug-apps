@@ -42,6 +42,7 @@ test('DataTug actual query editor: SQLite and TugQL text/YAML share the receiver
     .click();
   const popup = await opened;
   await expect(popup.locator('.db-list')).toContainText('Artist');
+  await expect(popup.locator('.db-canvas canvas').first()).toBeVisible();
   await editor.fill(source + ' AND ArtistId < 10');
   await expect(panel).toContainText('query or source context changed');
   await expect(popup.locator('.db-canvas')).toHaveCount(0);
