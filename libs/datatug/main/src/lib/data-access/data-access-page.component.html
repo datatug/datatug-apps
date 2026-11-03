@@ -160,6 +160,11 @@
                 <ion-item>
                   <ion-select
                     label="Access scope"
+                    [placeholder]="
+                      settings.protection.readPosture === 'exact-v1'
+                        ? 'Choose a table'
+                        : 'Choose an access scope'
+                    "
                     interface="popover"
                     formControlName="scope"
                   >

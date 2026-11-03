@@ -293,9 +293,7 @@ export class DataAccessPageComponent {
         controller.abort();
         actions.abort();
       });
-      this.form.controls.scope.reset('connection');
       this.form.controls.scope.disable({ emitEvent: false });
-      this.scopeRestored.set(false);
       this.catalog.set([]);
       this.protection.set(undefined);
       this.requests.set(undefined);
@@ -615,38 +613,28 @@ export class DataAccessPageComponent {
       this.protection.set(protection);
       this.requests.set(requests);
       const readPosture = protection.protection.readPosture;
-      const firstScope = protection.objectScopes?.[0];
-      this.form.controls.scope.setValue(
-        readPosture === 'exact-v1'
-          ? firstScope
-            ? accessScopeKey(firstScope)
-            : ''
-          : 'connection',
-      );
-      if (readPosture === 'exact-v1' && !firstScope)
-        this.form.controls.scope.disable({ emitEvent: false });
-      else this.form.controls.scope.enable({ emitEvent: false });
       if (this.creating() && !this.scopeRestored()) {
         const prior = requests?.grants.find(
           (view) => view.grant.id === this.priorGrantId(),
         );
-        if (prior?.grant.scope.objects?.length) {
-          const key = accessScopeKey(prior.grant.scope);
-          this.form.controls.scope.setValue(key);
-          if (
-            !protection.objectScopes?.some(
-              (scope) => accessScopeKey(scope) === key,
-            )
-          ) {
-            if (readPosture === 'exact-v1')
-              this.form.controls.scope.setValue('');
-            this.error.set(
-              'The earlier access scope is unavailable. Choose a scope explicitly.',
-            );
-          }
-        }
+        if (prior)
+          this.form.controls.scope.setValue(
+            prior.grant.scope.objects?.length
+              ? accessScopeKey(prior.grant.scope)
+              : 'connection',
+          );
         this.scopeRestored.set(true);
       }
+      // Revalidate the existing intent; a refresh must never choose another
+      // table or broaden a table request to the entire connection.
+      if (!this.requestScope()) {
+        if (readPosture === 'exact-v1') this.form.controls.scope.setValue('');
+        if (this.creating())
+          this.error.set('Choose an available access scope before submitting.');
+      }
+      if (readPosture === 'exact-v1' && !protection.objectScopes?.length)
+        this.form.controls.scope.disable({ emitEvent: false });
+      else this.form.controls.scope.enable({ emitEvent: false });
       if (readPosture === 'all' || readPosture === 'none') {
         this.configuration.setValue({
           readPosture,

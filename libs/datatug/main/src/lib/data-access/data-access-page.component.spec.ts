@@ -492,6 +492,7 @@ describe('Data access page', () => {
 
   async function ownedRequestPage(
     settings: () => ReturnType<typeof accessProtectionFixture>,
+    grants: ReturnType<typeof accessGrantFixture>[] = [],
   ) {
     route.snapshot.data = { newAccessRequest: true };
     const transport = {
@@ -499,7 +500,7 @@ describe('Data access page', () => {
         of(
           endpoint === 'datatug/access/protection'
             ? settings()
-            : { grants: [], serverTime: '2026-10-30T14:00:00Z' },
+            : { grants, serverTime: '2026-10-30T14:00:00Z' },
         ),
       ),
       post: vi.fn((_endpoint: string, body: { request: AccessRequest }) => {
@@ -543,7 +544,7 @@ describe('Data access page', () => {
       objectScopes: [tableA, tableB],
     }));
     const page = fixture.componentInstance;
-    expect(page['form'].controls.scope.value).toBe(accessScopeKey(tableA));
+    expect(page['form'].controls.scope.value).toBe('');
     expect(fixture.nativeElement.textContent).not.toContain(
       'Entire connection',
     );
@@ -618,7 +619,7 @@ describe('Data access page', () => {
     expect(transport.post).not.toHaveBeenCalled();
   });
 
-  it('resets choices and settings on the same instance across all, exact and none Refresh responses', async () => {
+  it('preserves the chosen table across all, exact and none Refresh responses', async () => {
     const table = accessObjectScopeFixture();
     let settings: ReturnType<typeof accessProtectionFixture> = {
       ...accessProtectionFixture(),
@@ -634,7 +635,8 @@ describe('Data access page', () => {
     expect(page['configuration'].enabled).toBe(true);
     expect(page['form'].controls.scope.value).toBe('connection');
     expect(fixture.nativeElement.textContent).toContain('Entire connection');
-    page['form'].controls.scope.setValue('stale');
+    page['form'].controls.scope.setValue(accessScopeKey(table));
+    page['form'].controls.reason.setValue('Inspect this table');
     settings = { ...exactSettings(), objectScopes: [table] };
     catalog = new ReplaySubject(1);
     page['reload']();
@@ -663,14 +665,137 @@ describe('Data access page', () => {
     await fixture.whenStable();
     expect(page['configuration'].enabled).toBe(true);
     expect(page['configuration'].controls.readPosture.value).toBe('none');
-    expect(page['form'].controls.scope.value).toBe('connection');
+    expect(page['form'].controls.scope.value).toBe(accessScopeKey(table));
     expect(fixture.nativeElement.textContent).toContain('Entire connection');
-    page['form'].controls.reason.setValue('Inspect the connection');
+    expect(page['form'].controls.reason.value).toBe('Inspect this table');
     await page['submit']();
     expect(transport.post).toHaveBeenCalledOnce();
-    expect(transport.post.mock.calls[0][1].request.scope).toEqual({
-      connection: 'protection1',
-      requires: [],
+    expect(transport.post.mock.calls[0][1].request.scope).toEqual(table);
+  });
+
+  it.each(['none', 'exact-v1'] as const)(
+    'preserves table B across Refresh and same-user token renewal under %s',
+    async (readPosture) => {
+      const tableA = accessObjectScopeFixture();
+      const tableB = {
+        ...tableA,
+        objects: [{ namespace: 'sales', name: 'Orders' }],
+      };
+      const { fixture, transport } = await ownedRequestPage(() => ({
+        ...accessProtectionFixture(),
+        protection: { ...accessProtectionFixture().protection, readPosture },
+        objectScopes: [tableA, tableB],
+      }));
+      const page = fixture.componentInstance;
+      page['form'].setValue({
+        scope: accessScopeKey(tableB),
+        reason: 'Inspect table B',
+        duration: 300,
+      });
+      catalog = new ReplaySubject(1);
+      page['reload']();
+      catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+      catalog.complete();
+      await fixture.whenStable();
+      expect(page['form'].controls.scope.value).toBe(accessScopeKey(tableB));
+      expect(page['form'].valid).toBe(true);
+      await page['submit']();
+      expect(transport.post).toHaveBeenCalledOnce();
+      expect(transport.post.mock.calls[0][1].request.scope).toEqual(tableB);
+
+      auth.next({ status: 'authenticating', user: { uid: 'sam' } });
+      await fixture.whenStable();
+      expect(page['form'].controls.scope.disabled).toBe(true);
+      expect(page['form'].controls.scope.value).toBe(accessScopeKey(tableB));
+      catalog = new ReplaySubject(1);
+      auth.next({ status: 'authenticated', user: { uid: 'sam' } });
+      catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+      catalog.complete();
+      await fixture.whenStable();
+      expect(page['form'].controls.scope.value).toBe(accessScopeKey(tableB));
+      expect(page['form'].controls.reason.value).toBe('Inspect table B');
+      expect(page['form'].controls.duration.value).toBe(300);
+      expect(page['form'].valid).toBe(true);
+      await page['submit']();
+      expect(transport.post).toHaveBeenCalledTimes(2);
+      expect(transport.post.mock.calls[1][1].request.scope).toEqual(tableB);
+    },
+  );
+
+  it.each(['none', 'exact-v1'] as const)(
+    'refuses a disappeared table after a %s reload without retargeting the draft',
+    async (readPosture) => {
+      const tableA = accessObjectScopeFixture();
+      const tableB = {
+        ...tableA,
+        objects: [{ namespace: 'sales', name: 'Orders' }],
+      };
+      let settings = {
+        ...accessProtectionFixture(),
+        protection: { ...accessProtectionFixture().protection, readPosture },
+        objectScopes: [tableA, tableB],
+      };
+      const { fixture, transport } = await ownedRequestPage(() => settings);
+      const page = fixture.componentInstance;
+      page['form'].setValue({
+        scope: accessScopeKey(tableB),
+        reason: 'Inspect table B',
+        duration: 300,
+      });
+      settings = { ...settings, objectScopes: [tableA] };
+      catalog = new ReplaySubject(1);
+      page['reload']();
+      catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+      catalog.complete();
+      await fixture.whenStable();
+      expect(page['form'].controls.scope.value).toBe(
+        readPosture === 'exact-v1' ? '' : accessScopeKey(tableB),
+      );
+      expect(page['form'].controls.reason.value).toBe('Inspect table B');
+      expect(page['form'].controls.reason.valid).toBe(true);
+      expect(page['form'].controls.duration.value).toBe(300);
+      expect(page['protection']()?.canRequest).toBe(true);
+      expect(page['loading']()).toBe(false);
+      expect(page['busy']()).toBe(false);
+      expect(fixture.nativeElement.textContent).toContain(
+        'Choose an available access scope before submitting.',
+      );
+      page['form'].enable();
+      await page['submit']();
+      expect(transport.post).not.toHaveBeenCalled();
+    },
+  );
+
+  it('requires an explicit table when re-requesting an earlier whole-connection grant under exact mode', async () => {
+    query.next(
+      convertToParamMap({ connectionId: 'source1', priorGrant: 'request1' }),
+    );
+    const table = accessObjectScopeFixture();
+    const prior = {
+      ...accessGrantFixture(),
+      effectiveState: 'refused' as const,
+      canRequestAgain: true,
+    };
+    const { fixture, transport } = await ownedRequestPage(
+      () => ({ ...exactSettings(), objectScopes: [table] }),
+      [prior],
+    );
+    const page = fixture.componentInstance;
+    expect(page['form'].controls.scope.value).toBe('');
+    expect(fixture.nativeElement.textContent).toContain(
+      'Choose an available access scope before submitting.',
+    );
+    page['form'].controls.reason.setValue('Follow up on the earlier request');
+    expect(page['form'].controls.reason.valid).toBe(true);
+    expect(page['form'].controls.duration.value).toBe(300);
+    await page['submit']();
+    expect(transport.post).not.toHaveBeenCalled();
+    page['form'].controls.scope.setValue(accessScopeKey(table));
+    await page['submit']();
+    expect(transport.post).toHaveBeenCalledOnce();
+    expect(transport.post.mock.calls[0][1].request).toMatchObject({
+      scope: table,
+      priorGrant: 'request1',
     });
   });
 
@@ -696,7 +821,7 @@ describe('Data access page', () => {
     await fixture.whenStable();
     expect(page['configuration'].disabled).toBe(true);
     expect(page['form'].controls.scope.enabled).toBe(true);
-    expect(page['form'].controls.scope.value).toBe(accessScopeKey(newTable));
+    expect(page['form'].controls.scope.value).toBe('');
     expect(page['form'].controls.reason.value).toBe('');
     expect(fixture.nativeElement.textContent).not.toContain(
       'Entire connection',
