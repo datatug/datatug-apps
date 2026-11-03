@@ -2,7 +2,9 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.query-mobile-title {
+.query-mobile-title,
+.workspace-run-icon,
+.author-row-details-shortcut {
   display: none;
 }
 .query-save-state {
@@ -23,9 +25,6 @@
 .workspace-run {
   flex: none;
   margin: 0;
-}
-.workspace-run-icon {
-  display: none;
 }
 .author-receipt-details ion-note[slot='end'] {
   max-width: 55%;
@@ -90,12 +89,6 @@
   flex: 0 0 auto;
   min-height: 3rem;
 }
-.author-context-sticky-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--ion-background-color);
-}
 .workspace-main-tabs ion-label {
   display: inline-flex;
   align-items: center;
@@ -120,9 +113,6 @@
 .author-run-readiness ion-label {
   margin-block: 0.25rem;
 }
-.author-row-details-shortcut {
-  display: none;
-}
 .author-actions {
   display: flex;
   flex-wrap: wrap;
@@ -134,10 +124,6 @@
   border-bottom: 2px solid var(--ion-color-primary);
   --color: var(--ion-color-primary);
   font-weight: 650;
-}
-.query-view-switch ion-button:focus-visible {
-  outline: 2px solid var(--ion-color-primary);
-  outline-offset: 2px;
 }
 .previous-run-disclosure > summary {
   display: flex;
@@ -289,6 +275,7 @@
   text-decoration: underline;
   cursor: pointer;
 }
+.query-view-switch ion-button:focus-visible,
 :host ::ng-deep .author-customer-lookup-action:focus-visible {
   outline: 2px solid var(--ion-color-primary);
   outline-offset: 2px;
@@ -307,9 +294,6 @@
   }
   .query-action ion-icon {
     margin-inline: 0;
-  }
-  .query-action-text {
-    display: none;
   }
 }
 @media (forced-colors: active) {

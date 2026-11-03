@@ -120,6 +120,7 @@ describe('shared query graph panel', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       const panel = fixture.componentInstance.panel();
+      const analyze = vi.spyOn(panel, 'analyze');
       const editor = fixture.nativeElement.querySelector('textarea');
       const entry = fixture.nativeElement.querySelector(
         'header ion-button',
@@ -138,6 +139,9 @@ describe('shared query graph panel', () => {
       control.click();
       await fixture.whenStable();
       expect(h.analyzer.analyze).toHaveBeenCalledExactlyOnceWith(source);
+      expect(analyze).toHaveBeenCalledTimes(1);
+      const operation = analyze.mock.results[0];
+      expect(operation.type).toBe('return');
       expect(
         fixture.nativeElement.querySelector('[data-testid="query-graph-body"]'),
       ).toBeTruthy();
@@ -145,6 +149,7 @@ describe('shared query graph panel', () => {
         panel.copy().analyzing,
       );
       h.pending.resolve({ status: 'ready', graph });
+      await operation.value;
       await fixture.whenStable();
       expect(fixture.nativeElement.querySelector('iframe')).toBeTruthy();
       expect(fixture.nativeElement.querySelector('textarea')).toBe(editor);
