@@ -43,7 +43,8 @@ describe('SQL parser module interoperability', () => {
         'a'.repeat(32),
       );
       expect(result.status).toBe('ready');
-      if (result.status !== 'ready') throw new Error('Expected real parser graph');
+      if (result.status !== 'ready')
+        throw new Error('Expected real parser graph');
       expect(validateQueryGraph(result.graph)).toEqual(result.graph);
       expect(result.graph.status).toBe('complete');
       expect(
@@ -57,6 +58,7 @@ describe('SQL parser module interoperability', () => {
         { name: 'album', alias: 'b', relationKind: 'view' },
       ]);
       expect(result.graph.edges).toContainEqual({
+        id: 'e0',
         kind: 'join',
         provenance: 'query',
         joinType: 'left',
