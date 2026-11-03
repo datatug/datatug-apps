@@ -1815,6 +1815,51 @@ describe('New project through authenticated common API', () => {
     });
   });
 
+  it.each(['project-', 'project_'])(
+    'disables the actual local form for a trailing-punctuation project ID: %s',
+    async (id) => {
+      const h = await harness(
+        false,
+        { store: 'local', agentStore: 'http-localhost:8989' },
+        false,
+        false,
+      );
+      h.component.ngOnInit();
+      h.component.title.set('My local');
+      h.component.localProjectId.set(id);
+      await h.fixture.whenStable();
+      const submit = h.fixture.nativeElement.querySelector(
+        '[data-testid=new-project-submit]',
+      ) as (HTMLElement & { disabled: boolean }) | null;
+      if (!submit) throw new Error('Missing actual new-project submit.');
+      expect(submit.disabled).toBe(true);
+      h.component.create();
+      expect(h.local.create).not.toHaveBeenCalled();
+      expect(h.signInWith).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['a', 'a_b-c', 'a'.repeat(64)])(
+    'keeps the actual local form enabled for a valid project ID: %s',
+    async (id) => {
+      const h = await harness(
+        false,
+        { store: 'local', agentStore: 'http-localhost:8989' },
+        false,
+        false,
+      );
+      h.component.ngOnInit();
+      h.component.title.set('My local');
+      h.component.localProjectId.set(id);
+      await h.fixture.whenStable();
+      const submit = h.fixture.nativeElement.querySelector(
+        '[data-testid=new-project-submit]',
+      ) as (HTMLElement & { disabled: boolean }) | null;
+      if (!submit) throw new Error('Missing actual new-project submit.');
+      expect(submit.disabled).toBe(false);
+      expect(h.local.create).not.toHaveBeenCalled();
+    },
+  );
+
   it('resends the same command id when a Cloud create is retried after a lost response', async () => {
     const h = await harness();
     h.createCloud.mockReturnValueOnce(throwError(() => ({ status: 503 })));
