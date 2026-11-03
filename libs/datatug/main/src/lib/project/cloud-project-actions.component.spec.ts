@@ -10,7 +10,12 @@ import { ProjectTeamsSectionComponent } from '../teams/project-teams-section.com
 import { LocalProjectActionsComponent } from './local-project-actions.component';
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
-import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
+import {
+  ActivatedRoute,
+  convertToParamMap,
+  provideRouter,
+  Router,
+} from '@angular/router';
 import {
   ActionSheetController,
   AlertController,
@@ -54,7 +59,18 @@ async function harness(options: {
     record: {
       datatug: {
         stores: {
-          ...(options.githubRegistered ? { 'github.com': { projects: { 'repo@org@datatug': { title: 'GitHub project', archived: options.archived } } } } : {}),
+          ...(options.githubRegistered
+            ? {
+                'github.com': {
+                  projects: {
+                    'repo@org@datatug': {
+                      title: 'GitHub project',
+                      archived: options.archived,
+                    },
+                  },
+                },
+              }
+            : {}),
           firestore: {
             projects: { p1: { title: 'Sales', archived: options.archived } },
           },
@@ -579,44 +595,83 @@ describe('CloudProjectActionsComponent for a Space project', () => {
 
 describe('project action scope admission', () => {
   it('refuses a personal project sheet after a synchronous project switch', async () => {
-    const h = await harness({}); await h.open();
-    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
-    h.press(h.sheets[0], 'Archive project'); h.press(h.sheets[0], 'Delete project');
+    const h = await harness({});
+    await h.open();
+    h.fixture.componentRef.setInput('projectRef', {
+      storeId: 'firestore',
+      projectId: 'p2',
+    });
+    h.press(h.sheets[0], 'Archive project');
+    h.press(h.sheets[0], 'Delete project');
     expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
-    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled(); expect(h.alerts).toHaveLength(0);
+    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+    expect(h.alerts).toHaveLength(0);
   });
   it('refuses a personal project sheet after an account change', async () => {
-    const h = await harness({}); await h.open();
-    h.user$.next({...h.user$.value, user: {uid: 'other'}} as typeof h.user$.value);
+    const h = await harness({});
+    await h.open();
+    h.user$.next({
+      ...h.user$.value,
+      user: { uid: 'other' },
+    } as typeof h.user$.value);
     h.press(h.sheets[0], 'Archive project');
     expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
   });
   it('binds permanent deletion confirmation to the reviewed project', async () => {
-    const h = await harness({}); await h.open(); h.press(h.sheets[0], 'Delete project');
+    const h = await harness({});
+    await h.open();
+    h.press(h.sheets[0], 'Delete project');
     await h.fixture.whenStable();
-    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
-    h.press(h.alerts[0].buttons, 'Delete'); expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+    h.fixture.componentRef.setInput('projectRef', {
+      storeId: 'firestore',
+      projectId: 'p2',
+    });
+    h.press(h.alerts[0].buttons, 'Delete');
+    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
   });
   it('does not navigate or toast a late delete result in another project', async () => {
-    const h = await harness({}); const result = new Subject<undefined>();
+    const h = await harness({});
+    const result = new Subject<undefined>();
     h.projects.deleteCloudProject.mockReturnValueOnce(result);
     await h.fixture.componentInstance.delete();
-    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    h.fixture.componentRef.setInput('projectRef', {
+      storeId: 'firestore',
+      projectId: 'p2',
+    });
     result.next(undefined);
-    expect(h.router.navigateByUrl).not.toHaveBeenCalled(); expect(h.toasts.create).not.toHaveBeenCalled();
+    expect(h.router.navigateByUrl).not.toHaveBeenCalled();
+    expect(h.toasts.create).not.toHaveBeenCalled();
   });
   it('does not reuse an Archive-instead offer after the project changes', async () => {
     const h = await harness({});
-    h.projects.deleteCloudProject.mockReturnValueOnce(throwError(() => new HttpErrorResponse({status: 409, error: {error: {code: 'project_not_empty'}}})));
-    await h.fixture.componentInstance.delete(); await h.fixture.whenStable();
-    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
-    h.press(h.alerts[0].buttons, 'Archive'); expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
+    h.projects.deleteCloudProject.mockReturnValueOnce(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { error: { code: 'project_not_empty' } },
+          }),
+      ),
+    );
+    await h.fixture.componentInstance.delete();
+    await h.fixture.whenStable();
+    h.fixture.componentRef.setInput('projectRef', {
+      storeId: 'firestore',
+      projectId: 'p2',
+    });
+    h.press(h.alerts[0].buttons, 'Archive');
+    expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
   });
   it('binds Space project menus to the exact owning Space and actor', async () => {
-    const h = await spaceHarness({role: 'owner'}); await h.open();
-    h.fixture.componentRef.setInput('projectRef', {...spaceRef, spaceID: 'S2'});
-    h.user$.next(spaceUser({role: 'owner'}, 'S2'));
-    h.press(h.sheets[0], 'Archive project'); expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
+    const h = await spaceHarness({ role: 'owner' });
+    await h.open();
+    h.fixture.componentRef.setInput('projectRef', {
+      ...spaceRef,
+      spaceID: 'S2',
+    });
+    h.user$.next(spaceUser({ role: 'owner' }, 'S2'));
+    h.press(h.sheets[0], 'Archive project');
+    expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
   });
 });
 
@@ -624,51 +679,105 @@ it('does not present a late emptiness result for a different personal project', 
   const h = await harness({});
   const folder = new Subject<unknown>();
   h.queries.getQueriesFolder.mockReturnValueOnce(folder);
-  const opening = (h.fixture.componentInstance as unknown as {openActions(): Promise<void>}).openActions();
-  h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
-  folder.next({id: '~', items: [], folders: []});
+  const opening = (
+    h.fixture.componentInstance as unknown as { openActions(): Promise<void> }
+  ).openActions();
+  h.fixture.componentRef.setInput('projectRef', {
+    storeId: 'firestore',
+    projectId: 'p2',
+  });
+  folder.next({ id: '~', items: [], folders: [] });
   await opening;
   expect(h.sheets).toHaveLength(0);
   expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
 });
 
-
 describe('Project menu graph composition', () => {
-  it.each(['viewer', undefined])('opens the Project menu page directly without granting lifecycle actions (%s)', async (role) => {
-    const h = await spaceHarness(role ? { role } : undefined);
-    expect(h.menu()).toBeNull();
-    h.fixture.componentRef.setInput('menuLink', true);
-    await h.fixture.whenStable();
-    expect(h.menu()).not.toBeNull();
-    h.menu()?.click();
-    await vi.waitFor(() => expect(h.router.navigateByUrl).toHaveBeenCalledExactlyOnceWith('/space/S1/store/firestore/project/p1/menu'));
-    expect(h.sheets).toEqual([]);
-    expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
-    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
-  });
+  it.each(['viewer', undefined])(
+    'opens the Project menu page directly without granting lifecycle actions (%s)',
+    async (role) => {
+      const h = await spaceHarness(role ? { role } : undefined);
+      expect(h.menu()).toBeNull();
+      h.fixture.componentRef.setInput('menuLink', true);
+      await h.fixture.whenStable();
+      expect(h.menu()).not.toBeNull();
+      h.menu()?.click();
+      await vi.waitFor(() =>
+        expect(h.router.navigateByUrl).toHaveBeenCalledExactlyOnceWith(
+          '/space/S1/store/firestore/project/p1/menu',
+        ),
+      );
+      expect(h.sheets).toEqual([]);
+      expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
+      expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+    },
+  );
 
   it('renders and dispatches the existing graph control on the actual Project menu for a viewer with no archive menu', async () => {
-    const params = convertToParamMap({ storeId: spaceRef.storeId, projectId: spaceRef.projectId, spaceId: spaceRef.spaceID });
-    const project = vi.fn(async () => { throw new Error('Controlled graph transport refusal'); });
-    const projects = { setSpaceProjectArchived: vi.fn(), setCloudProjectArchived: vi.fn(), deleteCloudProject: vi.fn(), setGithubProjectArchived: vi.fn() };
+    const params = convertToParamMap({
+      storeId: spaceRef.storeId,
+      projectId: spaceRef.projectId,
+      spaceId: spaceRef.spaceID,
+    });
+    const project = vi.fn(async () => {
+      throw new Error('Controlled graph transport refusal');
+    });
+    const projects = {
+      setSpaceProjectArchived: vi.fn(),
+      setCloudProjectArchived: vi.fn(),
+      deleteCloudProject: vi.fn(),
+      setGithubProjectArchived: vi.fn(),
+    };
     const assets = { environments: vi.fn(() => of([])) };
     TestBed.configureTestingModule({
       imports: [ProjectMenuPageComponent],
       providers: [
         provideRouter([]),
-        { provide: ActivatedRoute, useValue: { paramMap: of(params), queryParamMap: of(convertToParamMap({})), snapshot: { paramMap: params, queryParamMap: convertToParamMap({}) } } },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            paramMap: of(params),
+            queryParamMap: of(convertToParamMap({})),
+            snapshot: {
+              paramMap: params,
+              queryParamMap: convertToParamMap({}),
+            },
+          },
+        },
         { provide: ProjectAssetsReadService, useValue: assets },
         { provide: ProjectService, useValue: projects },
-        { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(() => of(null)) } },
-        { provide: DatatugUserService, useValue: { datatugUserState: of(spaceUser({ role: 'viewer' })) } },
-        { provide: SneatAuthStateService, useValue: { authState: of({ status: 'authenticated', user: { uid: 'viewer' } }) } },
-        { provide: DatatugNavContextService, useValue: { currentProject: of({ ref: spaceRef }), currentEnv: of(undefined) } },
-        { provide: ProjectGraphService, useValue: { project, address: () => undefined } },
+        {
+          provide: QueriesService,
+          useValue: { getQueriesFolder: vi.fn(() => of(null)) },
+        },
+        {
+          provide: DatatugUserService,
+          useValue: { datatugUserState: of(spaceUser({ role: 'viewer' })) },
+        },
+        {
+          provide: SneatAuthStateService,
+          useValue: {
+            authState: of({ status: 'authenticated', user: { uid: 'viewer' } }),
+          },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: of({ ref: spaceRef }),
+            currentEnv: of(undefined),
+          },
+        },
+        {
+          provide: ProjectGraphService,
+          useValue: { project, address: () => undefined },
+        },
         provideMockErrorLogger(),
       ],
     }).overrideComponent(ProjectMenuPageComponent, {
       // The separately qualified Teams and local controls are outside this graph/menu composition test.
-      remove: { imports: [ProjectTeamsSectionComponent, LocalProjectActionsComponent] },
+      remove: {
+        imports: [ProjectTeamsSectionComponent, LocalProjectActionsComponent],
+      },
       set: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
     });
     const popup = vi.spyOn(window, 'open').mockReturnValue(null);
@@ -676,17 +785,33 @@ describe('Project menu graph composition', () => {
     try {
       fixture.detectChanges();
       await fixture.whenStable();
-      expect(fixture.nativeElement.querySelector('[data-testid="project-actions"]')).toBeNull();
-      const graph = fixture.debugElement.query(By.directive(GraphActionsComponent));
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="project-actions"]'),
+      ).toBeNull();
+      const graph = fixture.debugElement.query(
+        By.directive(GraphActionsComponent),
+      );
       expect(graph).not.toBeNull();
-      expect((graph.componentInstance as GraphActionsComponent).projectRef()).toEqual(spaceRef);
-      const launch = graph.nativeElement.querySelector('ion-button') as HTMLElement & { disabled: boolean };
+      expect(
+        (graph.componentInstance as GraphActionsComponent).projectRef(),
+      ).toEqual(spaceRef);
+      const launch = graph.nativeElement.querySelector(
+        'ion-button',
+      ) as HTMLElement & { disabled: boolean };
       expect(launch.textContent).toContain('Open project graph in CodeGrapher');
       expect(launch.disabled).toBe(false);
       launch.click();
-      await vi.waitFor(() => expect(project).toHaveBeenCalledExactlyOnceWith(spaceRef, expect.any(AbortSignal), undefined));
+      await vi.waitFor(() =>
+        expect(project).toHaveBeenCalledExactlyOnceWith(
+          spaceRef,
+          expect.any(AbortSignal),
+          undefined,
+        ),
+      );
       await fixture.whenStable();
-      expect(graph.nativeElement.textContent).toContain('Could not open the graph');
+      expect(graph.nativeElement.textContent).toContain(
+        'Could not open the graph',
+      );
       expect(projects.setSpaceProjectArchived).not.toHaveBeenCalled();
       expect(projects.deleteCloudProject).not.toHaveBeenCalled();
       expect(assets.environments).not.toHaveBeenCalled();

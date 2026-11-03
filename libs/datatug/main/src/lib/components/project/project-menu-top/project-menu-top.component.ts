@@ -24,10 +24,7 @@ import {
 } from '../../../services/nav/datatug-nav.service';
 import { DatatugUserService } from '../../../services/base/datatug-user-service';
 import { IProjectSummary } from '../../../models/definition/project';
-import {
-  IEnvContext,
-  IProjectContext,
-} from '../../../nav/nav-models';
+import { IEnvContext, IProjectContext } from '../../../nav/nav-models';
 import { incidentContextQueryParams } from '../../../incidents/incident-route-context';
 import {
   incidentPageQueryParams,
@@ -352,7 +349,9 @@ export class ProjectMenuTopComponent implements OnDestroy {
     const ref = this.project?.ref;
     // The canonical navigation helper distinguishes public examples from a real Session in this project.
     this.inSessionWorkspace.set(
-      !!url && !!ref && Array.isArray(projectPageInCurrentSession(ref, undefined, url)),
+      !!url &&
+        !!ref &&
+        Array.isArray(projectPageInCurrentSession(ref, undefined, url)),
     );
   }
 

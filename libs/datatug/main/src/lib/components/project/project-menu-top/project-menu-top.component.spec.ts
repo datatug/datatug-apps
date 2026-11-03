@@ -492,20 +492,38 @@ describe('ProjectMenuTopComponent — Incidents link (UX brief §13)', () => {
     const router = TestBed.inject(Router);
     router.resetConfig([{ path: '**', component: MenuRoutePage }]);
     // Exercise the existing dormant label branch without adding a production menu item.
-    fixture.componentInstance.projTopLevelPages.push({ path: 'variables', title: 'Variables', icon: 'list-outline' });
+    fixture.componentInstance.projTopLevelPages.push({
+      path: 'variables',
+      title: 'Variables',
+      icon: 'list-outline',
+    });
     project$.next({ ref: DEMO_PROJECT_REF });
-    const base = '/project/github.com/datatug/datatug-demo-project/demo-project-1/-';
-    await router.navigateByUrl(`${base}/sessions/examples/customer-coverage-investigation`);
+    const base =
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-';
+    await router.navigateByUrl(
+      `${base}/sessions/examples/customer-coverage-investigation`,
+    );
     await fixture.whenStable();
     expect(fixture.componentInstance.inSessionWorkspace()).toBe(false);
-    expect(fixture.nativeElement.querySelector('sneat-datatug-investigation-context-bar')).not.toBeNull();
-    const labels = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('ion-label')).map((item) => item.textContent?.trim());
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-investigation-context-bar',
+      ),
+    ).not.toBeNull();
+    const labels = () =>
+      Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll('ion-label'),
+      ).map((item) => item.textContent?.trim());
     expect(labels()).toContain('Variables');
     expect(labels()).not.toContain('Context Bag');
     await router.navigateByUrl(`${base}/sessions/session-a/overview`);
     await fixture.whenStable();
     expect(fixture.componentInstance.inSessionWorkspace()).toBe(true);
-    expect(fixture.nativeElement.querySelector('sneat-datatug-investigation-context-bar')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-investigation-context-bar',
+      ),
+    ).toBeNull();
     expect(labels()).toContain('Context Bag');
     await router.navigateByUrl(`${base}/sessions`);
     await fixture.whenStable();
@@ -518,14 +536,23 @@ describe('ProjectMenuTopComponent — Incidents link (UX brief §13)', () => {
     const router = TestBed.inject(Router);
     router.resetConfig([{ path: '**', component: MenuRoutePage }]);
     project$.next({ ref: DEMO_PROJECT_REF });
-    await router.navigateByUrl('/project/github.com/datatug/datatug-demo-project/demo-project-1/-/sessions/session-a/overview');
+    await router.navigateByUrl(
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/sessions/session-a/overview',
+    );
     await fixture.whenStable();
     expect(fixture.componentInstance.inSessionWorkspace()).toBe(true);
-    project$.next({ ref: { storeId: 'github.com', projectId: 'another@owner@folder' } });
+    project$.next({
+      ref: { storeId: 'github.com', projectId: 'another@owner@folder' },
+    });
     await fixture.whenStable();
     expect(fixture.componentInstance.inSessionWorkspace()).toBe(false);
-    expect(fixture.nativeElement.querySelector('sneat-datatug-investigation-context-bar')).not.toBeNull();
-    expect(fixture.componentInstance.projectPageUrl('queries')).toBe('/project/github.com/owner/another/folder/-/queries');
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-investigation-context-bar',
+      ),
+    ).not.toBeNull();
+    expect(fixture.componentInstance.projectPageUrl('queries')).toBe(
+      '/project/github.com/owner/another/folder/-/queries',
+    );
   });
-
 });
