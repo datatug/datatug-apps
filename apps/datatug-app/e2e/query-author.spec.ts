@@ -4395,6 +4395,12 @@ test('query workspace clarity preserves active context, inspected row and explic
     const scroller = active.querySelector('ion-content')?.shadowRoot?.querySelector('.inner-scroll');
     if (scroller) scroller.scrollTop = 0;
   });
+  const graphEntry = author.getByRole('button', { name: 'Graph', exact: true });
+  await expect(graphEntry).toBeInViewport({ ratio: 0.999 });
+  const graphEntryBounds = await graphEntry.boundingBox();
+  expect(graphEntryBounds?.width).toBeGreaterThanOrEqual(44);
+  expect(graphEntryBounds?.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByTestId('query-graph-body')).toHaveCount(0);
   const firstRow = page.getByRole('grid').locator('.ag-row[row-index="0"]');
   const geometry = await firstRow.evaluate(row => {
     const bounds = row.getBoundingClientRect();

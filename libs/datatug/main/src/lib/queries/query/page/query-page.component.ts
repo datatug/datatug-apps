@@ -1065,6 +1065,7 @@ function declaredParameterDefault(
   ],
 })
 export class QueryPageComponent implements OnDestroy, ViewDidEnter {
+  readonly graphPanelControl = viewChild(QueryGraphPanelComponent);
   private readonly graphEditorRevision = signal(0);
   private readonly graphViewActive = signal(true);
   private readonly graphMetadataPrincipal = signal<string | undefined>(

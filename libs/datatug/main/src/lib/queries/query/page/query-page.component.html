@@ -298,14 +298,14 @@
             }
           </div>
           <div query-workspace-editor>
-            <ng-container *ngTemplateOutlet="queryEditor" />
-            @if (queryGraphInput(); as input) {
-              <datatug-query-graph-panel
-                [analysisInput]="input"
-                [locale]="graphLocale()"
-                [theme]="graphTheme()"
-              />
-            }
+            <datatug-query-graph-panel
+              [compactEntry]="true"
+              [analysisInput]="queryGraphInput()"
+              [locale]="graphLocale()"
+              [theme]="graphTheme()"
+            >
+              <ng-container *ngTemplateOutlet="queryEditor" />
+            </datatug-query-graph-panel>
           </div>
           @if (!isTugqlAuthorJourney() || queryView() === 'author') {
             <div query-workspace-results>
@@ -980,6 +980,9 @@
                     <p>Chinook · pinned SQLite</p>
                   </ion-label>
                   <ion-buttons slot="end">
+                    @if (queryGraphInput()) {
+                      <ng-container *ngTemplateOutlet="graphPanelControl()?.entry() ?? null" />
+                    }
                     @if (workspaceTab() === 'tugql') {
                       <ion-button
                         class="author-code-overflow"
@@ -1435,6 +1438,11 @@
               <ion-label
                 ><ng-container *ngTemplateOutlet="workspaceTabs"
               /></ion-label>
+              @if (queryGraphInput()) {
+                <ion-buttons slot="end">
+                  <ng-container *ngTemplateOutlet="graphPanelControl()?.entry() ?? null" />
+                </ion-buttons>
+              }
               <ion-button
                 slot="end"
                 class="workspace-run"

@@ -1,3 +1,5 @@
+import { Component, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -14,6 +16,22 @@ import type {
   QueryGraphSenderOptions,
   QueryGraphSenderStatus,
 } from '@datatug/query-graph/sender';
+
+@Component({
+  standalone: true,
+  imports: [QueryGraphPanelComponent, NgTemplateOutlet],
+  template: `
+    <datatug-query-graph-panel #panel [compactEntry]="true" [analysisInput]="source" [locale]="locale">
+      <header><ng-container *ngTemplateOutlet="panel.entry() ?? null" /></header>
+      <textarea aria-label="Query">SELECT :unbound FROM private_table</textarea>
+    </datatug-query-graph-panel>
+  `,
+})
+class CompactEditorHost {
+  readonly source = source;
+  locale: 'en' | 'ru' = 'en';
+  readonly panel = viewChild.required(QueryGraphPanelComponent);
+}
 
 const source: QueryGraphInput = {
   language: 'sql',
@@ -52,7 +70,7 @@ async function mounted() {
     revoke: ReturnType<typeof vi.fn>;
   }[] = [];
   await TestBed.configureTestingModule({
-    imports: [QueryGraphPanelComponent],
+    imports: [QueryGraphPanelComponent, CompactEditorHost],
     providers: [
       { provide: QUERY_GRAPH_ANALYZER, useValue: () => analyzer },
       {
@@ -85,6 +103,34 @@ async function mounted() {
 }
 
 describe('shared query graph panel', () => {
+  it.each(['en', 'ru'] as const)('keeps a compact %s header entry and expands only after explicit Graph', async (locale) => {
+    const h = await mounted();
+    h.fixture.destroy();
+    const fixture = TestBed.createComponent(CompactEditorHost);
+    fixture.componentInstance.locale = locale;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const panel = fixture.componentInstance.panel();
+    const editor = fixture.nativeElement.querySelector('textarea');
+    const entry = fixture.nativeElement.querySelector('header ion-button') as HTMLElement;
+    expect(entry).toBeTruthy();
+    expect(entry.getAttribute('aria-label')).toBe(panel.copy().analyze);
+    expect(entry.getAttribute('title')).toBe(panel.copy().noExecution);
+    expect(fixture.nativeElement.querySelector('[data-testid="query-graph-body"]')).toBeNull();
+    expect(h.analyzer.analyze).not.toHaveBeenCalled();
+    entry.click();
+    await fixture.whenStable();
+    expect(h.analyzer.analyze).toHaveBeenCalledExactlyOnceWith(source);
+    expect(fixture.nativeElement.querySelector('[data-testid="query-graph-body"]')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain(panel.copy().analyzing);
+    h.pending.resolve({ status: 'ready', graph });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('iframe')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('textarea')).toBe(editor);
+    expect(editor.value).toBe(source.source);
+    fixture.destroy();
+  });
+
   it('waits for explicit Graph, then renders the labelled iframe without another action', async () => {
     const h = await mounted();
     const analyze = vi.spyOn(h.component, 'analyze');

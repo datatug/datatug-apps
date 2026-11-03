@@ -4,6 +4,7 @@ import {
   DestroyRef,
   ElementRef,
   InjectionToken,
+  TemplateRef,
   computed,
   effect,
   inject,
@@ -12,6 +13,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { IonButton } from '@ionic/angular/ion-button';
 import { QueryGraphAnalyzer } from '@datatug/query-graph/browser';
@@ -52,12 +54,15 @@ export const QUERY_GRAPH_SENDER = new InjectionToken<
 
 @Component({
   selector: 'datatug-query-graph-panel',
-  imports: [IonButton],
+  imports: [IonButton, NgTemplateOutlet],
   templateUrl: './query-graph-panel.component.html',
   styleUrl: './query-graph-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class QueryGraphPanelComponent {
+  /** Hosts with an existing editor action row render entry there, without an idle body. */
+  readonly compactEntry = input(false);
+  readonly entry = viewChild<TemplateRef<unknown>>('graphEntry');
   readonly analysisInput = input<QueryGraphInput | undefined>();
   readonly locale = input<'en' | 'ru'>('en');
   readonly theme = input<'light' | 'dark'>('light');
