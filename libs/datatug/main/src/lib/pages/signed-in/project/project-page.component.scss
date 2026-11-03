@@ -154,11 +154,15 @@
     font-size: 0.65rem;
   }
 }
-// The iOS title fills a fixed toolbar height rather than growing it: leave room for the badge and the business clock.
+// iOS lays its title absolutely across the whole toolbar, relying on a 90px inset that the padding below
+// replaces, so a long title and the business clock ran under the buttons. Here it is an ordinary flex item between
+// the start and end buttons instead, which also lets the stacked title, badge and clock grow the toolbar.
+:host-context(.ios) .project-toolbar ion-title {
+  position: static;
+  width: auto;
+  height: auto;
+}
 @media (max-width: 575.98px) {
-  :host-context(.ios) .project-toolbar {
-    --min-height: 64px;
-  }
   :host-context(.ios) .project-title-row {
     align-items: center;
   }
