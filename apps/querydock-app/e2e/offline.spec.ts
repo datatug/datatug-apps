@@ -147,7 +147,27 @@ test('PWA: real schema, seed and bound SQLite queries survive offline reloads an
   const requests: { url: string; method: string; body: string | null }[] = [];
   const errors: string[] = [],
     sqliteWorkers: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // A reload tears the old document down while its offline cache check may still be awaiting a Cache API call
+  // (every such call is awaited in a try/catch, see offline/cache.ts). WebKit then reports that in-flight call as
+  // "Context is stopped" from the dying page. Only that exact error, only during a reload, is not a failure.
+  let reloading = false;
+  page.on('pageerror', (error) => {
+    if (
+      reloading &&
+      error.name === 'Cache API operation failed' &&
+      error.message === 'Context is stopped'
+    )
+      return;
+    errors.push(error.message);
+  });
+  const reload = async () => {
+    reloading = true;
+    try {
+      await page.reload();
+    } finally {
+      reloading = false;
+    }
+  };
   page.on('worker', (worker) => sqliteWorkers.push(worker.url()));
   context.on('request', (request) =>
     requests.push({
@@ -197,7 +217,7 @@ test('PWA: real schema, seed and bound SQLite queries survive offline reloads an
   await durable(page, RETAINED_SQL, 1);
   await privateCacheCanaries(page);
   await context.setOffline(true);
-  await page.reload();
+  await reload();
   await expect(query).toHaveText(RETAINED_SQL, { useInnerText: true });
   await expect(page.getByTestId('offline-status')).toHaveText(
     'SQLite is ready offline in this browser.',
@@ -225,7 +245,7 @@ test('PWA: real schema, seed and bound SQLite queries survive offline reloads an
   await run(page, '59');
   // Reopen the selected new query and then the older query after another cold
   // offline reload. Every Run rebuilds SQLite from retained schema/seed bytes.
-  await page.reload();
+  await reload();
   await expect(query).toHaveText(CREATED_SQL);
   await expect(nativeInput(page, 'Query name')).toHaveValue('Created offline');
   await run(page, '59');
