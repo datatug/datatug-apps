@@ -11,7 +11,7 @@ export interface LocalProjectRegistry {
 }
 
 export function validLocalProjectId(id: string): boolean {
-  return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id);
+  return id === id.trim() && /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/.test(id);
 }
 
 /** Existing native projects may predate the stricter new-project ID convention. */
@@ -132,7 +132,10 @@ export class LocalProjectApiService {
     operationId: string,
   ): Observable<IProjectBase> {
     return defer(() => {
-      if (!localProjectStoreId(storeId) || !validExistingLocalProjectId(project))
+      if (
+        !localProjectStoreId(storeId) ||
+        !validExistingLocalProjectId(project)
+      )
         throw new Error('Choose a valid local project.');
       return this.store.post<{
         readonly operationId: string;

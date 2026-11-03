@@ -37,6 +37,55 @@ describe('local project API', () => {
     expect(validLocalProjectId('a'.repeat(65))).toBe(false);
     expect(validLocalProjectId('my-project_1')).toBe(true);
   });
+  it.each(['project-', 'project_'])(
+    'rejects a new project ID ending in punctuation before transport: %s',
+    async (id) => {
+      const h = setup({ id, title: 'Local project' });
+      expect(validLocalProjectId(id)).toBe(false);
+      await expect(
+        firstValueFrom(
+          h.service.create('http-localhost:8989', {
+            id,
+            title: 'Local project',
+            operationId: 'create-invalid',
+          }),
+        ),
+      ).rejects.toThrow('valid agent and project ID');
+      expect(h.post).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['a', '0', 'a_b-c', 'a'.repeat(64)])(
+    'preserves valid new project ID %s',
+    (id) => {
+      expect(validLocalProjectId(id)).toBe(true);
+    },
+  );
+  it.each(['', '-project', '_project', 'Uppercase', 'a'.repeat(65), 'a\n'])(
+    'rejects malformed new project ID %s',
+    (id) => {
+      expect(validLocalProjectId(id)).toBe(false);
+    },
+  );
+  it('does not narrow legacy project IDs during restore', async () => {
+    const id = 'Legacy project-';
+    const h = setup({
+      operationId: 'restore-legacy',
+      project: { id, title: 'Legacy project', archived: false },
+    });
+    await firstValueFrom(
+      h.service.archive('http-localhost:8989', id, false, 'restore-legacy'),
+    );
+    expect(h.post).toHaveBeenCalledWith(
+      'http-localhost:8989',
+      '/projects/archive_project',
+      {
+        storage: 'local',
+        project: id,
+        archived: false,
+        operationId: 'restore-legacy',
+      },
+    );
+  });
   it('creates using only an ID, title and replay operation, never a filesystem path', async () => {
     const h = setup({
       id: 'new-project',

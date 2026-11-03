@@ -168,7 +168,7 @@
         ><ion-input
           label="Project ID"
           labelPlacement="stacked"
-          helperText="Start with a lowercase letter or digit. Use lowercase letters, digits, underscores or hyphens, up to 64 characters."
+          helperText="Start and end with a lowercase letter or digit. Use lowercase letters, digits, underscores or hyphens in between, up to 64 characters."
           [ngModel]="localProjectId()"
           (ngModelChange)="localProjectId.set($event)"
           [disabled]="isCreating() || isCreateRetryLocked()"
