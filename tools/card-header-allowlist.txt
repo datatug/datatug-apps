@@ -19,8 +19,6 @@ libs/datatug/main/src/lib/ovdb/ovdb-database-browser.component.ts: 4
 libs/datatug/main/src/lib/pages/demo-ovdb/demo-ovdb-page.component.ts: 4
 libs/datatug/main/src/lib/pages/demo-sqlite/demo-sqlite-page.component.ts: 10
 libs/datatug/main/src/lib/pages/home/datatug-home-page.component.html: 1
-libs/datatug/main/src/lib/pages/home/my-projects/my-datatug-projects.component.html: 1
-libs/datatug/main/src/lib/pages/home/my-stores/my-stores.component.html: 1
 libs/datatug/main/src/lib/pages/incidents/detail/incident-detail-page.component.html: 5
 libs/datatug/main/src/lib/pages/incidents/detail/incident-read-panels.component.html: 7
 libs/datatug/main/src/lib/pages/incidents/record/incident-resolution-record-page.component.html: 5

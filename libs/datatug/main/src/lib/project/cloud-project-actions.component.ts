@@ -43,6 +43,8 @@ import {
   readGithubProjectId,
 } from '@datatug/project-address';
 
+import { ProjectMenuAction } from './project-menu-action';
+
 const isGithub = (ref: IProjectRef | undefined): boolean =>
   !!ref && ['github', 'github.com'].includes(ref.storeId);
 
@@ -120,6 +122,7 @@ export class CloudProjectActionsComponent {
    * a cloud mutation.
    */
   readonly menuLink = input(false);
+  readonly extraActions = input<readonly ProjectMenuAction[]>([]);
 
   private readonly projects = inject(ProjectService);
   // Resolved only for a cloud project (personal or Space): constructing these touches Firestore.
@@ -203,7 +206,7 @@ export class CloudProjectActionsComponent {
     );
   });
 
-  protected readonly showActions = computed(() =>
+  readonly showActions = computed(() =>
     this.menuLink()
       ? this.menuSupported()
       : this.personal() ||
@@ -271,6 +274,7 @@ export class CloudProjectActionsComponent {
         subHeader:
           'Archive hides this project from your active DataTug list. The GitHub repository, references, access and execution stay unchanged. Restore returns it to your active list.',
         buttons: [
+          ...this.extraActions(),
           {
             text: archived ? 'Restore project' : 'Archive project',
             handler: () => {
@@ -299,6 +303,7 @@ export class CloudProjectActionsComponent {
     const sheet = await this.actionSheets.create({
       header: this.projectTitle() || 'Project',
       buttons: [
+        ...this.extraActions(),
         {
           text: archived ? 'Restore project' : 'Archive project',
           handler: () => {
@@ -380,6 +385,7 @@ export class CloudProjectActionsComponent {
         ? undefined
         : "Archive hides it from every member's lists. Members keep access, and you can restore it.",
       buttons: [
+        ...this.extraActions(),
         {
           text: archived ? 'Restore project' : 'Archive project',
           handler: () => {

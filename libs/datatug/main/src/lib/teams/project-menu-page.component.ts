@@ -27,6 +27,7 @@ import {
   isPersonalCloudProjectRef,
 } from '../core/project-context';
 import { projectPageHref } from '../nav/project-page-href';
+import { GraphActionsComponent } from '../codegrapher/graph-actions.component';
 import { CloudProjectActionsComponent } from '../project/cloud-project-actions.component';
 import { LocalProjectActionsComponent } from '../project/local-project-actions.component';
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
@@ -55,6 +56,7 @@ import { ProjectTeamsSectionComponent } from './project-teams-section.component'
     IonToolbar,
     PageContentComponent,
     ProjectTeamsSectionComponent,
+    GraphActionsComponent,
     CloudProjectActionsComponent,
     LocalProjectActionsComponent,
   ],
@@ -76,6 +78,7 @@ import { ProjectTeamsSectionComponent } from './project-teams-section.component'
           >
           <ion-card-content>
             @if (projectRef(); as ref) {
+              <sneat-datatug-graph-actions [projectRef]="ref" />
               <sneat-datatug-cloud-project-actions
                 [projectRef]="ref"
                 [environmentCount]="environmentCount()"

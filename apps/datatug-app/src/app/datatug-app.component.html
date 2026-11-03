@@ -20,12 +20,21 @@
           ></ion-menu-button>
         </ion-buttons>
         <ion-title size="small">
-          <a
-            class="brand-home-link compact-brand"
-            routerLink="/"
-            [attr.aria-label]="profile.brandName + ' home'"
-            >{{ profile.brandName }}</a
-          >
+          @if (brandOpensLanding()) {
+            <a
+              class="brand-home-link compact-brand"
+              href="/"
+              [attr.aria-label]="profile.brandName + ' home'"
+              >{{ profile.brandName }}</a
+            >
+          } @else {
+            <a
+              class="brand-home-link compact-brand"
+              routerLink="/"
+              [attr.aria-label]="profile.brandName + ' home'"
+              >{{ profile.brandName }}</a
+            >
+          }
           @if (profile.motto) {
             <span class="compact-motto">{{ profile.motto }}</span>
           }

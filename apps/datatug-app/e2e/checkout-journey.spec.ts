@@ -157,7 +157,10 @@ async function signUp(page: Page) {
     'value',
     'Customer',
   );
-  const signUpButton = page.getByRole('button', { name: 'Sign up', exact: true });
+  const signUpButton = page.getByRole('button', {
+    name: 'Sign up',
+    exact: true,
+  });
   await signUpButton.scrollIntoViewIfNeeded();
   await expect(
     page.locator('ion-button').filter({ hasText: /^Sign up$/ }),
@@ -165,7 +168,9 @@ async function signUp(page: Page) {
   await expect(signUpButton).toBeEnabled();
   await signUpButton.click();
   await expect(
-    page.getByText(`Signed in as ${email}`, { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible({ timeout: 20000 });
   await readyCheckout(page, 'purchase');
 }
@@ -198,7 +203,9 @@ async function signIn(page: Page, email: string) {
   await expect(signInButton).toBeEnabled();
   await signInButton.click();
   await expect(
-    page.getByText(`Signed in as ${email}`, { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible({ timeout: 20000 });
   await readyCheckout(page, 'purchase');
 }

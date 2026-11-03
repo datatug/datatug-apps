@@ -2146,7 +2146,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private createLocalProject(): void {
     if (!this.localCreateValid()) {
       this.formError.set(
-        'Connect a writable local agent and enter a project ID using lowercase letters, digits, underscores or hyphens (up to 64 characters).',
+        'Connect a writable local agent and enter a project ID that starts and ends with a lowercase letter or digit. Use lowercase letters, digits, underscores or hyphens in between, up to 64 characters.',
       );
       return;
     }

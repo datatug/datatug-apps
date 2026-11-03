@@ -1,7 +1,16 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Router } from '@angular/router';
+import { By } from '@angular/platform-browser';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { GraphActionsComponent } from '../codegrapher/graph-actions.component';
+import { ProjectGraphService } from '../codegrapher/project-graph.service';
+import { ProjectMenuPageComponent } from '../teams/project-menu-page.component';
+import { ProjectTeamsSectionComponent } from '../teams/project-teams-section.component';
+import { LocalProjectActionsComponent } from './local-project-actions.component';
+import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
+import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import {
   ActionSheetController,
   AlertController,
@@ -621,4 +630,69 @@ it('does not present a late emptiness result for a different personal project', 
   await opening;
   expect(h.sheets).toHaveLength(0);
   expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+});
+
+
+describe('Project menu graph composition', () => {
+  it.each(['viewer', undefined])('opens the Project menu page directly without granting lifecycle actions (%s)', async (role) => {
+    const h = await spaceHarness(role ? { role } : undefined);
+    expect(h.menu()).toBeNull();
+    h.fixture.componentRef.setInput('menuLink', true);
+    await h.fixture.whenStable();
+    expect(h.menu()).not.toBeNull();
+    h.menu()?.click();
+    await vi.waitFor(() => expect(h.router.navigateByUrl).toHaveBeenCalledExactlyOnceWith('/space/S1/store/firestore/project/p1/menu'));
+    expect(h.sheets).toEqual([]);
+    expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
+    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+  });
+
+  it('renders and dispatches the existing graph control on the actual Project menu for a viewer with no archive menu', async () => {
+    const params = convertToParamMap({ storeId: spaceRef.storeId, projectId: spaceRef.projectId, spaceId: spaceRef.spaceID });
+    const project = vi.fn(async () => { throw new Error('Controlled graph transport refusal'); });
+    const projects = { setSpaceProjectArchived: vi.fn(), setCloudProjectArchived: vi.fn(), deleteCloudProject: vi.fn(), setGithubProjectArchived: vi.fn() };
+    const assets = { environments: vi.fn(() => of([])) };
+    TestBed.configureTestingModule({
+      imports: [ProjectMenuPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: ActivatedRoute, useValue: { paramMap: of(params), queryParamMap: of(convertToParamMap({})), snapshot: { paramMap: params, queryParamMap: convertToParamMap({}) } } },
+        { provide: ProjectAssetsReadService, useValue: assets },
+        { provide: ProjectService, useValue: projects },
+        { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(() => of(null)) } },
+        { provide: DatatugUserService, useValue: { datatugUserState: of(spaceUser({ role: 'viewer' })) } },
+        { provide: SneatAuthStateService, useValue: { authState: of({ status: 'authenticated', user: { uid: 'viewer' } }) } },
+        { provide: DatatugNavContextService, useValue: { currentProject: of({ ref: spaceRef }), currentEnv: of(undefined) } },
+        { provide: ProjectGraphService, useValue: { project, address: () => undefined } },
+        provideMockErrorLogger(),
+      ],
+    }).overrideComponent(ProjectMenuPageComponent, {
+      // The separately qualified Teams and local controls are outside this graph/menu composition test.
+      remove: { imports: [ProjectTeamsSectionComponent, LocalProjectActionsComponent] },
+      set: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+    });
+    const popup = vi.spyOn(window, 'open').mockReturnValue(null);
+    const fixture = TestBed.createComponent(ProjectMenuPageComponent);
+    try {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(fixture.nativeElement.querySelector('[data-testid="project-actions"]')).toBeNull();
+      const graph = fixture.debugElement.query(By.directive(GraphActionsComponent));
+      expect(graph).not.toBeNull();
+      expect((graph.componentInstance as GraphActionsComponent).projectRef()).toEqual(spaceRef);
+      const launch = graph.nativeElement.querySelector('ion-button') as HTMLElement & { disabled: boolean };
+      expect(launch.textContent).toContain('Open project graph in CodeGrapher');
+      expect(launch.disabled).toBe(false);
+      launch.click();
+      await vi.waitFor(() => expect(project).toHaveBeenCalledExactlyOnceWith(spaceRef, expect.any(AbortSignal), undefined));
+      await fixture.whenStable();
+      expect(graph.nativeElement.textContent).toContain('Could not open the graph');
+      expect(projects.setSpaceProjectArchived).not.toHaveBeenCalled();
+      expect(projects.deleteCloudProject).not.toHaveBeenCalled();
+      expect(assets.environments).not.toHaveBeenCalled();
+    } finally {
+      fixture.destroy();
+      popup.mockRestore();
+    }
+  });
 });

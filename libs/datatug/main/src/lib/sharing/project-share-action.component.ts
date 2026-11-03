@@ -21,8 +21,7 @@ addIcons({ shareSocialOutline });
   imports: [RouterLink, IonButton, IonIcon],
   styles: `
     :host {
-      display: flex;
-      justify-content: flex-end;
+      display: inline-flex;
     }
   `,
   template: `

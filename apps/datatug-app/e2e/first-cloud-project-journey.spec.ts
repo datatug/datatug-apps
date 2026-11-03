@@ -700,6 +700,8 @@ async function stage6Chat(
   log: RequestLog,
   aiCalls: Record<string, unknown>[],
 ) {
+  // The project has a database by now, so the panel starts collapsed.
+  await content(page).getByTestId('project-intro-expand').click();
   await content(page)
     .getByRole('link', { name: 'Ask chat about the data' })
     .click();
@@ -1005,7 +1007,9 @@ test('Free owner + Free friend: stages 1-7 pass and the join ends at the upgrade
   await shot(friend.page, '08c-upgrade-prompt');
   // Nothing was written: the owner's Share view still shows the invite pending, and nobody else has access.
   await sideMenu(page).getByRole('link', { name: 'Overview' }).click();
-  await expect(content(page).getByText('Access: private')).toBeVisible();
+  await expect(
+    page.locator('.ion-page:not(.ion-page-hidden) .project-access-badge'),
+  ).toHaveText('private');
   await content(page).getByRole('link', { name: 'Share', exact: true }).click();
   await expect(
     content(page).getByTestId('project-share-pending'),
@@ -1336,10 +1340,7 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
 
   // Use the copied connection, rather than inserting a replacement catalog.
   await openOverviewTab(page, 'Databases');
-  await content(page)
-    .locator('a[href*="/browser-db/chinook-sqlite"]')
-    .first()
-    .click();
+  await content(page).getByTestId('database-chinook-sqlite').click();
   await stage3BrowseRelated(page);
   const queryTitle = 'Copy reference query';
   await stage4Query(page, log, project, queryTitle);
@@ -1409,7 +1410,9 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
     content(page).getByText(queryTitle, { exact: true }),
   ).toBeVisible();
 
-  await page.goto(`${home}/menu`);
+  await page.goto(`${home}/overview`);
+  await header(page).getByTestId('project-actions').click();
+  await expect(page).toHaveURL(new RegExp(`${home}/menu$`));
   await content(page).getByTestId('project-actions').click();
   await page
     .locator('ion-action-sheet')
@@ -1432,7 +1435,9 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
   await expect(
     content(page).getByText('Luís', { exact: true }).first(),
   ).toBeVisible({ timeout: 30_000 });
-  await page.goto(`${home}/menu`);
+  await page.goto(`${home}/overview`);
+  await header(page).getByTestId('project-actions').click();
+  await expect(page).toHaveURL(new RegExp(`${home}/menu$`));
   await content(page).getByTestId('project-actions').click();
   await page
     .locator('ion-action-sheet')

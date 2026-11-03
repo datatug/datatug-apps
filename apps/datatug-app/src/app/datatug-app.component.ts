@@ -59,8 +59,8 @@ export const WALKTHROUGH_SESSION_HOST_LOADER = new InjectionToken<
 >('WALKTHROUGH_SESSION_HOST_LOADER', {
   providedIn: 'root',
   factory: () => () =>
-    import('@sneat/datatug-main/app-runtime').then(
-      (module) => module.loadWalkthroughSessionHost(),
+    import('@sneat/datatug-main/app-runtime').then((module) =>
+      module.loadWalkthroughSessionHost(),
     ),
 });
 
@@ -255,6 +255,11 @@ export class DatatugAppComponent {
       map((event) => event.urlAfterRedirects),
     ),
     { initialValue: this.bootUrl },
+  );
+  // On the start page the brand opens the landing, which only a full page load of `/` reaches: the router would
+  // redirect `/` straight back to `/home`. Everywhere else it stays in the app and goes to the start page.
+  protected readonly brandOpensLanding = computed(() =>
+    /^\/home\/?(?:[?#]|$)/.test(this.currentUrl()),
   );
   protected readonly checkoutAuth = computed(() =>
     /^\/(?:login|sso(?:\/callback)?|sign-in-from-email-link)\/?(?:[?#]|$)/.test(

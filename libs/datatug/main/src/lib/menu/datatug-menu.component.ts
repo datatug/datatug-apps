@@ -73,7 +73,7 @@ export class DatatugMenuComponent implements OnDestroy {
   private readonly analytics = inject(AnalyticsService, { optional: true });
   // Resolved once at bootstrap (or overridden directly in a test — see
   // `PRODUCT_PROFILE`'s own doc comment) and read here only for its
-  // declarative `showPoweredByDalgo` field — never branched on by identity
+  // declarative `minimalSignedOutHome` and `homePath` fields — never branched on by identity
   // (REQ:profile-config-is-declarative).
   protected readonly profile = inject(PRODUCT_PROFILE);
 

@@ -93,7 +93,9 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
     .fill('work-emulator-only-2026');
   await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(
-    page.getByText('Signed in as alice@work.example.test', { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText('Signed in as alice@work.example.test', { exact: true }),
   ).toBeVisible();
   const workBase = '/space/space/store/firestore/project/project/work';
   await page.goto(`${workBase}/${parent.item.id}`);

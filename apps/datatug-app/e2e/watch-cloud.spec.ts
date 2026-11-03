@@ -266,7 +266,9 @@ test('hosted Watch uses real Firebase sign-in, scoped API, environment links and
     .fill(password);
   await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(
-    page.getByText(`Signed in as ${email}`, { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible();
   await page.goto(`${base}/watch/new?env=dev&checkId=health`);
   await expect(

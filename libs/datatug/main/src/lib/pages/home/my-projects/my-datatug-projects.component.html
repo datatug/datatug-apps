@@ -1,5 +1,5 @@
 <ion-card>
-  <ion-item color="light" lines="full">
+  <ion-item-divider color="light">
     <ion-label
       ><h2>{{ title() }}</h2></ion-label
     >
@@ -9,7 +9,7 @@
         <ion-label>Add</ion-label>
       </ion-button>
     </ion-buttons>
-  </ion-item>
+  </ion-item-divider>
 
   <ion-list lines="full" class="project-list">
     @switch (authState?.status) {
@@ -73,7 +73,11 @@
                 track item.ref.projectId + item.ref.storeId
               ) {
                 <ion-item button (click)="goProject(item)" detail="true">
-                  <ion-icon name="archive-outline" slot="start" color="medium" />
+                  <ion-icon
+                    name="archive-outline"
+                    slot="start"
+                    color="medium"
+                  />
                   <ion-label color="medium">{{ item.project.title }}</ion-label>
                 </ion-item>
               }

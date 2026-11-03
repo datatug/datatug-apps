@@ -12,6 +12,15 @@
               <ion-icon [name]="part.icon" aria-hidden="true" />{{ part.name }}
             </h3></ion-label
           >
+          <a
+            slot="end"
+            class="part-link"
+            [href]="part.href"
+            target="_blank"
+            rel="noopener"
+            [attr.aria-label]="part.linkLabel + ' (opens in a new tab)'"
+            >Explore<span aria-hidden="true"> ↗</span></a
+          >
         </ion-item-divider>
         <ion-card-content>
           @if (part.id === 'terminal') {
@@ -111,10 +120,6 @@
               </li>
             }
           </ul>
-          <a class="part-link" [href]="part.href" target="_blank" rel="noopener"
-            >{{ part.linkLabel }}<span aria-hidden="true"> ↗</span>
-            <span class="sr-only"> (opens in a new tab)</span></a
-          >
         </ion-card-content>
       </ion-card>
     }
