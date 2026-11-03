@@ -1,0 +1,1832 @@
+{
+  "format": "codegrapher-query-graph-conformance/v1",
+  "valid": [
+    {
+      "name": "sql-self-join-and-explicit-fk",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "tugql-scopes-quoted-unicode-and-html-looking-identifiers",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "language": "tugql",
+        "representation": "yaml",
+        "status": "partial",
+        "scopes": [
+          {
+            "id": "s0"
+          },
+          {
+            "id": "s1",
+            "parentId": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s1",
+            "kind": "relation",
+            "name": "客户 <table>",
+            "alias": "经理",
+            "relationKind": "unknown",
+            "resolution": "unresolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "cte",
+            "name": "Totals",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n2",
+            "scopeId": "s0",
+            "kind": "derived",
+            "alias": "<img src=x onerror=alert(1)>",
+            "resolution": "unresolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n1",
+            "target": "n0",
+            "kind": "dependency",
+            "provenance": "query"
+          },
+          {
+            "id": "e1",
+            "source": "n2",
+            "target": "n1",
+            "kind": "dependency",
+            "provenance": "query"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "unresolved-relation",
+            "nodeIds": ["n0"]
+          },
+          {
+            "code": "unresolved-import",
+            "nodeIds": ["n2"]
+          },
+          {
+            "code": "partial-analysis"
+          }
+        ]
+      }
+    },
+    {
+      "name": "quoted-astral-unicode-identifier",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "客户 🦊 <table>",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown-top-level-source",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": [],
+        "sql": "synthetic forbidden SQL field"
+      }
+    },
+    {
+      "name": "unknown-node-href",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved",
+            "href": "https://example.invalid/"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "unknown-edge-predicate",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left",
+            "predicate": "synthetic forbidden predicate"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "unknown-scope-field",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0",
+            "title": "synthetic forbidden title"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "unknown-diagnostic-text",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "schema-unavailable",
+            "message": "synthetic forbidden text"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong-join-provenance",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "declared-schema",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "wrong-fk-provenance",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "query"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "scope-cycle",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0",
+            "parentId": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "missing-parent",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0",
+            "parentId": "missing"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "duplicate-node",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "missing-endpoint",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "missing",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "missing-sql-dialect",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "unsupported-sql-dialect",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "duckdb",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "tugql-dialect",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "language": "tugql",
+        "representation": "yaml",
+        "status": "partial",
+        "scopes": [
+          {
+            "id": "s0"
+          },
+          {
+            "id": "s1",
+            "parentId": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s1",
+            "kind": "relation",
+            "name": "客户 <table>",
+            "alias": "经理",
+            "relationKind": "unknown",
+            "resolution": "unresolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "cte",
+            "name": "Totals",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n2",
+            "scopeId": "s0",
+            "kind": "derived",
+            "alias": "<img src=x onerror=alert(1)>",
+            "resolution": "unresolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n1",
+            "target": "n0",
+            "kind": "dependency",
+            "provenance": "query"
+          },
+          {
+            "id": "e1",
+            "source": "n2",
+            "target": "n1",
+            "kind": "dependency",
+            "provenance": "query"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "unresolved-relation",
+            "nodeIds": ["n0"]
+          },
+          {
+            "code": "unresolved-import",
+            "nodeIds": ["n2"]
+          },
+          {
+            "code": "partial-analysis"
+          }
+        ],
+        "dialect": "sqlite"
+      }
+    },
+    {
+      "name": "partial-without-notice",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "partial",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "invalid-identity",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "SQL identity with spaces",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "control-character",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "line\nbreak",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "unknown-diagnostic-code",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "arbitrary-error"
+          }
+        ]
+      }
+    },
+    {
+      "name": "complete-with-unresolved-node",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "unresolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "complete-with-ambiguous-node",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "ambiguous"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "complete-with-unresolved-relation",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "unresolved-relation"
+          }
+        ]
+      }
+    },
+    {
+      "name": "complete-with-ambiguous-relation",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "ambiguous-relation"
+          }
+        ]
+      }
+    },
+    {
+      "name": "complete-with-unresolved-import",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "unresolved-import"
+          }
+        ]
+      }
+    },
+    {
+      "name": "complete-with-unsupported-construct",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "unsupported-construct"
+          }
+        ]
+      }
+    },
+    {
+      "name": "complete-with-schema-unavailable",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "schema-unavailable"
+          }
+        ]
+      }
+    },
+    {
+      "name": "declared-fk-to-cte",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "cte",
+            "name": "Managers",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "declared-fk-from-derived",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "derived",
+            "alias": "Derived",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "C1 control identifier",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "name\u0085",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "name\u0085",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "lone-surrogate-identifier",
+      "graph": {
+        "format": "codegrapher-query-graph/v1",
+        "analysisId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "language": "sql",
+        "dialect": "postgresql",
+        "status": "complete",
+        "scopes": [
+          {
+            "id": "s0"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n0",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "\ud800",
+            "schema": "public",
+            "alias": "employee",
+            "relationKind": "table",
+            "resolution": "resolved"
+          },
+          {
+            "id": "n1",
+            "scopeId": "s0",
+            "kind": "relation",
+            "name": "Employee",
+            "schema": "public",
+            "alias": "manager",
+            "relationKind": "table",
+            "resolution": "resolved"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e0",
+            "source": "n0",
+            "target": "n1",
+            "kind": "join",
+            "provenance": "query",
+            "joinType": "left"
+          },
+          {
+            "id": "e1",
+            "source": "n0",
+            "target": "n1",
+            "kind": "declared-fk",
+            "provenance": "declared-schema"
+          }
+        ],
+        "diagnostics": []
+      }
+    }
+  ]
+}

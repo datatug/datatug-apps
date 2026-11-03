@@ -36,7 +36,9 @@ import { IonSpinner } from '@ionic/angular/ion-spinner';
 import { IonToolbar } from '@ionic/angular/ion-toolbar';
 import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
-import { ThemeSwitcherComponent } from '@datatug/query-ui/theme';
+import { ThemeService, ThemeSwitcherComponent } from '@datatug/query-ui/theme';
+import type { QueryGraphInput } from '@datatug/query-graph/core';
+import { QueryGraphPanelComponent } from '@datatug/query-graph-ui';
 import { LocalWorkspaceController } from './local-workspace-controller';
 import { WorkspaceFooterComponent } from './workspace-footer.component';
 import { WorkspacePaneNavigationComponent } from './workspace-pane-navigation.component';
@@ -47,6 +49,7 @@ import { WorkspacePaneNavigationComponent } from './workspace-pane-navigation.co
     WorkspaceFooterComponent,
     WorkspacePaneNavigationComponent,
     ThemeSwitcherComponent,
+    QueryGraphPanelComponent,
     IonApp,
     IonButton,
     IonCard,
@@ -73,6 +76,19 @@ import { WorkspacePaneNavigationComponent } from './workspace-pane-navigation.co
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LocalWorkspaceComponent {
+  readonly graphTheme = inject(ThemeService).resolved;
+  readonly graphInput = computed<QueryGraphInput | undefined>(() => {
+    const c = this.controller();
+    if (!c.workspace.ready()) return undefined;
+    const snapshot = c.snapshot(),
+      query = c.query();
+    return {
+      language: 'sql',
+      source: query.sql,
+      dialect: snapshot.engine === 'postgres' ? 'postgresql' : snapshot.engine,
+      identity: `${c.workspace.drafts.workspace().activeFiddleId}:${snapshot.activeQueryId}`,
+    };
+  });
   constructor() {
     effect(() => {
       const c = this.controller();

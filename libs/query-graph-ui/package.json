@@ -1,0 +1,12 @@
+{
+  "name": "@datatug/query-graph-ui",
+  "version": "0.0.1",
+  "peerDependencies": {
+    "@angular/core": "^22.2.0",
+    "@angular/platform-browser": ">=22.0.0 <23.0.0",
+    "@ionic/angular": ">=9.0.0 <10.0.0",
+    "@datatug/query-graph": "0.0.1"
+  },
+  "sideEffects": false,
+  "private": true
+}

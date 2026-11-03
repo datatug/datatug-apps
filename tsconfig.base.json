@@ -27,7 +27,9 @@
       "@datatug/board-models": [
         "./libs/datatug/board-models/src/public_api.ts"
       ],
-      "@datatug/browser-provider": ["./libs/datatug/browser-provider/src/public_api.ts"],
+      "@datatug/browser-provider": [
+        "./libs/datatug/browser-provider/src/public_api.ts"
+      ],
       "@datatug/charts": ["./libs/datatug/charts/src/public_api.ts"],
       "@datatug/project-address": [
         "./libs/datatug/project-address/src/public_api.ts"
@@ -50,12 +52,21 @@
         "./libs/datatug/main/src/app-runtime/public_api.ts"
       ],
       "@sneat/datatug-semantic": ["./libs/datatug/semantic/src/public_api.ts"],
-      "@sneat/datatug-semantic/worker-contract": ["./libs/datatug/semantic/src/public_worker_api.ts"],
+      "@sneat/datatug-semantic/worker-contract": [
+        "./libs/datatug/semantic/src/public_worker_api.ts"
+      ],
       "@sneat/datatug-semantic/fixtures/client-only-source-rights.json": [
         "./libs/datatug/semantic/src/contract/fixtures/client-only-source-rights.json"
       ],
       "@sneat/core/testing": ["./libs/testing/src/test-setup.ts"],
+      "@sneat/core/testing/fake-github": [
+        "./libs/testing/src/node/fake-github.ts"
+      ],
       "@datatug/querydock": ["./libs/querydock/src/index.ts"],
+      "@datatug/query-graph/core": ["./libs/query-graph/src/core.ts"],
+      "@datatug/query-graph/browser": ["./libs/query-graph/src/browser.ts"],
+      "@datatug/query-graph/sender": ["./libs/query-graph/src/sender.ts"],
+      "@datatug/query-ui/query-graph": ["./libs/query-graph-ui/src/index.ts"],
       "@datatug/querydock/snapshot-transfer": [
         "./libs/querydock/src/lib/snapshot-transfer.ts"
       ],
@@ -98,7 +109,9 @@
       ],
       "@datatug/querydock-ui/blank-snapshot": [
         "./libs/querydock-ui/src/lib/blank-snapshot.ts"
-      ]
+      ],
+      "@datatug/query-graph": ["./libs/query-graph/src/index.ts"],
+      "@datatug/query-graph-ui": ["./libs/query-graph-ui/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]
