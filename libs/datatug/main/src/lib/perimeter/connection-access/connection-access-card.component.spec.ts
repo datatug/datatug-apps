@@ -149,6 +149,21 @@ describe('ConnectionAccessCardComponent', () => {
     );
   });
 
+  it('marks the grants list possibly out of date once now is over 60 s past its server time', () => {
+    fixture.componentRef.setInput(
+      'grants',
+      list(view(grant('g1', 'approved'))),
+    );
+    fixture.componentRef.setInput('now', '2026-11-03T23:01:00Z');
+    fixture.detectChanges();
+    expect(el().querySelector('.outdated')).toBeNull();
+    fixture.componentRef.setInput('now', '2026-11-03T23:01:01Z');
+    fixture.detectChanges();
+    expect(el().querySelector('.outdated')?.textContent).toContain(
+      'out of date',
+    );
+  });
+
   it('does not show on-behalf text for a self request', () => {
     fixture.componentRef.setInput(
       'grants',
@@ -300,6 +315,23 @@ describe('ConnectionAccessCardComponent', () => {
         fixture.detectChanges();
         expect(rowText()).toContain('Unknown state');
         expect(rowText()).not.toContain('Approved');
+      });
+
+      it('is stale when now is before the resolution serverTime (clock behind)', () => {
+        fixture.componentRef.setInput('resolution', approved());
+        fixture.componentRef.setInput('now', '2026-11-03T20:59:00Z');
+        fixture.detectChanges();
+        expect(rowText()).toContain('Unknown state');
+      });
+
+      it('is stale when validUntil is not after its own serverTime', () => {
+        fixture.componentRef.setInput('resolution', {
+          ...approved(),
+          validUntil: '2026-11-03T21:00:00Z',
+        });
+        fixture.componentRef.setInput('now', '2026-11-03T20:59:59Z');
+        fixture.detectChanges();
+        expect(rowText()).toContain('Unknown state');
       });
 
       it('is stale when validUntil is garbage', () => {

@@ -88,12 +88,28 @@ export interface GlyphContext {
   readonly now?: string | null;
 }
 
+const isObj = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === 'object';
+const isStr = (x: unknown): boolean => typeof x === 'string';
+
+/** Field-level shape check of a server answer; anything else is malformed and renders Unknown. */
 function isWellFormed(a: PermissionAnswer): boolean {
-  if (!a || typeof a !== 'object') return false;
-  return [a.sources, a.blockers, a.restrictions].every(
-    (list) =>
-      list === undefined ||
-      (Array.isArray(list) && list.every((x) => !!x && typeof x === 'object')),
+  if (!isObj(a)) return false;
+  const list = (
+    l: unknown,
+    ok: (x: Record<string, unknown>) => boolean,
+  ): boolean =>
+    l === undefined || (Array.isArray(l) && l.every((x) => isObj(x) && ok(x)));
+  return (
+    list(
+      a.sources,
+      (x) =>
+        isStr(x['kind']) &&
+        (x['expiresAt'] === undefined || isStr(x['expiresAt'])) &&
+        (x['label'] === undefined || isStr(x['label'])),
+    ) &&
+    list(a.blockers, (x) => isStr(x['code'])) &&
+    list(a.restrictions, (x) => isStr(x['kind']) && isStr(x['effect']))
   );
 }
 

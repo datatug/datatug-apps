@@ -321,6 +321,13 @@ describe('PermissionGlyphsComponent', () => {
       { decision: 'deny', blockers: { code: 'X' } },
       { decision: 'allow', restrictions: 5 },
       { decision: 'allow', sources: [null] },
+      { decision: 'allow', sources: [{}] },
+      {
+        decision: 'allow',
+        sources: [{ kind: 'grant', id: 'g', expiresAt: 5 }],
+      },
+      { decision: 'deny', blockers: [{}] },
+      { decision: 'allow', restrictions: [{ kind: 'p' }] },
       'allow',
     ] as unknown as PermissionAnswer[];
     for (const a of bad) {

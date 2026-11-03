@@ -105,6 +105,9 @@ function scopeText(v: AccessGrantView): string {
           <p class="empty">No grants on this connection.</p>
         } @else {
           <p class="as-of">as of {{ asOf(grants()?.serverTime) }}</p>
+          @if (listOutdated()) {
+            <p class="outdated">This list may be out of date.</p>
+          }
           @for (g of groups(); track g.key) {
             <section class="subject-group" [attr.data-subject]="g.key">
               <sneat-datatug-subject-chip [subject]="g.subject" />
@@ -227,7 +230,24 @@ export class ConnectionAccessCardComponent {
 
   protected readonly stale = computed(() => {
     const r = this.resolution();
-    return !!r && isStale(r.validUntil, this.now());
+    if (!r) return false;
+    const now = Date.parse(this.now() ?? '');
+    const own = Date.parse(r.serverTime);
+    // Also stale when the host clock is behind the resolution, or its lease does not outlast its own time.
+    return (
+      isStale(r.validUntil, this.now()) ||
+      Number.isNaN(own) ||
+      now < own ||
+      Date.parse(r.validUntil) <= own
+    );
+  });
+
+  /** True once the host's `now` is more than 60 s past the grants list's server time. */
+  protected readonly listOutdated = computed(() => {
+    const age =
+      Date.parse(this.now() ?? '') -
+      Date.parse(this.grants()?.serverTime ?? '');
+    return age > 60_000;
   });
 
   protected readonly posture = computed(() => {
