@@ -2,6 +2,7 @@ import {
   ImproveItFrameShell,
   type FeedbackTheme,
 } from './improveit-frame-shell';
+import type { FeedbackHostAuth } from './feedback-host-auth';
 
 /** Host-supplied constants only. This module has no framework or application dependencies. */
 export interface FeedbackConfig {
@@ -18,6 +19,9 @@ type WidgetApi = {
   readonly sourceScript?: HTMLScriptElement;
   readonly appID?: string;
   readonly spaceID?: string;
+  configureSneatAuth?(
+    config: FeedbackHostAuth & { widgetOrigin: string },
+  ): () => void;
 };
 type WidgetWindow = Window & { ImproveIt?: WidgetApi };
 type LoadState = 'idle' | 'loading' | 'ready' | 'failed' | 'unavailable';
@@ -59,11 +63,13 @@ class DocumentWidget {
   private localShell: ImproveItFrameShell | undefined;
   private activation: { owner: Owner; epoch: number } | undefined;
   private pending: { owner: Owner; epoch: number } | undefined;
+  private disconnectAuth: (() => void) | undefined;
 
   constructor(
     private readonly doc: Document,
     private readonly win: WidgetWindow,
     private readonly config: FeedbackConfig,
+    readonly hostAuth: FeedbackHostAuth | undefined,
   ) {
     this.configKey = feedbackConfigKey(config);
   }
@@ -96,6 +102,10 @@ class DocumentWidget {
   }
 
   update(): void {
+    if (this.owners.size === 0) {
+      this.disconnectAuth?.();
+      this.disconnectAuth = undefined;
+    }
     if (
       this.pending &&
       (this.pending.epoch !== this.pending.owner.epoch ||
@@ -124,6 +134,10 @@ class DocumentWidget {
     if (this.state === 'ready' && !this.ownsApi()) {
       this.state = 'unavailable';
       this.pending = undefined;
+    }
+    if (this.state === 'unavailable') {
+      this.disconnectAuth?.();
+      this.disconnectAuth = undefined;
     }
     if (
       active &&
@@ -262,6 +276,26 @@ class DocumentWidget {
       if (host) {
         this.host = host;
         this.api = candidate;
+        const hostAuth = this.hostAuth;
+        if (hostAuth) {
+          try {
+            if (typeof candidate.configureSneatAuth !== 'function')
+              throw new Error();
+            const disconnect = candidate.configureSneatAuth({
+              widgetOrigin: 'https://improveit.now',
+              getIdToken: (refresh) => hostAuth.getIdToken(refresh),
+              subscribe: (notify) => hostAuth.subscribe(notify),
+            });
+            if (typeof disconnect !== 'function') throw new Error();
+            this.disconnectAuth = disconnect;
+          } catch {
+            // An unsupported or failed host contract can never open independent auth.
+            this.state = 'unavailable';
+            this.pending = undefined;
+            this.update();
+            return;
+          }
+        }
         this.state = 'ready';
       } else this.state = 'unavailable';
       this.update();
@@ -295,6 +329,7 @@ export class ImproveItEmbed {
     failed: (failed: boolean) => void = () => undefined,
     status: (available: boolean, loading: boolean) => void = () => undefined,
     eligible: () => boolean = () => true,
+    private readonly hostAuth?: FeedbackHostAuth,
   ) {
     this.config = Object.freeze({
       app: config.app,
@@ -328,11 +363,20 @@ export class ImproveItEmbed {
     if (this.owner.enabled && !this.runtime) {
       let runtime = runtimes.get(this.doc);
       if (!runtime) {
-        runtime = new DocumentWidget(this.doc, this.win, this.config);
+        runtime = new DocumentWidget(
+          this.doc,
+          this.win,
+          this.config,
+          this.config.transport === 'sdk' ? this.hostAuth : undefined,
+        );
         runtimes.set(this.doc, runtime);
       }
       // One product/origin policy per document. Unsupported structural changes fail closed.
-      if (runtime.configKey === this.configKey) {
+      if (
+        runtime.configKey === this.configKey &&
+        runtime.hostAuth ===
+          (this.config.transport === 'sdk' ? this.hostAuth : undefined)
+      ) {
         this.runtime = runtime;
         runtime.owners.add(this.owner);
       }
