@@ -35,6 +35,11 @@ let observer: {
 let unsubscribe: ReturnType<typeof vi.fn>;
 let currentUser: User | null;
 
+function required<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error('Expected the feedback fixture element');
+  return value;
+}
+
 function user(name: string, anonymous = false) {
   return {
     uid: name,
@@ -113,7 +118,7 @@ async function open() {
   doc.body.append(button);
   button.addEventListener('click', (event) => trigger.open(event));
   button.click();
-  const script = doc.querySelector('script')!;
+  const script = required(doc.querySelector<HTMLScriptElement>('script'));
   const current = vi
     .spyOn(doc, 'currentScript', 'get')
     .mockReturnValue(script as HTMLScriptElement);
@@ -128,8 +133,8 @@ async function open() {
   }
   script.dispatchEvent(new Event('load'));
   await fixture.whenStable();
-  const frame = roots[0].querySelector('iframe')!;
-  const frameWindow = frame.contentWindow!;
+  const frame = required(roots[0].querySelector('iframe'));
+  const frameWindow = required(frame.contentWindow);
   const post = vi.spyOn(frameWindow, 'postMessage');
   const message = (
     data: object,
@@ -234,7 +239,7 @@ it('fences an in-flight app A token when the app switches to C, then uses C', as
 it('observes hidden logout immediately and reopens the same host-managed frame signed out', async () => {
   const f = await open();
   emit(user('app-A'));
-  roots[0].querySelector('dialog')!.close();
+  required(roots[0].querySelector('dialog')).close();
   emit(null);
   expect(f.latest().auth.status).toBe('signed-out');
   expect(unsubscribe).not.toHaveBeenCalled();
@@ -255,7 +260,7 @@ it('never requests anonymous tokens, fences errors and unsubscribes on component
   await f.request('anonymous');
   expect(anonymous.getIdToken).not.toHaveBeenCalled();
   emit(user('app-A'));
-  roots[0].querySelector('dialog')!.close();
+  required(roots[0].querySelector('dialog')).close();
   observer.error(new Error('synthetic-private-error'));
   expect(f.latest().auth.status).toBe('error');
   await f.request('after_error');

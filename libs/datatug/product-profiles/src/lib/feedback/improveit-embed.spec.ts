@@ -11,6 +11,10 @@ const config: FeedbackConfig = {
   origins: ['https://datatug.app'],
 };
 const windows: BrowserWindow[] = [];
+function required<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error('Expected the feedback fixture element');
+  return value;
+}
 function setup(
   url = 'https://datatug.app/sql/#s=private',
   eligible: () => boolean = () => true,
@@ -116,7 +120,7 @@ it('refuses unsupported host-auth SDKs before any iframe navigation', () => {
   f.embed.open();
   f.load(undefined, () => {
     f.win.ImproveIt = {
-      ...f.win.ImproveIt!,
+      ...required(f.win.ImproveIt),
       configureSneatAuth: undefined,
     } as typeof f.win.ImproveIt;
   });
@@ -178,7 +182,7 @@ it('never opts the protected local-frame transport into host authentication', ()
   );
   local.setEnabled(true);
   local.open();
-  const frame = f.roots[0].querySelector('iframe')!;
+  const frame = required(f.roots[0].querySelector('iframe'));
   expect(new URL(frame.src).searchParams.has('hostAuth')).toBe(false);
   expect(port.subscribe).not.toHaveBeenCalled();
   expect(port.getIdToken).not.toHaveBeenCalled();
@@ -534,7 +538,7 @@ it('uses the local frame transport without a script/global and rejects a mixed S
   f.doc.body.append(trigger);
   local.setTheme('dark');
   local.open(trigger);
-  const frame = f.roots[0].querySelector('iframe')!;
+  const frame = required(f.roots[0].querySelector('iframe'));
   expect(new URL(frame.src).searchParams.get('theme')).toBe('dark');
   expect(f.script()).toBeNull();
   expect(f.win.ImproveIt).toBeUndefined();
@@ -563,9 +567,9 @@ it('fences a local pending frame and focus-triggered interruption before dispatc
   expect(f.roots[0].querySelector('iframe')).toBeNull();
   local.setEnabled(true);
   local.open(trigger);
-  const frame = f.roots[0].querySelector('iframe')!;
+  const frame = required(f.roots[0].querySelector('iframe'));
   const source = frame.contentWindow;
-  const post = vi.spyOn(source!, 'postMessage');
+  const post = vi.spyOn(required(source), 'postMessage');
   local.cancel();
   local.setEnabled(true);
   f.win.dispatchEvent(

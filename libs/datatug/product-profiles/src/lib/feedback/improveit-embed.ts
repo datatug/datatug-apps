@@ -276,14 +276,15 @@ class DocumentWidget {
       if (host) {
         this.host = host;
         this.api = candidate;
-        if (this.hostAuth) {
+        const hostAuth = this.hostAuth;
+        if (hostAuth) {
           try {
             if (typeof candidate.configureSneatAuth !== 'function')
               throw new Error();
             const disconnect = candidate.configureSneatAuth({
               widgetOrigin: 'https://improveit.now',
-              getIdToken: (refresh) => this.hostAuth!.getIdToken(refresh),
-              subscribe: (notify) => this.hostAuth!.subscribe(notify),
+              getIdToken: (refresh) => hostAuth.getIdToken(refresh),
+              subscribe: (notify) => hostAuth.subscribe(notify),
             });
             if (typeof disconnect !== 'function') throw new Error();
             this.disconnectAuth = disconnect;
