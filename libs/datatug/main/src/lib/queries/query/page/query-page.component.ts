@@ -17,6 +17,18 @@ import {
   type LocalMeaningSaveSnapshot,
 } from '../../semantic-project-reference';
 import { localOvdbRequirement } from '../../local-ovdb-requirement';
+import { QueryGraphPanelComponent } from '@datatug/query-graph-ui';
+import type {
+  QueryGraphInput,
+  QueryGraphSchemaContext,
+} from '@datatug/query-graph/core';
+import { ThemeService } from '../../../services/theme/theme.service';
+import { currentUiLanguage } from '../../../pages/home/intro-video';
+import { QueryRuntimeRegistry } from '../../query-runtime-registry.service';
+import {
+  dataTugQueryGraphInput,
+  ovdbQueryGraphSchema,
+} from './query-graph-input';
 import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
 import { HeldRowEvidenceComponent } from '../../../evidence/held-row-evidence.component';
 import { heldEvidenceIdentity } from '../../../evidence/retained-evidence-contract';
@@ -1048,10 +1060,143 @@ function declaredParameterDefault(
     IonSpinner,
     IonText,
     SourceRightsNoticeComponent,
+    QueryGraphPanelComponent,
     LimitationHeaderComponent,
   ],
 })
 export class QueryPageComponent implements OnDestroy, ViewDidEnter {
+  readonly graphPanelControl = viewChild(QueryGraphPanelComponent);
+  private readonly graphEditorRevision = signal(0);
+  private readonly graphViewActive = signal(true);
+  private readonly graphMetadataPrincipal = signal<string | undefined>(
+    undefined,
+  );
+  private readonly graphMetadataOwners = new WeakMap<
+    object,
+    string | undefined
+  >();
+  private readonly graphPublicFixture = signal<
+    | {
+        readonly queryId: string;
+        readonly connectionId: string;
+        readonly ref: IProjectRef;
+      }
+    | undefined
+  >(undefined);
+  private readonly graphRuntimes = inject(QueryRuntimeRegistry);
+  readonly graphTheme = inject(ThemeService).resolved;
+  readonly graphLocale = toSignal(
+    inject(ActivatedRoute).queryParamMap.pipe(
+      map((params) => {
+        const language = params.get('lang') ?? currentUiLanguage();
+        return language.toLowerCase().startsWith('ru')
+          ? ('ru' as const)
+          : ('en' as const);
+      }),
+    ),
+    {
+      initialValue: currentUiLanguage().toLowerCase().startsWith('ru')
+        ? ('ru' as const)
+        : ('en' as const),
+    },
+  );
+  readonly queryGraphInput = computed<QueryGraphInput | undefined>(() => {
+    if (!this.graphViewActive()) return undefined;
+    const revision = this.graphEditorRevision();
+    const definition = this.queryDef();
+    const request = this.queryState?.request ?? definition?.request;
+    if (
+      !request ||
+      (request.queryType !== QueryType.SQL &&
+        request.queryType !== QueryType.TugQL)
+    )
+      return undefined;
+    const principal = this.authUserId();
+    void this.authStatus();
+    void this.agentContext.securityContextId();
+    void this.entryContextRevision();
+    const runtimeRevision = this.queryDispatch.runtimeRevision();
+    void this.graphRuntimes.revision();
+    const denied = this.githubAuthorization
+      .outcomes()
+      .some(
+        (outcome) =>
+          !outcome.resolved && equalProjectRef(outcome.ref, this.project?.ref),
+      );
+    const provider = this.browserProviderConnection();
+    const declaration = this.browserFixtureConnection();
+    const connectionId =
+      this.queryState?.connectionId ?? definition?.connectionId;
+    const fixture =
+      !this.browserFixtureLookupPending() && declaration?.id === connectionId
+        ? declaration
+        : undefined;
+    const publicFixture = this.graphPublicFixture();
+    const publicSqlite =
+      publicFixture?.queryId === this.queryState?.id &&
+      publicFixture?.connectionId === connectionId &&
+      equalProjectRef(publicFixture?.ref, this.project?.ref);
+    const runtimeId = this.selectedWorkingCopy();
+    const unavailable = this.unavailableWorkingCopy(),
+      loading = this.workingCopyLoading();
+    const currentWorkingCopy = this.hasCurrentWorkingCopy(runtimeId);
+    const runtime =
+      runtimeId !== 'project' &&
+      fixture &&
+      !unavailable &&
+      !loading &&
+      this.workingCopyRevision === runtimeRevision &&
+      currentWorkingCopy
+        ? this.graphRuntimes.resolve(runtimeId, fixture)
+        : undefined;
+    let schemaContext: QueryGraphSchemaContext | undefined;
+    if (principal && !denied) {
+      if (provider?.scope.principal === principal)
+        schemaContext = {
+          tables: provider.profile.schema.tables.map((table) => ({
+            name: table.name,
+            ...(table.schema ? { schema: table.schema } : {}),
+            ...(table.database ? { catalog: table.database } : {}),
+            kind: 'unknown' as const,
+          })),
+        };
+      else if (runtime) {
+        // The registry already owns this selected live descriptor. Pin its
+        // retained structural metadata to the current principal once, so a
+        // later auth change cannot reassign the cached object.
+        if (!this.graphMetadataOwners.has(runtime.descriptor))
+          this.graphMetadataOwners.set(runtime.descriptor, principal);
+        if (this.graphMetadataOwners.get(runtime.descriptor) === principal)
+          schemaContext = ovdbQueryGraphSchema(runtime.descriptor);
+      } else if (
+        runtimeId === 'project' &&
+        this.graphMetadataPrincipal() === principal &&
+        definition?.federation?.tables
+      )
+        schemaContext = {
+          tables: definition.federation.tables.map((table) => ({
+            name: table.name,
+            ...(table.schema ? { schema: table.schema } : {}),
+            ...(table.database ? { catalog: table.database } : {}),
+            kind: 'unknown' as const,
+          })),
+        };
+    }
+    return dataTugQueryGraphInput({
+      request,
+      identity: `editor-${revision}`,
+      representation: this.isTugqlYamlWorkspace() ? 'yaml' : 'text',
+      target: provider
+        ? 'browser-provider'
+        : runtimeId !== 'project'
+          ? 'runtime'
+          : 'project',
+      driver: this.queryState?.activeEnv?.dbServer?.driver,
+      fixtureStorage: fixture?.storage ?? (publicSqlite ? 'sqlite' : undefined),
+      runtimeEngine: runtime?.descriptor.engine,
+      ...(schemaContext ? { schemaContext } : {}),
+    });
+  });
   public readonly parameterDetailsPrefix = `query-parameter-details-${++queryParameterEditorId}`;
   private readonly sessionWorkspace = inject(SessionWorkspaceService, {
     optional: true,
@@ -1373,7 +1518,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly entryContextRevision = signal(0);
   private entryRouteKey = '';
   private entryLoadKey = '';
-  private workingCopyScope = '';
+  private readonly workingCopyScope = signal('');
   private workingCopyLoad = 0;
   private workingCopyRevision = -1;
 
@@ -1385,6 +1530,16 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       environment: this.envId,
       principal: this.agentContext.securityContextId(),
     });
+  }
+
+  /** Cached admission only; Graph must not refresh/fetch to create authority. */
+  private hasCurrentWorkingCopy(selectionId: string): boolean {
+    return (
+      this.workingCopyScope() === this.currentWorkingCopyScope() &&
+      this.workingCopyOptions().some(
+        (option) => option.selectionId === selectionId,
+      )
+    );
   }
 
   private currentBrowserDispatchScope(): string {
@@ -1418,7 +1573,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       )
         return;
       this.workingCopyOptions.set(options);
-      this.workingCopyScope = scope;
+      this.workingCopyScope.set(scope);
       this.workingCopyRevision = this.queryDispatch.runtimeRevision();
       const hint = this.entryRuntimeHint();
       if (
@@ -1899,11 +2054,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private scheduleEntryRuntimeLoad(): void {
     if (
       this.selectedWorkingCopy() !== 'project' &&
-      this.workingCopyScope &&
-      this.workingCopyScope !== this.currentWorkingCopyScope()
+      this.workingCopyScope() &&
+      this.workingCopyScope() !== this.currentWorkingCopyScope()
     ) {
       ++this.workingCopyLoad;
-      this.workingCopyScope = '';
+      this.workingCopyScope.set('');
       this.workingCopyOptions.set([]);
       this.unavailableWorkingCopy.set(true);
       this.workingCopyError.set(
@@ -5005,6 +5160,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.pendingColdSavedQuery = undefined;
     this.savedQueryReentryPending = true;
     ++this.savedQueryNavigationVisit;
+
+    this.graphViewActive.set(false);
     ++this.activityVisit;
     this.routeLoadedVisible = false;
     this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
@@ -5749,6 +5906,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       ...this.queryState,
       request: { ...this.queryState.request, text } as ITextQueryRequest,
     };
+    this.graphEditorRevision.update((revision) => revision + 1);
     if (isAuthorDraft) {
       this.clearPreviewDiagnosticNavigation();
       this.authorFormatUndo.set(undefined);
@@ -7952,7 +8110,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     effect(() => {
       const revision = this.queryDispatch.runtimeRevision();
       untracked(() => {
-        if (!this.workingCopyScope || revision === this.workingCopyRevision)
+        if (!this.workingCopyScope() || revision === this.workingCopyRevision)
           return;
         const selected = this.selectedWorkingCopy() !== 'project';
         this.workingCopyRevision = revision;
@@ -8406,6 +8564,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   ionViewWillEnter(): void {
+    this.graphViewActive.set(true);
     if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER)
       this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
     const challenge = this.challengeCoordinator;
@@ -8650,6 +8809,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       )
         this.publicSqlEditorRevision++;
       this.queryState = queryState;
+      this.graphEditorRevision.update((revision) => revision + 1);
       this.authorCustomerId.set(
         queryState.authorBindings?.['CustomerId'] ?? '',
       );
@@ -8673,6 +8833,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           federatedVisibleMode(effectiveDefinition).defaultMode,
         );
       this.queryDef.set(effectiveDefinition);
+      const graphMetadata = effectiveDefinition?.federation;
+      // Retained editor emissions must not reassign cached metadata to a later
+      // principal. Local text edits preserve this metadata object/owner pin.
+      if (graphMetadata && !this.graphMetadataOwners.has(graphMetadata))
+        this.graphMetadataOwners.set(
+          graphMetadata,
+          this.authUserId() || undefined,
+        );
+      this.graphMetadataPrincipal.set(
+        graphMetadata ? this.graphMetadataOwners.get(graphMetadata) : undefined,
+      );
       this.scheduleEntryRuntimeLoad();
       this.changeDetector.markForCheck();
       if (effectiveDefinition?.federation?.nativeGraph)
@@ -8760,6 +8931,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.sharedQuerySaveAllowed.set(false);
     this.pendingColdSavedQuery = undefined;
     ++this.savedQueryNavigationVisit;
+
+    this.graphViewActive.set(false);
     ++this.activityVisit;
     this.routeLoadedVisible = false;
     if (this.challengeOwnsHost()) this.challengeCoordinator?.destroy();
@@ -9301,6 +9474,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private fencePublicSqlHandoff(): void {
     this.publicSqlEntry?.controller.abort();
     this.publicSqlEntry = undefined;
+    this.graphPublicFixture.set(undefined);
     this.publicSqlHandoffLoading.set(false);
     this.publicSqlHandoffError.set(undefined);
   }
@@ -9481,6 +9655,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       if (!current()) return;
       this.changeWorkingCopySelection('project');
       this.envId = admitted.environment;
+      // Admission already checked the loaded catalog's pinned public SQLite
+      // fixture. Retain that fact; Graph must not fetch the catalog again.
+      this.graphPublicFixture.set({
+        queryId: entry.id,
+        connectionId: entry.payload.connectionId,
+        ref: entry.ref,
+      });
       this.queryEditorStateService.newQuery({
         id: entry.id,
         isNew: true,
@@ -9676,7 +9857,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             this.entryLoadKey = '';
             ++this.workingCopyLoad;
             if (newSelection) {
-              this.workingCopyScope = '';
+              this.workingCopyScope.set('');
               this.workingCopyOptions.set([]);
               this.workingCopyError.set(undefined);
               this.unavailableWorkingCopy.set(
@@ -12579,13 +12760,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       !this.isTugqlAuthorJourney()
     ) {
       const selectionId = this.selectedWorkingCopy();
-      if (
-        !publicSavedQuery &&
-        (this.workingCopyScope !== this.currentWorkingCopyScope() ||
-          !this.workingCopyOptions().some(
-            (option) => option.selectionId === selectionId,
-          ))
-      ) {
+      if (!publicSavedQuery && !this.hasCurrentWorkingCopy(selectionId)) {
         this.runError.set(
           'Refresh the open working copies and choose the runtime for this saved query.',
         );

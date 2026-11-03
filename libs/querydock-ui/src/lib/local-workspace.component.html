@@ -903,6 +903,13 @@
           </div>
         </div>
       </div>
+      @if (c.workspace.ready()) {
+        <datatug-query-graph-panel
+          [analysisInput]="graphInput()"
+          [locale]="c.locale()"
+          [theme]="graphTheme()"
+        />
+      }
       <ion-card
         #resultsCard
         class="results-card"
@@ -932,9 +939,11 @@
               {{ c.executionStageText() }}
             </p>
             @if (mobile()) {
-              <ion-button data-action="cancel-results" (click)="c.cancelRun()">{{
-                c.t('cancel')
-              }}</ion-button>
+              <ion-button
+                data-action="cancel-results"
+                (click)="c.cancelRun()"
+                >{{ c.t('cancel') }}</ion-button
+              >
             }
           }
           @if (c.workspace.error()) {

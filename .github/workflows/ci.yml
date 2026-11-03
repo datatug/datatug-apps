@@ -468,11 +468,18 @@ jobs:
 
       # datatug-main runs in test-main and test-main-isolated. Coverage is off: nothing reads these reports and no threshold
       # gates them (the one consumer, the compiler parity check, reads the isolated datatug-main report).
+      # Keep the shared parser/projection/protocol/sender corpus explicit for both hosts.
+      - name: nx test query-graph
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm exec nx test query-graph --outputStyle=static
+
       - name: nx test affected
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-        run: pnpm nx affected --target=test --exclude=datatug-main --parallel=2 --base=${{ env.NX_BASE }} --outputStyle=stream -- --coverage.enabled=false
+        run: pnpm nx affected --target=test --exclude=datatug-main,query-graph --parallel=2 --base=${{ env.NX_BASE }} --outputStyle=stream -- --coverage.enabled=false
 
       - name: DemoDB guard unit tests, mutation check, public OVDB proxy and static preview tests
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}

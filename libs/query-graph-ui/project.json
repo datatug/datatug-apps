@@ -1,0 +1,25 @@
+{
+  "name": "query-graph-ui",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/query-graph-ui/src",
+  "prefix": "datatug",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/angular:ng-packagr-lite",
+      "outputs": ["{workspaceRoot}/dist/{projectRoot}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "project": "libs/query-graph-ui/ng-package.json",
+        "tsConfig": "libs/query-graph-ui/tsconfig.lib.json"
+      },
+      "configurations": {
+        "production": {
+          "tsConfig": "libs/query-graph-ui/tsconfig.lib.prod.json"
+        },
+        "development": {}
+      }
+    }
+  }
+}

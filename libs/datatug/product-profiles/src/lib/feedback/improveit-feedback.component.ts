@@ -14,6 +14,7 @@ import {
   output,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
+import { FEEDBACK_HOST_AUTH } from './feedback-host-auth';
 import { ImproveItFeedbackTrigger } from './improveit-feedback-trigger.service';
 import {
   ImproveItEmbed,
@@ -173,6 +174,7 @@ export class ImproveItFeedbackComponent {
   readonly loading = signal(false);
   readonly failed = signal(false);
   private readonly doc = inject(DOCUMENT);
+  private readonly hostAuth = inject(FEEDBACK_HOST_AUTH, { optional: true });
   protected readonly russian = [
     this.doc.documentElement.lang,
     this.doc.defaultView?.navigator.language ?? '',
@@ -237,6 +239,7 @@ export class ImproveItFeedbackComponent {
             this.loading.set(loading);
           },
           () => this.isEligible(key),
+          this.hostAuth ?? undefined,
         );
       }
       this.embed?.setTheme(this.themeState());

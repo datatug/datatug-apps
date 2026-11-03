@@ -15,13 +15,23 @@ import 'fake-indexeddb/auto';
 import { nativeFixture } from '../../public-data/native-fixture.spec-helper';
 import { PublicDataService } from '../../public-data/public-data.service';
 import { NgTemplateOutlet } from '@angular/common';
-import { parseTemplate } from '@angular/compiler';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import {
   ChangeDetectorRef,
   CUSTOM_ELEMENTS_SCHEMA,
+  signal,
   type Type,
 } from '@angular/core';
+import {
+  ASTWithSource,
+  Call,
+  ImplicitReceiver,
+  parseTemplate,
+  PropertyRead,
+  TmplAstRecursiveVisitor,
+  tmplAstVisitAll,
+  type TmplAstIfBlock,
+} from '@angular/compiler';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By, Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
@@ -111,6 +121,7 @@ import type {
   QueryExecutionSession,
   QueryResultPage,
 } from '../../query-dispatch';
+import { QueryRuntimeRegistry } from '../../query-runtime-registry.service';
 import type { BrowserProviderConnection } from '../../browser-provider-connection.service';
 import { normalizeBrowserProviderProfile } from '../../browser-provider-profile';
 import type { DetectiveState } from '../../../detective/models';
@@ -181,14 +192,6 @@ function productionTemplateNodes(source: string): ProductionTemplateNode[] {
   };
   walk(parsed.nodes as unknown as readonly ProductionTemplateNode[]);
   return nodes;
-}
-function productionIfBlock(source: string, expression: string): string {
-  const matches = productionTemplateNodes(source).filter(
-    (node) => node.expression?.source === expression,
-  );
-  if (matches.length !== 1)
-    throw new Error(`Expected one actual ${expression} template block.`);
-  return matches[0].sourceSpan.toString();
 }
 
 describe('SqlEditorPage', () => {
@@ -293,6 +296,479 @@ describe('SqlEditorPage', () => {
     fixture = TestBed.createComponent(QueryPageComponent);
     component = fixture.componentInstance;
   });
+
+  it.each([false, true])(
+    'restores a validated demo table draft while preserving existing editor text: %s',
+    async (existing) => {
+      const ref = {
+        storeId: 'github.com',
+        projectId: 'repo@owner@folder',
+        projectApi: 'cloud' as const,
+        branch: 'main',
+      };
+      component.project = { ref } as IProjectContext;
+      component.queryState = {
+        ...component.queryState,
+        id: 'demo-query',
+        isNew: true,
+      };
+      component['demoDraftEntry'] = {
+        token: 'token',
+        identityKey: 'unit-restore',
+        queryId: 'demo-query',
+      };
+      const params = convertToParamMap({
+        demoDraft: 'token',
+        runtime: 'runtime-live',
+        env: 'dev',
+      });
+      Object.defineProperty(TestBed.inject(ActivatedRoute), 'snapshot', {
+        configurable: true,
+        value: { queryParamMap: params, paramMap: convertToParamMap({}) },
+      });
+      Object.assign(TestBed.inject(QueriesService), {
+        authentication: () =>
+          of({ status: 'authenticated', user: { uid: 'actor' } }),
+      });
+      const definition = {
+        id: '',
+        connectionId: 'chinook-sqlite',
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: "Artist"\nlimit: 100\n',
+        },
+      } as IQueryDef;
+      vi.mocked(TestBed.inject(DemoTableDraftService).read).mockResolvedValue(
+        definition,
+      );
+      const editor = TestBed.inject(QueryEditorStateService);
+      vi.mocked(editor.getQueryState).mockReturnValue({
+        id: 'demo-query',
+        isNew: true,
+        queryType: QueryType.TugQL,
+        request: {
+          queryType: QueryType.TugQL,
+          text: existing ? 'my existing draft' : '',
+        } as ITextQueryRequest,
+      });
+      await component['restoreDemoTableDraft']();
+      if (existing) {
+        expect(editor.updateQueryState).not.toHaveBeenCalled();
+        expect(component.runError()).toContain('already has an unsaved draft');
+      } else {
+        expect(editor.updateQueryState).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: 'demo-query',
+            isNew: true,
+            connectionId: 'chinook-sqlite',
+            request: definition.request,
+          }),
+        );
+        expect(TestBed.inject(DemoTableDraftService).read).toHaveBeenCalledWith(
+          'token',
+          ref,
+          'runtime-live',
+          'dev',
+          'actor',
+        );
+      }
+    },
+  );
+
+  it.each(['auth before', 'catalog', 'auth after'] as const)(
+    'retries the same validated demo table draft after transient %s failure',
+    async (stage) => {
+      const ref = {
+        storeId: 'github.com',
+        projectId: 'repo@owner@folder',
+        projectApi: 'cloud' as const,
+        branch: 'main',
+      };
+      component.project = { ref } as IProjectContext;
+      component.queryState = {
+        ...component.queryState,
+        id: 'demo-query',
+        isNew: true,
+      };
+      component['demoDraftEntry'] = {
+        token: 'token',
+        identityKey: 'unit-restore',
+        queryId: 'demo-query',
+      };
+      Object.defineProperty(TestBed.inject(ActivatedRoute), 'snapshot', {
+        configurable: true,
+        value: {
+          queryParamMap: convertToParamMap({
+            demoDraft: 'token',
+            runtime: 'runtime-live',
+            env: 'dev',
+          }),
+          paramMap: convertToParamMap({}),
+        },
+      });
+      const authenticated = of({
+        status: 'authenticated',
+        user: { uid: 'actor' },
+      });
+      const auth = vi.fn(() => authenticated);
+      if (stage === 'auth before')
+        auth.mockReturnValueOnce(
+          throwError(() => new Error('temporary auth failure')),
+        );
+      if (stage === 'auth after')
+        auth
+          .mockReturnValueOnce(authenticated)
+          .mockReturnValueOnce(
+            throwError(() => new Error('temporary auth failure')),
+          );
+      Object.assign(TestBed.inject(QueriesService), { authentication: auth });
+      const drafts = TestBed.inject(DemoTableDraftService);
+      const definition = {
+        id: '',
+        connectionId: 'chinook-sqlite',
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from: Artist\nlimit: 100',
+        },
+      } as IQueryDef;
+      vi.mocked(drafts.read).mockResolvedValue(definition);
+      if (stage === 'catalog')
+        vi.mocked(drafts.read).mockRejectedValueOnce(
+          new Error('temporary catalog failure'),
+        );
+      const editor = TestBed.inject(QueryEditorStateService);
+      vi.mocked(editor.getQueryState).mockReturnValue({
+        id: 'demo-query',
+        isNew: true,
+        queryType: QueryType.TugQL,
+      });
+      await component['restoreDemoTableDraft']();
+      expect(component.runError()).toContain('temporary');
+      expect(drafts.consume).not.toHaveBeenCalled();
+      await component['restoreDemoTableDraft']();
+      expect(component.runError()).toBeUndefined();
+      expect(editor.updateQueryState).toHaveBeenCalledOnce();
+      expect(drafts.consume).toHaveBeenCalledExactlyOnceWith('token');
+      const reads = vi.mocked(drafts.read).mock.calls.length;
+      await component['restoreDemoTableDraft']();
+      expect(drafts.read).toHaveBeenCalledTimes(reads);
+    },
+  );
+
+  it('binds graph analysis to the actual retained editor buffer and invalidates it on every source edit', () => {
+    vi.spyOn(TestBed.inject(QueryDispatchService), 'start');
+    const savedRequest = {
+      queryType: QueryType.SQL,
+      text: 'SELECT saved_source FROM old_table',
+    } as ISqlQueryRequest;
+    component.queryDef.set({
+      id: 'graph-query',
+      request: savedRequest,
+    } as IQueryDef);
+    component.queryState = {
+      id: 'graph-query',
+      queryType: QueryType.SQL,
+      request: {
+        queryType: QueryType.SQL,
+        text: 'SELECT :unbound FROM current_table',
+      } as ISqlQueryRequest,
+      activeEnv: {
+        id: 'local',
+        dbServer: { id: 'local-sqlite', driver: 'sqlite', host: '' },
+      },
+    };
+    const before = component.queryGraphInput();
+    expect(before).toMatchObject({
+      source: 'SELECT :unbound FROM current_table',
+      dialect: 'sqlite',
+    });
+    expect(before).not.toHaveProperty('parameters');
+    component.sqlTextChanged('SELECT invalid but retained :unbound');
+    const after = component.queryGraphInput();
+    expect(after?.source).toBe('SELECT invalid but retained :unbound');
+    expect(after).not.toBe(before);
+    expect(after?.identity).not.toBe(before?.identity);
+    expect(component.queryDef()?.request).toBe(savedRequest);
+    expect(TestBed.inject(QueryDispatchService).start).not.toHaveBeenCalled();
+  });
+
+  it('keeps the actual YAML representation and excludes HTTP from graph input', () => {
+    const source = 'from:\n  name: Artist\nlimit: 10\n';
+    component.queryDef.set({
+      id: 'yaml-query',
+      request: { queryType: QueryType.TugQL, text: source },
+    } as IQueryDef);
+    component.queryState = {
+      id: 'yaml-query',
+      queryType: QueryType.TugQL,
+      request: {
+        queryType: QueryType.TugQL,
+        text: source,
+      } as ITextQueryRequest,
+    };
+    component['loadedTextRepresentation'].set({
+      scope: 'query-yaml',
+      kind: 'tugql-yaml',
+    });
+    expect(component.queryGraphInput()).toMatchObject({
+      source,
+      language: 'tugql',
+      representation: 'yaml',
+    });
+    const read = vi.fn(() => {
+      throw new Error('HTTP private fields read');
+    });
+    const request = { queryType: QueryType.HTTP };
+    for (const field of ['headers', 'body', 'url', 'text'])
+      Object.defineProperty(request, field, { get: read });
+    component.queryState = {
+      id: 'http-query',
+      queryType: QueryType.HTTP,
+      request,
+    };
+    component['graphEditorRevision'].update((revision) => revision + 1);
+    expect(component.queryGraphInput()).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('drops principal-pinned structural enrichment on auth loss without reading bound values', () => {
+    const principal = signal('alice');
+    Object.defineProperty(component, 'authUserId', {
+      configurable: true,
+      value: principal,
+    });
+    const request = {
+      queryType: QueryType.SQL,
+      text: 'SELECT * FROM admitted_table',
+    } as ISqlQueryRequest;
+    component.queryDef.set({
+      id: 'private-query',
+      request,
+      federation: {
+        ovdbBaseUrl: 'https://private-provider.example',
+        tables: [{ name: 'admitted_table', fields: ['private_field'] }],
+        boundParameters: { secret: 'private-value' },
+      },
+    } as IQueryDef);
+    component.queryState = {
+      id: 'private-query',
+      queryType: QueryType.SQL,
+      request,
+      activeEnv: {
+        id: 'dev',
+        dbServer: { id: 'dev-sqlite', driver: 'sqlite', host: '' },
+      },
+    };
+    component['graphMetadataPrincipal'].set('alice');
+    const before = component.queryGraphInput();
+    expect(before?.schemaContext).toEqual({
+      tables: [{ name: 'admitted_table', kind: 'unknown' }],
+    });
+    expect(JSON.stringify(before)).not.toMatch(
+      /private-provider|private_field|private-value|boundParameters/,
+    );
+    principal.set('bob');
+    expect(component.queryGraphInput()?.schemaContext).toBeUndefined();
+    expect(component.queryGraphInput()?.source).toBe(request.text);
+    expect(component.queryGraphInput()).not.toBe(before);
+  });
+
+  it('reads an already selected OVDB descriptor without connection/discovery calls and fences its metadata owner', () => {
+    const principal = signal('alice');
+    Object.defineProperty(component, 'authUserId', {
+      configurable: true,
+      value: principal,
+    });
+    const request = {
+      queryType: QueryType.SQL,
+      text: 'SELECT * FROM admitted_table',
+    } as ISqlQueryRequest;
+    component.queryDef.set({
+      id: 'runtime-query',
+      connectionId: 'fixture',
+      request,
+    } as IQueryDef);
+    component.queryState = {
+      id: 'runtime-query',
+      queryType: QueryType.SQL,
+      request,
+      connectionId: 'fixture',
+    };
+    const fetch = vi.fn();
+    const registered = TestBed.inject(QueryRuntimeRegistry).register({
+      id: 'local-db',
+      title: 'Already connected',
+      baseUrl: 'https://private-provider.example',
+      databaseId: 'local-db',
+      fetch,
+      descriptor: {
+        id: 'local-db',
+        engine: 'sqlite',
+        capabilities: { query: true },
+        canonical: {
+          sha256: 'a'.repeat(64),
+          url: 'https://private-fixture.example',
+          bytes: 10,
+        },
+        schemas: { collections: { admitted_table: { fields: {} } } },
+      },
+    });
+    component.browserFixtureConnection.set({
+      id: 'fixture',
+      storage: 'sqlite',
+      fixtureSha256: 'a'.repeat(64),
+      browserFixture: { url: '/already-loaded-fixture' },
+    });
+    component.selectedWorkingCopy.set(registered.selectionId);
+    component['workingCopyScope'].set(component['currentWorkingCopyScope']());
+    component['workingCopyRevision'] =
+      TestBed.inject(QueryDispatchService).runtimeRevision();
+    component.workingCopyOptions.set([
+      { selectionId: registered.selectionId, title: 'Admitted working copy' },
+    ]);
+    try {
+      expect(component.queryGraphInput()).toMatchObject({
+        dialect: 'sqlite',
+        schemaContext: {
+          tables: [{ name: 'admitted_table', kind: 'unknown' }],
+        },
+      });
+      expect(JSON.stringify(component.queryGraphInput())).not.toMatch(
+        /private-provider|private-fixture|capabilities/,
+      );
+      principal.set('bob');
+      expect(component.queryGraphInput()?.schemaContext).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      registered.dispose();
+    }
+  });
+
+  it.each([
+    'unavailable',
+    'loading',
+    'options',
+    'scope',
+    'security',
+    'runtime revision',
+  ] as const)(
+    'removes runtime graph authority when %s changes despite the same runtime ID and fixture SHA',
+    (change) => {
+      const principal = signal('alice');
+      Object.defineProperty(component, 'authUserId', {
+        configurable: true,
+        value: principal,
+      });
+      component.project = {
+        ref: {
+          storeId: 'github.com',
+          projectId: 'demo@datatug@demo-project-1',
+        },
+      } as IProjectContext;
+      const request = {
+        queryType: QueryType.SQL,
+        text: 'SELECT * FROM admitted_table',
+      } as ISqlQueryRequest;
+      component.queryDef.set({
+        id: 'runtime-query',
+        connectionId: 'fixture',
+        request,
+      } as IQueryDef);
+      component.queryState = {
+        id: 'runtime-query',
+        queryType: QueryType.SQL,
+        request,
+        connectionId: 'fixture',
+        activeEnv: {
+          id: 'project-env',
+          dbServer: { id: 'project-postgres', driver: 'postgres', host: '' },
+        },
+      };
+      const fetch = vi.fn(),
+        registry = TestBed.inject(QueryRuntimeRegistry),
+        dispatch = TestBed.inject(QueryDispatchService);
+      const registered = registry.register({
+        id: 'local-db',
+        title: 'Retained runtime',
+        baseUrl: 'https://private-provider.example',
+        databaseId: 'local-db',
+        fetch,
+        descriptor: {
+          id: 'local-db',
+          engine: 'sqlite',
+          capabilities: { query: true },
+          canonical: {
+            sha256: 'a'.repeat(64),
+            url: 'https://private-fixture.example',
+            bytes: 10,
+          },
+          schemas: { collections: { admitted_table: { fields: {} } } },
+        },
+      });
+      component.browserFixtureConnection.set({
+        id: 'fixture',
+        storage: 'sqlite',
+        fixtureSha256: 'a'.repeat(64),
+        browserFixture: { url: '/retained-fixture' },
+      });
+      component.selectedWorkingCopy.set(registered.selectionId);
+      component['workingCopyScope'].set(component['currentWorkingCopyScope']());
+      component['workingCopyRevision'] = dispatch.runtimeRevision();
+      component.workingCopyOptions.set([
+        { selectionId: registered.selectionId, title: 'Admitted working copy' },
+      ]);
+      const before = component.queryGraphInput();
+      expect(before).toMatchObject({
+        dialect: 'sqlite',
+        schemaContext: {
+          tables: [{ name: 'admitted_table', kind: 'unknown' }],
+        },
+      });
+      const resolve = vi.spyOn(registry, 'resolve');
+      const catalogCalls = vi.mocked(dispatch.connectionCatalog).mock.calls
+        .length;
+      const optionCalls = vi.mocked(dispatch.availableWorkingCopies).mock.calls
+        .length;
+      try {
+        if (change === 'unavailable')
+          component.unavailableWorkingCopy.set(true);
+        else if (change === 'loading') component.workingCopyLoading.set(true);
+        else if (change === 'options') component.workingCopyOptions.set([]);
+        else if (change === 'scope')
+          component['workingCopyScope'].set('other-admission-scope');
+        else if (change === 'security')
+          (
+            TestBed.inject(AgentContextService) as unknown as ReturnType<
+              typeof agentContextStub
+            >
+          ).securityContextId.set('new-security-context');
+        else
+          (
+            dispatch as unknown as { advanceRevision(): void }
+          ).advanceRevision();
+        const current = component.queryGraphInput();
+        expect(component.selectedWorkingCopy()).toBe(registered.selectionId);
+        expect(component.browserFixtureConnection()?.fixtureSha256).toBe(
+          'a'.repeat(64),
+        );
+        expect(current).not.toBe(before);
+        expect(current?.source).toBe(request.text);
+        expect(current?.dialect).toBe('unknown');
+        expect(current).not.toHaveProperty('schemaContext');
+        expect(resolve).not.toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
+        expect(vi.mocked(dispatch.connectionCatalog).mock.calls.length).toBe(
+          catalogCalls,
+        );
+        expect(
+          vi.mocked(dispatch.availableWorkingCopies).mock.calls.length,
+        ).toBe(optionCalls);
+      } finally {
+        resolve.mockRestore();
+        registered.dispose();
+      }
+    },
+  );
 
   it.each([false, true])(
     'restores a validated demo table draft while preserving existing editor text: %s',
@@ -1707,8 +2183,11 @@ select (
         'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
       ),
       'utf8',
-    );
-    expect(template.replace(/\s+/gu, ' ')).toContain(
+    )
+      .replace(/\s+/g, ' ')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')');
+    expect(template).toContain(
       'Parameter declarations are unavailable until TugQL diagnostics are corrected.',
     );
     const zeroParameterBranch = template.indexOf(
@@ -9942,29 +10421,53 @@ select (
       executionProfile: 'protected',
     },
   });
-  const historyResultTemplate = (): string => {
-    const queryTemplate = readFileSync(
-      resolve(
-        'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
-      ),
-      'utf8',
+  const queryResultIfTemplate = (
+    name: 'runResult' | 'previousCommittedRun',
+    alias: 'result' | 'previous',
+  ): string => {
+    const templatePath = resolve(
+      'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
     );
-    return productionIfBlock(queryTemplate, 'runResult()');
+    const queryTemplate = readFileSync(templatePath, 'utf8');
+    const parsed = parseTemplate(queryTemplate, templatePath, {
+      preserveWhitespaces: true,
+    });
+    if (parsed.errors?.length)
+      throw new Error('Could not parse the query results template.');
+    const matches: TmplAstIfBlock[] = [];
+    class QueryResultIfVisitor extends TmplAstRecursiveVisitor {
+      override visitIfBlock(block: TmplAstIfBlock): void {
+        const branch = block.branches[0];
+        const expression = branch?.expression;
+        const call =
+          expression instanceof ASTWithSource ? expression.ast : undefined;
+        if (
+          call instanceof Call &&
+          call.receiver instanceof PropertyRead &&
+          call.receiver.receiver instanceof ImplicitReceiver &&
+          call.receiver.name === name &&
+          call.args.length === 0 &&
+          branch?.expressionAlias?.name === alias
+        )
+          matches.push(block);
+        super.visitIfBlock(block);
+      }
+    }
+    tmplAstVisitAll(new QueryResultIfVisitor(), parsed.nodes);
+    if (matches.length !== 1)
+      throw new Error('Could not locate a unique full query results block.');
+    const span = matches[0].sourceSpan;
+    return queryTemplate.slice(span.start.offset, span.end.offset);
   };
+  const historyResultTemplate = (): string =>
+    queryResultIfTemplate('runResult', 'result');
   /**
    * The production previous-run inspector only. This keeps the real executed
    * text/pin markup while avoiding a compile of the whole 2k-line page for a
    * single result block (the reason this case sat at the suite's 5s budget).
    */
-  const previousCommittedResultTemplate = (): string => {
-    const queryTemplate = readFileSync(
-      resolve(
-        'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
-      ),
-      'utf8',
-    );
-    return productionIfBlock(queryTemplate, 'previousCommittedRun()');
-  };
+  const previousCommittedResultTemplate = (): string =>
+    queryResultIfTemplate('previousCommittedRun', 'previous');
 
   it('retains a frozen successful receipt across a failed and partial rerun, then clears it on scope change', async () => {
     const definition = historyDefinition();
@@ -11686,10 +12189,10 @@ select (
     const selectionId = 'provider-runtime-test';
     component.selectedWorkingCopy.set(selectionId);
     const internals = component as unknown as {
-      workingCopyScope: string;
+      workingCopyScope: { set(value: string): void };
       currentWorkingCopyScope(): string;
     };
-    internals.workingCopyScope = internals.currentWorkingCopyScope();
+    internals.workingCopyScope.set(internals.currentWorkingCopyScope());
     component.workingCopyOptions.set([
       { selectionId, title: 'PostgREST test' },
     ]);

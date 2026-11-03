@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
+import { QueryGraphPanelComponent } from '@datatug/query-graph-ui';
 import { By } from '@angular/platform-browser';
 import { DOCUMENT } from '@angular/common';
 import { Window as FeedbackBrowserWindow } from 'happy-dom';
@@ -2186,3 +2187,58 @@ it.each(['raw edit', 'disposal', 'storage failure'] as const)(
     fixture.destroy();
   },
 );
+
+it('binds Graph to retained SQL despite invalid parameter buffers and omits unpinned execution schema', async () => {
+  const { controller, fixture, run } = await mounted();
+  controller.updateQuery((query) => ({
+    ...query,
+    sql: 'SELECT :minimum FROM current_draft',
+  }));
+  const app = fixture.componentInstance;
+  app.parameterBuffers.set({ minimum: 'invalid numeric buffer' });
+  app.parameterErrors.set({ minimum: 'Invalid number' });
+  controller.result.set({
+    engine: 'postgres',
+    engineVersion: '18.6',
+    columns: [],
+    rows: [],
+    durationMs: 0,
+    changes: 0,
+    truncated: false,
+    schema: [
+      {
+        schema: 'stale',
+        name: 'old_execution_table',
+        kind: 'table',
+        columns: [],
+      },
+    ],
+  });
+  await fixture.whenStable();
+  const workspace = fixture.debugElement.query(
+    By.directive(LocalWorkspaceComponent),
+  ).componentInstance as LocalWorkspaceComponent;
+  const panel = fixture.debugElement.query(
+    By.directive(QueryGraphPanelComponent),
+  ).componentInstance as QueryGraphPanelComponent;
+  expect(panel.analysisInput()).toEqual(workspace.graphInput());
+  expect(panel.analysisInput()?.source).toBe(
+    'SELECT :minimum FROM current_draft',
+  );
+  expect(panel.analysisInput()).not.toHaveProperty('schemaContext');
+  expect(panel.analysisInput()).not.toHaveProperty('parameters');
+  const previous = panel.analysisInput();
+  controller.updateQuery((query) => ({
+    ...query,
+    sql: 'invalid SQL remains editable',
+  }));
+  await fixture.whenStable();
+  expect(panel.analysisInput()?.source).toBe('invalid SQL remains editable');
+  expect(panel.analysisInput()).not.toBe(previous);
+  expect(run).not.toHaveBeenCalled();
+  const element = fixture.debugElement.query(
+    By.directive(QueryGraphPanelComponent),
+  ).nativeElement as HTMLElement;
+  expect(element.closest('ion-card')).toBeNull();
+  fixture.destroy();
+});

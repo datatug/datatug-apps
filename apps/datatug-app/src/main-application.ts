@@ -33,6 +33,7 @@ import {
   provideGithubSignOutForget,
 } from './github-redirect-capture';
 import { provideHomeMemoryForget } from './home-memory-forget';
+import { provideFeedbackHostAuth } from './app/feedback/feedback-host-auth.provider';
 import { TelegramAuthService } from '@sneat/auth-core';
 import {
   AUTH_PANEL_UI_CONFIG,
@@ -277,6 +278,7 @@ bootstrapApplication(DatatugAppComponent, {
     // GitHub token — see github-redirect-capture.ts.
     provideGithubRedirectCapture(),
     provideSneatAuthenticatedProviders(datatugAppEnvironmentConfig),
+    provideFeedbackHostAuth(),
     // Sign-out and account switch remove the GitHub token (github-redirect-capture.ts).
     provideGithubSignOutForget(),
     // Sign-out and account switch forget the Home page's remembered project count (home-memory-forget.ts).

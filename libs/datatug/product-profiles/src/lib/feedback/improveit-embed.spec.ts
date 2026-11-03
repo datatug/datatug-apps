@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Window as BrowserWindow } from 'happy-dom';
 import { ImproveItEmbed, type FeedbackConfig } from './improveit-embed';
+import type { FeedbackHostAuth } from './feedback-host-auth';
 
 // Reviewed producer candidate bytes. Producer deployment and exact-byte live verification precede consumer release.
 import source from './improveit-widget.production.fixture.txt?raw';
@@ -10,10 +11,15 @@ const config: FeedbackConfig = {
   origins: ['https://datatug.app'],
 };
 const windows: BrowserWindow[] = [];
+function required<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error('Expected the feedback fixture element');
+  return value;
+}
 function setup(
   url = 'https://datatug.app/sql/#s=private',
   eligible: () => boolean = () => true,
   localFrames = false,
+  hostAuth?: FeedbackHostAuth,
 ) {
   const browser = new BrowserWindow({
     url,
@@ -55,6 +61,7 @@ function setup(
     failed,
     undefined,
     eligible,
+    hostAuth,
   );
   const script = () =>
     doc.querySelector<HTMLScriptElement>(
@@ -102,8 +109,84 @@ afterEach(() => {
 
 it('pins the frozen producer SDK contract fixture', () => {
   expect(createHash('sha256').update(source).digest('hex')).toBe(
-    'a0d1d885b2ac5dd95a323471f9caa9e14ad97388dbad70c6986ce0e230bb0e33',
+    '4d39e67be807f7fe0dbc30ee1f5ef3331f1632f5afca856b5558159f4241ec08',
   );
+});
+
+it('refuses unsupported host-auth SDKs before any iframe navigation', () => {
+  const port = { getIdToken: vi.fn(), subscribe: vi.fn() };
+  const f = setup(undefined, undefined, false, port);
+  f.embed.setEnabled(true);
+  f.embed.open();
+  f.load(undefined, () => {
+    f.win.ImproveIt = {
+      ...required(f.win.ImproveIt),
+      configureSneatAuth: undefined,
+    } as typeof f.win.ImproveIt;
+  });
+  expect(f.roots[0].querySelector('iframe')).toBeNull();
+  expect(f.doc.querySelector('[data-improveit-host]')).toBeNull();
+  expect(port.subscribe).not.toHaveBeenCalled();
+});
+
+it('binds one host owner for the document and disconnects only after its final view is destroyed', () => {
+  const unsubscribe = vi.fn();
+  const port: FeedbackHostAuth = {
+    getIdToken: vi.fn(),
+    subscribe: vi.fn(() => unsubscribe),
+  };
+  const f = setup(undefined, undefined, false, port);
+  f.embed.setEnabled(true);
+  f.embed.open();
+  f.load();
+  const shared = new ImproveItEmbed(
+    f.doc,
+    f.win,
+    config,
+    vi.fn(),
+    undefined,
+    undefined,
+    undefined,
+    port,
+  );
+  shared.setEnabled(true);
+  f.embed.destroy();
+  expect(unsubscribe).not.toHaveBeenCalled();
+  shared.cancel();
+  shared.setEnabled(true);
+  shared.open();
+  expect(port.subscribe).toHaveBeenCalledTimes(1);
+  const independent = new ImproveItEmbed(f.doc, f.win, config, vi.fn());
+  independent.setEnabled(true);
+  independent.open();
+  shared.destroy();
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(f.doc.querySelector('[data-improveit-host]')).toBeNull();
+  independent.open();
+  expect(f.doc.querySelector('[data-improveit-host]')).toBeNull();
+  independent.destroy();
+});
+
+it('never opts the protected local-frame transport into host authentication', () => {
+  const port = { getIdToken: vi.fn(), subscribe: vi.fn() };
+  const f = setup(undefined, undefined, true);
+  const local = new ImproveItEmbed(
+    f.doc,
+    f.win,
+    { ...config, transport: 'local-frame' },
+    vi.fn(),
+    undefined,
+    undefined,
+    undefined,
+    port,
+  );
+  local.setEnabled(true);
+  local.open();
+  const frame = required(f.roots[0].querySelector('iframe'));
+  expect(new URL(frame.src).searchParams.has('hostAuth')).toBe(false);
+  expect(port.subscribe).not.toHaveBeenCalled();
+  expect(port.getIdToken).not.toHaveBeenCalled();
+  local.destroy();
 });
 it('loads no script for protected cold boots or unregistered origins', () => {
   const protectedPage = setup();
@@ -455,7 +538,7 @@ it('uses the local frame transport without a script/global and rejects a mixed S
   f.doc.body.append(trigger);
   local.setTheme('dark');
   local.open(trigger);
-  const frame = f.roots[0].querySelector('iframe')!;
+  const frame = required(f.roots[0].querySelector('iframe'));
   expect(new URL(frame.src).searchParams.get('theme')).toBe('dark');
   expect(f.script()).toBeNull();
   expect(f.win.ImproveIt).toBeUndefined();
@@ -484,9 +567,9 @@ it('fences a local pending frame and focus-triggered interruption before dispatc
   expect(f.roots[0].querySelector('iframe')).toBeNull();
   local.setEnabled(true);
   local.open(trigger);
-  const frame = f.roots[0].querySelector('iframe')!;
+  const frame = required(f.roots[0].querySelector('iframe'));
   const source = frame.contentWindow;
-  const post = vi.spyOn(source!, 'postMessage');
+  const post = vi.spyOn(required(source), 'postMessage');
   local.cancel();
   local.setEnabled(true);
   f.win.dispatchEvent(
