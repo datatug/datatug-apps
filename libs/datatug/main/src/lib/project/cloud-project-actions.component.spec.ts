@@ -5,7 +5,7 @@ import { By } from '@angular/platform-browser';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { GraphActionsComponent } from '../codegrapher/graph-actions.component';
 import { ProjectGraphService } from '../codegrapher/project-graph.service';
-import { ProjectMenuPageComponent } from '../teams/project-menu-page.component';
+import { ProjectSettingsPageComponent } from './project-settings-page.component';
 import { ProjectTeamsSectionComponent } from '../teams/project-teams-section.component';
 import { LocalProjectActionsComponent } from './local-project-actions.component';
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
@@ -704,7 +704,7 @@ describe('Project menu graph composition', () => {
       h.menu()?.click();
       await vi.waitFor(() =>
         expect(h.router.navigateByUrl).toHaveBeenCalledExactlyOnceWith(
-          '/space/S1/store/firestore/project/p1/menu',
+          '/space/S1/store/firestore/project/p1/settings',
         ),
       );
       expect(h.sheets).toEqual([]);
@@ -713,7 +713,7 @@ describe('Project menu graph composition', () => {
     },
   );
 
-  it('renders and dispatches the existing graph control on the actual Project menu for a viewer with no archive menu', async () => {
+  it('shows a viewer the project Settings page with no archive actions and no graph control', async () => {
     const params = convertToParamMap({
       storeId: spaceRef.storeId,
       projectId: spaceRef.projectId,
@@ -730,7 +730,7 @@ describe('Project menu graph composition', () => {
     };
     const assets = { environments: vi.fn(() => of([])) };
     TestBed.configureTestingModule({
-      imports: [ProjectMenuPageComponent],
+      imports: [ProjectSettingsPageComponent],
       providers: [
         provideRouter([]),
         {
@@ -773,45 +773,26 @@ describe('Project menu graph composition', () => {
         },
         provideMockErrorLogger(),
       ],
-    }).overrideComponent(ProjectMenuPageComponent, {
-      // The separately qualified Teams and local controls are outside this graph/menu composition test.
+    }).overrideComponent(ProjectSettingsPageComponent, {
+      // The separately qualified Teams and local controls are outside this settings composition test.
       remove: {
         imports: [ProjectTeamsSectionComponent, LocalProjectActionsComponent],
       },
       add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
     });
     const popup = vi.spyOn(window, 'open').mockReturnValue(null);
-    const fixture = TestBed.createComponent(ProjectMenuPageComponent);
+    const fixture = TestBed.createComponent(ProjectSettingsPageComponent);
     try {
       fixture.detectChanges();
       await fixture.whenStable();
       expect(
         fixture.nativeElement.querySelector('[data-testid="project-actions"]'),
       ).toBeNull();
-      const graph = fixture.debugElement.query(
-        By.directive(GraphActionsComponent),
-      );
-      expect(graph).not.toBeNull();
+      // The graph opens from the project header's ⋯ menu now, not from Settings.
       expect(
-        (graph.componentInstance as GraphActionsComponent).projectRef(),
-      ).toEqual(spaceRef);
-      const launch = graph.nativeElement.querySelector(
-        'ion-button',
-      ) as HTMLElement & { disabled: boolean };
-      expect(launch.textContent).toContain('Open project graph in CodeGrapher');
-      expect(launch.disabled).toBe(false);
-      launch.click();
-      await vi.waitFor(() =>
-        expect(project).toHaveBeenCalledExactlyOnceWith(
-          spaceRef,
-          expect.any(AbortSignal),
-          undefined,
-        ),
-      );
-      await fixture.whenStable();
-      expect(graph.nativeElement.textContent).toContain(
-        'Could not open the graph',
-      );
+        fixture.debugElement.query(By.directive(GraphActionsComponent)),
+      ).toBeNull();
+      expect(project).not.toHaveBeenCalled();
       expect(projects.setSpaceProjectArchived).not.toHaveBeenCalled();
       expect(projects.deleteCloudProject).not.toHaveBeenCalled();
       expect(assets.environments).not.toHaveBeenCalled();

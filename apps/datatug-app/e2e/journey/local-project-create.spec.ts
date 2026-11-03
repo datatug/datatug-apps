@@ -130,6 +130,9 @@ test('create a local project, cold reload, archive and restore without losing it
   expect(readFileSync(environmentFile)).toEqual(originalEnvironmentBytes);
 
   const archive = async (action: 'Archive' | 'Restore') => {
+    // Archive and Restore are on the project's Settings page, opened from the header's ⋯ menu.
+    await activePage(page).getByTestId('project-actions').click();
+    await page.getByTestId('project-menu-settings').click();
     await activePage(page)
       .getByRole('button', { name: 'Local project actions', exact: true })
       .click();

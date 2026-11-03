@@ -27,19 +27,18 @@ import {
   isPersonalCloudProjectRef,
 } from '../core/project-context';
 import { projectPageHref } from '../nav/project-page-href';
-import { GraphActionsComponent } from '../codegrapher/graph-actions.component';
-import { CloudProjectActionsComponent } from '../project/cloud-project-actions.component';
-import { LocalProjectActionsComponent } from '../project/local-project-actions.component';
+import { CloudProjectActionsComponent } from './cloud-project-actions.component';
+import { LocalProjectActionsComponent } from './local-project-actions.component';
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
 import { ProjectTracker } from '../services/nav/contexts/project.tracker';
-import { ProjectTeamsSectionComponent } from './project-teams-section.component';
+import { ProjectTeamsSectionComponent } from '../teams/project-teams-section.component';
 
 /**
- * The Project menu: the Teams section plus the project's existing lifecycle actions. Reached from the project
- * overview header's ⋯ button; it is not a standalone Teams page and does not replace the global Teams menu.
+ * Project settings: the Teams section plus the project's lifecycle actions (Archive, Restore, Delete). Reached from
+ * Settings in the project header's ⋯ menu; `menu`, the page's former address, redirects here.
  */
 @Component({
-  selector: 'sneat-datatug-project-menu-page',
+  selector: 'sneat-datatug-project-settings-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     IonBackButton,
@@ -56,17 +55,22 @@ import { ProjectTeamsSectionComponent } from './project-teams-section.component'
     IonToolbar,
     PageContentComponent,
     ProjectTeamsSectionComponent,
-    GraphActionsComponent,
     CloudProjectActionsComponent,
     LocalProjectActionsComponent,
   ],
+  styles: `
+    .no-actions {
+      margin: 0;
+      color: var(--dt-text-muted);
+    }
+  `,
   template: `
     <ion-header
       ><ion-toolbar color="light">
         <ion-buttons slot="start"
           ><ion-menu-button /><ion-back-button [defaultHref]="overviewHref()"
         /></ion-buttons>
-        <ion-title>Project menu</ion-title>
+        <ion-title>Project settings</ion-title>
       </ion-toolbar></ion-header
     >
     <ion-content color="light"
@@ -78,12 +82,17 @@ import { ProjectTeamsSectionComponent } from './project-teams-section.component'
           >
           <ion-card-content>
             @if (projectRef(); as ref) {
-              <sneat-datatug-graph-actions [projectRef]="ref" />
               <sneat-datatug-cloud-project-actions
+                #cloud
                 [projectRef]="ref"
                 [environmentCount]="environmentCount()"
               />
-              <sneat-datatug-local-project-actions [projectRef]="ref" />
+              <sneat-datatug-local-project-actions #local [projectRef]="ref" />
+              @if (!cloud.showActions() && !local.available()) {
+                <p class="no-actions" data-testid="project-settings-no-actions">
+                  Archive and delete are available to the project's owner.
+                </p>
+              }
             } @else {
               <ion-spinner /> Loading project actions…
             }
@@ -93,7 +102,7 @@ import { ProjectTeamsSectionComponent } from './project-teams-section.component'
     >
   `,
 })
-export class ProjectMenuPageComponent implements OnDestroy {
+export class ProjectSettingsPageComponent implements OnDestroy {
   private readonly assets = inject(ProjectAssetsReadService);
   private readonly destroyed = new Subject<void>();
   private readonly scopeChanged = new Subject<void>();

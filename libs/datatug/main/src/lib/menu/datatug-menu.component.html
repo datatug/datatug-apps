@@ -1,19 +1,33 @@
-<ion-card>
-  <ion-item-divider color="light"
-    ><ion-label>Main menu</ion-label></ion-item-divider
-  >
-  <ion-menu-toggle autoHide="false">
-    <ion-item
-      button
-      routerLink="/teams"
-      routerDirection="root"
-      data-testid="teams-main-menu-item"
-      aria-label="Teams"
+<!-- The app's own menu; a project's side panel shows the project menu instead. -->
+@if (!currentProject()) {
+  <ion-card>
+    <ion-item-divider color="light"
+      ><ion-label>Main menu</ion-label></ion-item-divider
     >
-      <ion-label>Teams</ion-label>
-    </ion-item>
-  </ion-menu-toggle>
-</ion-card>
+    <ion-menu-toggle autoHide="false">
+      <ion-item
+        button
+        routerLink="/teams"
+        routerDirection="root"
+        data-testid="teams-main-menu-item"
+        aria-label="Teams"
+      >
+        <ion-label>Teams</ion-label>
+      </ion-item>
+    </ion-menu-toggle>
+    <ion-menu-toggle autoHide="false">
+      <ion-item
+        button
+        routerLink="/settings"
+        routerDirection="root"
+        data-testid="settings-main-menu-item"
+        lines="none"
+      >
+        <ion-label>Settings</ion-label>
+      </ion-item>
+    </ion-menu-toggle>
+  </ion-card>
+}
 
 <!--
   Home page keeps the panel mostly empty on purpose (UX brief §2): the Store

@@ -621,18 +621,38 @@ describe('ProjectPage rendering a local-agent store project', () => {
     expect(el.querySelector('.public-data-link')).not.toBeNull();
   });
 
-  it('offers the CodeGrapher graph from the actions menu, with no launch button on the page', async () => {
+  it('has one project header menu and no Share or graph launch buttons in the page', async () => {
     const fixture = await createPage('localhost:8989');
     fixture.detectChanges();
-    const page = fixture.componentInstance as unknown as {
-      menuActions(): readonly { text: string }[];
-    };
-    expect(page.menuActions().map((action) => action.text)).toEqual([
-      'Open project graph in CodeGrapher',
-    ]);
+    const el: HTMLElement = fixture.nativeElement;
     expect(
-      fixture.nativeElement.querySelector('.overview-graph ion-button'),
-    ).toBeNull();
+      el.querySelectorAll('ion-header sneat-datatug-project-header-menu'),
+    ).toHaveLength(1);
+    expect(el.querySelector('[data-testid="overview-share"]')).toBeNull();
+    expect(el.querySelector('.overview-graph ion-button')).toBeNull();
+  });
+
+  it('credits ImproveIt on the feedback card', async () => {
+    const fixture = await createPage('localhost:8989');
+    TestBed.inject(ImproveItFeedbackTrigger).connect({
+      available: signal(true),
+      loading: signal(false),
+      failed: signal(false),
+      label: signal('Suggest an improvement'),
+      open: vi.fn(),
+      retry: vi.fn(),
+    });
+    await fixture.whenStable();
+    const credit = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback-credit"]',
+    ) as HTMLAnchorElement;
+    expect(credit.getAttribute('href')).toBe('https://improveit.now');
+    expect(credit.textContent).toContain('ImproveIt.now');
+    expect(
+      fixture.nativeElement
+        .querySelector('[data-testid="project-feedback"]')
+        .classList.contains('improveit-button'),
+    ).toBe(true);
   });
 
   it('puts the GitHub banner and the sandbox offer in one row container', async () => {

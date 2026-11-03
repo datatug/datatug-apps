@@ -92,7 +92,7 @@ const isNotEmptyRefusal = (error: unknown): boolean =>
         >Archived</ion-badge
       >
     }
-    @if (showActions()) {
+    @if (showActions() && !badgeOnly()) {
       <ion-button
         [attr.aria-label]="menuLink() ? 'Project menu' : 'Project actions'"
         data-testid="project-actions"
@@ -122,6 +122,8 @@ export class CloudProjectActionsComponent {
    * a cloud mutation.
    */
   readonly menuLink = input(false);
+  /** Only the Archived badge, for a page header whose ⋯ menu is the project header menu. */
+  readonly badgeOnly = input(false);
   readonly extraActions = input<readonly ProjectMenuAction[]>([]);
 
   private readonly projects = inject(ProjectService);
@@ -262,7 +264,7 @@ export class CloudProjectActionsComponent {
     if (this.menuLink()) {
       const ref = this.projectRef();
       if (!ref || !this.menuSupported()) return;
-      void this.router.navigateByUrl(projectPageHref(ref, 'menu'));
+      void this.router.navigateByUrl(projectPageHref(ref, 'settings'));
       return;
     }
     const current = this.captureScope();

@@ -157,6 +157,33 @@ describe('DatatugMenuComponent', () => {
     },
   );
 
+  it('links Settings from the main menu', async () => {
+    const fixture = createComponent('/teams');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const settings = fixture.nativeElement.querySelector(
+      '[data-testid="settings-main-menu-item"]',
+    ) as HTMLElement;
+    expect(settings?.getAttribute('routerLink')).toBe('/settings');
+  });
+
+  it('hides the main menu in a project side panel', async () => {
+    const fixture = createComponent('/store/firestore');
+    fixture.detectChanges();
+    project$.next({ ref: { storeId: 'firestore', projectId: 'p1' } });
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="teams-main-menu-item"]',
+      ),
+    ).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="settings-main-menu-item"]',
+      ),
+    ).toBeNull();
+  });
+
   describe('isLoginPage', () => {
     it('is false when not on /login at startup', () => {
       expect(peek(createComponent('/').componentInstance).isLoginPage()).toBe(

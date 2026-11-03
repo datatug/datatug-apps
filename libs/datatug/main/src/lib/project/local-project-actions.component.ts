@@ -38,12 +38,14 @@ import {
       @if (archived()) {
         <ion-badge color="medium">Archived</ion-badge>
       }
-      <ion-button
-        aria-label="Local project actions"
-        [disabled]="busy()"
-        (click)="open()"
-        ><ion-icon name="ellipsis-vertical" slot="icon-only"
-      /></ion-button>
+      @if (!badgeOnly()) {
+        <ion-button
+          aria-label="Local project actions"
+          [disabled]="busy()"
+          (click)="open()"
+          ><ion-icon name="ellipsis-vertical" slot="icon-only"
+        /></ion-button>
+      }
     }
     @if (error()) {
       <span role="alert">{{ error() }}</span>
@@ -53,6 +55,8 @@ import {
 export class LocalProjectActionsComponent {
   readonly projectRef = input<IProjectRef>();
   readonly projectTitle = input('');
+  /** Only the Archived badge, for a page header whose ⋯ menu is the project header menu. */
+  readonly badgeOnly = input(false);
   readonly extraActions = input<readonly ProjectMenuAction[]>([]);
   readonly archived = signal(false);
   readonly available = signal(false);

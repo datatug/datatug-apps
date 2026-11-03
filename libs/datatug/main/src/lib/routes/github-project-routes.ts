@@ -68,7 +68,10 @@ const paths = (segments: readonly UrlSegment[]): string[] =>
 
 /** Consumes the locator of a project at its short address, and supplies `storeId` and `projectId` (canonical). */
 export const githubProjectMatcher: UrlMatcher = (segments) => {
-  const address = readShortGithubAddress(paths(segments), githubRefOfSegments(segments));
+  const address = readShortGithubAddress(
+    paths(segments),
+    githubRefOfSegments(segments),
+  );
   if (address.kind !== 'project') {
     return null;
   }
@@ -83,7 +86,8 @@ export const githubProjectMatcher: UrlMatcher = (segments) => {
 
 /** Consumes every `/project/github.com/…` address, whole: whether it is a project or not is the check's to say. */
 export const githubAddressMatcher: UrlMatcher = (segments) =>
-  readShortGithubAddress(paths(segments), githubRefOfSegments(segments)).kind === 'not-short-github'
+  readShortGithubAddress(paths(segments), githubRefOfSegments(segments))
+    .kind === 'not-short-github'
     ? null
     : { consumed: segments };
 
@@ -124,16 +128,29 @@ export function urlTreeOfPath(
 const QUESTION_PARAMS = ['msg', 'q'];
 
 /** The parameters that carry a question at this address: Quick Search and the exact unsaved query editor own `q`; other pages retain the chat-privacy rule. */
-function questionParamsOf(segments: readonly UrlSegment[], allowSearchQuery: boolean): readonly string[] {
-  const address = readShortGithubAddress(paths(segments), githubRefOfSegments(segments));
-  return allowSearchQuery && address.kind === 'project' && ['/quick-search', '/query'].includes(address.parts.rest) ? ['msg'] : QUESTION_PARAMS;
+function questionParamsOf(
+  segments: readonly UrlSegment[],
+  allowSearchQuery: boolean,
+): readonly string[] {
+  const address = readShortGithubAddress(
+    paths(segments),
+    githubRefOfSegments(segments),
+  );
+  return allowSearchQuery &&
+    address.kind === 'project' &&
+    ['/quick-search', '/query'].includes(address.parts.rest)
+    ? ['msg']
+    : QUESTION_PARAMS;
 }
 
 /**
  * The URL of this navigation without the visitor's question, in every other way as it was (path as typed, other
  * parameters, fragment); undefined when it has none, or when there is no navigation (a guard run outside one).
  */
-function withoutQuestion(router: Router, questionParams: readonly string[]): UrlTree | undefined {
+function withoutQuestion(
+  router: Router,
+  questionParams: readonly string[],
+): UrlTree | undefined {
   const typed = router.getCurrentNavigation()?.extractedUrl;
   if (
     !typed ||
@@ -196,7 +213,9 @@ function stripQuestionFromBrowserAddress(
     return;
   }
   const pairs = beforeHash.slice(queryAt + 1).split('&');
-  const kept = pairs.filter((pair) => !questionParams.includes(keyOfPair(pair)));
+  const kept = pairs.filter(
+    (pair) => !questionParams.includes(keyOfPair(pair)),
+  );
   if (kept.length === pairs.length) {
     return;
   }
@@ -246,7 +265,9 @@ export function urlHasOutletGroup(
  */
 function hasMatrixParameters(segments: readonly UrlSegment[]): boolean {
   return segments.some((segment, i) =>
-    Object.keys(segment.parameters).some((name) => !(i === 3 && name === 'ref')),
+    Object.keys(segment.parameters).some(
+      (name) => !(i === 3 && name === 'ref'),
+    ),
   );
 }
 
@@ -291,7 +312,10 @@ export const githubAddressCanMatch: CanMatchFn = async (_route, segments) => {
   ) {
     // Private registered projects are resolved by the authenticated API. Never
     // ask the anonymous manifest/default-branch reader about this address.
-    const address = readShortGithubAddress(paths(segments), githubRefOfSegments(segments));
+    const address = readShortGithubAddress(
+      paths(segments),
+      githubRefOfSegments(segments),
+    );
     try {
       const selection = readProjectApiQuery(
         convertToParamMap(typed.queryParams),

@@ -141,7 +141,10 @@ describe('readShortGithubAddress: the table of design 3.3', () => {
   it('refuses a directory segment named "-": the first "-" ends the locator, so the rest reads as a page', () => {
     // `…/tree/HEAD/a/-/b` is the page `b` of the project in `a`; a folder named `-` cannot be written.
     expect(
-      readShortGithubAddress(segs('/project/github.com/o/r/tree/HEAD/a/-/b'), refOf('/project/github.com/o/r/tree/HEAD/a/-/b')),
+      readShortGithubAddress(
+        segs('/project/github.com/o/r/tree/HEAD/a/-/b'),
+        refOf('/project/github.com/o/r/tree/HEAD/a/-/b'),
+      ),
     ).toMatchObject({
       kind: 'project',
       locatorLength: 8,
@@ -195,7 +198,10 @@ describe('readShortGithubAddress: the table of design 3.3', () => {
     });
 
     it('only the first page segment is lower-cased: what follows it is left as typed', () => {
-      const result = readShortGithubAddress(segs('/project/github.com/o/r/queries/ABC/Def'), refOf('/project/github.com/o/r/queries/ABC/Def'));
+      const result = readShortGithubAddress(
+        segs('/project/github.com/o/r/queries/ABC/Def'),
+        refOf('/project/github.com/o/r/queries/ABC/Def'),
+      );
       expect(result).toMatchObject({ kind: 'project' });
       if (result.kind === 'project') {
         expect(result.parts.isCanonical).toBe(true);
@@ -204,7 +210,10 @@ describe('readShortGithubAddress: the table of design 3.3', () => {
     });
 
     it('a lower-case address is canonical, as before', () => {
-      const result = readShortGithubAddress(segs('/project/github.com/datatug/chinook-demo/chat'), refOf('/project/github.com/datatug/chinook-demo/chat'));
+      const result = readShortGithubAddress(
+        segs('/project/github.com/datatug/chinook-demo/chat'),
+        refOf('/project/github.com/datatug/chinook-demo/chat'),
+      );
       expect(result).toMatchObject({
         kind: 'project',
         parts: { isCanonical: true },
@@ -212,7 +221,10 @@ describe('readShortGithubAddress: the table of design 3.3', () => {
     });
 
     it('a repository called like a fixed segment is still a repository: `Tree` and `Chat` in the repo place are names', () => {
-      const result = readShortGithubAddress(segs('/project/github.com/o/Tree/Chat'), refOf('/project/github.com/o/Tree/Chat'));
+      const result = readShortGithubAddress(
+        segs('/project/github.com/o/Tree/Chat'),
+        refOf('/project/github.com/o/Tree/Chat'),
+      );
       expect(result).toMatchObject({ kind: 'project', locatorLength: 4 });
       if (result.kind === 'project') {
         expect(result.parts.projectId).toBe('tree@o@');
@@ -372,10 +384,7 @@ describe('GithubAddressCheck.decide', () => {
       ['/project/github.com/o/r.git', '/project/github.com/o/r'],
       ['/project/github.com/o/R.GIT/chat', '/project/github.com/o/r/chat'],
       ['/project/github.com/o/r', '/project/github.com/o/r'],
-      [
-        '/project/github.com/o/r/chat',
-        '/project/github.com/o/r/chat',
-      ],
+      ['/project/github.com/o/r/chat', '/project/github.com/o/r/chat'],
       [
         '/project/github.com/o/r/queries/a',
         '/project/github.com/o/r/queries/a',
@@ -424,7 +433,8 @@ describe('GithubAddressCheck.decide', () => {
     ])(
       'matrix parameters on %s are dropped by a redirect to the canonical address, before GitHub is asked anything',
       async (typed, canonical) => {
-        const decision = await check().decide(segs(typed), { ref: refOf(typed),
+        const decision = await check().decide(segs(typed), {
+          ref: refOf(typed),
           matrixParameters: true,
         });
         expect(decision).toEqual({ kind: 'redirect', path: canonical });
@@ -434,7 +444,8 @@ describe('GithubAddressCheck.decide', () => {
     );
 
     it("matrix parameters on an address that is no project are not the redirect's business: the problem page says so", async () => {
-      const decision = await check().decide(segs('/project/github.com/o'), { ref: refOf('/project/github.com/o'),
+      const decision = await check().decide(segs('/project/github.com/o'), {
+        ref: refOf('/project/github.com/o'),
         matrixParameters: true,
       });
       expect(decision.kind).toBe('problem');
@@ -456,7 +467,8 @@ describe('GithubAddressCheck.decide', () => {
         if (first.kind === 'redirect') {
           TestBed.resetTestingModule();
           expect(
-            (await check().decide(segs(first.path), { ref: refOf(first.path) })).kind,
+            (await check().decide(segs(first.path), { ref: refOf(first.path) }))
+              .kind,
             first.path,
           ).toBe('open');
         }
@@ -501,7 +513,10 @@ describe('GithubAddressCheck.decide', () => {
     ])(
       '%s is the default branch: %s redirects to %s',
       async (name, typed, canonical) => {
-        const decision = await check({ kind: 'found', branch: name }).decide(segs(typed), { ref: refOf(typed) });
+        const decision = await check({ kind: 'found', branch: name }).decide(
+          segs(typed),
+          { ref: refOf(typed) },
+        );
         expect(decision).toEqual({ kind: 'redirect', path: canonical });
         expect(branch).toHaveBeenCalledWith('o', 'r');
         expect(notice).not.toHaveBeenCalled();
@@ -517,7 +532,9 @@ describe('GithubAddressCheck.decide', () => {
       '%s is another version of the project: its own id, nothing to replace',
       async (typed) => {
         expect(
-          await check({ kind: 'found', branch: 'main' }).decide(segs(typed), { ref: refOf(typed) }),
+          await check({ kind: 'found', branch: 'main' }).decide(segs(typed), {
+            ref: refOf(typed),
+          }),
         ).toEqual({ kind: 'open' });
         expect(summary).toHaveBeenCalledTimes(1);
         expect(notice).not.toHaveBeenCalled();
@@ -526,7 +543,10 @@ describe('GithubAddressCheck.decide', () => {
 
     it('a ref is compared with the name as GitHub spells it, letter case included', async () => {
       expect(
-        await check({ kind: 'found', branch: 'Main' }).decide(segs('/project/github.com/o/r?ref=main'), { ref: refOf('/project/github.com/o/r?ref=main') }),
+        await check({ kind: 'found', branch: 'Main' }).decide(
+          segs('/project/github.com/o/r?ref=main'),
+          { ref: refOf('/project/github.com/o/r?ref=main') },
+        ),
       ).toEqual({ kind: 'open' });
     });
 
@@ -544,7 +564,10 @@ describe('GithubAddressCheck.decide', () => {
     });
 
     it('when the lookup is refused, the address is left as typed, the visit is told, and the project still opens', async () => {
-      const decision = await check({ kind: 'refused' }).decide(segs('/project/github.com/o/r/dir?ref=main'), { ref: refOf('/project/github.com/o/r/dir?ref=main') });
+      const decision = await check({ kind: 'refused' }).decide(
+        segs('/project/github.com/o/r/dir?ref=main'),
+        { ref: refOf('/project/github.com/o/r/dir?ref=main') },
+      );
       expect(decision).toEqual({ kind: 'open' });
       expect(notice).toHaveBeenCalledTimes(1);
       expect(notice).toHaveBeenCalledWith('o', 'r', 'main');
@@ -558,12 +581,18 @@ describe('GithubAddressCheck.decide', () => {
         '/project/github.com/o/r/dir/-/queries?ref=main',
         '/project/github.com/o/r/other?ref=main',
       ]) {
-        expect(await c.decide(segs(typed), { ref: refOf(typed) })).toEqual({ kind: 'open' });
+        expect(await c.decide(segs(typed), { ref: refOf(typed) })).toEqual({
+          kind: 'open',
+        });
       }
       expect(notice).toHaveBeenCalledTimes(1);
       expect(notice).toHaveBeenCalledWith('o', 'r', 'main');
-      await c.decide(segs('/project/github.com/o/r?ref=develop'), { ref: refOf('/project/github.com/o/r?ref=develop') });
-      await c.decide(segs('/project/github.com/o/other?ref=main'), { ref: refOf('/project/github.com/o/other?ref=main') });
+      await c.decide(segs('/project/github.com/o/r?ref=develop'), {
+        ref: refOf('/project/github.com/o/r?ref=develop'),
+      });
+      await c.decide(segs('/project/github.com/o/other?ref=main'), {
+        ref: refOf('/project/github.com/o/other?ref=main'),
+      });
       expect(notice.mock.calls).toEqual([
         ['o', 'r', 'main'],
         ['o', 'r', 'develop'],
@@ -576,7 +605,9 @@ describe('GithubAddressCheck.decide', () => {
         throwError(
           () => new GithubProjectNotFoundError('r@o@@main', 'missing'),
         ),
-      ).decide(segs('/project/github.com/o/r?ref=main'), { ref: refOf('/project/github.com/o/r?ref=main') });
+      ).decide(segs('/project/github.com/o/r?ref=main'), {
+        ref: refOf('/project/github.com/o/r?ref=main'),
+      });
       expect(decision.kind).toBe('problem');
       expect(notice).not.toHaveBeenCalled();
     });
@@ -619,7 +650,9 @@ describe('GithubAddressCheck.decide', () => {
     ])(
       '%s: the page says so, and nothing is asked of GitHub',
       async (_name, typed, reason) => {
-        const decision = await check().decide(segs(typed), { ref: refOf(typed) });
+        const decision = await check().decide(segs(typed), {
+          ref: refOf(typed),
+        });
         expect(decision).toEqual({
           kind: 'problem',
           problem: { kind: 'unsupported', reason },
@@ -665,7 +698,9 @@ describe('GithubAddressCheck.decide', () => {
     it('a renamed or moved repository (GitHub answers with a redirect) is said to have moved', async () => {
       const decision = await check(undefined, () =>
         throwError(() => new GithubProjectNotFoundError('x', 'moved')),
-      ).decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') });
+      ).decide(segs('/project/github.com/o/r'), {
+        ref: refOf('/project/github.com/o/r'),
+      });
       expect(decision).toMatchObject({
         kind: 'problem',
         problem: { kind: 'not-found', moved: true },
@@ -679,13 +714,21 @@ describe('GithubAddressCheck.decide', () => {
           ? of({ id: 'x' })
           : throwError(() => new GithubProjectNotFoundError('x', 'missing')),
       );
-      expect((await c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') })).kind).toBe(
-        'problem',
-      );
+      expect(
+        (
+          await c.decide(segs('/project/github.com/o/r'), {
+            ref: refOf('/project/github.com/o/r'),
+          })
+        ).kind,
+      ).toBe('problem');
       exists = true;
-      expect((await c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') })).kind).toBe(
-        'open',
-      );
+      expect(
+        (
+          await c.decide(segs('/project/github.com/o/r'), {
+            ref: refOf('/project/github.com/o/r'),
+          })
+        ).kind,
+      ).toBe('open');
     });
   });
 
@@ -697,7 +740,9 @@ describe('GithubAddressCheck.decide', () => {
         '/project/github.com/o/r/chat',
         '/project/github.com/o/r/queries',
       ]) {
-        expect(await c.decide(segs(typed), { ref: refOf(typed) })).toEqual({ kind: 'open' });
+        expect(await c.decide(segs(typed), { ref: refOf(typed) })).toEqual({
+          kind: 'open',
+        });
       }
       expect(summary).toHaveBeenCalledTimes(1);
       expect(summary).toHaveBeenCalledWith('r@o@');
@@ -705,9 +750,15 @@ describe('GithubAddressCheck.decide', () => {
 
     it('is asked about once per project id', async () => {
       const c = check();
-      await c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') });
-      await c.decide(segs('/project/github.com/o/r/dir'), { ref: refOf('/project/github.com/o/r/dir') });
-      await c.decide(segs('/project/github.com/o/r?ref=v1'), { ref: refOf('/project/github.com/o/r?ref=v1') });
+      await c.decide(segs('/project/github.com/o/r'), {
+        ref: refOf('/project/github.com/o/r'),
+      });
+      await c.decide(segs('/project/github.com/o/r/dir'), {
+        ref: refOf('/project/github.com/o/r/dir'),
+      });
+      await c.decide(segs('/project/github.com/o/r?ref=v1'), {
+        ref: refOf('/project/github.com/o/r?ref=v1'),
+      });
       expect(summary.mock.calls.map((call) => call[0])).toEqual([
         'r@o@',
         'r@o@dir',
@@ -722,11 +773,17 @@ describe('GithubAddressCheck.decide', () => {
       'opens when the read fails for another reason than "not found" (%s): the pages show their own error',
       async (_name, err) => {
         const c = check(undefined, () => throwError(() => err));
-        expect(await c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') })).toEqual({
+        expect(
+          await c.decide(segs('/project/github.com/o/r'), {
+            ref: refOf('/project/github.com/o/r'),
+          }),
+        ).toEqual({
           kind: 'open',
         });
         // an inconclusive read is not repeated on every navigation either
-        await c.decide(segs('/project/github.com/o/r/chat'), { ref: refOf('/project/github.com/o/r/chat') });
+        await c.decide(segs('/project/github.com/o/r/chat'), {
+          ref: refOf('/project/github.com/o/r/chat'),
+        });
         expect(summary).toHaveBeenCalledTimes(1);
       },
     );
@@ -740,11 +797,17 @@ describe('GithubAddressCheck.decide', () => {
 
     it('a probe that is still waiting when the time is up lets the project open, and is not repeated on the next navigation', async () => {
       const c = check(undefined, () => NEVER);
-      const deciding = c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') });
+      const deciding = c.decide(segs('/project/github.com/o/r'), {
+        ref: refOf('/project/github.com/o/r'),
+      });
       fireTimeout();
       expect(await deciding).toEqual({ kind: 'open' });
       expect(timerCalls).toEqual([GITHUB_PROBE_TIMEOUT_MS]);
-      expect(await c.decide(segs('/project/github.com/o/r/chat'), { ref: refOf('/project/github.com/o/r/chat') })).toEqual({
+      expect(
+        await c.decide(segs('/project/github.com/o/r/chat'), {
+          ref: refOf('/project/github.com/o/r/chat'),
+        }),
+      ).toEqual({
         kind: 'open',
       });
       expect(summary).toHaveBeenCalledTimes(1);
@@ -754,22 +817,32 @@ describe('GithubAddressCheck.decide', () => {
       const c = check(undefined, () =>
         throwError(() => new GithubProjectNotFoundError('x', 'missing')),
       );
-      expect((await c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') })).kind).toBe(
-        'problem',
-      );
+      expect(
+        (
+          await c.decide(segs('/project/github.com/o/r'), {
+            ref: refOf('/project/github.com/o/r'),
+          })
+        ).kind,
+      ).toBe('problem');
     });
 
     it('an answer that comes after the time is up, and is a project, is not asked for again', async () => {
       let answer: (value: unknown) => void = () => undefined;
       const late = new Promise((resolve) => (answer = resolve));
       const c = check(undefined, () => from(late));
-      const deciding = c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') });
+      const deciding = c.decide(segs('/project/github.com/o/r'), {
+        ref: refOf('/project/github.com/o/r'),
+      });
       fireTimeout();
       expect((await deciding).kind).toBe('open');
       answer({ id: 'x' });
       await late;
       await new Promise((resolve) => setTimeout(resolve));
-      expect(await c.decide(segs('/project/github.com/o/r/chat'), { ref: refOf('/project/github.com/o/r/chat') })).toEqual({
+      expect(
+        await c.decide(segs('/project/github.com/o/r/chat'), {
+          ref: refOf('/project/github.com/o/r/chat'),
+        }),
+      ).toEqual({
         kind: 'open',
       });
       expect(summary).toHaveBeenCalledTimes(1);
@@ -785,13 +858,17 @@ describe('GithubAddressCheck.decide', () => {
         let fail: (error: unknown) => void = () => undefined;
         const late = new Promise((_resolve, reject) => (fail = reject));
         const c = check(undefined, () => from(late));
-        const deciding = c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') });
+        const deciding = c.decide(segs('/project/github.com/o/r'), {
+          ref: refOf('/project/github.com/o/r'),
+        });
         fireTimeout();
         expect((await deciding).kind).toBe('open');
         fail(new GithubProjectNotFoundError('x', reason));
         await late.catch(() => undefined);
         await new Promise((resolve) => setTimeout(resolve));
-        const next = await c.decide(segs('/project/github.com/o/r/chat'), { ref: refOf('/project/github.com/o/r/chat') });
+        const next = await c.decide(segs('/project/github.com/o/r/chat'), {
+          ref: refOf('/project/github.com/o/r/chat'),
+        });
         expect(next).toEqual({
           kind: 'problem',
           problem: {
@@ -804,7 +881,11 @@ describe('GithubAddressCheck.decide', () => {
         });
         // that was said once; GitHub is asked again for the navigation after it (the repository may exist by then)
         summary.mockImplementation(() => of({ id: 'x' }));
-        expect(await c.decide(segs('/project/github.com/o/r/chat'), { ref: refOf('/project/github.com/o/r/chat') })).toEqual({
+        expect(
+          await c.decide(segs('/project/github.com/o/r/chat'), {
+            ref: refOf('/project/github.com/o/r/chat'),
+          }),
+        ).toEqual({
           kind: 'open',
         });
         expect(summary).toHaveBeenCalledTimes(2);
@@ -813,14 +894,18 @@ describe('GithubAddressCheck.decide', () => {
 
     it('while the first answer is still to come, navigations inside the project do not wait for it again', async () => {
       const c = check(undefined, () => NEVER);
-      const first = c.decide(segs('/project/github.com/o/r'), { ref: refOf('/project/github.com/o/r') });
+      const first = c.decide(segs('/project/github.com/o/r'), {
+        ref: refOf('/project/github.com/o/r'),
+      });
       fireTimeout();
       await first;
       for (const typed of [
         '/project/github.com/o/r/chat',
         '/project/github.com/o/r/queries',
       ]) {
-        expect(await c.decide(segs(typed), { ref: refOf(typed) })).toEqual({ kind: 'open' });
+        expect(await c.decide(segs(typed), { ref: refOf(typed) })).toEqual({
+          kind: 'open',
+        });
       }
       expect(summary).toHaveBeenCalledTimes(1);
       expect(timerCalls).toHaveLength(1);
@@ -829,7 +914,9 @@ describe('GithubAddressCheck.decide', () => {
 
   it('is not about an address outside /project/github.com', async () => {
     expect(
-      await check().decide(segs('/store/github.com/project/r@o@'), { ref: refOf('/store/github.com/project/r@o@') }),
+      await check().decide(segs('/store/github.com/project/r@o@'), {
+        ref: refOf('/store/github.com/project/r@o@'),
+      }),
     ).toEqual({ kind: 'open' });
     expect(summary).not.toHaveBeenCalled();
   });
@@ -844,14 +931,17 @@ describe('readShortGithubAddress: the canonical ?ref= and short folder forms are
     '/project/github.com/o/r/d?ref=feature/x',
     '/project/github.com/o/r/tree/HEAD/tree/x',
     '/project/github.com/o/r/chat/-',
-  ])('%s, as the router hands it over (decoded), reads as its own canonical address: no redirect loop', (path) => {
-    const result = readShortGithubAddress(segs(path), refOf(path));
-    expect(result).toMatchObject({ kind: 'project' });
-    if (result.kind === 'project') {
-      expect(result.parts.canonicalPath).toBe(path);
-      expect(result.parts.isCanonical).toBe(true);
-    }
-  });
+  ])(
+    '%s, as the router hands it over (decoded), reads as its own canonical address: no redirect loop',
+    (path) => {
+      const result = readShortGithubAddress(segs(path), refOf(path));
+      expect(result).toMatchObject({ kind: 'project' });
+      if (result.kind === 'project') {
+        expect(result.parts.canonicalPath).toBe(path);
+        expect(result.parts.isCanonical).toBe(true);
+      }
+    },
+  );
 
   it.each([
     [

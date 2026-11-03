@@ -71,7 +71,7 @@ export class ProjectSpaceAccessPageComponent implements OnDestroy {
   }
 
   protected teamsHref(): string {
-    return projectPageHref(this.projectRef(), 'menu');
+    return projectPageHref(this.projectRef(), 'settings');
   }
 
   reload(): void {

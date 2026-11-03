@@ -134,8 +134,8 @@ test('organizes a project into two business teams without changing project ident
   await expect(teamsPage.getByText('Household', { exact: true })).toHaveCount(
     0,
   );
-  await page.goto(`${base}/menu`);
-  const projectPage = page.locator('sneat-datatug-project-menu-page');
+  await page.goto(`${base}/settings`);
+  const projectPage = page.locator('sneat-datatug-project-settings-page');
   await expect(
     projectPage.getByText(
       'Organizing a project here does not change who can access it.',
