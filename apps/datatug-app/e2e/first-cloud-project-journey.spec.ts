@@ -775,7 +775,8 @@ async function stage8Invite(
   reason: string,
 ) {
   await sideMenu(page).getByRole('link', { name: 'Overview' }).click();
-  await content(page).getByRole('link', { name: 'Share', exact: true }).click();
+  await header(page).getByTestId('project-actions').click();
+  await page.getByTestId('project-menu-share').click();
   await expect(page).toHaveURL(/\/share$/);
   await expect(
     content(page).getByRole('tab', { name: 'Viewer', selected: true }),
@@ -934,7 +935,8 @@ test('Free owner + Pro friend: the whole journey, and the friend joins with no o
   ).toBeVisible();
   // The owner's Share view lists the friend as a Viewer member.
   await sideMenu(page).getByRole('link', { name: 'Overview' }).click();
-  await content(page).getByRole('link', { name: 'Share', exact: true }).click();
+  await header(page).getByTestId('project-actions').click();
+  await page.getByTestId('project-menu-share').click();
   await expect(
     content(page)
       .getByTestId('project-share-member')
@@ -956,7 +958,8 @@ test('Free owner + Pro friend: the whole journey, and the friend joins with no o
   // Archive works for the owner; Delete is not offered for Space projects.
   await sideMenu(page).getByRole('link', { name: 'Overview' }).click();
   await header(page).getByTestId('project-actions').click();
-  await expect(page).toHaveURL(/\/menu$/);
+  await page.getByTestId('project-menu-settings').click();
+  await expect(page).toHaveURL(/\/settings$/);
   await content(page).getByTestId('project-actions').click();
   const actions = page.locator('ion-action-sheet');
   await expect(
@@ -1010,7 +1013,8 @@ test('Free owner + Free friend: stages 1-7 pass and the join ends at the upgrade
   await expect(
     page.locator('.ion-page:not(.ion-page-hidden) .project-access-badge'),
   ).toHaveText('private');
-  await content(page).getByRole('link', { name: 'Share', exact: true }).click();
+  await header(page).getByTestId('project-actions').click();
+  await page.getByTestId('project-menu-share').click();
   await expect(
     content(page).getByTestId('project-share-pending'),
   ).toContainText('viewer · pending');
@@ -1039,7 +1043,8 @@ test('Pro owner + Free friend: the friend joins on the owner quota', async ({
     content(friend.page).getByRole('link', { name: /^Chinook/ }),
   ).toBeVisible();
   await sideMenu(page).getByRole('link', { name: 'Overview' }).click();
-  await content(page).getByRole('link', { name: 'Share', exact: true }).click();
+  await header(page).getByTestId('project-actions').click();
+  await page.getByTestId('project-menu-share').click();
   await expect(
     content(page)
       .getByTestId('project-share-member')
@@ -1412,7 +1417,8 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
 
   await page.goto(`${home}/overview`);
   await header(page).getByTestId('project-actions').click();
-  await expect(page).toHaveURL(new RegExp(`${home}/menu$`));
+  await page.getByTestId('project-menu-settings').click();
+  await expect(page).toHaveURL(new RegExp(`${home}/settings$`));
   await content(page).getByTestId('project-actions').click();
   await page
     .locator('ion-action-sheet')
@@ -1437,7 +1443,8 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
   ).toBeVisible({ timeout: 30_000 });
   await page.goto(`${home}/overview`);
   await header(page).getByTestId('project-actions').click();
-  await expect(page).toHaveURL(new RegExp(`${home}/menu$`));
+  await page.getByTestId('project-menu-settings').click();
+  await expect(page).toHaveURL(new RegExp(`${home}/settings$`));
   await content(page).getByTestId('project-actions').click();
   await page
     .locator('ion-action-sheet')

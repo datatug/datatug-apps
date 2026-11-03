@@ -130,22 +130,44 @@ describe('local project Archive and Restore', () => {
   });
 });
 
-it.each([
-  { projectApi: 'local' as const, branch: 'main' },
-  { branch: 'main' },
-])('archives and restores the registered project from a qualified local page: %j', async (qualifiers) => {
-  const h = await harness();
-  h.fixture.componentRef.setInput('projectRef', {storeId: 'http-localhost:8989', projectId: 'local-project', ...qualifiers});
-  await h.fixture.whenStable();
-  await h.component.open(); h.press();
-  expect(h.api.archive).toHaveBeenLastCalledWith('http-localhost:8989', 'local-project', true, expect.any(String));
-  await h.component.open(); h.press();
-  expect(h.api.archive).toHaveBeenLastCalledWith('http-localhost:8989', 'local-project', false, expect.any(String));
-});
+it.each([{ projectApi: 'local' as const, branch: 'main' }, { branch: 'main' }])(
+  'archives and restores the registered project from a qualified local page: %j',
+  async (qualifiers) => {
+    const h = await harness();
+    h.fixture.componentRef.setInput('projectRef', {
+      storeId: 'http-localhost:8989',
+      projectId: 'local-project',
+      ...qualifiers,
+    });
+    await h.fixture.whenStable();
+    await h.component.open();
+    h.press();
+    expect(h.api.archive).toHaveBeenLastCalledWith(
+      'http-localhost:8989',
+      'local-project',
+      true,
+      expect.any(String),
+    );
+    await h.component.open();
+    h.press();
+    expect(h.api.archive).toHaveBeenLastCalledWith(
+      'http-localhost:8989',
+      'local-project',
+      false,
+      expect.any(String),
+    );
+  },
+);
 it('does not reinterpret a cloud-qualified agent as a local registered project', async () => {
   const h = await harness();
-  h.fixture.componentRef.setInput('projectRef', {storeId: 'http-localhost:8989', projectId: 'local-project', projectApi: 'cloud', branch: 'main'});
-  await h.fixture.whenStable(); await h.component.open();
+  h.fixture.componentRef.setInput('projectRef', {
+    storeId: 'http-localhost:8989',
+    projectId: 'local-project',
+    projectApi: 'cloud',
+    branch: 'main',
+  });
+  await h.fixture.whenStable();
+  await h.component.open();
   expect(h.present).not.toHaveBeenCalled();
   expect(h.api.archive).not.toHaveBeenCalled();
 });

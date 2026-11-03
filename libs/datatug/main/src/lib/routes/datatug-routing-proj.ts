@@ -95,7 +95,14 @@ export const datatugProjectRoutes: Routes = [
   {
     path: 'teams',
     pathMatch: 'full',
-    redirectTo: 'menu',
+    redirectTo: 'settings',
+  },
+  {
+    path: 'settings/teams/access',
+    loadComponent: () =>
+      import('../teams/project-space-access-page.component').then(
+        (m) => m.ProjectSpaceAccessPageComponent,
+      ),
   },
   {
     path: 'menu/teams/access',
@@ -106,9 +113,14 @@ export const datatugProjectRoutes: Routes = [
   },
   {
     path: 'menu',
+    pathMatch: 'full',
+    redirectTo: 'settings',
+  },
+  {
+    path: 'settings',
     loadComponent: () =>
-      import('../teams/project-menu-page.component').then(
-        (m) => m.ProjectMenuPageComponent,
+      import('../project/project-settings-page.component').then(
+        (m) => m.ProjectSettingsPageComponent,
       ),
   },
   {

@@ -1,6 +1,11 @@
 import { Component, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, provideRouter, type Route, type Routes } from '@angular/router';
+import {
+  ActivatedRoute,
+  provideRouter,
+  type Route,
+  type Routes,
+} from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { GITHUB_PROJECT_PAGE_NAMES } from '@datatug/project-address';
 import { vi } from 'vitest';
@@ -75,16 +80,17 @@ describe('datatugProjectRoutes', () => {
   beforeAll(async () => {
     // Compile the real query page as fixture setup. Its cold dependency graph
     // must not consume the route-contract test's five-second assertion budget.
-    ({ QueryPageComponent: queryPageComponent } = await import(
-      '../queries/query/page/query-page.component'
-    ));
+    ({ QueryPageComponent: queryPageComponent } =
+      await import('../queries/query/page/query-page.component'));
   });
 
   it.each([
     ['data-models', 'DataModelsPageComponent'],
     ['data-models/:modelId/versions/:commit', 'DataModelsPageComponent'],
   ])('loads logical model route %s as %s', async (path, expectedName) => {
-    const route = datatugProjectRoutes.find((candidate) => candidate.path === path);
+    const route = datatugProjectRoutes.find(
+      (candidate) => candidate.path === path,
+    );
     expect(route?.loadComponent).toBeTruthy();
     const loaded = await route?.loadComponent?.();
     expect((loaded as { name?: string })?.name).toBe(expectedName);
@@ -110,10 +116,19 @@ describe('datatugProjectRoutes', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([
-          { ...route, loadComponent: () => Promise.resolve(ChallengeRouteProbe) },
+          {
+            ...route,
+            loadComponent: () => Promise.resolve(ChallengeRouteProbe),
+          },
         ]),
-        { provide: GithubProjectBinaryReaderService, useValue: { read: vi.fn() } },
-        { provide: GithubProjectReaderService, useValue: { getQuery: vi.fn() } },
+        {
+          provide: GithubProjectBinaryReaderService,
+          useValue: { read: vi.fn() },
+        },
+        {
+          provide: GithubProjectReaderService,
+          useValue: { getQuery: vi.fn() },
+        },
       ],
     });
     const harness = await RouterTestingHarness.create();
@@ -137,10 +152,19 @@ describe('datatugProjectRoutes', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([
-          { ...route, loadComponent: () => Promise.resolve(UnboundChallengeRouteProbe) },
+          {
+            ...route,
+            loadComponent: () => Promise.resolve(UnboundChallengeRouteProbe),
+          },
         ]),
-        { provide: GithubProjectBinaryReaderService, useValue: { read: vi.fn() } },
-        { provide: GithubProjectReaderService, useValue: { getQuery: vi.fn() } },
+        {
+          provide: GithubProjectBinaryReaderService,
+          useValue: { read: vi.fn() },
+        },
+        {
+          provide: GithubProjectReaderService,
+          useValue: { getQuery: vi.fn() },
+        },
       ],
     });
     const harness = await RouterTestingHarness.create();
@@ -427,31 +451,47 @@ describe('datatugProjectRoutes: the project-wide 404 does not shadow nested page
       return StubComponent;
     };
     const config: Routes = datatugProjectRoutes.flatMap((route) => {
-      if (route.path === '**') return [{ path: '**', loadComponent: stub('**') }];
+      if (route.path === '**')
+        return [{ path: '**', loadComponent: stub('**') }];
       if (route.path === 'env/:environmentId')
-        return [{ path: route.path, children: [{ path: '**', loadComponent: stub('env/:environmentId') }] }];
+        return [
+          {
+            path: route.path,
+            children: [
+              { path: '**', loadComponent: stub('env/:environmentId') },
+            ],
+          },
+        ];
       if (route.redirectTo !== undefined) return [route];
       return [];
     });
     TestBed.configureTestingModule({ providers: [provideRouter(config)] });
     const harness = await RouterTestingHarness.create();
-    await harness.navigateByUrl('env/local/db/chinook-local/table/Album?schema=');
+    await harness.navigateByUrl(
+      'env/local/db/chinook-local/table/Album?schema=',
+    );
     expect(reached).toEqual(['env/:environmentId']);
   });
 
   it('keeps the bare env address redirecting to the environments page', () => {
     const redirect = datatugProjectRoutes.find((route) => route.path === 'env');
-    expect(redirect).toMatchObject({ pathMatch: 'full', redirectTo: 'environments' });
+    expect(redirect).toMatchObject({
+      pathMatch: 'full',
+      redirectTo: 'environments',
+    });
   });
 });
 
 describe('datatugProjectRoutes: redirects', () => {
   it('match their exact address only, so the project-wide 404 cannot answer the redirected remainder', () => {
-    const redirects = datatugProjectRoutes.filter((route) => route.redirectTo !== undefined);
+    const redirects = datatugProjectRoutes.filter(
+      (route) => route.redirectTo !== undefined,
+    );
     expect(redirects.map((route) => route.path)).toEqual(
       expect.arrayContaining(['board', 'card', 'env', 'entity']),
     );
-    for (const route of redirects) expect(route.pathMatch, String(route.path)).toBe('full');
+    for (const route of redirects)
+      expect(route.pathMatch, String(route.path)).toBe('full');
   });
 });
 
@@ -464,7 +504,9 @@ describe('the project page names of the short GitHub address', () => {
       .filter((segment): segment is string => !!segment && segment !== '**');
     expect(firstSegments.length).toBeGreaterThan(10);
     expect(
-      firstSegments.filter((segment) => !GITHUB_PROJECT_PAGE_NAMES.has(segment)),
+      firstSegments.filter(
+        (segment) => !GITHUB_PROJECT_PAGE_NAMES.has(segment),
+      ),
     ).toEqual([]);
     // The hand-off page, routed ahead of the project routes, is a page name too.
     expect(GITHUB_PROJECT_PAGE_NAMES.has('start-chat')).toBe(true);

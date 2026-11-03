@@ -5,7 +5,7 @@ import { By } from '@angular/platform-browser';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { GraphActionsComponent } from '../codegrapher/graph-actions.component';
 import { ProjectGraphService } from '../codegrapher/project-graph.service';
-import { ProjectMenuPageComponent } from '../teams/project-menu-page.component';
+import { ProjectSettingsPageComponent } from './project-settings-page.component';
 import { ProjectTeamsSectionComponent } from '../teams/project-teams-section.component';
 import { LocalProjectActionsComponent } from './local-project-actions.component';
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
@@ -692,28 +692,8 @@ it('does not present a late emptiness result for a different personal project', 
   expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
 });
 
-describe('Project menu graph composition', () => {
-  it.each(['viewer', undefined])(
-    'opens the Project menu page directly without granting lifecycle actions (%s)',
-    async (role) => {
-      const h = await spaceHarness(role ? { role } : undefined);
-      expect(h.menu()).toBeNull();
-      h.fixture.componentRef.setInput('menuLink', true);
-      await h.fixture.whenStable();
-      expect(h.menu()).not.toBeNull();
-      h.menu()?.click();
-      await vi.waitFor(() =>
-        expect(h.router.navigateByUrl).toHaveBeenCalledExactlyOnceWith(
-          '/space/S1/store/firestore/project/p1/menu',
-        ),
-      );
-      expect(h.sheets).toEqual([]);
-      expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
-      expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
-    },
-  );
-
-  it('renders and dispatches the existing graph control on the actual Project menu for a viewer with no archive menu', async () => {
+describe('Project settings page composition', () => {
+  it('shows a viewer the project Settings page with no archive actions and no graph control', async () => {
     const params = convertToParamMap({
       storeId: spaceRef.storeId,
       projectId: spaceRef.projectId,
@@ -730,7 +710,7 @@ describe('Project menu graph composition', () => {
     };
     const assets = { environments: vi.fn(() => of([])) };
     TestBed.configureTestingModule({
-      imports: [ProjectMenuPageComponent],
+      imports: [ProjectSettingsPageComponent],
       providers: [
         provideRouter([]),
         {
@@ -773,45 +753,31 @@ describe('Project menu graph composition', () => {
         },
         provideMockErrorLogger(),
       ],
-    }).overrideComponent(ProjectMenuPageComponent, {
-      // The separately qualified Teams and local controls are outside this graph/menu composition test.
+    }).overrideComponent(ProjectSettingsPageComponent, {
+      // The separately qualified Teams and local controls are outside this settings composition test.
       remove: {
         imports: [ProjectTeamsSectionComponent, LocalProjectActionsComponent],
       },
       add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
     });
     const popup = vi.spyOn(window, 'open').mockReturnValue(null);
-    const fixture = TestBed.createComponent(ProjectMenuPageComponent);
+    const fixture = TestBed.createComponent(ProjectSettingsPageComponent);
     try {
       fixture.detectChanges();
       await fixture.whenStable();
       expect(
         fixture.nativeElement.querySelector('[data-testid="project-actions"]'),
       ).toBeNull();
-      const graph = fixture.debugElement.query(
-        By.directive(GraphActionsComponent),
-      );
-      expect(graph).not.toBeNull();
       expect(
-        (graph.componentInstance as GraphActionsComponent).projectRef(),
-      ).toEqual(spaceRef);
-      const launch = graph.nativeElement.querySelector(
-        'ion-button',
-      ) as HTMLElement & { disabled: boolean };
-      expect(launch.textContent).toContain('Open project graph in CodeGrapher');
-      expect(launch.disabled).toBe(false);
-      launch.click();
-      await vi.waitFor(() =>
-        expect(project).toHaveBeenCalledExactlyOnceWith(
-          spaceRef,
-          expect.any(AbortSignal),
-          undefined,
-        ),
-      );
-      await fixture.whenStable();
-      expect(graph.nativeElement.textContent).toContain(
-        'Could not open the graph',
-      );
+        fixture.nativeElement.querySelector(
+          '[data-testid="project-settings-no-actions"]',
+        )?.textContent,
+      ).toContain("only the project's owner can archive it");
+      // The graph opens from the project header's ⋯ menu now, not from Settings.
+      expect(
+        fixture.debugElement.query(By.directive(GraphActionsComponent)),
+      ).toBeNull();
+      expect(project).not.toHaveBeenCalled();
       expect(projects.setSpaceProjectArchived).not.toHaveBeenCalled();
       expect(projects.deleteCloudProject).not.toHaveBeenCalled();
       expect(assets.environments).not.toHaveBeenCalled();

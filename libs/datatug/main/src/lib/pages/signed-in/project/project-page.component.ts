@@ -28,7 +28,6 @@ import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IRecord } from '@sneat/data';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
-  ActionSheetController,
   IonBackButton,
   IonBadge,
   IonButton,
@@ -94,7 +93,6 @@ import {
   SpaceProjectDatabasesComponent,
 } from './space-project-databases.component';
 import { ProjectIntroPanelComponent } from './intro-panel/project-intro-panel.component';
-import { ProjectShareActionComponent } from '../../../sharing/project-share-action.component';
 import {
   QueriesService,
   isGithubReadOnlyProject,
@@ -118,7 +116,7 @@ import { ListCardComponent } from '../../../components/list-card/list-card.compo
 import { matchesListFilter } from '../../../components/list-card/list-filter';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { CloudProjectActionsComponent } from '../../../project/cloud-project-actions.component';
-import { ProjectMenuAction } from '../../../project/project-menu-action';
+import { ProjectHeaderMenuComponent } from '../../../project/project-header-menu.component';
 import { ProjectQuickSearchBoxComponent } from '../../../quick-search/project-quick-search-box.component';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { GitHubReauthorizationBannerComponent } from '../../../project/new-project/github-reauthorization-banner.component';
@@ -157,6 +155,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     LocalProjectActionsComponent,
     GraphActionsComponent,
     CloudProjectActionsComponent,
+    ProjectHeaderMenuComponent,
     SharedEvidenceLinkComponent,
     SourceEntriesComponent,
     ProjectChallengesComponent,
@@ -171,7 +170,6 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     DemoDbConnectionsComponent,
     SpaceProjectDatabasesComponent,
     ProjectIntroPanelComponent,
-    ProjectShareActionComponent,
     ProjectQueriesPreviewComponent,
     ProjectDatabaseServersPreviewComponent,
     NoticeCardComponent,
@@ -321,31 +319,8 @@ export class ProjectPageComponent
   protected readonly projectAccess = computed(
     () => this.project()?.brief?.access,
   );
-  private readonly graphActions = viewChild(GraphActionsComponent);
-  private readonly localActions = viewChild(LocalProjectActionsComponent);
-  private readonly cloudActions = viewChild(CloudProjectActionsComponent);
-  private readonly actionSheets = inject(ActionSheetController);
-  /** Added to whichever ⋯ menu the project gets. */
-  protected readonly menuActions = computed(
-    (): readonly ProjectMenuAction[] => [
-      {
-        text: 'Open project graph in CodeGrapher',
-        handler: () => void this.graphActions()?.open(),
-      },
-    ],
-  );
-  protected readonly projectMenuShown = computed(
-    () =>
-      !!this.localActions()?.available() ||
-      !!this.cloudActions()?.showActions(),
-  );
-  protected async openMoreActions(): Promise<void> {
-    const sheet = await this.actionSheets.create({
-      header: this.projectTitle(),
-      buttons: [...this.menuActions(), { text: 'Cancel', role: 'cancel' }],
-    });
-    await sheet.present();
-  }
+  /** The ⋯ menu's Open graph item opens it here, where its follow-up content (download, publish) shows. */
+  protected readonly graphActions = viewChild(GraphActionsComponent);
   /** The overview Quick Search text; cleared when the project changes. */
   readonly quickSearchQuery = signal('');
 
