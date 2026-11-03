@@ -36,7 +36,7 @@ function setup() {
     return id;
   });
   vi.spyOn(win, 'clearTimeout').mockImplementation((id) => {
-    deadlines.delete(id!);
+    if (id !== undefined) deadlines.delete(id);
   });
   const status = vi.fn();
   const shell = new ImproveItFrameShell(
@@ -55,14 +55,17 @@ function setup() {
   const trigger = doc.createElement('button');
   doc.body.append(trigger, shell.host);
   trigger.focus();
-  const dialog = roots[0].querySelector('dialog')!;
-  const frame = () => roots[0].querySelector('iframe')!;
+  const dialog = roots[0].querySelector('dialog');
+  if (!dialog) throw new Error('Feedback fixture dialog is missing');
+  const frame = () => roots[0].querySelector('iframe');
   const begin = () => {
     trigger.focus();
     shell.open();
     const selected = frame();
+    if (!selected?.contentWindow)
+      throw new Error('Feedback fixture frame window is missing');
     const send = vi
-      .spyOn(selected.contentWindow!, 'postMessage')
+      .spyOn(selected.contentWindow, 'postMessage')
       .mockImplementation(() => undefined);
     return { selected, send, source: selected.contentWindow };
   };
@@ -78,8 +81,10 @@ function setup() {
     });
     win.dispatchEvent(event as unknown as Event);
   };
-  const load = (selected = frame()) =>
+  const load = (selected = frame()) => {
+    if (!selected) throw new Error('Feedback fixture frame is missing');
     selected.dispatchEvent(new browser.Event('load') as unknown as Event);
+  };
   const f = {
     browser,
     doc,
@@ -228,7 +233,7 @@ it.each([false, true])(
     f.shell.close();
     f.shell.open();
     if (extraReady) f.receive({ type: 'improveit:ready' });
-    expect(f.frame().contentWindow).toBe(source);
+    expect(f.frame()?.contentWindow).toBe(source);
     f.load();
     expect(f.frame()).toBeNull();
     expect(f.dialog.open).toBe(false);
