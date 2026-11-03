@@ -60,8 +60,14 @@ export class DatatugStoreService {
     return this.localProjects.registry(storeId).pipe(
       map((registry) => [...registry.projects]),
       catchError((error) => {
-        // Older agents can still browse; only an explicitly missing endpoint takes this fallback.
-        if (error?.status !== 404 && error?.status !== 501)
+        // The owner registry can refuse an otherwise valid paired viewer. The
+        // same agent still authorizes its ordinary active-project projection.
+        // Missing registry endpoints retain the existing older-agent path.
+        if (
+          error?.status !== 403 &&
+          error?.status !== 404 &&
+          error?.status !== 501
+        )
           return throwError(() => error);
         return this.http.get<IProjectBase[]>(
           buildAgentUrl(storeId, '/projects/projects_summary'),
