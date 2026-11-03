@@ -778,7 +778,7 @@ describe('Project menu graph composition', () => {
       remove: {
         imports: [ProjectTeamsSectionComponent, LocalProjectActionsComponent],
       },
-      set: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
     });
     const popup = vi.spyOn(window, 'open').mockReturnValue(null);
     const fixture = TestBed.createComponent(ProjectMenuPageComponent);
