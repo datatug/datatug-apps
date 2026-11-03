@@ -24,7 +24,7 @@ test('QueryDock mobile: actual inline/popup renderer, retained edits, offline re
     held = true;
     await gate;
     try {
-      await route.continue();
+      await route.fallback();
     } catch {
       /* A cancelled worker has already aborted this request. */
     }
