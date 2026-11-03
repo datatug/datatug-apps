@@ -1,4 +1,4 @@
-/** Controlled connection baseline, not production or exact-object UI proof.
+/** Controlled connection and exact-table journeys, not production proof.
  * Real browser Google-emulator sign-in, product consent, published CLI/default
  * OS keyring, Core policy and native SQLite. No auth or API response injection.
  */
@@ -1093,8 +1093,13 @@ async function assertHelperWaitControls() {
   ).toBe('probe-failed');
 }
 
-function staticBootstrapBudget(onDeny?: (reason: BootstrapDenial) => void) {
-  let remaining = 8;
+function staticBootstrapBudget(
+  onDeny?: (reason: BootstrapDenial) => void,
+  signIns: 2 | 4 = 2,
+) {
+  // Allow up to four static requests per fresh sign-in: api.js and gapi.iframes
+  // in both the real client resolver and the owned emulator helper.
+  let remaining = signIns * 2 * 2;
   const deny = (reason: BootstrapDenial) => {
     onDeny?.(reason);
     return false;
@@ -1230,6 +1235,20 @@ function assertStaticBootstrapControls() {
   for (let i = 0; i < 8; i++)
     expect(capped(script, 'GET', 'script', {})).toBe(true);
   expect(capped(script, 'GET', 'script', {})).toBe(false);
+  // Reviewer: initial step-up, legacy short, exact revoke, exact expiry.
+  // Owner/member keep their existing eight-request allowance above.
+  const reviewerReasons: BootstrapDenial[] = [];
+  const reviewer = staticBootstrapBudget(
+    (reason) => reviewerReasons.push(reason),
+    4,
+  );
+  for (let i = 0; i < 8; i++) {
+    expect(reviewer(script, 'GET', 'script', {})).toBe(true);
+    expect(reviewer(module, 'GET', 'script', {})).toBe(true);
+  }
+  expect(reviewer(script, 'GET', 'script', {})).toBe(false);
+  expect(reviewer(module, 'GET', 'script', {})).toBe(false);
+  expect(reviewerReasons).toEqual(['budget', 'budget']);
   const reasons: BootstrapDenial[] = [];
   const diagnosed = staticBootstrapBudget((reason) => reasons.push(reason));
   expect(diagnosed(`${script}?token=pd1_sentinel`, 'GET', 'script', {})).toBe(
@@ -1664,7 +1683,7 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       { mode: 0o600 },
     );
   };
-  const context = async () => {
+  const context = async (signIns: 2 | 4 = 2) => {
     const value = await browser.newContext();
     contexts.push(value);
     countLifecycle('contexts');
@@ -1674,8 +1693,9 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       page.on('close', () => countLifecycle('pageCloses'));
       page.on('crash', () => countLifecycle('pageCrashes'));
     });
-    const bootstrap = staticBootstrapBudget((reason) =>
-      denials.set(reason, (denials.get(reason) ?? 0) + 1),
+    const bootstrap = staticBootstrapBudget(
+      (reason) => denials.set(reason, (denials.get(reason) ?? 0) + 1),
+      signIns,
     );
     // Passive metadata only. No response bodies, console values or handlers
     // for auth state, relay messages or dialogs are installed.
@@ -1960,7 +1980,7 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
     });
 
     // A new browser context and real Google login supply fresh owner step-up.
-    const reviewer = await (await context()).newPage();
+    const reviewer = await (await context(4)).newPage();
     await googleSignIn(
       reviewer,
       'access-owner@example.test',
@@ -2097,399 +2117,523 @@ test('request, refuse, re-request, approve, native read, revoke, real expiry and
       ),
     });
 
-    // A separate owned file uses an ordinary short server-side policy cap.
-    // Neither the browser nor the fixture advances time or forces expiry.
-    const expiryInfo = await request.get('/access-expiry-fixture-info');
-    expect(expiryInfo.ok()).toBe(true);
-    const short: {
-      spaceID: string;
-      projectId: string;
-      connectionId: string;
-      maxReadSeconds: number;
-    } = await expiryInfo.json();
-    expect(Object.keys(short).sort()).toEqual([
-      'connectionId',
-      'maxReadSeconds',
-      'projectId',
-      'spaceID',
-    ]);
-    for (const value of [short.spaceID, short.projectId, short.connectionId])
-      expect(value).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
-    expect(short.maxReadSeconds).toBe(20);
-    expect(short.connectionId).not.toBe(scope.connectionId);
-    const shortRef = { storeId: 'firestore', ...short };
-    const shortNew = `${projectUrl(shortRef, ['access', 'new'])}?connectionId=${short.connectionId}`;
-    const previewArgs = [
-      'db',
-      'preview',
-      '--space',
-      short.spaceID,
-      '--project',
-      short.projectId,
-      '--connection',
-      short.connectionId,
-      '--namespace',
-      'main',
-      '--table',
-      'Customers',
-      '--max-rows',
-      '1',
-      '--max-bytes',
-      '512',
-      '--base-url',
-      'http://127.0.0.1:19001/v0/',
-      ...productArgs,
-    ];
-    const deniedPreview = async (args = previewArgs) => {
-      const result = await cli(args).done;
-      expect({
-        exit: result.exit,
-        bytes: Buffer.byteLength(result.stdout),
-      }).toEqual({ exit: 5, bytes: 0 });
-      return { exit: result.exit, bytes: Buffer.byteLength(result.stdout) };
-    };
-    record('short-native-preview-before-approval', await deniedPreview());
-    const shortProtection = member.waitForResponse(
-      (r) =>
-        r.request().method() === 'GET' &&
-        new URL(r.url()).origin === apiOrigin &&
-        new URL(r.url()).pathname === '/v0/datatug/access/protection' &&
-        new URL(r.url()).searchParams.size === 3 &&
-        new URL(r.url()).searchParams.get('spaceID') === short.spaceID &&
-        new URL(r.url()).searchParams.get('projectId') === short.projectId &&
-        new URL(r.url()).searchParams.get('connectionId') ===
-          short.connectionId,
-    );
-    await member.goto(shortNew);
-    const shortSettings = await shortProtection;
-    expect(shortSettings.ok()).toBe(true);
-    await expect(
-      member.locator('ion-textarea[label="Why do you need access?"] textarea'),
-    ).toBeVisible();
-    const shortSettingsBody = await providerRead<AccessProtectionRead>(
-      'short-protection',
-      member,
-      shortSettings,
-      'protection',
-      'protection',
-      short,
-      'GET',
-    );
-    expect(shortSettingsBody).toMatchObject({
-      catalogConnectionId: short.connectionId,
-      maxReadSeconds: 20,
-      durationChoicesSeconds: [5, 15, 20],
-      protection: { readPosture: 'none' },
-      objectScopes: [
-        {
-          connection: expect.any(String),
-          objects: [{ namespace: 'main', name: 'Customers' }],
-          requires: ['objects.exact'],
+    // Retain the original ReadNone/Customers journey, then reuse the SAME
+    // browser request/decision and normal CLI path for standing A plus extra B.
+    // Both fixtures retain their ordinary 20-second cap and actual wall clock.
+    for (const cohort of [
+      {
+        metadata: '/access-expiry-fixture-info',
+        table: 'Customers',
+        exact: false,
+      },
+      { metadata: '/access-exact-fixture-info', table: 'Other', exact: true },
+    ]) {
+      // A separate owned file uses an ordinary short server-side policy cap.
+      // Neither the browser nor the fixture advances time or forces expiry.
+      const expiryInfo = await request.get(cohort.metadata);
+      expect(expiryInfo.ok()).toBe(true);
+      const short: {
+        spaceID: string;
+        projectId: string;
+        connectionId: string;
+        maxReadSeconds: number;
+      } = await expiryInfo.json();
+      expect(Object.keys(short).sort()).toEqual([
+        'connectionId',
+        'maxReadSeconds',
+        'projectId',
+        'spaceID',
+      ]);
+      for (const value of [short.spaceID, short.projectId, short.connectionId])
+        expect(value).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+      expect(short.maxReadSeconds).toBe(20);
+      expect(short.connectionId).not.toBe(scope.connectionId);
+      if (cohort.exact) expect(short.connectionId).toBe('controlled-exact');
+      const tableLabel = `Only "main"."${cohort.table}"`;
+      const cohortRecord = (stage: string, facts: object = {}) =>
+        record(cohort.exact ? `exact-${stage}` : stage, facts);
+      const shortRef = { storeId: 'firestore', ...short };
+      const shortNew = `${projectUrl(shortRef, ['access', 'new'])}?connectionId=${short.connectionId}`;
+      const previewArgs = [
+        'db',
+        'preview',
+        '--space',
+        short.spaceID,
+        '--project',
+        short.projectId,
+        '--connection',
+        short.connectionId,
+        '--namespace',
+        'main',
+        '--table',
+        cohort.table,
+        '--max-rows',
+        '1',
+        '--max-bytes',
+        '512',
+        '--base-url',
+        'http://127.0.0.1:19001/v0/',
+        ...productArgs,
+      ];
+      const deniedPreview = async (args = previewArgs) => {
+        const result = await cli(args).done;
+        expect({
+          exit: result.exit,
+          bytes: Buffer.byteLength(result.stdout),
+        }).toEqual({ exit: 5, bytes: 0 });
+        return { exit: result.exit, bytes: Buffer.byteLength(result.stdout) };
+      };
+      const baselineArgs = previewArgs.map((value, index) =>
+        previewArgs[index - 1] === '--table' ? 'Customers' : value,
+      );
+      const standingPreview = async (stage: string) => {
+        if (!cohort.exact) return;
+        for (const agent of [false, true]) {
+          const result = await cli(
+            agent ? [...baselineArgs, '--agent'] : baselineArgs,
+          ).done;
+          expect(result.exit).toBe(0);
+          const payload = JSON.parse(result.stdout);
+          expect(payload).toMatchObject({
+            columns: ['id', 'name', 'missing', 'data'],
+            preview: { returnedRows: 1, hasMore: true, complete: false },
+          });
+          // Keep the actual 64-bit token exact; JSON.parse would round this ID.
+          expect(result.stdout).toContain('9007199254740993');
+          expect(payload.rows).toHaveLength(1);
+          expect(payload.rows[0].slice(1)).toEqual([
+            'Ada',
+            null,
+            { base64: 'AP8=' },
+          ]);
+        }
+        cohortRecord(`standing-A-${stage}`, { user: true, agent: true });
+      };
+      await standingPreview('before-any-grant');
+      cohortRecord(
+        'short-native-preview-before-approval',
+        await deniedPreview(),
+      );
+      if (cohort.exact) await deniedPreview([...previewArgs, '--agent']);
+      const shortProtection = member.waitForResponse(
+        (r) =>
+          r.request().method() === 'GET' &&
+          new URL(r.url()).origin === apiOrigin &&
+          new URL(r.url()).pathname === '/v0/datatug/access/protection' &&
+          new URL(r.url()).searchParams.size === 3 &&
+          new URL(r.url()).searchParams.get('spaceID') === short.spaceID &&
+          new URL(r.url()).searchParams.get('projectId') === short.projectId &&
+          new URL(r.url()).searchParams.get('connectionId') ===
+            short.connectionId,
+      );
+      await member.goto(shortNew);
+      const shortSettings = await shortProtection;
+      expect(shortSettings.ok()).toBe(true);
+      await expect(
+        member.locator(
+          'ion-textarea[label="Why do you need access?"] textarea',
+        ),
+      ).toBeVisible();
+      const shortSettingsBody = await providerRead<AccessProtectionRead>(
+        'short-protection',
+        member,
+        shortSettings,
+        'protection',
+        'protection',
+        short,
+        'GET',
+      );
+      expect(shortSettingsBody).toMatchObject({
+        catalogConnectionId: short.connectionId,
+        maxReadSeconds: 20,
+        durationChoicesSeconds: [5, 15, 20],
+        protection: { readPosture: cohort.exact ? 'exact-v1' : 'none' },
+        objectScopes: [
+          {
+            connection: expect.any(String),
+            objects: [{ namespace: 'main', name: cohort.table }],
+            requires: ['objects.exact'],
+          },
+        ],
+      });
+      const shortScope = shortSettingsBody.objectScopes?.[0];
+      expect(shortScope).toEqual({
+        connection: shortSettingsBody.connection.id,
+        objects: [{ namespace: 'main', name: cohort.table }],
+        requires: ['objects.exact'],
+      });
+      await member
+        .locator('ion-textarea[label="Why do you need access?"] textarea')
+        .fill('Inspect the owned short-expiry sample');
+      await select(member, 'Access duration', '20 seconds');
+      await select(member, 'Access scope', tableLabel);
+      const firstShortRequest = member.waitForResponse(
+        (r) =>
+          r.url() === `${apiOrigin}/v0/datatug/access/requests` &&
+          r.request().method() === 'POST',
+      );
+      await member
+        .getByRole('button', { name: 'Submit request', exact: true })
+        .click();
+      const firstShortResponse = await firstShortRequest;
+      expect(firstShortResponse.ok()).toBe(true);
+      const firstShortAddress = await grantAddress(member, short);
+      const firstShortSubmitted = firstShortResponse.request().postDataJSON();
+      expect(firstShortSubmitted).toEqual({
+        spaceID: short.spaceID,
+        projectId: short.projectId,
+        request: {
+          permissions: ['data.read'],
+          scope: shortScope,
+          reason: 'Inspect the owned short-expiry sample',
+          expiresAt: expect.any(String),
         },
-      ],
-    });
-    const shortScope = shortSettingsBody.objectScopes?.[0];
-    expect(shortScope).toEqual({
-      connection: shortSettingsBody.connection.id,
-      objects: [{ namespace: 'main', name: 'Customers' }],
-      requires: ['objects.exact'],
-    });
-    await member
-      .locator('ion-textarea[label="Why do you need access?"] textarea')
-      .fill('Inspect the owned short-expiry sample');
-    await select(member, 'Access duration', '20 seconds');
-    await select(member, 'Access scope', 'Only "main"."Customers"');
-    const firstShortRequest = member.waitForResponse(
-      (r) =>
-        r.url() === `${apiOrigin}/v0/datatug/access/requests` &&
-        r.request().method() === 'POST',
-    );
-    await member
-      .getByRole('button', { name: 'Submit request', exact: true })
-      .click();
-    const firstShortResponse = await firstShortRequest;
-    expect(firstShortResponse.ok()).toBe(true);
-    const firstShortAddress = await grantAddress(member, short);
-    const firstShortSubmitted = firstShortResponse.request().postDataJSON();
-    expect(firstShortSubmitted).toEqual({
-      spaceID: short.spaceID,
-      projectId: short.projectId,
-      request: {
-        permissions: ['data.read'],
-        scope: shortScope,
-        reason: 'Inspect the owned short-expiry sample',
-        expiresAt: expect.any(String),
-      },
-    });
-    const firstShortView = grantFromList(
-      await providerRead<AccessGrantListRead>(
-        'short-request',
-        member,
-        firstShortResponse,
-        'requests',
-        'requests',
-        short,
-      ),
-      firstShortAddress.id,
-    );
-    const firstShortGrant = firstShortView.grant;
-    expect(firstShortView.effectiveState).toBe('requested');
-    expect(firstShortGrant).toMatchObject({
-      id: firstShortAddress.id,
-      state: 'requested',
-      subject: { id: 'protected_project_member' },
-      requestedBy: { id: 'protected_project_member' },
-      permissions: firstShortSubmitted.request.permissions,
-      scope: firstShortSubmitted.request.scope,
-      reason: firstShortSubmitted.request.reason,
-    });
-    expect(
-      Number.isFinite(Date.parse(firstShortSubmitted.request.expiresAt)),
-    ).toBe(true);
-    expect(Date.parse(firstShortGrant.expiresAt)).toBe(
-      Date.parse(firstShortSubmitted.request.expiresAt),
-    );
-    const firstShortOriginal = {
-      id: firstShortGrant.id,
-      subject: firstShortGrant.subject,
-      requestedBy: firstShortGrant.requestedBy,
-      permissions: firstShortGrant.permissions,
-      scope: firstShortGrant.scope,
-      reason: firstShortGrant.reason,
-      expiresAt: firstShortGrant.expiresAt,
-    };
-    expect(firstShortGrant.id).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
-    expect(firstShortGrant.scope).toEqual({
-      connection: shortSettingsBody.connection.id,
-      objects: [{ namespace: 'main', name: 'Customers' }],
-      requires: ['objects.exact'],
-    });
-    await expect(
-      activeAccessPage(member).getByTestId('access-request-state'),
-    ).toHaveText('requested');
-    const firstShortDetail = firstShortAddress.durable;
-    await reviewer.goto(firstShortDetail);
-    await expect(
-      activeAccessPage(reviewer).getByTestId('access-request-scope'),
-    ).toHaveText('Only "main"."Customers"');
-    await reviewer
-      .locator('ion-textarea[label="Decision note (one line)"] textarea')
-      .fill('Please explain the narrower investigation');
-    const refusalPath = `grants/${firstShortGrant.id}/refuse`;
-    const refusal = reviewer.waitForResponse(
-      (r) =>
-        r.request().method() === 'POST' &&
-        r.url() === `${apiOrigin}/v0/datatug/access/${refusalPath}`,
-    );
-    await reviewer.getByRole('button', { name: 'Refuse', exact: true }).click();
-    const refusalResponse = await refusal;
-    expect(refusalResponse.ok()).toBe(true);
-    await expect(
-      activeAccessPage(reviewer).getByTestId('access-request-state'),
-    ).toHaveText('refused');
-    await expect(reviewer).toHaveURL(`${appOrigin}${firstShortDetail}`);
-    const refusedView = grantFromList(
-      await providerRead<AccessGrantListRead>(
-        'refuse',
-        reviewer,
-        refusalResponse,
-        refusalPath,
-        'requests',
-        short,
-      ),
-      firstShortGrant.id,
-    );
-    expect(refusedView.effectiveState).toBe('refused');
-    expect(refusedView.grant).toMatchObject({
-      ...firstShortOriginal,
-      state: 'refused',
-      expiresAt: firstShortGrant.expiresAt,
-      decision: {
-        note: 'Please explain the narrower investigation',
-        by: { id: 'protected_project_owner' },
-      },
-    });
-    await expect(
-      activeAccessPage(member).getByTestId('access-request-state'),
-    ).toHaveText('refused', { timeout: 15_000 });
-    await expect(
-      member.getByText('Please explain the narrower investigation', {
-        exact: true,
-      }),
-    ).toBeVisible();
-    record('member-observed-refusal-and-note-without-reload');
-    await deniedPreview();
-    // Router navigation is exposed as a native link by Ionic.
-    const requestAgainHref = `${shortNew}&priorGrant=${firstShortGrant.id}`;
-    const requestAgain = member.getByRole('link', {
-      name: 'Request again',
-      exact: true,
-    });
-    await expect(requestAgain).toHaveAttribute('href', requestAgainHref);
-    await requestAgain.click();
-    await expect(member).toHaveURL(`${appOrigin}${requestAgainHref}`);
-    await member
-      .locator('ion-textarea[label="Why do you need access?"] textarea')
-      .fill('Inspect only the bounded owned sample');
-    await select(member, 'Access duration', '20 seconds');
-    // Renew the normal owner login before creating the short-lived request.
-    await signOut(reviewer);
-    await googleSignIn(
-      reviewer,
-      'access-owner@example.test',
-      'protected_project_owner',
-      (phase) => record(`expiry-reviewer-${phase}`),
-      (snapshot) => signIns.push({ attempt: 'expiry-reviewer', ...snapshot }),
-    );
-    const secondShortRequest = member.waitForResponse(
-      (r) =>
-        r.url() === `${apiOrigin}/v0/datatug/access/requests` &&
-        r.request().method() === 'POST',
-    );
-    await member
-      .getByRole('button', { name: 'Submit request', exact: true })
-      .click();
-    const secondShortResponse = await secondShortRequest;
-    expect(secondShortResponse.ok()).toBe(true);
-    const secondShortAddress = await grantAddress(member, short);
-    const secondShortSubmitted = secondShortResponse.request().postDataJSON();
-    expect(secondShortSubmitted).toMatchObject({
-      request: { priorGrant: firstShortGrant.id },
-    });
-    expect(secondShortSubmitted).toEqual({
-      spaceID: short.spaceID,
-      projectId: short.projectId,
-      request: {
-        permissions: ['data.read'],
-        scope: shortScope,
-        reason: 'Inspect only the bounded owned sample',
-        expiresAt: expect.any(String),
-        priorGrant: firstShortGrant.id,
-      },
-    });
-    const secondShortView = grantFromList(
-      await providerRead<AccessGrantListRead>(
-        'short-rerequest',
-        member,
-        secondShortResponse,
-        'requests',
-        'requests',
-        short,
-      ),
-      secondShortAddress.id,
-    );
-    const secondShortGrant = secondShortView.grant;
-    expect(secondShortView.effectiveState).toBe('requested');
-    expect(secondShortGrant).toMatchObject({
-      id: secondShortAddress.id,
-      state: 'requested',
-      subject: { id: 'protected_project_member' },
-      requestedBy: { id: 'protected_project_member' },
-      permissions: secondShortSubmitted.request.permissions,
-      scope: secondShortSubmitted.request.scope,
-      reason: secondShortSubmitted.request.reason,
-    });
-    expect(
-      Number.isFinite(Date.parse(secondShortSubmitted.request.expiresAt)),
-    ).toBe(true);
-    expect(Date.parse(secondShortGrant.expiresAt)).toBe(
-      Date.parse(secondShortSubmitted.request.expiresAt),
-    );
-    const secondShortOriginal = {
-      id: secondShortGrant.id,
-      subject: secondShortGrant.subject,
-      requestedBy: secondShortGrant.requestedBy,
-      permissions: secondShortGrant.permissions,
-      scope: secondShortGrant.scope,
-      reason: secondShortGrant.reason,
-      expiresAt: secondShortGrant.expiresAt,
-    };
-    expect(secondShortGrant.id).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
-    expect(secondShortGrant.id).not.toBe(firstShortGrant.id);
-    expect(secondShortGrant.scope).toEqual(firstShortGrant.scope);
-    expect(Date.parse(secondShortGrant.expiresAt)).toBeGreaterThan(
-      Date.parse(firstShortGrant.expiresAt),
-    );
-    const secondShortDetail = secondShortAddress.durable;
-    await expect(
-      activeAccessPage(member).getByTestId('access-request-state'),
-    ).toHaveText('requested');
-    await reviewer.goto(secondShortDetail);
-    await expect(
-      activeAccessPage(reviewer).getByTestId('access-request-scope'),
-    ).toHaveText('Only "main"."Customers"');
-    const shortApprovalPath = `grants/${secondShortGrant.id}/approve`;
-    const shortApproval = reviewer.waitForResponse(
-      (r) =>
-        r.request().method() === 'POST' &&
-        r.url() === `${apiOrigin}/v0/datatug/access/${shortApprovalPath}`,
-    );
-    await reviewer
-      .getByRole('button', { name: 'Approve read access', exact: true })
-      .click();
-    const shortApprovalResponse = await shortApproval;
-    expect(shortApprovalResponse.ok()).toBe(true);
-    await expect(
-      activeAccessPage(reviewer).getByTestId('access-request-state'),
-    ).toHaveText('approved');
-    await expect(reviewer).toHaveURL(`${appOrigin}${secondShortDetail}`);
-    const shortApprovedView = grantFromList(
-      await providerRead<AccessGrantListRead>(
-        'short-approve',
-        reviewer,
-        shortApprovalResponse,
-        shortApprovalPath,
-        'requests',
-        short,
-      ),
-      secondShortGrant.id,
-    );
-    expect(shortApprovedView.effectiveState).toBe('approved');
-    expect(shortApprovedView.grant).toMatchObject({
-      ...secondShortOriginal,
-      state: 'approved',
-      decision: { by: { id: 'protected_project_owner' } },
-    });
-    expect(shortApprovedView.grant.expiresAt).toBe(secondShortGrant.expiresAt);
-    const nativePreview = await cli(previewArgs).done;
-    expect(nativePreview.exit).toBe(0);
-    expect(JSON.parse(nativePreview.stdout)).toMatchObject({
-      columns: ['id', 'name'],
-      rows: [['one', 'Ada']],
-      preview: { returnedRows: 1, hasMore: false, complete: true },
-    });
-    expect(Date.now()).toBeLessThan(Date.parse(secondShortGrant.expiresAt));
-    record('short-approved-native-preview', {
-      originalExpiresAt: secondShortGrant.expiresAt,
-    });
-    record(
-      'agent-does-not-inherit-live-human-grant',
-      await deniedPreview([...previewArgs, '--agent']),
-    );
-    const unlistedTableArgs = previewArgs.map((value, index) =>
-      previewArgs[index - 1] === '--table' ? 'source_identity' : value,
-    );
-    record(
-      'unlisted-table-denied-during-exact-grant',
-      await deniedPreview(unlistedTableArgs),
-    );
-    await expect(
-      activeAccessPage(member).getByTestId('access-request-state'),
-    ).toHaveText('approved', { timeout: 15_000 });
-    await expect(
-      activeAccessPage(member).getByTestId('access-request-state'),
-    ).toHaveText('expired', { timeout: 25_000 });
-    expect(Date.now()).toBeGreaterThanOrEqual(
-      Date.parse(secondShortGrant.expiresAt),
-    );
-    expect(
-      (await cli(['auth', 'product', 'status', ...productArgs]).done).exit,
-    ).toBe(0);
-    record('short-native-preview-after-real-expiry', await deniedPreview());
-    await expect(
-      activeAccessPage(reviewer).getByTestId('access-request-state'),
-    ).toHaveText('expired', { timeout: 15_000 });
-    record('both-browsers-observed-real-expiry-without-reload');
+      });
+      const firstShortView = grantFromList(
+        await providerRead<AccessGrantListRead>(
+          'short-request',
+          member,
+          firstShortResponse,
+          'requests',
+          'requests',
+          short,
+        ),
+        firstShortAddress.id,
+      );
+      const firstShortGrant = firstShortView.grant;
+      expect(firstShortView.effectiveState).toBe('requested');
+      expect(firstShortGrant).toMatchObject({
+        id: firstShortAddress.id,
+        state: 'requested',
+        subject: { id: 'protected_project_member' },
+        requestedBy: { id: 'protected_project_member' },
+        permissions: firstShortSubmitted.request.permissions,
+        scope: firstShortSubmitted.request.scope,
+        reason: firstShortSubmitted.request.reason,
+      });
+      expect(
+        Number.isFinite(Date.parse(firstShortSubmitted.request.expiresAt)),
+      ).toBe(true);
+      expect(Date.parse(firstShortGrant.expiresAt)).toBe(
+        Date.parse(firstShortSubmitted.request.expiresAt),
+      );
+      const firstShortOriginal = {
+        id: firstShortGrant.id,
+        subject: firstShortGrant.subject,
+        requestedBy: firstShortGrant.requestedBy,
+        permissions: firstShortGrant.permissions,
+        scope: firstShortGrant.scope,
+        reason: firstShortGrant.reason,
+        expiresAt: firstShortGrant.expiresAt,
+      };
+      expect(firstShortGrant.id).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+      expect(firstShortGrant.scope).toEqual({
+        connection: shortSettingsBody.connection.id,
+        objects: [{ namespace: 'main', name: cohort.table }],
+        requires: ['objects.exact'],
+      });
+      await expect(
+        activeAccessPage(member).getByTestId('access-request-state'),
+      ).toHaveText('requested');
+      const firstShortDetail = firstShortAddress.durable;
+      await reviewer.goto(firstShortDetail);
+      await expect(
+        activeAccessPage(reviewer).getByTestId('access-request-scope'),
+      ).toHaveText(tableLabel);
+      await reviewer
+        .locator('ion-textarea[label="Decision note (one line)"] textarea')
+        .fill('Please explain the narrower investigation');
+      const refusalPath = `grants/${firstShortGrant.id}/refuse`;
+      const refusal = reviewer.waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          r.url() === `${apiOrigin}/v0/datatug/access/${refusalPath}`,
+      );
+      await reviewer
+        .getByRole('button', { name: 'Refuse', exact: true })
+        .click();
+      const refusalResponse = await refusal;
+      expect(refusalResponse.ok()).toBe(true);
+      await expect(
+        activeAccessPage(reviewer).getByTestId('access-request-state'),
+      ).toHaveText('refused');
+      await expect(reviewer).toHaveURL(`${appOrigin}${firstShortDetail}`);
+      const refusedView = grantFromList(
+        await providerRead<AccessGrantListRead>(
+          'refuse',
+          reviewer,
+          refusalResponse,
+          refusalPath,
+          'requests',
+          short,
+        ),
+        firstShortGrant.id,
+      );
+      expect(refusedView.effectiveState).toBe('refused');
+      expect(refusedView.grant).toMatchObject({
+        ...firstShortOriginal,
+        state: 'refused',
+        expiresAt: firstShortGrant.expiresAt,
+        decision: {
+          note: 'Please explain the narrower investigation',
+          by: { id: 'protected_project_owner' },
+        },
+      });
+      await expect(
+        activeAccessPage(member).getByTestId('access-request-state'),
+      ).toHaveText('refused', { timeout: 15_000 });
+      await expect(
+        member.getByText('Please explain the narrower investigation', {
+          exact: true,
+        }),
+      ).toBeVisible();
+      cohortRecord('member-observed-refusal-and-note-without-reload');
+      await deniedPreview();
+      await standingPreview('after-refusal');
+      let priorShortGrant = firstShortGrant;
+      const dispositions: readonly ('revoke' | 'expire')[] = cohort.exact
+        ? ['revoke', 'expire']
+        : ['expire'];
+      for (const disposition of dispositions) {
+        // Router navigation is exposed as a native link by Ionic.
+        const requestAgainHref = `${shortNew}&priorGrant=${priorShortGrant.id}`;
+        const requestAgain = member.getByRole('link', {
+          name: 'Request again',
+          exact: true,
+        });
+        await expect(requestAgain).toHaveAttribute('href', requestAgainHref);
+        await requestAgain.click();
+        await expect(member).toHaveURL(`${appOrigin}${requestAgainHref}`);
+        await member
+          .locator('ion-textarea[label="Why do you need access?"] textarea')
+          .fill('Inspect only the bounded owned sample');
+        await select(member, 'Access duration', '20 seconds');
+        // Renew the normal owner login before creating the short-lived request.
+        await signOut(reviewer);
+        await googleSignIn(
+          reviewer,
+          'access-owner@example.test',
+          'protected_project_owner',
+          (phase) => cohortRecord(`expiry-reviewer-${phase}`),
+          (snapshot) =>
+            signIns.push({ attempt: 'expiry-reviewer', ...snapshot }),
+        );
+        const secondShortRequest = member.waitForResponse(
+          (r) =>
+            r.url() === `${apiOrigin}/v0/datatug/access/requests` &&
+            r.request().method() === 'POST',
+        );
+        await member
+          .getByRole('button', { name: 'Submit request', exact: true })
+          .click();
+        const secondShortResponse = await secondShortRequest;
+        expect(secondShortResponse.ok()).toBe(true);
+        const secondShortAddress = await grantAddress(member, short);
+        const secondShortSubmitted = secondShortResponse
+          .request()
+          .postDataJSON();
+        expect(secondShortSubmitted).toMatchObject({
+          request: { priorGrant: priorShortGrant.id },
+        });
+        expect(secondShortSubmitted).toEqual({
+          spaceID: short.spaceID,
+          projectId: short.projectId,
+          request: {
+            permissions: ['data.read'],
+            scope: shortScope,
+            reason: 'Inspect only the bounded owned sample',
+            expiresAt: expect.any(String),
+            priorGrant: priorShortGrant.id,
+          },
+        });
+        const secondShortView = grantFromList(
+          await providerRead<AccessGrantListRead>(
+            'short-rerequest',
+            member,
+            secondShortResponse,
+            'requests',
+            'requests',
+            short,
+          ),
+          secondShortAddress.id,
+        );
+        const secondShortGrant = secondShortView.grant;
+        expect(secondShortView.effectiveState).toBe('requested');
+        expect(secondShortGrant).toMatchObject({
+          id: secondShortAddress.id,
+          state: 'requested',
+          subject: { id: 'protected_project_member' },
+          requestedBy: { id: 'protected_project_member' },
+          permissions: secondShortSubmitted.request.permissions,
+          scope: secondShortSubmitted.request.scope,
+          reason: secondShortSubmitted.request.reason,
+        });
+        expect(
+          Number.isFinite(Date.parse(secondShortSubmitted.request.expiresAt)),
+        ).toBe(true);
+        expect(Date.parse(secondShortGrant.expiresAt)).toBe(
+          Date.parse(secondShortSubmitted.request.expiresAt),
+        );
+        const secondShortOriginal = {
+          id: secondShortGrant.id,
+          subject: secondShortGrant.subject,
+          requestedBy: secondShortGrant.requestedBy,
+          permissions: secondShortGrant.permissions,
+          scope: secondShortGrant.scope,
+          reason: secondShortGrant.reason,
+          expiresAt: secondShortGrant.expiresAt,
+        };
+        expect(secondShortGrant.id).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+        expect(secondShortGrant.id).not.toBe(priorShortGrant.id);
+        expect(secondShortGrant.scope).toEqual(priorShortGrant.scope);
+        expect(Date.parse(secondShortGrant.expiresAt)).toBeGreaterThan(
+          Date.parse(priorShortGrant.expiresAt),
+        );
+        const secondShortDetail = secondShortAddress.durable;
+        await expect(
+          activeAccessPage(member).getByTestId('access-request-state'),
+        ).toHaveText('requested');
+        await reviewer.goto(secondShortDetail);
+        await expect(
+          activeAccessPage(reviewer).getByTestId('access-request-scope'),
+        ).toHaveText(tableLabel);
+        const shortApprovalPath = `grants/${secondShortGrant.id}/approve`;
+        const shortApproval = reviewer.waitForResponse(
+          (r) =>
+            r.request().method() === 'POST' &&
+            r.url() === `${apiOrigin}/v0/datatug/access/${shortApprovalPath}`,
+        );
+        await reviewer
+          .getByRole('button', { name: 'Approve read access', exact: true })
+          .click();
+        const shortApprovalResponse = await shortApproval;
+        expect(shortApprovalResponse.ok()).toBe(true);
+        await expect(
+          activeAccessPage(reviewer).getByTestId('access-request-state'),
+        ).toHaveText('approved');
+        await expect(reviewer).toHaveURL(`${appOrigin}${secondShortDetail}`);
+        const shortApprovedView = grantFromList(
+          await providerRead<AccessGrantListRead>(
+            'short-approve',
+            reviewer,
+            shortApprovalResponse,
+            shortApprovalPath,
+            'requests',
+            short,
+          ),
+          secondShortGrant.id,
+        );
+        expect(shortApprovedView.effectiveState).toBe('approved');
+        expect(shortApprovedView.grant).toMatchObject({
+          ...secondShortOriginal,
+          state: 'approved',
+          decision: { by: { id: 'protected_project_owner' } },
+        });
+        expect(shortApprovedView.grant.expiresAt).toBe(
+          secondShortGrant.expiresAt,
+        );
+        const nativePreview = await cli(previewArgs).done;
+        expect(nativePreview.exit).toBe(0);
+        expect(JSON.parse(nativePreview.stdout)).toMatchObject({
+          columns: cohort.exact ? ['id'] : ['id', 'name'],
+          rows: cohort.exact ? [[1]] : [['one', 'Ada']],
+          preview: { returnedRows: 1, hasMore: false, complete: true },
+        });
+        expect(Date.now()).toBeLessThan(Date.parse(secondShortGrant.expiresAt));
+        cohortRecord('short-approved-native-preview', {
+          originalExpiresAt: secondShortGrant.expiresAt,
+        });
+        await standingPreview('during-B-approval');
+        cohortRecord(
+          'agent-does-not-inherit-live-human-grant',
+          await deniedPreview([...previewArgs, '--agent']),
+        );
+        expect(Date.now()).toBeLessThan(Date.parse(secondShortGrant.expiresAt));
+        const unlistedTableArgs = previewArgs.map((value, index) =>
+          previewArgs[index - 1] === '--table' ? 'source_identity' : value,
+        );
+        cohortRecord(
+          'unlisted-table-denied-during-exact-grant',
+          await deniedPreview(unlistedTableArgs),
+        );
+        expect(Date.now()).toBeLessThan(Date.parse(secondShortGrant.expiresAt));
+        await expect(
+          activeAccessPage(member).getByTestId('access-request-state'),
+        ).toHaveText('approved', { timeout: 15_000 });
+        if (disposition === 'revoke') {
+          // Revoke while the original grant is live; a later denial must not be expiry.
+          const revokePath = `grants/${secondShortGrant.id}/revoke`;
+          const revocation = reviewer.waitForResponse(
+            (r) =>
+              r.request().method() === 'POST' &&
+              r.url() === `${apiOrigin}/v0/datatug/access/${revokePath}`,
+          );
+          await reviewer
+            .getByRole('button', { name: 'Revoke access', exact: true })
+            .click();
+          const response = await revocation;
+          expect(response.ok()).toBe(true);
+          await expect(
+            activeAccessPage(reviewer).getByTestId('access-request-state'),
+          ).toHaveText('revoked');
+          const view = grantFromList(
+            await providerRead<AccessGrantListRead>(
+              'revoke',
+              reviewer,
+              response,
+              revokePath,
+              'requests',
+              short,
+            ),
+            secondShortGrant.id,
+          );
+          expect(view).toMatchObject({
+            effectiveState: 'revoked',
+            grant: {
+              ...secondShortOriginal,
+              state: 'revoked',
+              decision: { by: { id: 'protected_project_owner' } },
+            },
+          });
+          expect(Date.parse(view.grant.decision?.at ?? '')).toBeLessThan(
+            Date.parse(secondShortGrant.expiresAt),
+          );
+          cohortRecord('B-denied-after-revocation', await deniedPreview());
+          expect(Date.now()).toBeLessThan(
+            Date.parse(secondShortGrant.expiresAt),
+          );
+          await standingPreview('after-B-revocation');
+          await expect(
+            activeAccessPage(member).getByTestId('access-request-state'),
+          ).toHaveText('revoked', { timeout: 15_000 });
+          await reviewer.reload();
+          await expect(
+            activeAccessPage(reviewer).getByTestId('access-request-state'),
+          ).toHaveText('revoked');
+          cohortRecord('revocation-observed-and-cold-reloaded');
+          priorShortGrant = secondShortGrant;
+          continue;
+        }
+        await expect(
+          activeAccessPage(member).getByTestId('access-request-state'),
+        ).toHaveText('expired', { timeout: 25_000 });
+        expect(Date.now()).toBeGreaterThanOrEqual(
+          Date.parse(secondShortGrant.expiresAt),
+        );
+        expect(
+          (await cli(['auth', 'product', 'status', ...productArgs]).done).exit,
+        ).toBe(0);
+        cohortRecord(
+          'short-native-preview-after-real-expiry',
+          await deniedPreview(),
+        );
+        await standingPreview('after-B-real-expiry');
+        await expect(
+          activeAccessPage(reviewer).getByTestId('access-request-state'),
+        ).toHaveText('expired', { timeout: 15_000 });
+        cohortRecord('both-browsers-observed-real-expiry-without-reload');
+      }
+    }
     await signOut(reviewer);
     await member.goto(durable);
     await expect(
