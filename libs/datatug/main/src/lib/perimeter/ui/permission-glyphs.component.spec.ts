@@ -1,0 +1,211 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import {
+  DISPLAY_STATE_GRAMMAR,
+  ENFORCEMENT_LABEL,
+  PERMISSION_GRAMMAR,
+} from './perimeter-grammar';
+import { displayState, PermissionAnswer } from './perimeter.models';
+import { PermissionGlyphsComponent } from './permission-glyphs.component';
+
+const ALL = Object.keys(PERMISSION_GRAMMAR);
+
+describe('PermissionGlyphsComponent', () => {
+  let fixture: ComponentFixture<PermissionGlyphsComponent>;
+  const el = () => fixture.nativeElement as HTMLElement;
+
+  beforeEach(() => {
+    fixture = TestBed.createComponent(PermissionGlyphsComponent);
+  });
+
+  // U1-1
+  it('renders all 8 permissions with a distinct icon and a text label', () => {
+    fixture.componentRef.setInput('permissions', ALL);
+    fixture.detectChanges();
+    expect(ALL).toHaveLength(8);
+    const icons = ALL.map((p) => PERMISSION_GRAMMAR[p].icon);
+    expect(new Set(icons).size).toBe(8);
+    for (const p of ALL) {
+      const cell = el().querySelector(`[data-permission="${p}"]`)!;
+      expect(cell.querySelector('ion-icon')).not.toBeNull();
+      expect(cell.querySelector('.label')?.textContent?.trim()).toBe(
+        PERMISSION_GRAMMAR[p].label,
+      );
+    }
+  });
+
+  it('renders data.write as the grouped insert, update and delete glyphs', () => {
+    fixture.componentRef.setInput('permissions', ['data.write']);
+    fixture.detectChanges();
+    const names = Array.from(
+      el().querySelectorAll('[data-permission="data.write"] ion-icon'),
+    ).map((i) => i.getAttribute('name'));
+    expect(names).toEqual([
+      'add-circle-outline',
+      'create-outline',
+      'trash-outline',
+    ]);
+    expect(el().textContent).toContain('Write (I+U+D)');
+  });
+
+  it('renders an unknown permission explicitly, never as allowed', () => {
+    fixture.componentRef.setInput('permissions', ['data.teleport']);
+    fixture.detectChanges();
+    expect(el().textContent).toContain('Unknown permission "data.teleport"');
+    expect(el().querySelector('[data-state]')).toBeNull();
+  });
+
+  it('always labels Raw SQL as connection-wide', () => {
+    fixture.componentRef.setInput('permissions', ['query.raw']);
+    fixture.detectChanges();
+    expect(el().textContent).toContain(
+      'connection-wide; DataTug cannot narrow it',
+    );
+  });
+
+  // U1-2
+  describe('display states', () => {
+    const cases: Record<string, PermissionAnswer> = {
+      allowed: { decision: 'allow', enforcement: 'server' },
+      denied: {
+        decision: 'deny',
+        blockers: [{ code: 'NO_GRANT' }],
+        enforcement: 'server',
+      },
+      protected: {
+        decision: 'deny',
+        blockers: [{ code: 'READ_ONLY_CONNECTION' }],
+        enforcement: 'server',
+      },
+      'not-enforceable': {
+        decision: 'deny',
+        blockers: [{ code: 'UNSUPPORTED_SCOPE' }],
+        enforcement: 'none',
+      },
+      unknown: { decision: 'indeterminate' },
+    };
+
+    it('maps the model answer to the five states', () => {
+      for (const [state, answer] of Object.entries(cases)) {
+        expect(displayState(answer)).toBe(state);
+      }
+      expect(displayState(undefined)).toBe('unknown');
+      expect(
+        displayState({ decision: 'maybe' } as unknown as PermissionAnswer),
+      ).toBe('unknown');
+      expect(
+        displayState({
+          decision: 'deny',
+          blockers: [{ code: 'ACL_ENFORCEMENT_UNSUPPORTED' }],
+        }),
+      ).toBe('not-enforceable');
+    });
+
+    it('gives every state a distinct icon name and text (not colour only)', () => {
+      const g = Object.values(DISPLAY_STATE_GRAMMAR);
+      expect(new Set(g.map((s) => s.icon)).size).toBe(5);
+      expect(new Set(g.map((s) => s.label)).size).toBe(5);
+    });
+
+    it('renders icon and text per state, with the enforcement badge', () => {
+      fixture.componentRef.setInput('permissions', ['data.read']);
+      for (const [state, answer] of Object.entries(cases)) {
+        fixture.componentRef.setInput('answers', { 'data.read': answer });
+        fixture.detectChanges();
+        const cell = el().querySelector('[data-permission="data.read"]')!;
+        expect(cell.getAttribute('data-state')).toBe(state);
+        const g =
+          DISPLAY_STATE_GRAMMAR[state as keyof typeof DISPLAY_STATE_GRAMMAR];
+        expect(cell.querySelector('.state-icon')?.getAttribute('name')).toBe(
+          g.icon,
+        );
+        expect(cell.querySelector('.state-label')?.textContent?.trim()).toBe(
+          g.label,
+        );
+        expect(cell.querySelector('.enforcement')?.textContent?.trim()).toBe(
+          answer.enforcement
+            ? ENFORCEMENT_LABEL[answer.enforcement]
+            : 'Enforcement unknown',
+        );
+      }
+    });
+
+    it('shows each enforcement value as text', () => {
+      fixture.componentRef.setInput('permissions', ['data.read']);
+      const seen: string[] = [];
+      for (const enforcement of ['server', 'honest-client', 'none'] as const) {
+        fixture.componentRef.setInput('answers', {
+          'data.read': { decision: 'allow', enforcement },
+        });
+        fixture.detectChanges();
+        seen.push(el().querySelector('.enforcement')!.textContent!.trim());
+      }
+      expect(seen).toEqual([
+        'Server-enforced',
+        'Honest client only',
+        'Not controlled',
+      ]);
+    });
+
+    it('lists limitations verbatim', () => {
+      fixture.componentRef.setInput('permissions', ['data.read']);
+      fixture.componentRef.setInput('limitations', [
+        'field rules not enforced yet on this connection',
+      ]);
+      fixture.detectChanges();
+      expect(el().querySelector('.limitations')?.textContent).toContain(
+        'field rules not enforced yet on this connection',
+      );
+    });
+  });
+
+  // U1-3
+  it('gives one aria sentence per cell', () => {
+    fixture.componentRef.setInput('permissions', ['data.read', 'data.update']);
+    fixture.componentRef.setInput('answers', {
+      'data.read': {
+        decision: 'allow',
+        sources: [
+          {
+            kind: 'grant',
+            id: 'G1',
+            expiresAt: '2026-11-03T22:30:00Z',
+            label: 'Dana',
+          },
+        ],
+        enforcement: 'server',
+      },
+      'data.update': {
+        decision: 'deny',
+        blockers: [{ code: 'READ_ONLY_CONNECTION' }],
+        enforcement: 'server',
+      },
+    });
+    fixture.detectChanges();
+    const aria = (p: string) =>
+      el()
+        .querySelector(`[data-permission="${p}"]`)!
+        .getAttribute('aria-label')!;
+    expect(aria('data.read')).toContain(
+      'Read: allowed until 22:30 UTC by grant from Dana',
+    );
+    expect(aria('data.update')).toContain(
+      'Update: protected, blocked by READ_ONLY_CONNECTION',
+    );
+  });
+
+  it('shows no "until" when any source has no end time', () => {
+    fixture.componentRef.setInput('permissions', ['data.read']);
+    fixture.componentRef.setInput('answers', {
+      'data.read': {
+        decision: 'allow',
+        sources: [
+          { kind: 'grant', id: 'G1', expiresAt: '2026-11-03T22:30:00Z' },
+          { kind: 'role', id: 'R1' },
+        ],
+        enforcement: 'server',
+      },
+    });
+    fixture.detectChanges();
+    expect(el().querySelector('.until')).toBeNull();
+  });
+});
