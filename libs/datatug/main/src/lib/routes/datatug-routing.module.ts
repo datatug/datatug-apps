@@ -101,6 +101,13 @@ export const datatugRoutes: Routes = [
     loadComponent: () =>
       import('../teams/teams-page.component').then((m) => m.TeamsPageComponent),
   },
+  {
+    path: 'settings',
+    loadComponent: () =>
+      import('../settings/datatug-settings-page.component').then(
+        (m) => m.DatatugSettingsPageComponent,
+      ),
+  },
   // The public story direct-entry address. An exact immutable alias replaces
   // itself with its native canonical chapter address; it never floats a pin.
   ...walkthroughStoryEntryRoutes,
@@ -243,6 +250,7 @@ export const datatugRoutes: Routes = [
             [
               'teams',
               'menu',
+              'settings',
               'overview',
               'items',
               'archived',
@@ -267,7 +275,7 @@ export const datatugRoutes: Routes = [
             segments[6].path === 'teams' &&
             segments[7].path === 'access') ||
           (segments.length === 9 &&
-            segments[6].path === 'menu' &&
+            ['menu', 'settings'].includes(segments[6].path) &&
             segments[7].path === 'teams' &&
             segments[8].path === 'access') ||
           (segments.length === 8 &&
@@ -452,7 +460,14 @@ export const datatugRoutes: Routes = [
       {
         path: 'teams',
         pathMatch: 'full',
-        redirectTo: 'menu',
+        redirectTo: 'settings',
+      },
+      {
+        path: 'settings/teams/access',
+        loadComponent: () =>
+          import('../teams/project-space-access-page.component').then(
+            (m) => m.ProjectSpaceAccessPageComponent,
+          ),
       },
       {
         path: 'menu/teams/access',
@@ -463,9 +478,14 @@ export const datatugRoutes: Routes = [
       },
       {
         path: 'menu',
+        pathMatch: 'full',
+        redirectTo: 'settings',
+      },
+      {
+        path: 'settings',
         loadComponent: () =>
-          import('../teams/project-menu-page.component').then(
-            (m) => m.ProjectMenuPageComponent,
+          import('../project/project-settings-page.component').then(
+            (m) => m.ProjectSettingsPageComponent,
           ),
       },
       {

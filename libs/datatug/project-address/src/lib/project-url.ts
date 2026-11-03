@@ -102,6 +102,8 @@ function sharedQueryPage(rest: string): boolean {
     rest === '/teams/access' ||
     rest === '/menu' ||
     rest === '/menu/teams/access' ||
+    rest === '/settings' ||
+    rest === '/settings/teams/access' ||
     rest === '/overview' ||
     rest === '/archived' ||
     rest === '/items' ||
@@ -328,6 +330,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'search-schema',
   'server',
   'servers',
+  'settings',
   'sessions',
   'shipping',
   'sources',

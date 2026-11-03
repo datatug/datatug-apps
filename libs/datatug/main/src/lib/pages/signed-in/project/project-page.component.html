@@ -31,27 +31,19 @@
         [projectRef]="project()?.ref"
         [compactOnMobile]="true"
       />
+      <!-- Only the Archived badge here: Archive, Restore and Delete are on the project's Settings page. -->
       <sneat-datatug-local-project-actions
         [projectRef]="project()?.ref"
-        [projectTitle]="actionsProjectTitle()"
-        [extraActions]="menuActions()"
+        [badgeOnly]="true"
       />
       <sneat-datatug-cloud-project-actions
         [projectRef]="project()?.ref"
-        [projectTitle]="actionsProjectTitle()"
-        [environmentCount]="environments()?.length"
-        [menuLink]="true"
-        [extraActions]="menuActions()"
+        [badgeOnly]="true"
       />
-      <!-- Not everyone gets the archive menus above, and the graph is for anyone who can read the project. -->
-      @if (!projectMenuShown() && project()?.ref) {
-        <ion-button
-          aria-label="Project actions"
-          data-testid="project-more-actions"
-          (click)="openMoreActions()"
-          ><ion-icon slot="icon-only" name="ellipsis-vertical"
-        /></ion-button>
-      }
+      <sneat-datatug-project-header-menu
+        [projectRef]="project()?.ref"
+        (openGraph)="graphActions()?.open()"
+      />
     </ion-buttons>
   </ion-toolbar>
   <!-- Beside the toolbar, not in it: ion-toolbar clips its content, which would cut off the suggestions panel. -->
@@ -95,7 +87,6 @@
           [items]="projectMetadata()"
         />
       }
-      <sneat-datatug-project-share-action [projectRef]="project()?.ref" />
       @if (publicDataHref(); as href) {
         <ion-button
           fill="clear"
@@ -570,6 +561,16 @@
               Help us improve this page
             </h2></ion-label
           >
+          <a
+            slot="end"
+            class="improveit-credit"
+            href="https://improveit.now"
+            target="_blank"
+            rel="noopener"
+            data-testid="project-feedback-credit"
+            >by <strong>ImproveIt.now</strong
+            ><span class="sr-only"> (opens in a new tab)</span></a
+          >
         </ion-item-divider>
         <ion-card-content>
           <p>
@@ -577,11 +578,10 @@
             this project easier to work with.
           </p>
           <ion-button
-            class="feedback-entry"
+            class="feedback-entry improveit-button"
             data-testid="project-feedback"
             type="button"
             fill="solid"
-            color="primary"
             aria-haspopup="dialog"
             [attr.aria-disabled]="feedback.loading() || null"
             [attr.aria-busy]="feedback.loading()"

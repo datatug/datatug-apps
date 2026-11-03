@@ -82,10 +82,29 @@ describe('datatugRoutes', () => {
       ),
     ).toBe(true);
     expect(
-      route?.children?.find((child) => child.path === 'teams')?.redirectTo,
-    ).toBe('menu');
+      guard(
+        route,
+        [
+          'space',
+          'owning_space',
+          'store',
+          'firestore',
+          'project',
+          'p',
+          'settings',
+        ].map((part) => new UrlSegment(part, {})),
+      ),
+    ).toBe(true);
     expect(
-      route?.children?.find((child) => child.path === 'menu')?.loadComponent,
+      route?.children?.find((child) => child.path === 'teams')?.redirectTo,
+    ).toBe('settings');
+    // The former project menu page's address keeps working.
+    expect(
+      route?.children?.find((child) => child.path === 'menu')?.redirectTo,
+    ).toBe('settings');
+    expect(
+      route?.children?.find((child) => child.path === 'settings')
+        ?.loadComponent,
     ).toBeTruthy();
   });
   it('uses one composed auth-then-access guard for hosted Cloud Logging', async () => {
@@ -195,8 +214,10 @@ describe('datatugRoutes', () => {
       'environments',
       'teams/access',
       'teams',
+      'settings/teams/access',
       'menu/teams/access',
       'menu',
+      'settings',
       'share',
       'sources/:sourceId',
       'shipping',
