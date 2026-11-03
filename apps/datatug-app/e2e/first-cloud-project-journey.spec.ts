@@ -956,6 +956,8 @@ test('Free owner + Pro friend: the whole journey, and the friend joins with no o
   // Archive works for the owner; Delete is not offered for Space projects.
   await sideMenu(page).getByRole('link', { name: 'Overview' }).click();
   await header(page).getByTestId('project-actions').click();
+  await expect(page).toHaveURL(/\/menu$/);
+  await content(page).getByTestId('project-actions').click();
   const actions = page.locator('ion-action-sheet');
   await expect(
     actions.getByRole('button', { name: 'Archive project' }),
@@ -965,7 +967,7 @@ test('Free owner + Pro friend: the whole journey, and the friend joins with no o
   ).toHaveCount(0);
   await actions.getByRole('button', { name: 'Archive project' }).click();
   await expect(
-    header(page).getByTestId('project-archived-badge'),
+    content(page).getByTestId('project-archived-badge'),
   ).toBeVisible();
   expect(lastCall(log, 'archive_project')).toBeDefined();
   await expectNoLocalAgentCopy(page);
@@ -1410,12 +1412,14 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
 
   await page.goto(`${home}/overview`);
   await header(page).getByTestId('project-actions').click();
+  await expect(page).toHaveURL(new RegExp(`${home}/menu$`));
+  await content(page).getByTestId('project-actions').click();
   await page
     .locator('ion-action-sheet')
     .getByRole('button', { name: 'Archive project', exact: true })
     .click();
   await expect(
-    header(page).getByTestId('project-archived-badge'),
+    content(page).getByTestId('project-archived-badge'),
   ).toBeVisible();
   await page.goto('/store/firestore');
   await page.reload();
@@ -1433,11 +1437,13 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
   ).toBeVisible({ timeout: 30_000 });
   await page.goto(`${home}/overview`);
   await header(page).getByTestId('project-actions').click();
+  await expect(page).toHaveURL(new RegExp(`${home}/menu$`));
+  await content(page).getByTestId('project-actions').click();
   await page
     .locator('ion-action-sheet')
     .getByRole('button', { name: 'Restore project', exact: true })
     .click();
-  await expect(header(page).getByTestId('project-archived-badge')).toHaveCount(
+  await expect(content(page).getByTestId('project-archived-badge')).toHaveCount(
     0,
   );
   await page.goto('/store/firestore');

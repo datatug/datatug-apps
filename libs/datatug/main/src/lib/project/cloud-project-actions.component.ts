@@ -33,6 +33,7 @@ import {
 } from 'rxjs';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IProjectRef } from '../core/project-context';
+import { projectPageHref } from '../nav/project-page-href';
 import { IProjectBrief } from '../models/interfaces';
 import { QueriesService } from '../queries/queries.service';
 import { DatatugUserService } from '../services/base/datatug-user-service';
@@ -93,7 +94,7 @@ const isNotEmptyRefusal = (error: unknown): boolean =>
     }
     @if (showActions()) {
       <ion-button
-        aria-label="Project actions"
+        [attr.aria-label]="menuLink() ? 'Project menu' : 'Project actions'"
         data-testid="project-actions"
         [disabled]="busy()"
         (click)="openActions()"
@@ -114,6 +115,13 @@ export class CloudProjectActionsComponent {
   readonly projectTitle = input('');
   /** The environments the page loaded; undefined while loading. Delete needs a loaded, empty list. */
   readonly environmentCount = input<number | undefined>(undefined);
+  /**
+   * A bounded navigation mode for the project overview header: the ⋯ button opens the Project menu (where this
+   * component's lifecycle menu still lives) instead of opening the lifecycle sheet in place. It is offered for any
+   * supported cloud/GitHub project reference, not only to a project owner, and never converts a local reference into
+   * a cloud mutation.
+   */
+  readonly menuLink = input(false);
   readonly extraActions = input<readonly ProjectMenuAction[]>([]);
 
   private readonly projects = inject(ProjectService);
@@ -191,11 +199,19 @@ export class CloudProjectActionsComponent {
     () => this.space() && this.brief()?.role === 'owner',
   );
 
-  readonly showActions = computed(
-    () =>
-      this.personal() ||
-      this.spaceOwner() ||
-      (isGithub(this.projectRef()) && !!this.brief()),
+  private readonly menuSupported = computed(() => {
+    const ref = this.projectRef();
+    return (
+      !!ref && (isPersonalCloud(ref) || isSpaceCloud(ref) || isGithub(ref))
+    );
+  });
+
+  readonly showActions = computed(() =>
+    this.menuLink()
+      ? this.menuSupported()
+      : this.personal() ||
+        this.spaceOwner() ||
+        (isGithub(this.projectRef()) && !!this.brief()),
   );
 
   /** The Space menu's header: the page's title, or the brief's snapshot from create or join time while the page has none. */
@@ -243,6 +259,12 @@ export class CloudProjectActionsComponent {
   }
 
   protected async openActions(): Promise<void> {
+    if (this.menuLink()) {
+      const ref = this.projectRef();
+      if (!ref || !this.menuSupported()) return;
+      void this.router.navigateByUrl(projectPageHref(ref, 'menu'));
+      return;
+    }
     const current = this.captureScope();
     if (isGithub(this.projectRef()) && this.brief()) {
       if (this.busy()) return;

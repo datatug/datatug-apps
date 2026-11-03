@@ -7,7 +7,7 @@ import { datatugProjectRoutes } from '../../routes/datatug-routing-proj';
 import { incidentProjectRouteScope } from '../../incidents/incident-navigation';
 import { resolveIncidentRouteScope } from '../../incidents/incident-route-context';
 import { ErrorLogger } from '@sneat/core';
-import { NEVER, Observable, Subject, map, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, map, of } from 'rxjs';
 import {
   emitAuthRestore,
   emitAuthTokenRefresh,
@@ -1118,29 +1118,29 @@ describe('Space-scoped navigation metadata lifecycle', () => {
 describe('Project summary status from the real SharedProjectSummaryService', () => {
   const ref = { storeId: 'firestore', spaceID: 'S1', projectId: 'p' };
 
-  async function setUp(backend: () => Observable<unknown>) {
+  async function setUp(initial?: () => Observable<unknown>) {
     const { BehaviorSubject } = await import('rxjs');
     const { SneatAuthStateService } = await import('@sneat/auth-core');
     const { SharedProjectSummaryService } =
       await import('../project/shared-project-summary.service');
-    const { DatatugStoreFirestoreService } =
-      await import('../repo/datatug-store.service.firestore');
     const { ProjectQueryApiService } =
       await import('../project/project-query-api.service');
     const auth = new BehaviorSubject<unknown>({
       status: 'authenticating',
       user: null,
     });
-    const firestore = new Subject<unknown>();
+    const reads: Subject<unknown>[] = [];
+    const backend = vi.fn(() => {
+      if (reads.length === 0 && initial) return initial();
+      const read = new Subject<unknown>();
+      reads.push(read);
+      return read;
+    });
     TestBed.configureTestingModule({
       providers: [
         DatatugNavContextService,
         SharedProjectSummaryService,
         { provide: SneatAuthStateService, useValue: { authState: auth } },
-        {
-          provide: DatatugStoreFirestoreService,
-          useValue: { getSharedProjectSummary: vi.fn(() => firestore) },
-        },
         { provide: ProjectQueryApiService, useValue: { summary: backend } },
         { provide: AppContextService, useValue: { currentApp: of(undefined) } },
         {
@@ -1167,17 +1167,17 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
     const values: { summaryFailed?: boolean; summary?: unknown }[] = [];
     service.currentProject.subscribe((v) => values.push(v as never));
     service.setCurrentProject({ ref });
-    return { auth, firestore, values };
+    return { auth, reads, values };
   }
 
   afterEach(() => vi.useRealTimers());
 
   it('never reports a failure while Firebase restores auth, and keeps the summary through real token refreshes', async () => {
-    const t = await setUp(() => throwError(() => ({ status: 403 })));
+    const t = await setUp();
     const u = { uid: 'u' };
     emitAuthRestore(t.auth, u);
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
-    t.firestore.next({ title: 'P', access: 'protected' });
+    t.reads.at(-1)?.next({ title: 'P', access: 'protected' });
     expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
     const afterSummary = t.values.length;
     emitAuthTokenRefresh(t.auth, u, 't2', 't1');
@@ -1188,43 +1188,46 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
   });
 
   it('drops the summary at once for another user or a sign-out', async () => {
-    const t = await setUp(() => throwError(() => ({ status: 403 })));
+    const t = await setUp();
     emitAuthRestore(t.auth, { uid: 'u' });
-    t.firestore.next({ title: 'P', access: 'protected' });
+    t.reads.at(-1)?.next({ title: 'P', access: 'protected' });
     expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
     emitAuthTokenRefresh(t.auth, { uid: 'other' }, 't1');
     expect(t.values.at(-1)?.summary).toBeUndefined();
     expect(t.values.at(-1)?.summaryFailed).toBeUndefined();
-    t.firestore.next({ title: 'Q', access: 'protected' });
+    t.reads[0]?.next({ title: 'Q', access: 'protected' });
+    expect(t.values.at(-1)?.summary).toBeUndefined();
     t.auth.next({ status: 'notAuthenticated', user: null });
     expect(t.values.at(-1)?.summary).toBeUndefined();
   });
 
   it('surfaces a failure for the same user after a refresh', async () => {
-    const t = await setUp(() => throwError(() => ({ status: 500 })));
+    const t = await setUp();
     const u = { uid: 'u' };
     emitAuthRestore(t.auth, u);
-    t.firestore.next({ title: 'P', access: 'protected' });
+    t.reads.at(-1)?.next({ title: 'P', access: 'protected' });
     emitAuthTokenRefresh(t.auth, u, 't2', 't1');
-    t.firestore.error({ code: 'permission-denied' });
+    t.reads.at(-1)?.error({ code: 'permission-denied' });
     expect(t.values.at(-1)?.summaryFailed).toBe(true);
   });
 
-  it('sets summaryFailed when the summary read really fails (Firestore refused and the backend failed)', async () => {
-    const t = await setUp(() => throwError(() => ({ status: 500 })));
+  it('sets summaryFailed when the summary read really fails', async () => {
+    const t = await setUp();
     emitAuthRestore(t.auth, { uid: 'u' });
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
-    t.firestore.error({ code: 'permission-denied' });
+    t.reads.at(-1)?.error({ code: 'permission-denied' });
     expect(t.values.at(-1)?.summaryFailed).toBe(true);
     expect(t.values.at(-1)?.summary).toBeUndefined();
   });
 
-  it('falls back to the backend summary for a private Cloud project and never marks it failed', async () => {
-    const t = await setUp(() =>
-      of({ title: 'Mine', access: 'private', dedicatedSpace: true }),
-    );
+  it('reads a private Cloud project summary from the backend without marking it failed', async () => {
+    const t = await setUp();
     emitAuthRestore(t.auth, { uid: 'u' });
-    t.firestore.error({ code: 'permission-denied' });
+    t.reads.at(-1)?.next({
+      title: 'Mine',
+      access: 'private',
+      dedicatedSpace: true,
+    });
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
     expect(t.values.at(-1)?.summary).toMatchObject({ dedicatedSpace: true });
   });

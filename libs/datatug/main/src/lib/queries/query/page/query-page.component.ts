@@ -441,7 +441,13 @@ const isNoTargetFormatDiagnostic = (diagnostic: TugQLDiagnostic): boolean =>
   diagnostic.span.end.line === 1 &&
   diagnostic.span.end.column === 1;
 import { RandomIdService } from '@sneat/random';
-import { distinctUntilChanged, takeUntil, filter, take } from 'rxjs/operators';
+import {
+  distinctUntilChanged,
+  takeUntil,
+  filter,
+  take,
+  scan,
+} from 'rxjs/operators';
 import {
   combineLatest,
   defer,
@@ -2677,6 +2683,31 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     ) ?? of(undefined),
     { initialValue: undefined },
   );
+  private readonly coldSavedAuthState = toSignal(
+    inject(SneatAuthStateService, { optional: true })?.authState.pipe(
+      // A fresh emission invalidates admission. Principal epochs survive transient
+      // token-loading states but prevent an A -> B -> A payload replay from resuming A.
+      scan(
+        (previous, state) => {
+          const authenticatedUID =
+            state.status === 'authenticated'
+              ? (state.user?.uid ?? '')
+              : undefined;
+          const actor =
+            state.status === 'notAuthenticated' || authenticatedUID === ''
+              ? ''
+              : (authenticatedUID ?? previous.actor);
+          return {
+            actor,
+            principalEpoch:
+              previous.principalEpoch + (actor !== previous.actor ? 1 : 0),
+          };
+        },
+        { actor: '', principalEpoch: 0 },
+      ),
+    ) ?? of(undefined),
+    { initialValue: undefined },
+  );
   private readonly authUserId = toSignal(
     inject(SneatAuthStateService, { optional: true })?.authState.pipe(
       map((state) => state.user?.uid ?? ''),
@@ -3180,7 +3211,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       !!this.project &&
       isSharedProjectRef(this.project.ref) &&
       projectKindOf(this.project) === 'cloud' &&
-      this.sharedQuerySaveAllowed() &&
+      this.canSaveQuery() &&
       !!this.queryId &&
       !isDevicePersonalQuery(this.queryId) &&
       !this.queryState?.isNew
@@ -4404,6 +4435,16 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private authorRowDetailsFocusGeneration = 0;
   private authorViewActive = true;
   private savedQueryReentryPending = false;
+  private pendingColdSavedQuery?: {
+    id: string;
+    ref: IProjectRef;
+    routeKey: string;
+    routeAddress: string;
+    visit: number;
+    actor: string;
+    auth: unknown;
+    securityContext: string | undefined;
+  };
   private navigationProjectRef?: IProjectRef;
   private savedQueryNavigationVisit = 0;
   private savedQueryAddressNavigation?: {
@@ -4768,12 +4809,122 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public readonly sharedQuerySaveAllowed = signal(false);
+  private sharedQueryCapabilityRequest?: {
+    key: string;
+    auth: unknown;
+    ref: IProjectRef;
+  };
+  private sharedQueryCapabilityRefresh?: {
+    ref: IProjectRef;
+    key: string;
+    principalEpoch: number | undefined;
+    actor: string;
+    securityContext: string | undefined;
+    visit: number;
+  };
+  private sharedQueryCapabilitySubscription?: Subscription;
+
+  private sharedQueryCapabilityKey(ref: IProjectRef): string {
+    const params = this.route.snapshot.paramMap;
+    const query = this.route.snapshot.queryParamMap;
+    // This endpoint authorizes the project, not an individual query or draft.
+    return JSON.stringify([
+      this.projectRefKey(ref),
+      ['storeId', 'projectId', 'spaceId', 'spaceID'].map((key) =>
+        params.getAll(key),
+      ),
+      query.getAll('projectApi'),
+      query.getAll('branch'),
+      this.savedQueryNavigationVisit,
+      this.authUserId(),
+      this.authStatus(),
+      this.agentContext.securityContextId(),
+    ]);
+  }
+
+  private sharedQueryCapabilityScopeCurrent(
+    request: NonNullable<typeof this.sharedQueryCapabilityRequest>,
+  ): boolean {
+    return (
+      this.sharedQueryCapabilityRequest === request &&
+      this.authStatus() === 'authenticated' &&
+      !!this.authUserId() &&
+      equalProjectRef(request.ref, this.project?.ref) &&
+      equalProjectRef(request.ref, this.navigationProjectRef) &&
+      request.key === this.sharedQueryCapabilityKey(request.ref) &&
+      request.auth === this.coldSavedAuthState()
+    );
+  }
+
+  private loadSharedQuerySaveCapability(
+    ref: IProjectRef,
+    refreshOwner?: NonNullable<typeof this.sharedQueryCapabilityRefresh>,
+  ): void {
+    if (refreshOwner && this.sharedQueryCapabilityRefresh !== refreshOwner)
+      return;
+    if (!isSharedProjectRef(ref)) {
+      this.sharedQueryCapabilityRequest = undefined;
+      this.sharedQueryCapabilityRefresh = undefined;
+      this.sharedQuerySaveAllowed.set(false);
+      return;
+    }
+    const frozenRef = { ...ref };
+    const request = {
+      key: this.sharedQueryCapabilityKey(frozenRef),
+      auth: this.coldSavedAuthState(),
+      ref: frozenRef,
+    };
+    if (
+      this.sharedQueryCapabilityRequest?.key === request.key &&
+      this.sharedQueryCapabilityRequest.auth === request.auth
+    )
+      return;
+    this.sharedQueryCapabilitySubscription?.unsubscribe();
+    if (!refreshOwner) this.sharedQueryCapabilityRefresh = undefined;
+    this.sharedQueryCapabilityRequest = request;
+    this.sharedQuerySaveAllowed.set(false);
+    const current = () =>
+      this.sharedQueryCapabilityScopeCurrent(request) &&
+      this.authorViewActive &&
+      this.hasCurrentRouteSnapshot();
+    this.sharedQueryCapabilitySubscription = this.queriesService
+      .capabilities(frozenRef)
+      .pipe(takeUntil(this.destroyed))
+      .subscribe({
+        next: (capabilities) => {
+          if (!this.sharedQueryCapabilityScopeCurrent(request)) return;
+          if (capabilities.querySave !== true)
+            this.sharedQueryCapabilityRefresh = undefined;
+          if (!current()) return;
+          this.sharedQuerySaveAllowed.set(capabilities.querySave === true);
+          if (capabilities.querySave === true)
+            this.sharedQueryCapabilityRefresh = {
+              ref: frozenRef,
+              key: request.key,
+              principalEpoch: this.coldSavedAuthState()?.principalEpoch,
+              actor: this.authUserId(),
+              securityContext: this.agentContext.securityContextId(),
+              visit: this.savedQueryNavigationVisit,
+            };
+        },
+        error: () => {
+          if (!this.sharedQueryCapabilityScopeCurrent(request)) return;
+          this.sharedQueryCapabilityRefresh = undefined;
+          if (current()) this.sharedQuerySaveAllowed.set(false);
+        },
+      });
+  }
+
   public canSaveQuery(): boolean {
     return (
       isDevicePersonalQuery(this.queryState.id ?? '') ||
       !this.project ||
       !isSharedProjectRef(this.project.ref) ||
-      this.sharedQuerySaveAllowed()
+      (this.sharedQuerySaveAllowed() &&
+        !!this.sharedQueryCapabilityRequest &&
+        this.sharedQueryCapabilityScopeCurrent(
+          this.sharedQueryCapabilityRequest,
+        ))
     );
   }
 
@@ -4848,6 +4999,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public ionViewWillLeave(): void {
+    this.sharedQueryCapabilityRequest = undefined;
+    this.sharedQueryCapabilityRefresh = undefined;
+    this.sharedQuerySaveAllowed.set(false);
+    this.pendingColdSavedQuery = undefined;
     this.savedQueryReentryPending = true;
     ++this.savedQueryNavigationVisit;
     ++this.activityVisit;
@@ -7934,6 +8089,54 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.trackCurrentProject();
     this.trackQueryParams();
     this.trackProject();
+    this.router.events
+      .pipe(
+        filter((event) => event instanceof NavigationEnd),
+        takeUntil(this.destroyed),
+      )
+      .subscribe(() => {
+        const pending = this.pendingColdSavedQuery;
+        if (!pending) return;
+        // NavigationEnd is emitted before Router clears currentNavigation.
+        queueMicrotask(() => {
+          if (this.pendingColdSavedQuery !== pending) return;
+          if (!this.isCurrentRoute()) this.pendingColdSavedQuery = undefined;
+          else this.restoreColdSavedQuery();
+        });
+      });
+    effect(() => {
+      const auth = this.coldSavedAuthState();
+      const status = this.authStatus();
+      const actor = this.authUserId();
+      const securityContext = this.agentContext.securityContextId();
+      this.backTarget();
+      this.router.currentNavigation?.();
+      untracked(() => {
+        const owner = this.sharedQueryCapabilityRefresh;
+        const request = this.sharedQueryCapabilityRequest;
+        if (!owner || !request || !auth) return;
+        if (
+          owner.principalEpoch !== auth.principalEpoch ||
+          owner.actor !== auth.actor ||
+          owner.securityContext !== securityContext ||
+          owner.visit !== this.savedQueryNavigationVisit ||
+          !equalProjectRef(owner.ref, this.project?.ref) ||
+          !equalProjectRef(owner.ref, this.navigationProjectRef)
+        ) {
+          this.sharedQueryCapabilityRefresh = undefined;
+          return;
+        }
+        if (request.auth === auth) return;
+        // Token loading is not denial or permission. The API bridge owns token readiness.
+        if (status !== 'authenticated' || !actor) return;
+        if (owner.key !== this.sharedQueryCapabilityKey(owner.ref)) {
+          this.sharedQueryCapabilityRefresh = undefined;
+          return;
+        }
+        if (!this.authorViewActive || !this.isCurrentRoute()) return;
+        this.loadSharedQuerySaveCapability(owner.ref, owner);
+      });
+    });
     effect(() => {
       this.entryContextRevision();
       untracked(() => void this.restorePublicSqlHandoff());
@@ -8552,6 +8755,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   };
 
   ngOnDestroy(): void {
+    this.sharedQueryCapabilityRequest = undefined;
+    this.sharedQueryCapabilityRefresh = undefined;
+    this.sharedQuerySaveAllowed.set(false);
+    this.pendingColdSavedQuery = undefined;
     ++this.savedQueryNavigationVisit;
     ++this.activityVisit;
     this.routeLoadedVisible = false;
@@ -8685,6 +8892,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       .subscribe((currentProject) => {
         this.navigationProjectRef = currentProject?.ref;
         if (!currentProject) {
+          this.sharedQueryCapabilityRequest = undefined;
+          this.sharedQueryCapabilityRefresh = undefined;
+          this.sharedQuerySaveAllowed.set(false);
           if (this.challengeOwnsHost())
             this.challengeCoordinator?.setProject(undefined);
           if (this.project) {
@@ -8699,8 +8909,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         if (
           this.comparisonRouteProjectRef &&
           !equalProjectRef(this.comparisonRouteProjectRef, currentProject.ref)
-        )
+        ) {
+          this.pendingColdSavedQuery = undefined;
+          this.sharedQueryCapabilityRequest = undefined;
+          this.sharedQueryCapabilityRefresh = undefined;
+          this.sharedQuerySaveAllowed.set(false);
           return;
+        }
         this.captureGithubVisit(currentProject.ref);
         if (
           equalProjectRef(this.project?.ref, currentProject.ref) &&
@@ -8713,6 +8928,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.restoreNavigationDraft(currentProject.ref);
           void this.restoreDemoTableDraft();
           this.restoreSavedQueryReentry();
+          this.restoreColdSavedQuery();
           return;
         }
         if (
@@ -8737,24 +8953,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.agentSelectedEnvironment.set('');
           this.authorSourcesToggled(false);
           this.selectedAuthorResultRow.set(undefined);
-          this.sharedQuerySaveAllowed.set(false);
-          if (isSharedProjectRef(currentProject.ref)) {
-            this.queriesService
-              .capabilities(currentProject.ref)
-              .pipe(takeUntil(this.destroyed))
-              .subscribe({
-                next: (capabilities) => {
-                  if (equalProjectRef(this.project?.ref, currentProject.ref))
-                    this.sharedQuerySaveAllowed.set(
-                      capabilities.querySave === true,
-                    );
-                },
-                error: () => {
-                  if (equalProjectRef(this.project?.ref, currentProject.ref))
-                    this.sharedQuerySaveAllowed.set(false);
-                },
-              });
-          }
+          this.loadSharedQuerySaveCapability(currentProject.ref);
         }
         if (this.queryActivityOpen(currentProject.ref)) {
           this.githubProjectActivity.resolve(currentProject.ref).subscribe({
@@ -8785,6 +8984,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           void this.refreshLocalHistory();
         this.syncScopeAndBindings();
         this.restoreSavedQueryReentry();
+        this.restoreColdSavedQuery();
         const summary = currentProject?.summary;
         if (!summary) {
           return;
@@ -9471,6 +9671,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
               this.resultPageRows.set([]);
               this.runError.set(undefined);
             }
+            this.pendingColdSavedQuery = undefined;
             this.entryRouteKey = routeKey;
             this.entryLoadKey = '';
             ++this.workingCopyLoad;
@@ -9597,6 +9798,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.captureGithubVisit(ref);
     if (this.challengeOwnsHost()) this.challengeCoordinator?.setProject(ref);
     this.comparisonRouteProjectRef = ref;
+    if (!equalProjectRef(this.project?.ref, ref)) {
+      this.sharedQueryCapabilityRequest = undefined;
+      this.sharedQueryCapabilityRefresh = undefined;
+      this.sharedQuerySaveAllowed.set(false);
+    }
+    this.captureColdSavedQuery(ref);
     const prevProject = this.project;
     if (prevProject && !equalProjectRef(prevProject.ref, ref)) {
       this.invalidateFederatedRun();
@@ -9646,6 +9853,110 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   /** Ionic retains a page after leaving, but the shared editor clears on project/actor scope changes. */
+  private captureColdSavedQuery(ref: IProjectRef): void {
+    if (
+      this.navigationProjectRef ||
+      this.savedQueryReentryPending ||
+      !isSharedProjectRef(ref) ||
+      !this.authorViewActive ||
+      this.authStatus() !== 'authenticated' ||
+      !this.authUserId() ||
+      this.queryDef() ||
+      !this.queryState.isLoading ||
+      this.queryState.isNew ||
+      this.navigationDraft ||
+      this.challengeActive() ||
+      this.challengeRouteIdentity()
+    )
+      return;
+    const query = this.route.snapshot.queryParamMap;
+    const routeId = this.route.snapshot.paramMap.get('queryId');
+    const id = routeId || query.get('id');
+    if (
+      !id ||
+      id !== this.queryId ||
+      (routeId && query.get('id') && routeId !== query.get('id')) ||
+      this.route.snapshot.fragment ||
+      ['draft', 'result', 'demoDraft', 'q', 'queryType'].some((key) =>
+        query.has(key),
+      )
+    )
+      return;
+    this.pendingColdSavedQuery = {
+      id,
+      ref: { ...ref },
+      routeKey: this.entryRouteKey,
+      routeAddress: this.coldSavedRouteAddress(),
+      visit: this.savedQueryNavigationVisit,
+      actor: this.authUserId(),
+      auth: this.coldSavedAuthState(),
+      securityContext: this.agentContext.securityContextId(),
+    };
+  }
+
+  private coldSavedRouteAddress(): string {
+    const params = this.route.snapshot.paramMap;
+    const query = this.route.snapshot.queryParamMap;
+    return JSON.stringify([
+      params.keys
+        .slice()
+        .sort()
+        .map((key) => [key, params.getAll(key)]),
+      query.getAll('projectApi'),
+      query.getAll('branch'),
+    ]);
+  }
+
+  private currentColdSavedQuery():
+    NonNullable<typeof this.pendingColdSavedQuery> | undefined {
+    const pending = this.pendingColdSavedQuery;
+    if (!pending) return;
+    if (!this.isCurrentRoute() && this.authorViewActive) return;
+    const query = this.route.snapshot.queryParamMap;
+    const routeId = this.route.snapshot.paramMap.get('queryId');
+    const id = routeId || query.get('id');
+    if (
+      !this.authorViewActive ||
+      pending.visit !== this.savedQueryNavigationVisit ||
+      pending.routeKey !== this.entryRouteKey ||
+      pending.routeAddress !== this.coldSavedRouteAddress() ||
+      pending.id !== id ||
+      (routeId && query.get('id') && routeId !== query.get('id')) ||
+      !equalProjectRef(pending.ref, this.comparisonRouteProjectRef) ||
+      pending.actor !== this.authUserId() ||
+      this.authStatus() !== 'authenticated' ||
+      pending.auth !== this.coldSavedAuthState() ||
+      pending.securityContext !== this.agentContext.securityContextId() ||
+      this.navigationDraft ||
+      this.queryState.isNew ||
+      this.queryDef() ||
+      this.challengeActive() ||
+      this.challengeRouteIdentity() ||
+      this.route.snapshot.fragment ||
+      ['draft', 'result', 'demoDraft', 'q', 'queryType'].some((key) =>
+        query.has(key),
+      )
+    ) {
+      this.pendingColdSavedQuery = undefined;
+      return;
+    }
+    return pending;
+  }
+
+  private restoreColdSavedQuery(): void {
+    const pending = this.currentColdSavedQuery();
+    if (
+      !pending ||
+      !equalProjectRef(pending.ref, this.navigationProjectRef) ||
+      !equalProjectRef(pending.ref, this.project?.ref)
+    )
+      return;
+    // Consume before the synchronous editor emission; duplicate context cannot reopen it.
+    this.pendingColdSavedQuery = undefined;
+    this.loadSharedQuerySaveCapability(pending.ref);
+    this.queryEditorStateService.openQuery(pending.id);
+  }
+
   private restoreSavedQueryReentry(): void {
     if (
       !this.savedQueryReentryPending ||
@@ -9684,6 +9995,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       !equalProjectRef(this.navigationProjectRef, this.project?.ref)
     )
       return;
+    this.loadSharedQuerySaveCapability(this.navigationProjectRef);
     this.setQueryId(id);
     if (this.queryId === id) this.savedQueryReentryPending = false;
   }
@@ -9875,6 +10187,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   updateUrl(confirmedSave = false): void {
     if (this.challengeActive()) return;
     if (!this.authorViewActive || !this.isCurrentRoute()) return;
+    if (!confirmedSave && this.currentColdSavedQuery()) return;
     if (this.savedQueryReentryPending && !confirmedSave) {
       const incomingId =
         this.route.snapshot.paramMap.get('queryId') ||
@@ -9976,6 +10289,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   /** Ionic gives routed pages a proxy, so ownership follows its active snapshot. */
   private isCurrentRoute(): boolean {
     if (this.router.currentNavigation?.()) return false;
+    return this.hasCurrentRouteSnapshot();
+  }
+
+  private hasCurrentRouteSnapshot(): boolean {
     const root = this.router.routerState?.root;
     if (!root) return false;
     const pending: ActivatedRoute[] = [root];

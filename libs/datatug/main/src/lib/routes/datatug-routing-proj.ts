@@ -84,8 +84,47 @@ export const datatugProjectRoutes: Routes = [
         (m) => m.ArchivedItemsPageComponent,
       ),
   },
-  { path: 'graph-source/:connectionId/table/:table', loadComponent: () => import('../codegrapher/graph-source.component').then(m => m.GraphSourceComponent) },
-  { path: 'graph-source/:connectionId', loadComponent: () => import('../codegrapher/graph-source.component').then(m => m.GraphSourceComponent) },
+  {
+    // Compatibility for the former project Teams page address.
+    path: 'teams/access',
+    loadComponent: () =>
+      import('../teams/project-space-access-page.component').then(
+        (m) => m.ProjectSpaceAccessPageComponent,
+      ),
+  },
+  {
+    path: 'teams',
+    pathMatch: 'full',
+    redirectTo: 'menu',
+  },
+  {
+    path: 'menu/teams/access',
+    loadComponent: () =>
+      import('../teams/project-space-access-page.component').then(
+        (m) => m.ProjectSpaceAccessPageComponent,
+      ),
+  },
+  {
+    path: 'menu',
+    loadComponent: () =>
+      import('../teams/project-menu-page.component').then(
+        (m) => m.ProjectMenuPageComponent,
+      ),
+  },
+  {
+    path: 'graph-source/:connectionId/table/:table',
+    loadComponent: () =>
+      import('../codegrapher/graph-source.component').then(
+        (m) => m.GraphSourceComponent,
+      ),
+  },
+  {
+    path: 'graph-source/:connectionId',
+    loadComponent: () =>
+      import('../codegrapher/graph-source.component').then(
+        (m) => m.GraphSourceComponent,
+      ),
+  },
   ...projectMeaningsRoutes,
   {
     path: 'data-models',

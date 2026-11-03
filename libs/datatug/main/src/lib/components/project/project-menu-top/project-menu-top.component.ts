@@ -24,11 +24,7 @@ import {
 } from '../../../services/nav/datatug-nav.service';
 import { DatatugUserService } from '../../../services/base/datatug-user-service';
 import { IProjectSummary } from '../../../models/definition/project';
-import {
-  IEnvContext,
-  IProjectContext,
-  parseProjectUrl,
-} from '../../../nav/nav-models';
+import { IEnvContext, IProjectContext } from '../../../nav/nav-models';
 import { incidentContextQueryParams } from '../../../incidents/incident-route-context';
 import {
   incidentPageQueryParams,
@@ -39,6 +35,7 @@ import { PRODUCT_PROFILE } from '@datatug/product-profiles';
 import {
   projectPageHref,
   projectRouterCommands,
+  projectPageInCurrentSession,
   type ProjectRouterCommand,
 } from '../../../nav/project-page-href';
 import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalog';
@@ -309,13 +306,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
   private destroyed = new Subject<void>();
 
   constructor() {
-    const syncSession = () => {
-      this.currentUrl.set(this.router?.url || location.href);
-      const parsed = this.router ? parseProjectUrl(this.router.url) : undefined;
-      this.inSessionWorkspace.set(
-        !!parsed?.ok && /^\/sessions\/[^/]+(?:\/|$)/.test(parsed.rest),
-      );
-    };
+    const syncSession = () => this.syncSessionWorkspace();
     syncSession();
     this.router?.events
       .pipe(
@@ -352,10 +343,23 @@ export class ProjectMenuTopComponent implements OnDestroy {
     this.currentFolder = datatugNavContextService.currentFolder;
   }
 
+  private syncSessionWorkspace(): void {
+    const url = this.router?.url;
+    this.currentUrl.set(url || location.href);
+    const ref = this.project?.ref;
+    // The canonical navigation helper distinguishes public examples from a real Session in this project.
+    this.inSessionWorkspace.set(
+      !!url &&
+        !!ref &&
+        Array.isArray(projectPageInCurrentSession(ref, undefined, url)),
+    );
+  }
+
   private setProject = (project?: IProjectContext) => {
     this.project = project;
     this.currentProjectId.set(project?.ref.projectId);
     this.metadataOnly.set(project?.ref.spaceID !== undefined);
+    this.syncSessionWorkspace();
   };
 
   ngOnDestroy() {

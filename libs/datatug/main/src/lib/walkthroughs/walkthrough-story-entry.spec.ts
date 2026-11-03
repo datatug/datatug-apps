@@ -4,9 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import {
-  GITHUB_FETCH,
-} from '../services/repo/github/github-project-reader.service';
+import { GITHUB_FETCH } from '../services/repo/github/github-project-reader.service';
 import { GITHUB_USER_TOKEN } from '../services/repo/github/github-user-token';
 import {
   WALKTHROUGH_STORY_DEFAULT_MODE,
@@ -63,7 +61,9 @@ function query(
   };
 }
 
-function exactRegistry(overrides: Record<string, unknown> = {}): readonly Uint8Array[] {
+function exactRegistry(
+  overrides: Record<string, unknown> = {},
+): readonly Uint8Array[] {
   return Object.freeze([storyRegistryBytes(overrides)]);
 }
 
@@ -111,9 +111,10 @@ describe('walkthrough story entry: exact alias admission', () => {
     );
   });
 
-  it('keeps a nested folder and the exact commit ref in both reads and the chapter address', async () => {
+  it('keeps a page-named nested folder and the exact commit ref in both reads and the chapter address', async () => {
     const folder = 'teams/demo-project';
-    const projectUrl = `/project/github.com/${ORG}/${REPO}/${folder}?ref=${COMMIT}`;
+    // A folder beginning with a project page name closes with /- even without a page.
+    const projectUrl = `/project/github.com/${ORG}/${REPO}/${folder}/-?ref=${COMMIT}`;
     const transport = storyTransport();
 
     const result = await resolveWalkthroughStoryEntry(
@@ -197,7 +198,8 @@ describe('walkthrough story entry: exact alias admission', () => {
   });
 
   it('reads the canonical root project target and chapter address', () => {
-    const entry = parseWalkthroughStoryRegistryEntries(SEEDED_REGISTRY).entries[0];
+    const entry =
+      parseWalkthroughStoryRegistryEntries(SEEDED_REGISTRY).entries[0];
     expect(entry).toBeDefined();
     if (entry === undefined) return;
 
@@ -228,7 +230,10 @@ describe('walkthrough story entry: exact address only', () => {
       query({ revision: '2' }),
     );
 
-    expect(result).toMatchObject({ kind: 'unavailable', reason: 'unknown-story' });
+    expect(result).toMatchObject({
+      kind: 'unavailable',
+      reason: 'unknown-story',
+    });
     expect(transport.requests).toEqual([]);
   });
 
@@ -240,7 +245,10 @@ describe('walkthrough story entry: exact address only', () => {
       query({ storyId: 'another-story' }),
     );
 
-    expect(result).toMatchObject({ kind: 'unavailable', reason: 'unknown-story' });
+    expect(result).toMatchObject({
+      kind: 'unavailable',
+      reason: 'unknown-story',
+    });
     expect(transport.requests).toEqual([]);
   });
 
@@ -600,9 +608,7 @@ describe('walkthrough story entry: production registry', () => {
     const fetch = async (url: string, init: RequestInit): Promise<Response> => {
       requests.push({ url, init });
       if (url === metadataUrl) {
-        return answers.metadata
-          ? answers.metadata()
-          : metadataResponse();
+        return answers.metadata ? answers.metadata() : metadataResponse();
       }
       if (url === rawUrl) {
         return answers.declaration
@@ -639,9 +645,7 @@ describe('walkthrough story entry: production registry', () => {
       'storyId',
       'walkthroughId',
     ]);
-    expect(sha256Bytes(declaration)).toBe(
-      parsed.entries[0]?.declarationSha256,
-    );
+    expect(sha256Bytes(declaration)).toBe(parsed.entries[0]?.declarationSha256);
     expect(declaration.byteLength).toBe(14256);
 
     const declared = parseWalkthroughTrainingDeclaration(
@@ -704,7 +708,11 @@ describe('walkthrough story entry: production registry', () => {
     const service = TestBed.inject(WalkthroughStoryEntryService);
 
     await expect(
-      service.load({ storyId: 'unknown-story', revision: '1', chapterId: 'prevention' }),
+      service.load({
+        storyId: 'unknown-story',
+        revision: '1',
+        chapterId: 'prevention',
+      }),
     ).resolves.toMatchObject({ kind: 'unavailable', reason: 'unknown-story' });
     await expect(
       service.load({

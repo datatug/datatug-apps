@@ -36,7 +36,7 @@ function setup() {
     return id;
   });
   vi.spyOn(win, 'clearTimeout').mockImplementation((id) => {
-    deadlines.delete(id!);
+    if (id !== undefined) deadlines.delete(id);
   });
   const status = vi.fn();
   const shell = new ImproveItFrameShell(
@@ -55,14 +55,17 @@ function setup() {
   const trigger = doc.createElement('button');
   doc.body.append(trigger, shell.host);
   trigger.focus();
-  const dialog = roots[0].querySelector('dialog')!;
-  const frame = () => roots[0].querySelector('iframe')!;
+  const dialog = roots[0].querySelector('dialog');
+  if (!dialog) throw new Error('Feedback fixture dialog is missing');
+  const frame = () => roots[0].querySelector('iframe');
   const begin = () => {
     trigger.focus();
     shell.open();
     const selected = frame();
+    if (!selected?.contentWindow)
+      throw new Error('Feedback fixture frame window is missing');
     const send = vi
-      .spyOn(selected.contentWindow!, 'postMessage')
+      .spyOn(selected.contentWindow, 'postMessage')
       .mockImplementation(() => undefined);
     return { selected, send, source: selected.contentWindow };
   };
@@ -78,8 +81,10 @@ function setup() {
     });
     win.dispatchEvent(event as unknown as Event);
   };
-  const load = (selected = frame()) =>
+  const load = (selected = frame()) => {
+    if (!selected) throw new Error('Feedback fixture frame is missing');
     selected.dispatchEvent(new browser.Event('load') as unknown as Event);
+  };
   const f = {
     browser,
     doc,
@@ -184,6 +189,84 @@ it.each(['ready-first', 'load-first'] as const)(
   },
 );
 
+it.each([
+  'b7a48893-7880-40f1-91fe-53c7f67b5578',
+  'a'.repeat(16),
+  'Z_9-'.repeat(25),
+])(
+  'accepts bounded guest ready challenge %s without echoing or changing retained reopen',
+  (challenge) => {
+    const f = setup(),
+      { selected, send } = f.begin();
+    f.receive({ type: 'improveit:ready', challenge });
+    expect(f.deadlines.size).toBe(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]).toEqual([
+      {
+        type: 'improveit:init',
+        generation: 1,
+        theme: 'light',
+        themeRevision: 1,
+      },
+      ORIGIN,
+    ]);
+    f.receive({ type: 'improveit:ready', challenge: 'replacement_nonce_123' });
+    expect(send).toHaveBeenCalledTimes(1);
+    f.receive({ type: 'improveit:close', generation: 1 });
+    expect(f.dialog.open).toBe(false);
+    f.shell.setTheme('dark');
+    f.shell.open();
+    expect(f.frame()).toBe(selected);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0]).toMatchObject({
+      type: 'improveit:init',
+      generation: 2,
+      theme: 'dark',
+    });
+    expect(Object.keys(send.mock.calls[1][0]).sort()).toEqual([
+      'generation',
+      'theme',
+      'themeRevision',
+      'type',
+    ]);
+    f.receive({ type: 'improveit:close', generation: 1 });
+    expect(f.dialog.open).toBe(true);
+    f.receive({ type: 'improveit:close', generation: 2 });
+    expect(f.dialog.open).toBe(false);
+  },
+);
+
+it('rejects malformed or foreign challenge readiness and rejects readiness from a replaced frame', () => {
+  const f = setup(),
+    first = f.begin();
+  for (const challenge of [
+    undefined,
+    null,
+    17,
+    {},
+    '',
+    'a'.repeat(15),
+    'a'.repeat(101),
+    'not a valid nonce!',
+    'a'.repeat(16) + '/',
+  ])
+    f.receive({ type: 'improveit:ready', challenge });
+  const ready = { type: 'improveit:ready', challenge: 'valid_guest_nonce_123' };
+  f.receive({ ...ready, extra: 'private_canary' });
+  f.receive(ready, f.win);
+  f.receive(ready, first.source, 'https://foreign.test');
+  expect(first.send).not.toHaveBeenCalled();
+  expect(f.deadlines.size).toBe(1);
+  f.shell.close();
+  const next = f.begin();
+  f.receive(ready, first.source);
+  expect(next.send).not.toHaveBeenCalled();
+  f.receive(ready, next.source);
+  expect(next.send).toHaveBeenCalledTimes(1);
+  expect(next.send.mock.calls[0][0].generation).toBe(2);
+  expect(JSON.stringify(next.send.mock.calls)).not.toContain('private_canary');
+});
+
 it('retains ready→close→initial-load without reopening and ignores repeat activation while open', () => {
   const f = setup(),
     { send } = f.begin();
@@ -228,7 +311,7 @@ it.each([false, true])(
     f.shell.close();
     f.shell.open();
     if (extraReady) f.receive({ type: 'improveit:ready' });
-    expect(f.frame().contentWindow).toBe(source);
+    expect(f.frame()?.contentWindow).toBe(source);
     f.load();
     expect(f.frame()).toBeNull();
     expect(f.dialog.open).toBe(false);

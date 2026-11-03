@@ -2,11 +2,7 @@ import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NavigationEnd, Router } from '@angular/router';
 import { AnalyticsService } from '@sneat/core';
-import {
-  ImproveItFeedbackTrigger,
-  PRODUCT_PROFILE,
-  PRODUCT_PROFILES,
-} from '@datatug/product-profiles';
+import { ImproveItFeedbackTrigger } from '@datatug/product-profiles';
 import { Subject } from 'rxjs';
 import { Window as BrowserWindow } from 'happy-dom';
 
@@ -146,6 +142,20 @@ describe('DatatugMenuComponent', () => {
   it('should create', () => {
     expect(createComponent().componentInstance).toBeTruthy();
   });
+
+  it.each(['/', '/home', '/login', '/teams'])(
+    'keeps Teams in the main menu at %s',
+    async (url) => {
+      const fixture = createComponent(url);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const teams = fixture.nativeElement.querySelector(
+        '[data-testid="teams-main-menu-item"]',
+      ) as HTMLElement;
+      expect(teams?.getAttribute('aria-label')).toBe('Teams');
+      expect(teams?.getAttribute('routerLink')).toBe('/teams');
+    },
+  );
 
   describe('isLoginPage', () => {
     it('is false when not on /login at startup', () => {

@@ -5035,6 +5035,11 @@ select (
       project: projects,
       queries: { capabilities },
     });
+    (
+      TestBed.inject(Router) as unknown as {
+        routerState: { root: unknown };
+      }
+    ).routerState = { root: TestBed.inject(ActivatedRoute) };
     const firstRef: IProjectRef = {
       storeId: 'firestore',
       spaceID: 'space_1',

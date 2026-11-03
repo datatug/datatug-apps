@@ -48,6 +48,8 @@ export default defineConfig({
     'postmortem.spec.ts',
     'postmortem-origins.spec.ts',
     'postmortem-security.spec.ts',
+    'space-access-real.spec.ts', // Actual Cloud host + native emulator fixture: dedicated e2e-space-access-real.
+    'teams.spec.ts', // Isolated Teams Auth/Firestore and mock API contract journey.
     'watch-cloud.spec.ts', // Own isolated Firebase ports and app build: e2e-watch-cloud.
     'project-ai.spec.ts',
     'checkout-provider.spec.ts',
@@ -161,6 +163,9 @@ export default defineConfig({
       // under this default project.
       testIgnore: [
         'project-meanings-real.spec.ts',
+        // Project-level ignores replace the top-level list; these need their owned fixtures.
+        'space-access-real.spec.ts',
+        'teams.spec.ts',
         'checkout-journey.spec.ts',
         'hosted-incidents.spec.ts',
         // Real Auth/Firestore + paired Backend prerequisites: dedicated e2e-work profile.
@@ -209,7 +214,9 @@ export default defineConfig({
       // The session-continuity journey has its own agent fixture (and CLI pin, DATATUG_SESSION_CLI_REF).
       testIgnore: ['session-continuity.spec.ts'],
       // @live-network tests call a third-party service from the real agent; only the non-gating live step opts in.
-      grepInvert: process.env['DATATUG_E2E_LIVE_NETWORK'] ? undefined : /@live-network/,
+      grepInvert: process.env['DATATUG_E2E_LIVE_NETWORK']
+        ? undefined
+        : /@live-network/,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: demodbChromiumLaunch,

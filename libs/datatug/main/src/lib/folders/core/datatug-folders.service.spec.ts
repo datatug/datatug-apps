@@ -33,6 +33,23 @@ describe('DatatugFoldersService', () => {
       service = TestBed.inject(DatatugFoldersService);
     });
 
+    it('refuses Space-backed generic folders without dropping ownership into the legacy store', () => {
+      const error = vi.fn();
+      service
+        .watchFolder({
+          storeId: 'firestore',
+          spaceID: 'owning',
+          projectId: 'p',
+          id: 'folder',
+        })
+        .subscribe({ error });
+      expect(error).toHaveBeenCalledWith(
+        new Error(
+          'Generic folders are not supported for Space-backed Cloud projects.',
+        ),
+      );
+      expect(getDatatugStoreService).not.toHaveBeenCalled();
+    });
     it('should be created', () => {
       expect(service).toBeTruthy();
     });

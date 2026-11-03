@@ -802,9 +802,20 @@ export async function feedbackAcceptance(
         }
         expect(typeof m.data).toBe('object');
         expect(m.data).not.toBeNull();
+        const readyWithChallenge =
+          m.data.type === 'improveit:ready' &&
+          Object.hasOwn(m.data, 'challenge');
         expect(Object.keys(m.data).sort()).toEqual(
-          m.data.type === 'improveit:ready' ? ['type'] : ['generation', 'type'],
+          m.data.type === 'improveit:ready'
+            ? readyWithChallenge
+              ? ['challenge', 'type']
+              : ['type']
+            : ['generation', 'type'],
         );
+        if (readyWithChallenge) {
+          expect(typeof m.data.challenge).toBe('string');
+          expect(m.data.challenge).toMatch(/^[-a-zA-Z0-9_]{16,100}$/);
+        }
         expect(['improveit:ready', 'improveit:close']).toContain(m.data.type);
         if (m.data.type === 'improveit:close')
           expect(
@@ -959,7 +970,7 @@ export async function feedbackAcceptance(
       else {
         expect(c.sdk?.status).toBe(200);
         expect(c.sdk?.sha256).toBe(
-          '12385b4494e576c701a4bc90374a0889b49b99e053710ed59a246ecdd3284292',
+          '4d39e67be807f7fe0dbc30ee1f5ef3331f1632f5afca856b5558159f4241ec08',
         );
       }
       const wire = JSON.stringify(c.wire),

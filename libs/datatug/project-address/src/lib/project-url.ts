@@ -98,6 +98,10 @@ function sharedBrowserDbPage(rest: string): boolean {
 function sharedQueryPage(rest: string): boolean {
   return (
     rest === '' ||
+    rest === '/teams' ||
+    rest === '/teams/access' ||
+    rest === '/menu' ||
+    rest === '/menu/teams/access' ||
     rest === '/overview' ||
     rest === '/archived' ||
     rest === '/items' ||
@@ -312,6 +316,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'invoice-overview',
   'items',
   'meanings',
+  'menu',
   'new-entity',
   'overview',
   'project',
@@ -328,6 +333,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'sources',
   'start-chat',
   'tags',
+  'teams',
   'variables',
   'walkthrough',
   'watch',

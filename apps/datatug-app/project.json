@@ -600,7 +600,9 @@
     "e2e-browser-providers": {
       "executor": "nx:run-commands",
       "cache": false,
-      "outputs": ["{workspaceRoot}/coverage/apps/datatug-browser-providers-e2e"],
+      "outputs": [
+        "{workspaceRoot}/coverage/apps/datatug-browser-providers-e2e"
+      ],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.browser-providers.config.ts --forbid-only"
       }
@@ -669,6 +671,22 @@
       "cache": false,
       "options": {
         "command": "node tools/watch-cloud-native-browser.mjs"
+      }
+    },
+    "e2e-space-access-real": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-space-access-real"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.space-access-real.config.ts --forbid-only"
+      }
+    },
+    "e2e-teams": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-teams"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.teams.config.ts --forbid-only"
       }
     },
     "e2e-watch-cloud": {

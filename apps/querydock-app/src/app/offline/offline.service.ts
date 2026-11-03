@@ -33,7 +33,12 @@ export class QueryDockOffline {
   constructor() {
     const destroy = inject(DestroyRef);
     const connection = () => {
+      // Connectivity leaves cached bytes unchanged. Native cache reads here
+      // can race immediate navigation in WebKit.
       this.online.set(navigator.onLine);
+    };
+    const verify = () => {
+      connection();
       void this.check();
     };
     const suspend = () => {
@@ -47,7 +52,7 @@ export class QueryDockOffline {
     const resume = (event: PageTransitionEvent) => {
       if (!event.persisted || this.#disposed) return;
       this.#pageActive = true;
-      connection();
+      verify();
     };
     const prompt = (event: Event) => {
       event.preventDefault();
@@ -73,7 +78,7 @@ export class QueryDockOffline {
       this.brokenVersion.set(true);
       this.state.set('error');
     });
-    navigator.serviceWorker?.addEventListener('controllerchange', connection);
+    navigator.serviceWorker?.addEventListener('controllerchange', verify);
     destroy.onDestroy(() => {
       this.#disposed = true;
       suspend();
@@ -85,10 +90,7 @@ export class QueryDockOffline {
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('beforeinstallprompt', prompt);
       window.removeEventListener('appinstalled', installed);
-      navigator.serviceWorker?.removeEventListener(
-        'controllerchange',
-        connection,
-      );
+      navigator.serviceWorker?.removeEventListener('controllerchange', verify);
     });
     void this.check();
   }

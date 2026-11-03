@@ -49,7 +49,7 @@ env:
   # The datatug-cloud commit e2e-first-cloud-project builds and runs: a full SHA, because that service is not versioned
   # (no tags, no releases) and its main must not be able to turn this repository's CI red. Bump it deliberately, with the
   # app change that needs it; a bump touches this file, so the lane runs on that pull request.
-  DATATUG_CLOUD_REF: e8e4aef6cdc74c43dfbbf45243b444b71617a10f
+  DATATUG_CLOUD_REF: df0618ab2efb2867574e4e2f6fe6f90133c75280
   # Offline lanes serve the bundle an `app-bundle-*` job built instead of rebuilding it; see the Playwright configs. Lanes that
   # need a development or emulator build (browser providers, checkout, cards, showcase, first cloud project) do not read this.
   DATATUG_E2E_PREBUILT: '1'
