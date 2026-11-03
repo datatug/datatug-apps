@@ -24,7 +24,17 @@ export async function loadGraphSqlParser(
     dialect === 'sqlite'
       ? await import('node-sql-parser/build/sqlite')
       : await import('node-sql-parser/build/postgresql');
-  return new module.Parser();
+  // Browser chunks can expose this trusted CommonJS package as default only.
+  const namespace = module as {
+    Parser?: new () => GraphSqlParser;
+    default?: { Parser?: new () => GraphSqlParser };
+  };
+  const Parser =
+    ('Parser' in namespace ? namespace.Parser : undefined) ??
+    namespace.default?.Parser;
+  if (typeof Parser !== 'function')
+    throw new Error('SQL parser module is unavailable');
+  return new Parser();
 }
 
 function name(value: unknown): string | undefined {
