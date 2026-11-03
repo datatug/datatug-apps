@@ -35,3 +35,5 @@ export { tabStorage } from './lib/tab-storage';
 export { ImproveItFeedbackComponent } from './lib/feedback/improveit-feedback.component';
 export { ImproveItFeedbackTrigger } from './lib/feedback/improveit-feedback-trigger.service';
 export type { FeedbackConfig } from './lib/feedback/improveit-embed';
+export { FEEDBACK_HOST_AUTH } from './lib/feedback/feedback-host-auth';
+export type { FeedbackHostAuth } from './lib/feedback/feedback-host-auth';
