@@ -788,6 +788,11 @@ describe('Project menu graph composition', () => {
       expect(
         fixture.nativeElement.querySelector('[data-testid="project-actions"]'),
       ).toBeNull();
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="project-settings-no-actions"]',
+        )?.textContent,
+      ).toContain("available to the project's owner");
       // The graph opens from the project header's ⋯ menu now, not from Settings.
       expect(
         fixture.debugElement.query(By.directive(GraphActionsComponent)),

@@ -2,8 +2,10 @@ import {
   ChangeDetectionStrategy,
   Component,
   OnDestroy,
+  computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import {
@@ -83,12 +85,11 @@ import { ProjectTeamsSectionComponent } from '../teams/project-teams-section.com
           <ion-card-content>
             @if (projectRef(); as ref) {
               <sneat-datatug-cloud-project-actions
-                #cloud
                 [projectRef]="ref"
                 [environmentCount]="environmentCount()"
               />
-              <sneat-datatug-local-project-actions #local [projectRef]="ref" />
-              @if (!cloud.showActions() && !local.available()) {
+              <sneat-datatug-local-project-actions [projectRef]="ref" />
+              @if (noActions()) {
                 <p class="no-actions" data-testid="project-settings-no-actions">
                   Archive and delete are available to the project's owner.
                 </p>
@@ -108,6 +109,13 @@ export class ProjectSettingsPageComponent implements OnDestroy {
   private readonly scopeChanged = new Subject<void>();
   protected readonly projectRef = signal<IProjectRef | undefined>(undefined);
   protected readonly environmentCount = signal<number | undefined>(undefined);
+  private readonly cloudActions = viewChild(CloudProjectActionsComponent);
+  private readonly localActions = viewChild(LocalProjectActionsComponent);
+  /** Neither lifecycle control offers this viewer anything: the card says why instead of standing empty. */
+  protected readonly noActions = computed(
+    () =>
+      !this.cloudActions()?.showActions() && !this.localActions()?.available(),
+  );
 
   constructor() {
     const route = inject(ActivatedRoute);
