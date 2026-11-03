@@ -12,6 +12,7 @@ import {
   IonSpinner,
 } from '@ionic/angular';
 import {
+  AccessGrant,
   AccessGrantList,
   AccessGrantView,
   AccessResolution,
@@ -19,12 +20,20 @@ import {
 } from '../../data-access/data-access.models';
 import { GrantStateBadgeComponent } from '../ui/grant-state-badge.component';
 import { PermissionGlyphsComponent } from '../ui/permission-glyphs.component';
+import {
+  storedGrantDisplayState,
+  formatTimeUtc,
+  isStale,
+  lookup,
+} from '../ui/perimeter.models';
 import { SubjectChipComponent } from '../ui/subject-chip.component';
 
+// The connection's configured policy as stored, not the viewer's access: only the server's evaluator decides that.
+// `exact-v1` is handled here as a string because `AccessProtection.readPosture` is typed 'all' | 'none' today.
 const POSTURE_LABEL: Readonly<Record<string, string>> = {
-  all: 'All reads allowed',
-  none: 'Reads need a grant',
-  'exact-v1': 'Exact-table reads only (exact-v1)',
+  all: 'all tables readable by project members (all)',
+  none: 'a grant is required (none)',
+  'exact-v1': 'exact-table grants only (exact-v1)',
 };
 
 interface SubjectGroup {
@@ -38,8 +47,9 @@ interface GrantRow {
   readonly onBehalf: boolean;
 }
 
+/** Collision-free: realm and id may contain ":". */
 function subjectKey(s: AccessSubject): string {
-  return `${s.kind}:${s.realm}:${s.id}`;
+  return JSON.stringify([s.kind, s.realm, s.id]);
 }
 
 function scopeText(v: AccessGrantView): string {
@@ -51,11 +61,19 @@ function scopeText(v: AccessGrantView): string {
 
 /**
  * Read-only "Access on this connection" cards. Inputs only: it injects no service and composes nothing. Rows are
- * shown exactly as the server reports them (state is the server's `effectiveState`, never a client clock).
+ * shown exactly as the server reports them: grant lists use the server's `effectiveState`; resolution rows carry
+ * only the stored state, so Expired/Unknown is derived from the resolution's own `serverTime`, never a client clock.
  */
 @Component({
   selector: 'sneat-datatug-connection-access-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `
+    @media (prefers-reduced-motion: reduce) {
+      ion-spinner {
+        display: none;
+      }
+    }
+  `,
   imports: [
     IonCard,
     IonCardContent,
@@ -69,7 +87,7 @@ function scopeText(v: AccessGrantView): string {
   template: `
     <ion-card class="active-grants">
       <ion-item-divider color="light">
-        <ion-label>Active grants on this connection</ion-label>
+        <ion-label>Grants on this connection</ion-label>
       </ion-item-divider>
       <ion-card-content>
         <p class="grants-only">
@@ -86,6 +104,7 @@ function scopeText(v: AccessGrantView): string {
         } @else if (!groups().length) {
           <p class="empty">No grants on this connection.</p>
         } @else {
+          <p class="as-of">as of {{ asOf(grants()?.serverTime) }}</p>
           @for (g of groups(); track g.key) {
             <section class="subject-group" [attr.data-subject]="g.key">
               <sneat-datatug-subject-chip [subject]="g.subject" />
@@ -135,19 +154,26 @@ function scopeText(v: AccessGrantView): string {
         } @else if (resolution(); as res) {
           <sneat-datatug-subject-chip [subject]="res.subject" />
           <p class="connection">{{ res.protection.name }}</p>
+          <p class="as-of">as of {{ asOf(res.serverTime) }}</p>
           <p class="posture">
-            Read policy: {{ posture() }}.
+            Connection policy: {{ posture() }}.
             @if (res.protection.readOnly) {
               Connection is read-only.
             }
+            Your effective access is decided by the server.
           </p>
+          @if (stale()) {
+            <p class="stale" role="alert">
+              This answer is stale. Nothing is shown as current.
+            </p>
+          }
           @if (!res.grants.length) {
             <p class="empty">You have no grants on this connection.</p>
           } @else {
             @for (grant of res.grants; track grant.id) {
               <div class="grant-row" [attr.data-grant]="grant.id">
                 <sneat-datatug-grant-state-badge
-                  [state]="grant.state"
+                  [state]="rowState(grant, res)"
                   [expiresAt]="grant.expiresAt"
                   [serverTime]="res.serverTime"
                 />
@@ -193,11 +219,27 @@ export class ConnectionAccessCardComponent {
     return [...byKey].map(([key, e]) => ({ key, ...e }));
   });
 
+  protected readonly stale = computed(() => {
+    const r = this.resolution();
+    return !!r && isStale(r.validUntil, r.serverTime);
+  });
+
   protected readonly posture = computed(() => {
     const p: string | undefined = this.resolution()?.protection.readPosture;
     if (!p) return 'unknown (treated as no access)';
-    return Object.hasOwn(POSTURE_LABEL, p)
-      ? POSTURE_LABEL[p]
-      : `unrecognised "${p}" (treated as no access)`;
+    return (
+      lookup(POSTURE_LABEL, p) ?? `unrecognised "${p}" (treated as no access)`
+    );
   });
+
+  protected asOf(t: string | null | undefined): string {
+    return formatTimeUtc(t) ?? 'unknown';
+  }
+
+  /** The resolution carries stored states: derive Expired/Unknown from the server's own time; stale = Unknown. */
+  protected rowState(grant: AccessGrant, res: AccessResolution): string {
+    return this.stale()
+      ? 'unknown'
+      : storedGrantDisplayState(grant.state, grant.expiresAt, res.serverTime);
+  }
 }

@@ -24,7 +24,7 @@ function grant(
     permissions: ['data.read'],
     scope: { connection: 'c1', requires: [] },
     reason: `reason ${id}`,
-    expiresAt: '2026-11-03T22:30:00Z',
+    expiresAt: '2026-11-04T01:00:00Z',
     state,
     revision: 1,
     ...over,
@@ -118,6 +118,37 @@ describe('ConnectionAccessCardComponent', () => {
     expect(text()).toContain('Requested by alex → for sam');
   });
 
+  it('does not merge subjects whose realm or id contain a colon', () => {
+    const a: AccessSubject = { realm: 'a:b', kind: 'user', id: 'c' };
+    const b: AccessSubject = { realm: 'a', kind: 'user', id: 'b:c' };
+    fixture.componentRef.setInput(
+      'grants',
+      list(
+        view(grant('g1', 'requested', { subject: a, requestedBy: a })),
+        view(grant('g2', 'requested', { subject: b, requestedBy: b })),
+      ),
+    );
+    fixture.detectChanges();
+    expect(el().querySelectorAll('.active-grants .subject-group')).toHaveLength(
+      2,
+    );
+    expect(el().querySelector('.on-behalf')).toBeNull();
+  });
+
+  it('shows the grants heading and as-of time', () => {
+    fixture.componentRef.setInput(
+      'grants',
+      list(view(grant('g1', 'approved'))),
+    );
+    fixture.detectChanges();
+    expect(el().querySelector('.active-grants ion-label')?.textContent).toBe(
+      'Grants on this connection',
+    );
+    expect(el().querySelector('.active-grants .as-of')?.textContent).toBe(
+      'as of 23:00 UTC',
+    );
+  });
+
   it('does not show on-behalf text for a self request', () => {
     fixture.componentRef.setInput(
       'grants',
@@ -177,15 +208,69 @@ describe('ConnectionAccessCardComponent', () => {
     it('displays the exact-v1 posture', () => {
       fixture.componentRef.setInput(
         'resolution',
-        resolution('exact-v1', [grant('m1', 'approved')]),
+        resolution('exact-v1', [
+          grant('m1', 'approved', { expiresAt: '2026-11-03T22:30:00Z' }),
+        ]),
       );
       fixture.detectChanges();
       const card = el().querySelector('.my-access')!;
-      expect(card.textContent).toContain('Exact-table reads only (exact-v1)');
+      expect(card.textContent).toContain('exact-table grants only (exact-v1)');
+      expect(card.textContent).toContain('Connection policy:');
+      expect(card.textContent).toContain('as of 21:00 UTC');
       expect(card.textContent).toContain('Connection is read-only.');
       expect(
         card.querySelector('[data-grant="m1"] .timing')?.textContent,
       ).toContain('1 h 30 min left');
+    });
+
+    it('never says allowed for a posture, and names the server as the decider', () => {
+      for (const p of ['all', 'none', 'exact-v1']) {
+        fixture.componentRef.setInput('resolution', resolution(p));
+        fixture.detectChanges();
+        const t = el().querySelector('.my-access')!.textContent!;
+        expect(t).not.toMatch(/allowed/i);
+        expect(t).toContain('Your effective access is decided by the server.');
+      }
+    });
+
+    it('derives Expired or Unknown for stored-approved rows, never Approved', () => {
+      const states = (r: AccessResolution) => {
+        fixture.componentRef.setInput('resolution', r);
+        fixture.detectChanges();
+        return Array.from(el().querySelectorAll('.my-access .state-label')).map(
+          (n) => n.textContent!.trim(),
+        );
+      };
+      const at = (expiresAt: string) => grant('x', 'approved', { expiresAt });
+      expect(states(resolution('none', [at('2026-11-03T20:00:00Z')]))).toEqual([
+        'Expired',
+      ]);
+      expect(states(resolution('none', [at('2026-11-03T21:00:00Z')]))).toEqual([
+        'Expired',
+      ]);
+      expect(states(resolution('none', [at('bad')]))).toEqual([
+        'Unknown state',
+      ]);
+      const badTime = {
+        ...resolution('none', [at('2026-11-03T22:00:00Z')]),
+        serverTime: 'bad',
+      };
+      expect(states(badTime)).toEqual(['Unknown state']);
+    });
+
+    it('shows a stale resolution as Unknown with a notice', () => {
+      const r = {
+        ...resolution('none', [
+          grant('x', 'approved', { expiresAt: '2026-11-03T22:30:00Z' }),
+        ]),
+        validUntil: '2026-11-03T20:59:00Z',
+      };
+      fixture.componentRef.setInput('resolution', r);
+      fixture.detectChanges();
+      expect(
+        el().querySelector('.my-access .state-label')?.textContent?.trim(),
+      ).toBe('Unknown state');
+      expect(el().querySelector('.stale')?.textContent).toContain('stale');
     });
 
     it('fails closed on an unrecognised posture', () => {

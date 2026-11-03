@@ -112,15 +112,68 @@ export interface ExplanationStep {
   readonly basis?: 'known' | 'unknown';
 }
 
-/** Formats an ISO instant as HH:MM UTC, or null when unparseable. */
-export function formatTimeUtc(iso: string | undefined | null): string | null {
+/** Own-property lookup for server-supplied keys: "__proto__", "toString" and "constructor" never match. */
+export function lookup<T>(
+  table: Readonly<Record<string, T>>,
+  key: string | undefined | null,
+): T | undefined {
+  return typeof key === 'string' && Object.hasOwn(table, key)
+    ? table[key]
+    : undefined;
+}
+
+function utcDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/**
+ * Formats an ISO instant as HH:MM UTC, or null when unparseable. When `ref` (a server time) is given and the
+ * instant falls on another UTC day, the date is included ("2026-11-04 01:00 UTC").
+ */
+export function formatTimeUtc(
+  iso: string | undefined | null,
+  ref?: string | null,
+): string | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return null;
   const d = new Date(ms);
   const hh = String(d.getUTCHours()).padStart(2, '0');
   const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${hh}:${mm} UTC`;
+  const refMs = ref ? Date.parse(ref) : NaN;
+  const date =
+    !Number.isNaN(refMs) && utcDay(refMs) !== utcDay(ms)
+      ? `${utcDay(ms)} `
+      : '';
+  return `${date}${hh}:${mm} UTC`;
+}
+
+/** True when the answer lease ended before the supplied server time. Unparseable input is not stale here. */
+export function isStale(
+  validUntil: string | undefined | null,
+  serverTime: string | undefined | null,
+): boolean {
+  if (!validUntil || !serverTime) return false;
+  const v = Date.parse(validUntil);
+  const n = Date.parse(serverTime);
+  return !Number.isNaN(v) && !Number.isNaN(n) && v < n;
+}
+
+/**
+ * Display state of a grant row that carries only the stored state (an `AccessResolution` grant). Stored approved
+ * is Expired once `expiresAt <= serverTime` (server's own time), and Unknown when either instant is unparseable.
+ * Other stored states are shown as stored.
+ */
+export function storedGrantDisplayState(
+  stored: string,
+  expiresAt: string | undefined | null,
+  serverTime: string | undefined | null,
+): string {
+  if (stored !== 'approved') return stored;
+  const end = Date.parse(expiresAt ?? '');
+  const now = Date.parse(serverTime ?? '');
+  if (Number.isNaN(end) || Number.isNaN(now)) return 'unknown';
+  return end <= now ? 'expired' : 'approved';
 }
 
 /**

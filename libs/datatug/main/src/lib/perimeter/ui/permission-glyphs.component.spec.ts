@@ -5,7 +5,10 @@ import {
   PERMISSION_GRAMMAR,
 } from './perimeter-grammar';
 import { displayState, PermissionAnswer } from './perimeter.models';
-import { PermissionGlyphsComponent } from './permission-glyphs.component';
+import {
+  buildGlyphCell,
+  PermissionGlyphsComponent,
+} from './permission-glyphs.component';
 
 const ALL = Object.keys(PERMISSION_GRAMMAR);
 
@@ -182,9 +185,7 @@ describe('PermissionGlyphsComponent', () => {
     });
     fixture.detectChanges();
     const aria = (p: string) =>
-      el()
-        .querySelector(`[data-permission="${p}"]`)!
-        .getAttribute('aria-label')!;
+      el().querySelector(`[data-permission="${p}"] .sr-only`)!.textContent!;
     expect(aria('data.read')).toContain(
       'Read: allowed until 22:30 UTC by grant from Dana',
     );
@@ -207,5 +208,121 @@ describe('PermissionGlyphsComponent', () => {
     });
     fixture.detectChanges();
     expect(el().querySelector('.until')).toBeNull();
+  });
+
+  it('shows the time-outline glyph and "until" for a time-limited allow, with the date when not the same UTC day', () => {
+    fixture.componentRef.setInput('permissions', ['data.read']);
+    fixture.componentRef.setInput('asOf', '2026-11-03T21:00:00Z');
+    fixture.componentRef.setInput('answers', {
+      'data.read': {
+        decision: 'allow',
+        sources: [
+          { kind: 'grant', id: 'G1', expiresAt: '2026-11-04T01:00:00Z' },
+        ],
+        enforcement: 'server',
+      },
+    });
+    fixture.detectChanges();
+    expect(el().querySelector('.time-icon')?.getAttribute('name')).toBe(
+      'time-outline',
+    );
+    expect(el().querySelector('.until')?.textContent).toBe(
+      'until 2026-11-04 01:00 UTC',
+    );
+  });
+
+  it('treats a malformed source end time as unknown, never unbounded', () => {
+    const c = buildGlyphCell('data.read', {
+      decision: 'allow',
+      sources: [
+        { kind: 'grant', id: 'G1', expiresAt: '2026-11-03T22:30:00Z' },
+        { kind: 'grant', id: 'G2', expiresAt: 'garbage' },
+      ],
+      enforcement: 'server',
+    });
+    expect(c.until).toBe('end time unknown');
+    expect(c.aria).toContain('end time unknown');
+  });
+
+  it('always shows "as of" with an answer, and unknown when missing', () => {
+    fixture.componentRef.setInput('permissions', ['data.read']);
+    fixture.componentRef.setInput('answers', {
+      'data.read': { decision: 'allow', enforcement: 'server' },
+    });
+    fixture.componentRef.setInput('asOf', '2026-11-03T21:04:00Z');
+    fixture.detectChanges();
+    expect(el().querySelector('.as-of')?.textContent).toBe('as of 21:04 UTC');
+    fixture.componentRef.setInput('asOf', null);
+    fixture.detectChanges();
+    expect(el().querySelector('.as-of')?.textContent).toBe('as of unknown');
+  });
+
+  it('renders every cell Unknown once the answer lease is past server time', () => {
+    fixture.componentRef.setInput('permissions', ['data.read']);
+    fixture.componentRef.setInput('answers', {
+      'data.read': { decision: 'allow', enforcement: 'server' },
+    });
+    fixture.componentRef.setInput('asOf', '2026-11-03T21:04:00Z');
+    fixture.componentRef.setInput('validUntil', '2026-11-03T21:05:00Z');
+    fixture.componentRef.setInput('serverTime', '2026-11-03T21:05:01Z');
+    fixture.detectChanges();
+    const cell = el().querySelector('[data-permission="data.read"]')!;
+    expect(cell.getAttribute('data-state')).toBe('unknown');
+    expect(cell.querySelector('.sr-only')?.textContent).toContain('stale');
+    fixture.componentRef.setInput('serverTime', '2026-11-03T21:05:00Z');
+    fixture.detectChanges();
+    expect(
+      el()
+        .querySelector('[data-permission="data.read"]')
+        ?.getAttribute('data-state'),
+    ).toBe('allowed');
+  });
+
+  it('renders restrictions and duplicate blockers', () => {
+    fixture.componentRef.setInput('permissions', ['data.read', 'data.update']);
+    fixture.componentRef.setInput('answers', {
+      'data.read': {
+        decision: 'allow',
+        restrictions: [{ kind: 'protection', id: 'p', effect: 'read-only' }],
+        enforcement: 'server',
+      },
+      'data.update': {
+        decision: 'deny',
+        blockers: [
+          { code: 'READ_ONLY_CONNECTION' },
+          { code: 'READ_ONLY_CONNECTION' },
+        ],
+      },
+    });
+    fixture.detectChanges();
+    expect(el().querySelector('.restriction')?.textContent).toBe(
+      'protection read-only',
+    );
+    expect(el().querySelectorAll('.blocker')).toHaveLength(2);
+  });
+
+  it('never throws or mis-renders on prototype-key enforcement and permissions', () => {
+    for (const bad of ['__proto__', 'toString', 'constructor', 'bogus']) {
+      const c = buildGlyphCell('data.read', {
+        decision: 'allow',
+        enforcement: bad as 'server',
+      });
+      expect(c.enforcement).toBe('Enforcement unknown');
+      const u = buildGlyphCell(bad, undefined);
+      expect(u.known).toBe(false);
+      expect(u.glyphs[0].icon).toBe('help-circle-outline');
+    }
+    const cell = buildGlyphCell('data.read', undefined, {});
+    expect(cell.state).toBeUndefined();
+  });
+
+  it('uses blocker precedence: protected over unsupported, no blockers is Denied', () => {
+    expect(
+      displayState({
+        decision: 'deny',
+        blockers: [{ code: 'UNSUPPORTED_SCOPE' }, { code: 'EXPLICIT_DENY' }],
+      }),
+    ).toBe('protected');
+    expect(displayState({ decision: 'deny' })).toBe('denied');
   });
 });

@@ -82,9 +82,7 @@ describe('GrantStateBadgeComponent', () => {
     fixture.componentRef.setInput('serverTime', '2026-11-03T21:00:00Z');
     fixture.detectChanges();
     expect(el().querySelector('.timing')).toBeNull();
-    expect(el().querySelector('.badge')?.getAttribute('aria-label')).toBe(
-      'Revoked',
-    );
+    expect(el().querySelector('.sr-only')?.textContent).toBe('Revoked');
   });
 
   it('renders an unrecognised state explicitly', () => {
@@ -94,5 +92,32 @@ describe('GrantStateBadgeComponent', () => {
     expect(el().querySelector('.badge')?.getAttribute('data-state')).toBe(
       'unknown',
     );
+  });
+
+  it('treats prototype keys as unknown states', () => {
+    for (const bad of ['toString', '__proto__', 'constructor']) {
+      fixture.componentRef.setInput('state', bad);
+      fixture.detectChanges();
+      expect(el().querySelector('.badge')?.getAttribute('data-state')).toBe(
+        'unknown',
+      );
+      expect(text()).toContain('Unknown state');
+    }
+  });
+
+  it('includes the date when the end is on another UTC day than server time', () => {
+    fixture.componentRef.setInput('state', 'approved');
+    fixture.componentRef.setInput('expiresAt', '2026-11-04T01:00:00Z');
+    fixture.componentRef.setInput('serverTime', '2026-11-03T21:00:00Z');
+    fixture.detectChanges();
+    expect(text()).toContain('ends 2026-11-04 01:00 UTC');
+  });
+
+  it('treats end exactly at server time as ended', () => {
+    fixture.componentRef.setInput('state', 'approved');
+    fixture.componentRef.setInput('expiresAt', '2026-11-03T21:00:00Z');
+    fixture.componentRef.setInput('serverTime', '2026-11-03T21:00:00Z');
+    fixture.detectChanges();
+    expect(text()).toContain('ended 21:00 UTC');
   });
 });

@@ -18,7 +18,7 @@ describe('SubjectChipComponent', () => {
       return [
         e.querySelector('ion-icon')?.getAttribute('name'),
         e.querySelector('.kind')?.textContent,
-        e.querySelector('ion-chip')?.getAttribute('aria-label'),
+        e.querySelector('.sr-only')?.textContent,
       ];
     });
     expect(new Set(seen.map((s) => s[0])).size).toBe(3);

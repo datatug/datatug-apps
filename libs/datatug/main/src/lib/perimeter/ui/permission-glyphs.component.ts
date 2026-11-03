@@ -18,6 +18,7 @@ import {
   keyOutline,
   layersOutline,
   lockClosed,
+  timeOutline,
   trashOutline,
   warningOutline,
 } from 'ionicons/icons';
@@ -33,6 +34,8 @@ import {
   displayState,
   DisplayState,
   formatTimeUtc,
+  isStale,
+  lookup,
   PermissionAnswer,
 } from './perimeter.models';
 
@@ -48,6 +51,7 @@ addIcons({
   keyOutline,
   layersOutline,
   lockClosed,
+  timeOutline,
   trashOutline,
   warningOutline,
 });
@@ -57,7 +61,7 @@ interface Glyph {
   readonly label: string;
 }
 
-interface GlyphCell {
+export interface GlyphCell {
   readonly permission: string;
   readonly known: boolean;
   readonly glyphs: readonly Glyph[];
@@ -70,14 +74,112 @@ interface GlyphCell {
     readonly struck: boolean;
   };
   readonly enforcement?: string;
+  /** "until ..." text, present for a time-limited allow. */
   readonly until?: string;
   readonly blockers: readonly string[];
+  readonly restrictions: readonly string[];
   readonly aria: string;
 }
 
+export interface GlyphContext {
+  readonly asOf?: string | null;
+  readonly validUntil?: string | null;
+  readonly serverTime?: string | null;
+}
+
 /**
- * Icon plus text label for each permission, optionally with the evaluator's answer per permission. Pure
- * presentation: the state shown is exactly what `displayState()` maps from the server's answer.
+ * One view-model for a permission cell: the visible parts and the screen-reader sentence come from the same
+ * data, so they cannot drift. Pure; unit-testable without TestBed.
+ */
+export function buildGlyphCell(
+  permission: string,
+  rawAnswer: PermissionAnswer | undefined,
+  ctx: GlyphContext = {},
+): GlyphCell {
+  const g = lookup(PERMISSION_GRAMMAR, permission);
+  const known = !!g;
+  const label = g?.label ?? `Unknown permission "${permission}"`;
+  const base = g?.aria ?? label;
+  const glyphs: Glyph[] = !g
+    ? [{ icon: UNKNOWN_PERMISSION_ICON, label }]
+    : permission === 'data.write'
+      ? WRITE_MEMBERS.map((m) => ({
+          icon: PERMISSION_GRAMMAR[m].icon,
+          label: PERMISSION_GRAMMAR[m].label,
+        }))
+      : [{ icon: g.icon, label: g.label }];
+
+  if (!rawAnswer) {
+    return {
+      permission,
+      known,
+      glyphs,
+      label,
+      note: g?.note,
+      blockers: [],
+      restrictions: [],
+      aria: g?.note ? `${base}: ${g.note}` : base,
+    };
+  }
+  // A stale answer lease is never shown as it was: it is Unknown.
+  const stale = isStale(ctx.validUntil, ctx.serverTime);
+  const answer: PermissionAnswer = stale
+    ? { decision: 'indeterminate' }
+    : rawAnswer;
+  const key = displayState(answer);
+  const sg = DISPLAY_STATE_GRAMMAR[key];
+  const sources = answer.sources ?? [];
+  const timed = sources.filter((s) => !!s.expiresAt);
+  const malformed = timed.some((s) => !formatTimeUtc(s.expiresAt));
+  const allTimed = sources.length > 0 && timed.length === sources.length;
+  let until: string | undefined;
+  if (key === 'allowed' && timed.length) {
+    if (malformed) {
+      until = 'end time unknown';
+    } else if (allTimed) {
+      const latest = timed
+        .map((s) => s.expiresAt as string)
+        .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+      until = `until ${formatTimeUtc(latest, ctx.asOf ?? ctx.serverTime)}`;
+    }
+  }
+  const enforcement =
+    lookup(ENFORCEMENT_LABEL, answer.enforcement) ?? ENFORCEMENT_MISSING_LABEL;
+  const blockers = (answer.blockers ?? []).map((b) => b.code);
+  const restrictions = (answer.restrictions ?? []).map(
+    (r) => `${r.kind} ${r.effect}`,
+  );
+  const first = key === 'allowed' ? sources[0] : undefined;
+  const via = first
+    ? ` by ${first.kind}${first.label ? ` from ${first.label}` : ''}`
+    : '';
+  const aria =
+    `${base}: ${sg.label.toLowerCase()}` +
+    (until ? ` ${until}` : '') +
+    via +
+    (blockers.length ? `, blocked by ${blockers.join(', ')}` : '') +
+    (restrictions.length ? `, restricted by ${restrictions.join(', ')}` : '') +
+    `, ${enforcement.toLowerCase()}` +
+    (stale ? ', answer is stale' : '') +
+    (g?.note ? `, ${g.note}` : '');
+  return {
+    permission,
+    known,
+    glyphs,
+    label,
+    note: g?.note,
+    state: { key, icon: sg.icon, label: sg.label, struck: !!sg.struck },
+    enforcement,
+    until,
+    blockers,
+    restrictions,
+    aria,
+  };
+}
+
+/**
+ * Icon plus text label for each permission, optionally with the evaluator's answer per permission and its
+ * "as of" time. Pure presentation: the state shown is exactly what `displayState()` maps from the answer.
  */
 @Component({
   selector: 'sneat-datatug-permission-glyphs',
@@ -92,7 +194,8 @@ interface GlyphCell {
       flex-wrap: wrap;
       gap: 8px 16px;
     }
-    .cell {
+    .cell,
+    .visible {
       display: inline-flex;
       align-items: center;
       gap: 4px;
@@ -102,8 +205,17 @@ interface GlyphCell {
       text-decoration: line-through;
     }
     .note,
-    .tag {
+    .tag,
+    .as-of {
       font-size: 0.85em;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
     }
   `,
   template: `
@@ -114,38 +226,46 @@ interface GlyphCell {
           role="listitem"
           [attr.data-permission]="cell.permission"
           [attr.data-state]="cell.state?.key ?? null"
-          [attr.aria-label]="cell.aria"
         >
-          @for (g of cell.glyphs; track g.icon) {
-            <ion-icon [attr.name]="g.icon" aria-hidden="true" />
-          }
-          <span class="label">{{ cell.label }}</span>
-          @if (cell.state; as s) {
-            <ion-icon
-              class="state-icon"
-              [class.struck]="s.struck"
-              [attr.name]="s.icon"
-              aria-hidden="true"
-            />
-            <span class="state-label" [class.struck]="s.struck">{{
-              s.label
-            }}</span>
-          }
-          @if (cell.until) {
-            <span class="until">until {{ cell.until }}</span>
-          }
-          @if (cell.enforcement) {
-            <span class="tag enforcement">{{ cell.enforcement }}</span>
-          }
-          @for (b of cell.blockers; track b) {
-            <span class="tag blocker">{{ b }}</span>
-          }
-          @if (cell.note) {
-            <span class="note">{{ cell.note }}</span>
-          }
+          <span class="sr-only">{{ cell.aria }}</span>
+          <span class="visible" aria-hidden="true">
+            @for (g of cell.glyphs; track $index) {
+              <ion-icon [attr.name]="g.icon" />
+            }
+            <span class="label">{{ cell.label }}</span>
+            @if (cell.state; as s) {
+              <ion-icon
+                class="state-icon"
+                [class.struck]="s.struck"
+                [attr.name]="s.icon"
+              />
+              <span class="state-label" [class.struck]="s.struck">{{
+                s.label
+              }}</span>
+            }
+            @if (cell.until) {
+              <ion-icon class="time-icon" name="time-outline" />
+              <span class="until">{{ cell.until }}</span>
+            }
+            @if (cell.enforcement) {
+              <span class="tag enforcement">{{ cell.enforcement }}</span>
+            }
+            @for (r of cell.restrictions; track $index) {
+              <span class="tag restriction">{{ r }}</span>
+            }
+            @for (b of cell.blockers; track $index) {
+              <span class="tag blocker">{{ b }}</span>
+            }
+            @if (cell.note) {
+              <span class="note">{{ cell.note }}</span>
+            }
+          </span>
         </li>
       }
     </ul>
+    @if (answers()) {
+      <p class="as-of">{{ asOfText() }}</p>
+    }
     @if (limitations().length) {
       <ul class="limitations">
         @for (l of limitations(); track $index) {
@@ -161,77 +281,28 @@ export class PermissionGlyphsComponent {
   readonly answers = input<Readonly<Record<string, PermissionAnswer>> | null>(
     null,
   );
+  /** The answer's control-plane time. Always shown with an answer; `null` renders "as of unknown". */
+  readonly asOf = input<string | null | undefined>(null);
+  /** The answer lease end; with `serverTime`, a lease already past renders every cell Unknown. */
+  readonly validUntil = input<string | null>(null);
+  readonly serverTime = input<string | null>(null);
   /** The evaluator's `limitations[]`, listed verbatim. */
   readonly limitations = input<readonly string[]>([]);
 
-  protected readonly cells = computed<readonly GlyphCell[]>(() =>
-    this.permissions().map((p) => this.cell(p)),
-  );
-
-  private cell(permission: string): GlyphCell {
-    const g = PERMISSION_GRAMMAR[permission];
-    const known = !!g;
-    const label = g?.label ?? `Unknown permission "${permission}"`;
-    const base = g?.aria ?? label;
-    const glyphs: Glyph[] = !g
-      ? [{ icon: UNKNOWN_PERMISSION_ICON, label }]
-      : permission === 'data.write'
-        ? WRITE_MEMBERS.map((m) => ({
-            icon: PERMISSION_GRAMMAR[m].icon,
-            label: PERMISSION_GRAMMAR[m].label,
-          }))
-        : [{ icon: g.icon, label: g.label }];
-
-    const answer = this.answers()?.[permission];
-    if (!answer) {
-      return {
-        permission,
-        known,
-        glyphs,
-        label,
-        note: g?.note,
-        blockers: [],
-        aria: g?.note ? `${base}: ${g.note}` : base,
-      };
-    }
-    const key = displayState(answer);
-    const sg = DISPLAY_STATE_GRAMMAR[key];
-    const sources = answer.sources ?? [];
-    const allTimed =
-      sources.length > 0 && sources.every((s) => !!formatTimeUtc(s.expiresAt));
-    const until = allTimed
-      ? formatTimeUtc(
-          sources
-            .map((s) => s.expiresAt as string)
-            .sort((a, b) => Date.parse(b) - Date.parse(a))[0],
-        )
-      : null;
-    const enforcement =
-      (answer.enforcement && ENFORCEMENT_LABEL[answer.enforcement]) ||
-      ENFORCEMENT_MISSING_LABEL;
-    const blockers = (answer.blockers ?? []).map((b) => b.code);
-    const first = key === 'allowed' ? sources[0] : undefined;
-    const via = first
-      ? ` by ${first.kind}${first.label ? ` from ${first.label}` : ''}`
-      : '';
-    const aria =
-      `${base}: ${sg.label.toLowerCase()}` +
-      (key === 'allowed' && until ? ` until ${until}` : '') +
-      via +
-      (blockers.length ? `, blocked by ${blockers.join(', ')}` : '') +
-      `, ${enforcement.toLowerCase()}` +
-      (g?.note ? `, ${g.note}` : '');
-    return {
-      permission,
-      known,
-      glyphs,
-      label,
-      note: g?.note,
-      state: { key, icon: sg.icon, label: sg.label, struck: !!sg.struck },
-      enforcement,
-      until: key === 'allowed' && until ? until : undefined,
-      blockers,
-      aria,
+  protected readonly cells = computed<readonly GlyphCell[]>(() => {
+    const a = this.answers();
+    const ctx = {
+      asOf: this.asOf(),
+      validUntil: this.validUntil(),
+      serverTime: this.serverTime(),
     };
-  }
+    return this.permissions().map((p) =>
+      buildGlyphCell(p, a ? lookup(a, p) : undefined, ctx),
+    );
+  });
+
+  protected readonly asOfText = computed(() => {
+    const t = formatTimeUtc(this.asOf());
+    return t ? `as of ${t}` : 'as of unknown';
+  });
 }
