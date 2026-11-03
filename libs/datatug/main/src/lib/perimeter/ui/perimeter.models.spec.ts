@@ -33,11 +33,13 @@ describe('perimeter models helpers', () => {
     }
     expect(lookup(t, undefined)).toBeUndefined();
   });
-  it('detects a stale lease only on parseable input', () => {
+  it('fails closed: stale when the lease or now is missing or unparseable, or lease <= now', () => {
+    expect(isStale('2026-11-03T21:01:00Z', '2026-11-03T21:00:00Z')).toBe(false);
+    expect(isStale('2026-11-03T21:00:00Z', '2026-11-03T21:00:00Z')).toBe(true);
     expect(isStale('2026-11-03T21:00:00Z', '2026-11-03T21:00:01Z')).toBe(true);
-    expect(isStale('2026-11-03T21:00:00Z', '2026-11-03T21:00:00Z')).toBe(false);
-    expect(isStale('x', '2026-11-03T21:00:00Z')).toBe(false);
-    expect(isStale(null, null)).toBe(false);
+    expect(isStale('x', '2026-11-03T21:00:00Z')).toBe(true);
+    expect(isStale('2026-11-03T21:00:00Z', 'x')).toBe(true);
+    expect(isStale(null, null)).toBe(true);
   });
   it('derives a stored grant state from the server time, failing closed', () => {
     const now = '2026-11-03T21:00:00Z';

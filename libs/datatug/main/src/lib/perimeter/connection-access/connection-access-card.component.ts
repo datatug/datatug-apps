@@ -164,7 +164,8 @@ function scopeText(v: AccessGrantView): string {
           </p>
           @if (stale()) {
             <p class="stale" role="alert">
-              This answer is stale. Nothing is shown as current.
+              This answer is stale or its lease is unreadable. Nothing is shown
+              as current.
             </p>
           }
           @if (!res.grants.length) {
@@ -199,6 +200,11 @@ export class ConnectionAccessCardComponent {
   readonly resolution = input<AccessResolution | null | undefined>(null);
   readonly loading = input(false);
   readonly error = input<string | null>(null);
+  /**
+   * The host's current server time, distinct from the resolution's own `serverTime`. Without it, "My access"
+   * is stale and shows Unknown rows (fails closed).
+   */
+  readonly now = input<string | null>(null);
 
   protected readonly groups = computed<readonly SubjectGroup[]>(() => {
     const byKey = new Map<
@@ -221,7 +227,7 @@ export class ConnectionAccessCardComponent {
 
   protected readonly stale = computed(() => {
     const r = this.resolution();
-    return !!r && isStale(r.validUntil, r.serverTime);
+    return !!r && isStale(r.validUntil, this.now());
   });
 
   protected readonly posture = computed(() => {

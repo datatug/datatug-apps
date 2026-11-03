@@ -148,15 +148,19 @@ export function formatTimeUtc(
   return `${date}${hh}:${mm} UTC`;
 }
 
-/** True when the answer lease ended before the supplied server time. Unparseable input is not stale here. */
+/**
+ * True when an answer must not be shown as current. Fails closed: a missing or unparseable lease or `now` is
+ * stale, and so is a lease that ends at or before `now`. `now` is the host's current server time, distinct
+ * from the answer's own `serverTime`/`asOf`.
+ */
 export function isStale(
   validUntil: string | undefined | null,
-  serverTime: string | undefined | null,
+  now: string | undefined | null,
 ): boolean {
-  if (!validUntil || !serverTime) return false;
-  const v = Date.parse(validUntil);
-  const n = Date.parse(serverTime);
-  return !Number.isNaN(v) && !Number.isNaN(n) && v < n;
+  const v = Date.parse(validUntil ?? '');
+  const n = Date.parse(now ?? '');
+  if (Number.isNaN(v) || Number.isNaN(n)) return true;
+  return v <= n;
 }
 
 /**

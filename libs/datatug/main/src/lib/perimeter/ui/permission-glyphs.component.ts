@@ -84,7 +84,17 @@ export interface GlyphCell {
 export interface GlyphContext {
   readonly asOf?: string | null;
   readonly validUntil?: string | null;
-  readonly serverTime?: string | null;
+  /** The host's current server time; without it every answer is stale (fails closed). */
+  readonly now?: string | null;
+}
+
+function isWellFormed(a: PermissionAnswer): boolean {
+  if (!a || typeof a !== 'object') return false;
+  return [a.sources, a.blockers, a.restrictions].every(
+    (list) =>
+      list === undefined ||
+      (Array.isArray(list) && list.every((x) => !!x && typeof x === 'object')),
+  );
 }
 
 /**
@@ -121,11 +131,11 @@ export function buildGlyphCell(
       aria: g?.note ? `${base}: ${g.note}` : base,
     };
   }
-  // A stale answer lease is never shown as it was: it is Unknown.
-  const stale = isStale(ctx.validUntil, ctx.serverTime);
-  const answer: PermissionAnswer = stale
-    ? { decision: 'indeterminate' }
-    : rawAnswer;
+  // A stale or malformed answer is never shown as it was: it is Unknown.
+  const stale = isStale(ctx.validUntil, ctx.now);
+  const badShape = !isWellFormed(rawAnswer);
+  const answer: PermissionAnswer =
+    stale || badShape ? { decision: 'indeterminate' } : rawAnswer;
   const key = displayState(answer);
   const sg = DISPLAY_STATE_GRAMMAR[key];
   const sources = answer.sources ?? [];
@@ -140,7 +150,7 @@ export function buildGlyphCell(
       const latest = timed
         .map((s) => s.expiresAt as string)
         .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-      until = `until ${formatTimeUtc(latest, ctx.asOf ?? ctx.serverTime)}`;
+      until = `until ${formatTimeUtc(latest, ctx.asOf ?? ctx.now)}`;
     }
   }
   const enforcement =
@@ -161,6 +171,7 @@ export function buildGlyphCell(
     (restrictions.length ? `, restricted by ${restrictions.join(', ')}` : '') +
     `, ${enforcement.toLowerCase()}` +
     (stale ? ', answer is stale' : '') +
+    (badShape ? ', answer is malformed' : '') +
     (g?.note ? `, ${g.note}` : '');
   return {
     permission,
@@ -283,9 +294,10 @@ export class PermissionGlyphsComponent {
   );
   /** The answer's control-plane time. Always shown with an answer; `null` renders "as of unknown". */
   readonly asOf = input<string | null | undefined>(null);
-  /** The answer lease end; with `serverTime`, a lease already past renders every cell Unknown. */
+  /** The answer lease end. Missing, unparseable or not after `now` renders every cell Unknown (stale). */
   readonly validUntil = input<string | null>(null);
-  readonly serverTime = input<string | null>(null);
+  /** The host's current server time, distinct from the answer's `asOf`. Without it nothing renders as Allowed. */
+  readonly now = input<string | null>(null);
   /** The evaluator's `limitations[]`, listed verbatim. */
   readonly limitations = input<readonly string[]>([]);
 
@@ -294,7 +306,7 @@ export class PermissionGlyphsComponent {
     const ctx = {
       asOf: this.asOf(),
       validUntil: this.validUntil(),
-      serverTime: this.serverTime(),
+      now: this.now(),
     };
     return this.permissions().map((p) =>
       buildGlyphCell(p, a ? lookup(a, p) : undefined, ctx),

@@ -11,6 +11,10 @@ import {
 } from './permission-glyphs.component';
 
 const ALL = Object.keys(PERMISSION_GRAMMAR);
+const FRESH = {
+  validUntil: '2026-11-03T21:05:00Z',
+  now: '2026-11-03T21:00:00Z',
+};
 
 describe('PermissionGlyphsComponent', () => {
   let fixture: ComponentFixture<PermissionGlyphsComponent>;
@@ -18,6 +22,9 @@ describe('PermissionGlyphsComponent', () => {
 
   beforeEach(() => {
     fixture = TestBed.createComponent(PermissionGlyphsComponent);
+    // A fresh lease: valid until 21:05, host server time 21:00.
+    fixture.componentRef.setInput('validUntil', FRESH.validUntil);
+    fixture.componentRef.setInput('now', FRESH.now);
   });
 
   // U1-1
@@ -232,14 +239,18 @@ describe('PermissionGlyphsComponent', () => {
   });
 
   it('treats a malformed source end time as unknown, never unbounded', () => {
-    const c = buildGlyphCell('data.read', {
-      decision: 'allow',
-      sources: [
-        { kind: 'grant', id: 'G1', expiresAt: '2026-11-03T22:30:00Z' },
-        { kind: 'grant', id: 'G2', expiresAt: 'garbage' },
-      ],
-      enforcement: 'server',
-    });
+    const c = buildGlyphCell(
+      'data.read',
+      {
+        decision: 'allow',
+        sources: [
+          { kind: 'grant', id: 'G1', expiresAt: '2026-11-03T22:30:00Z' },
+          { kind: 'grant', id: 'G2', expiresAt: 'garbage' },
+        ],
+        enforcement: 'server',
+      },
+      FRESH,
+    );
     expect(c.until).toBe('end time unknown');
     expect(c.aria).toContain('end time unknown');
   });
@@ -257,25 +268,66 @@ describe('PermissionGlyphsComponent', () => {
     expect(el().querySelector('.as-of')?.textContent).toBe('as of unknown');
   });
 
-  it('renders every cell Unknown once the answer lease is past server time', () => {
-    fixture.componentRef.setInput('permissions', ['data.read']);
-    fixture.componentRef.setInput('answers', {
-      'data.read': { decision: 'allow', enforcement: 'server' },
-    });
-    fixture.componentRef.setInput('asOf', '2026-11-03T21:04:00Z');
-    fixture.componentRef.setInput('validUntil', '2026-11-03T21:05:00Z');
-    fixture.componentRef.setInput('serverTime', '2026-11-03T21:05:01Z');
-    fixture.detectChanges();
-    const cell = el().querySelector('[data-permission="data.read"]')!;
-    expect(cell.getAttribute('data-state')).toBe('unknown');
-    expect(cell.querySelector('.sr-only')?.textContent).toContain('stale');
-    fixture.componentRef.setInput('serverTime', '2026-11-03T21:05:00Z');
-    fixture.detectChanges();
-    expect(
+  describe('answer lease (fails closed)', () => {
+    const state = () =>
       el()
         .querySelector('[data-permission="data.read"]')
-        ?.getAttribute('data-state'),
-    ).toBe('allowed');
+        ?.getAttribute('data-state');
+    beforeEach(() => {
+      fixture.componentRef.setInput('permissions', ['data.read']);
+      fixture.componentRef.setInput('answers', {
+        'data.read': { decision: 'allow', enforcement: 'server' },
+      });
+      fixture.componentRef.setInput('asOf', '2026-11-03T21:00:00Z');
+    });
+
+    it('shows a valid lease normally while now is before validUntil', () => {
+      fixture.detectChanges();
+      expect(state()).toBe('allowed');
+    });
+
+    it('renders Unknown once now is past validUntil, and at equality', () => {
+      fixture.componentRef.setInput('now', '2026-11-03T21:05:01Z');
+      fixture.detectChanges();
+      expect(state()).toBe('unknown');
+      expect(
+        el().querySelector('[data-permission="data.read"] .sr-only')
+          ?.textContent,
+      ).toContain('stale');
+      fixture.componentRef.setInput('now', '2026-11-03T21:05:00Z');
+      fixture.detectChanges();
+      expect(state()).toBe('unknown');
+    });
+
+    it('renders Unknown when now is missing', () => {
+      fixture.componentRef.setInput('now', null);
+      fixture.detectChanges();
+      expect(state()).toBe('unknown');
+    });
+
+    it('renders Unknown when validUntil is missing or unparseable', () => {
+      fixture.componentRef.setInput('validUntil', 'garbage');
+      fixture.detectChanges();
+      expect(state()).toBe('unknown');
+      fixture.componentRef.setInput('validUntil', null);
+      fixture.detectChanges();
+      expect(state()).toBe('unknown');
+    });
+  });
+
+  it('renders a malformed answer as Unknown, never throws', () => {
+    const bad = [
+      { decision: 'allow', sources: 'x' },
+      { decision: 'deny', blockers: { code: 'X' } },
+      { decision: 'allow', restrictions: 5 },
+      { decision: 'allow', sources: [null] },
+      'allow',
+    ] as unknown as PermissionAnswer[];
+    for (const a of bad) {
+      const c = buildGlyphCell('data.read', a, FRESH);
+      expect(c.state?.key).toBe('unknown');
+      expect(c.aria).toContain('malformed');
+    }
   });
 
   it('renders restrictions and duplicate blockers', () => {
@@ -303,10 +355,14 @@ describe('PermissionGlyphsComponent', () => {
 
   it('never throws or mis-renders on prototype-key enforcement and permissions', () => {
     for (const bad of ['__proto__', 'toString', 'constructor', 'bogus']) {
-      const c = buildGlyphCell('data.read', {
-        decision: 'allow',
-        enforcement: bad as 'server',
-      });
+      const c = buildGlyphCell(
+        'data.read',
+        {
+          decision: 'allow',
+          enforcement: bad as 'server',
+        },
+        FRESH,
+      );
       expect(c.enforcement).toBe('Enforcement unknown');
       const u = buildGlyphCell(bad, undefined);
       expect(u.known).toBe(false);

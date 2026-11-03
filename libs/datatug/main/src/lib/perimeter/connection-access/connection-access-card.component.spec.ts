@@ -183,6 +183,9 @@ describe('ConnectionAccessCardComponent', () => {
   });
 
   describe('my access', () => {
+    // Host current server time: after the resolution's own serverTime (21:00), before its validUntil (21:01).
+    const NOW = '2026-11-03T21:00:30Z';
+    beforeEach(() => fixture.componentRef.setInput('now', NOW));
     const resolution = (
       readPosture: string,
       grants: AccessGrant[] = [],
@@ -258,19 +261,55 @@ describe('ConnectionAccessCardComponent', () => {
       expect(states(badTime)).toEqual(['Unknown state']);
     });
 
-    it('shows a stale resolution as Unknown with a notice', () => {
-      const r = {
-        ...resolution('none', [
+    describe('lease (fails closed)', () => {
+      const approved = () =>
+        resolution('none', [
           grant('x', 'approved', { expiresAt: '2026-11-03T22:30:00Z' }),
-        ]),
-        validUntil: '2026-11-03T20:59:00Z',
-      };
-      fixture.componentRef.setInput('resolution', r);
-      fixture.detectChanges();
-      expect(
-        el().querySelector('.my-access .state-label')?.textContent?.trim(),
-      ).toBe('Unknown state');
-      expect(el().querySelector('.stale')?.textContent).toContain('stale');
+        ]);
+      const rowText = () =>
+        el().querySelector('.my-access .grant-row')!.textContent!;
+
+      it('shows a valid resolution normally while now < validUntil', () => {
+        fixture.componentRef.setInput('resolution', approved());
+        fixture.detectChanges();
+        expect(rowText()).toContain('Approved');
+        expect(el().querySelector('.stale')).toBeNull();
+      });
+
+      it('re-rendered later (now > validUntil) shows Unknown and no time left', () => {
+        fixture.componentRef.setInput('resolution', approved());
+        fixture.detectChanges();
+        fixture.componentRef.setInput('now', '2026-11-03T22:00:00Z');
+        fixture.detectChanges();
+        expect(rowText()).toContain('Unknown state');
+        expect(rowText()).not.toContain('Approved');
+        expect(rowText()).not.toContain('left');
+        expect(el().querySelector('.stale')?.textContent).toContain('stale');
+      });
+
+      it('is stale at now == validUntil', () => {
+        fixture.componentRef.setInput('resolution', approved());
+        fixture.componentRef.setInput('now', '2026-11-03T21:01:00Z');
+        fixture.detectChanges();
+        expect(rowText()).toContain('Unknown state');
+      });
+
+      it('is stale when now is missing', () => {
+        fixture.componentRef.setInput('resolution', approved());
+        fixture.componentRef.setInput('now', null);
+        fixture.detectChanges();
+        expect(rowText()).toContain('Unknown state');
+        expect(rowText()).not.toContain('Approved');
+      });
+
+      it('is stale when validUntil is garbage', () => {
+        fixture.componentRef.setInput('resolution', {
+          ...approved(),
+          validUntil: 'garbage',
+        });
+        fixture.detectChanges();
+        expect(rowText()).toContain('Unknown state');
+      });
     });
 
     it('fails closed on an unrecognised posture', () => {
