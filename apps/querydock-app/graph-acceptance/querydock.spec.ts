@@ -16,17 +16,50 @@ test('QueryDock mobile: actual inline/popup renderer, retained edits, offline re
   await editor.fill(sql);
   const panel = page.getByTestId('query-graph-panel');
   let held = false,
-    release!: () => void;
+    heldURL = '',
+    heldID: number | undefined,
+    release!: () => void,
+    finishHeld!: () => void;
+  const heldFinished = new Promise<void>((resolve) => {
+    finishHeld = resolve;
+  });
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   const holdWorker = async (route: Route) => {
-    held = true;
-    await gate;
     try {
-      await route.fallback();
-    } catch {
-      /* A cancelled worker has already aborted this request. */
+      if (held) throw new Error('More than one held graph worker request');
+      heldURL = route.request().url();
+      held = true;
+      await gate;
+      const dead = await page.evaluate(
+        ({ url, id }) => {
+          const records = (
+            window as unknown as {
+              __queryGraphObservation: {
+                workers: { id: number; url: string; terminated: boolean }[];
+              };
+            }
+          ).__queryGraphObservation.workers.filter(
+            (worker) => worker.url === url,
+          );
+          return (
+            records.length === 1 &&
+            records[0]?.id === id &&
+            records[0]?.terminated === true
+          );
+        },
+        { url: heldURL, id: heldID },
+      );
+      if (!dead)
+        throw new Error('Exact held native graph worker was not terminated');
+      try {
+        await route.abort('aborted');
+      } catch {
+        /* This exact native-terminated worker may already have aborted its request. */
+      }
+    } finally {
+      finishHeld();
     }
   };
   const workerPath = '**/_querydock/worker-*.js';
@@ -34,6 +67,25 @@ test('QueryDock mobile: actual inline/popup renderer, retained edits, offline re
   try {
     await panel.getByRole('button', { name: 'Граф', exact: true }).click();
     await expect.poll(() => held).toBe(true);
+    const owners = await page.evaluate(
+      (url) =>
+        (
+          window as unknown as {
+            __queryGraphObservation: {
+              workers: { id: number; url: string; terminated: boolean }[];
+            };
+          }
+        ).__queryGraphObservation.workers.filter(
+          (worker) => worker.url === url,
+        ),
+      heldURL,
+    );
+    const [owner] = owners;
+    if (owners.length !== 1 || !owner || owner.terminated)
+      throw new Error(
+        'Exactly one live native worker must own the held request',
+      );
+    heldID = owner.id;
     await panel
       .getByRole('button', { name: 'Отменить анализ графа', exact: true })
       .click();
@@ -52,6 +104,7 @@ test('QueryDock mobile: actual inline/popup renderer, retained edits, offline re
     await expect(panel.locator('iframe')).toHaveCount(0);
   } finally {
     release();
+    await heldFinished;
     await page.unroute(workerPath, holdWorker);
   }
   await panel.getByRole('button', { name: 'Граф', exact: true }).focus();

@@ -167,8 +167,31 @@ export async function attachGraphCandidates(
       engineRequests: 0,
       terminatedWorkers: 0,
       dropLifecycle: false,
+      workers: [] as { id: number; url: string; terminated: boolean }[],
     };
     Object.assign(window, { __queryGraphObservation: observation });
+    const workerIds = new WeakMap<
+      Worker,
+      { id: number; url: string; terminated: boolean }
+    >();
+    const NativeWorker = Worker;
+    window.Worker = new Proxy(NativeWorker, {
+      construct(target, args, newTarget) {
+        const worker = Reflect.construct(target, args, newTarget) as Worker;
+        if (args[1]?.name === 'query-relationship-analysis') {
+          if (observation.workers.length >= 32)
+            throw new Error('Graph worker witness bound exceeded');
+          const record = {
+            id: observation.workers.length + 1,
+            url: new URL(String(args[0]), document.baseURI).href,
+            terminated: false,
+          };
+          workerIds.set(worker, record);
+          observation.workers.push(record);
+        }
+        return worker;
+      },
+    });
     const post = MessagePort.prototype.postMessage;
     Object.defineProperty(MessagePort.prototype, 'postMessage', {
       configurable: true,
@@ -212,7 +235,10 @@ export async function attachGraphCandidates(
       configurable: true,
       value: function (this: Worker) {
         observation.terminatedWorkers++;
-        return Reflect.apply(terminate, this, []);
+        const result = Reflect.apply(terminate, this, []);
+        const record = workerIds.get(this);
+        if (record) record.terminated = true;
+        return result;
       },
     });
   });
