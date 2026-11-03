@@ -2,11 +2,7 @@ import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NavigationEnd, Router } from '@angular/router';
 import { AnalyticsService } from '@sneat/core';
-import {
-  ImproveItFeedbackTrigger,
-  PRODUCT_PROFILE,
-  PRODUCT_PROFILES,
-} from '@datatug/product-profiles';
+import { ImproveItFeedbackTrigger } from '@datatug/product-profiles';
 import { Subject } from 'rxjs';
 import { Window as BrowserWindow } from 'happy-dom';
 
