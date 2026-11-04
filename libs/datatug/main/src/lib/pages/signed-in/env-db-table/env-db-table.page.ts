@@ -196,6 +196,7 @@ addIcons({ pricetag, helpCircleOutline });
 export class EnvDbTablePageComponent implements OnDestroy {
   readonly managedSource = signal<ManagedTableSource | undefined>(undefined);
   readonly managedActive = signal(true);
+  readonly managedRouteProblem = signal<string | undefined>(undefined);
   readonly legacyTableAllowed = signal(false);
   readonly managedSessionRunning = computed(
     () =>
@@ -209,17 +210,12 @@ export class EnvDbTablePageComponent implements OnDestroy {
   );
   private nativeDiscoveryRequired(): boolean {
     const parsed = parseProjectUrl(this.router.url);
-    const query = new URL(this.router.url, 'https://datatug.app').searchParams;
     return (
-      parsed.ok &&
-      !!localProjectStoreId(parsed.storeId) &&
-      !parsed.spaceID &&
-      !query.has('projectApi') &&
-      !query.has('branch') &&
-      !query.has('ref')
+      parsed.ok && !!localProjectStoreId(parsed.storeId) && !parsed.spaceID
     );
   }
   private syncManagedSource(): void {
+    this.managedRouteProblem.set(undefined);
     if (!this.nativeDiscoveryRequired()) {
       this.managedSource.set(undefined);
       this.legacyTableAllowed.set(true);
@@ -227,20 +223,27 @@ export class EnvDbTablePageComponent implements OnDestroy {
     }
     const parsed = parseProjectUrl(this.router.url),
       ref = this.project?.ref;
+    const query = new URL(this.router.url, 'https://datatug.app').searchParams;
+    if (query.has('projectApi') || query.has('branch') || query.has('ref')) {
+      this.refuseQualifiedNativeRoute();
+      return;
+    }
     if (
       !parsed.ok ||
       !ref ||
       ref.storeId !== parsed.storeId ||
       ref.projectId !== parsed.projectId ||
       ref.spaceID ||
-      ref.branch ||
-      ref.projectApi ||
       !this.envId ||
       !this.dbId ||
       !this.table
     ) {
       this.managedSource.set(undefined);
       this.legacyTableAllowed.set(false);
+      return;
+    }
+    if (ref.branch !== undefined || ref.projectApi !== undefined) {
+      this.refuseQualifiedNativeRoute();
       return;
     }
     const current = linkTableRef(this.route.snapshot);
@@ -269,6 +272,13 @@ export class EnvDbTablePageComponent implements OnDestroy {
       this.legacyTableAllowed.set(false);
       this.managedSource.set(source);
     }
+  }
+  private refuseQualifiedNativeRoute(): void {
+    this.managedSource.set(undefined);
+    this.legacyTableAllowed.set(false);
+    this.managedRouteProblem.set(
+      'This local table link has unsupported project options. Open a fresh table link from the DataTug CLI.',
+    );
   }
   managedLegacy(allowed: boolean): void {
     this.legacyTableAllowed.set(allowed);
@@ -386,7 +396,7 @@ export class EnvDbTablePageComponent implements OnDestroy {
   private readonly destroyed = new Subject<void>();
 
   constructor() {
-    this.legacyTableAllowed.set(!this.nativeDiscoveryRequired());
+    this.syncManagedSource();
     this.cardLookup.use({
       ref: this.cardRef,
       environment: this.cardEnv,

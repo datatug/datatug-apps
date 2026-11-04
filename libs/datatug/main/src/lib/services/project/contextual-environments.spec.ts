@@ -872,71 +872,80 @@ describe('native contextual Environments through actual state/API HTTP consumers
     }
   });
 
-  it('invalidates only contextual accepted rows on same-identity raw auth renewal', async () => {
-    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
-    fixture.detectChanges();
-    deniedState().flush(projection());
-    await fixture.whenStable();
-    expect(
-      fixture.nativeElement.querySelector('a.environment-link'),
-    ).toBeTruthy();
-    auth.next({ status: 'authenticated', user: { uid: 'actor-a' } });
-    await fixture.whenStable();
-    expect(
-      fixture.nativeElement.querySelector('a.environment-link'),
-    ).toBeNull();
-    expect(fixture.nativeElement.textContent).toContain(
-      'Could not load environments',
-    );
-    http.expectNone(() => true);
-    fixture.destroy();
-  });
+  it.each([false, true])(
+    'invalidates contextual rows on same-identity raw auth renewal even with queued native replacement=%s',
+    async (replaceNative) => {
+      const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+      fixture.detectChanges();
+      deniedState().flush(projection());
+      await fixture.whenStable();
+      expect(
+        fixture.nativeElement.querySelector('a.environment-link'),
+      ).toBeTruthy();
+      if (replaceNative) info.set({ securityContextId: 'session-b' });
+      auth.next({ status: 'authenticated', user: { uid: 'actor-a' } });
+      await fixture.whenStable();
+      expect(
+        fixture.nativeElement.querySelector('a.environment-link'),
+      ).toBeNull();
+      expect(fixture.nativeElement.textContent).toContain(
+        'Could not load environments',
+      );
+      http.expectNone(() => true);
+      fixture.destroy();
+    },
+  );
 
   it('clears accepted contextual rows on observed security replacement and cancels a pending read on leave', async () => {
     const fixture = TestBed.createComponent(EnvironmentsPageComponent);
-    fixture.detectChanges();
-    deniedState().flush(projection());
-    await fixture.whenStable();
-    expect(
-      fixture.nativeElement.querySelector('a.environment-link'),
-    ).toBeTruthy();
-    info.set({ securityContextId: 'session-b' });
-    TestBed.tick();
-    expect(
-      fixture.nativeElement.querySelector('a.environment-link'),
-    ).toBeNull();
-    // A fresh context owns a pending metadata read, not a settled denial.
-    expect(
-      fixture.nativeElement.querySelector(
-        '[aria-label="Loading environments"]',
-      ),
-    ).toBeTruthy();
-    expect(fixture.nativeElement.textContent).not.toContain('Bound local');
-    expect(fixture.nativeElement.textContent).not.toContain(
-      'Could not load environments',
-    );
-    expect(fixture.nativeElement.textContent).not.toContain('Manage order');
-    expect(fixture.nativeElement.textContent).not.toContain('New environment');
-    const replacement = http.expectOne(
-      'http://localhost:18989/datatug/projects/project_full?id=demo',
-    );
-    expect(replacement.request.method).toBe('GET');
-    expect(replacement.request.params.keys()).toEqual(['id']);
-    expect(replacement.request.params.get('id')).toBe('demo');
-    expect(replacement.cancelled).toBe(false);
-    fixture.componentInstance.ionViewWillLeave();
-    expect(replacement.cancelled).toBe(true);
-    fixture.componentInstance.ionViewWillEnter();
-    const pending = deniedState();
-    fixture.componentInstance.ionViewWillLeave();
-    expect(pending.cancelled).toBe(true);
-    expect(
-      fixture.nativeElement.querySelector('a.environment-link'),
-    ).toBeNull();
-    expect(legacy).not.toHaveBeenCalled();
-    expect(archiveInventory).not.toHaveBeenCalled();
-    expect(manage).not.toHaveBeenCalled();
-    http.expectNone((r) => /records|exec|grant|create|save/.test(r.url));
-    fixture.destroy();
+    try {
+      fixture.detectChanges();
+      deniedState().flush(projection());
+      await fixture.whenStable();
+      expect(
+        fixture.nativeElement.querySelector('a.environment-link'),
+      ).toBeTruthy();
+      info.set({ securityContextId: 'session-b' });
+      TestBed.tick();
+      const replacement = http.expectOne(
+        'http://localhost:18989/datatug/projects/project_full?id=demo',
+      );
+      expect(
+        fixture.nativeElement.querySelector('a.environment-link'),
+      ).toBeNull();
+      // A fresh context owns a pending metadata read, not a settled denial.
+      expect(
+        fixture.nativeElement.querySelector(
+          '[aria-label="Loading environments"]',
+        ),
+      ).toBeTruthy();
+      expect(fixture.nativeElement.textContent).not.toContain('Bound local');
+      expect(fixture.nativeElement.textContent).not.toContain(
+        'Could not load environments',
+      );
+      expect(fixture.nativeElement.textContent).not.toContain('Manage order');
+      expect(fixture.nativeElement.textContent).not.toContain(
+        'New environment',
+      );
+      expect(replacement.request.method).toBe('GET');
+      expect(replacement.request.params.keys()).toEqual(['id']);
+      expect(replacement.request.params.get('id')).toBe('demo');
+      expect(replacement.cancelled).toBe(false);
+      fixture.componentInstance.ionViewWillLeave();
+      expect(replacement.cancelled).toBe(true);
+      fixture.componentInstance.ionViewWillEnter();
+      const pending = deniedState();
+      fixture.componentInstance.ionViewWillLeave();
+      expect(pending.cancelled).toBe(true);
+      expect(
+        fixture.nativeElement.querySelector('a.environment-link'),
+      ).toBeNull();
+      expect(legacy).not.toHaveBeenCalled();
+      expect(archiveInventory).not.toHaveBeenCalled();
+      expect(manage).not.toHaveBeenCalled();
+      http.expectNone((r) => /records|exec|grant|create|save/.test(r.url));
+    } finally {
+      fixture.destroy();
+    }
   });
 });

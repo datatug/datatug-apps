@@ -326,11 +326,12 @@ export class EnvironmentsPageComponent {
         : undefined;
       if (info !== this.contextualInfo()) {
         // The contextual read's switchMap cancels the old native object and owns
-        // its replacement. Keep this visit alive while clearing held display.
+        // its replacement. Clear held display while that fresh read is pending;
+        // only its terminal error may settle this visit as unavailable.
         this.contextualReadOnly.set(false);
         this.environments.set(undefined);
         this.reason.set('');
-        this.loadError.set(true);
+        this.loadError.set(false);
       }
     });
     this.destroyRef.onDestroy(() => {

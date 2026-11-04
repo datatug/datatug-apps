@@ -45,7 +45,7 @@ permissions:
 # (v0.109.0+), native mutation/retained usage (v0.128.0+), and authenticated guarded Board creation (v0.131.1+).
 # Bump it with the app; see apps/datatug-app/e2e/README.md "Bumping the pinned CLI tag".
 env:
-  DATATUG_CLI_REF: v0.138.2
+  DATATUG_CLI_REF: v0.138.3
   # The datatug-cloud commit e2e-first-cloud-project builds and runs: a full SHA, because that service is not versioned
   # (no tags, no releases) and its main must not be able to turn this repository's CI red. Bump it deliberately, with the
   # app change that needs it; a bump touches this file, so the lane runs on that pull request.

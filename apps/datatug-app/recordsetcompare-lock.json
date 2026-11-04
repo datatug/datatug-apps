@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
   "repository": "datatug/datatug-core",
-  "tag": "v0.47.3",
-  "sourceCommit": "8ccbf96d5c4c8501dc764546cbdb98b9a8603de3",
+  "tag": "v0.137.0",
+  "sourceCommit": "9f5c4573f905af54dba19b6339b57f915cdc8dd9",
   "sourceRef": "refs/heads/main",
   "workflowPath": ".github/workflows/golangci.yml",
   "workflowIdentity": "https://github.com/datatug/datatug-core/.github/workflows/golangci.yml@refs/heads/main",
   "issuer": "https://token.actions.githubusercontent.com",
-  "archiveName": "datatug-recordsetcompare-0.47.3.tar.gz",
-  "archiveBytes": 1613006,
-  "archiveSHA256": "5321918243482f1934c2a8bf9919309fa118283107f47094a809611268c9ca9e",
+  "archiveName": "datatug-recordsetcompare-0.137.0.tar.gz",
+  "archiveBytes": 1615208,
+  "archiveSHA256": "50ca7a021ff146d472fadfb2e497f01cb02ee395b63127d59cd177cf654f86d6",
   "abi": "recordsetcompare/1",
   "files": {
     "DATATUG-LICENSE.txt": {
-      "bytes": 1067,
-      "sha256": "9f09a79beba82593d387f74472fe30ed884798d730e5a1375c02398dd8cfe9d6"
+      "bytes": 11409,
+      "sha256": "0d738caf7be3ddf720a553d1523cd098e6ee9303db6dac179db69bf128446acd"
     },
     "GO-LICENSE.txt": {
       "bytes": 1453,
@@ -22,7 +22,7 @@
     },
     "THIRD-PARTY-NOTICES.md": {
       "bytes": 21081,
-      "sha256": "e8fb2c1824d370f0d29e959c4fc944585849f3756d1df60f4fdc68b71c426824"
+      "sha256": "47aaf74fec1a9819b54595039d5b7624cb3a8b9bb090e5e36bc13ec35e44df0b"
     },
     "index.d.ts": {
       "bytes": 507,
@@ -33,8 +33,8 @@
       "sha256": "39e38284ee643882f40b44a17943442c1f5c0400d02d605883fdd4c01fa7383f"
     },
     "manifest.json": {
-      "bytes": 1558,
-      "sha256": "f61de1a86767715b918c09b8c84121eaef234dd4139021ab5ded5e2c82d132bb"
+      "bytes": 1560,
+      "sha256": "04dcdbf3e43b4627ca9d5bef9e1d63da11050c1d68081929355f6df81b398cab"
     },
     "node-loader.mjs": {
       "bytes": 2156,
@@ -49,8 +49,8 @@
       "sha256": "90810bae640fbdd20b5a43fbcac54c18eab51b6e16ed55bc3eff156faa08fd06"
     },
     "recordsetcompare.wasm": {
-      "bytes": 5911491,
-      "sha256": "411aa361affa0eae77d1a9025615b0ab5033e27dbd730333e9eb62eceb97d262"
+      "bytes": 5920850,
+      "sha256": "1c522f7420ac246e914b1c0a38e6eee5fb6260c389648dbec0a7133bca4a100e"
     },
     "wasm_exec.js": {
       "bytes": 16992,

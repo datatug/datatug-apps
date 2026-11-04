@@ -417,12 +417,20 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
             level: 3,
             exact: true,
           }),
+        })
+        .filter({
+          has: page
+            .getByTestId('meaning-row-source')
+            .filter({ hasText: /^Project definition$/ }),
         });
+    // The linked Buyers query also defines Customer; select the project document,
+    // not the separate query-defined row with the same title and properties.
     // Root rows are entities; fields are a properties summary, not field headings.
     // Establish the real active field before checking its later absence.
     await projectMenu.getByText('Meanings', { exact: true }).click();
     await expect(page).toHaveURL(isLocalProjectPage(root));
     await page.reload();
+    await expect(customerRow()).toHaveCount(1);
     await expect(
       customerRow().getByText('Customer ID', { exact: true }),
     ).toBeVisible();
@@ -486,6 +494,7 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
     await projectMenu.getByText('Meanings', { exact: true }).click();
     await expect(page).toHaveURL(isLocalProjectPage(root));
     await page.reload();
+    await expect(customerRow()).toHaveCount(1);
     await expect(
       customerRow().getByText('Customer ID', { exact: true }),
     ).toBeVisible();

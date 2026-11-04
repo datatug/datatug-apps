@@ -42,12 +42,15 @@
           >View all</ion-button
         ></ion-item
       >
-      } @if (!legacyTableAllowed() && !managedSource()) {
+      } @if (!legacyTableAllowed() && !managedSource()) { @if
+      (managedRouteProblem(); as problem) {
+      <p role="alert">{{ problem }}</p>
+      } @else {
       <p role="status">
         Waiting for the current project and table route before choosing a read
         transport.
       </p>
-      } @if (legacyTableAllowed()) { @if (sessionContextNotice()) {
+      } } @if (legacyTableAllowed()) { @if (sessionContextNotice()) {
       <ion-item color="warning" role="status"
         ><ion-label>{{ sessionContextNotice() }}</ion-label>@if
         (!sessionViewAll()) {
