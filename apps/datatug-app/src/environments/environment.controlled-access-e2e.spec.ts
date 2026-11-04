@@ -1,8 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { CONTROLLED_ACCESS_CONFIG } from '../../../../libs/datatug/main/src/lib/data-access/controlled/controlled-access-config';
-import { ControlledProductSessionService } from '../../../../libs/datatug/main/src/lib/data-access/controlled/controlled-product-session.service';
 import {
   datatugEnvironmentProviders as nativeProviders,
   datatugAppEnvironmentConfig as nativeEnvironment,
@@ -14,12 +12,27 @@ import {
 import { controlledBrowserFixtureProfile } from './environment.controlled-access-e2e.profile';
 import { datatugEnvironmentProviders as productionProviders } from './environment.prod';
 
+const runtime = await import('@sneat/datatug-main/app-runtime');
+const {
+  CONTROLLED_ACCESS_CONFIG,
+  CONTROLLED_NATIVE_AUTH_INITIALIZER,
+  ControlledProductSessionService,
+} = await runtime.loadControlledDataAccessSessionBindings();
+
 describe('test-only controlled browser composition', () => {
   it('awaits the real reviewed factory and provides the exact deterministic fixture target without authorizing a session', () => {
     TestBed.configureTestingModule({ providers: datatugEnvironmentProviders });
     try {
       expect(TestBed.inject(CONTROLLED_ACCESS_CONFIG)).toBe(
         controlledBrowserFixtureProfile,
+      );
+      const initialize = TestBed.inject(CONTROLLED_NATIVE_AUTH_INITIALIZER);
+      const connect = vi.fn();
+      const auth = {} as Parameters<typeof initialize>[0];
+      expect(initialize(auth, connect)).toBeUndefined();
+      expect(connect).toHaveBeenCalledExactlyOnceWith(
+        auth,
+        'http://127.0.0.1:19199',
       );
       const session = TestBed.inject(ControlledProductSessionService);
       expect(session.config?.firebaseProject).toBe('demo-datatug-access');
@@ -56,6 +69,22 @@ describe('test-only controlled browser composition', () => {
       datatugAppEnvironmentConfig.firebaseConfig.emulator.firestorePort,
     ).toBe(19180);
     expect(productionProviders).toEqual([]);
+    TestBed.configureTestingModule({ providers: nativeProviders });
+    try {
+      expect(
+        TestBed.inject(CONTROLLED_NATIVE_AUTH_INITIALIZER, null),
+      ).toBeNull();
+    } finally {
+      TestBed.resetTestingModule();
+    }
+    TestBed.configureTestingModule({ providers: productionProviders });
+    try {
+      expect(
+        TestBed.inject(CONTROLLED_NATIVE_AUTH_INITIALIZER, null),
+      ).toBeNull();
+    } finally {
+      TestBed.resetTestingModule();
+    }
   });
   it('adds only an explicit named build environment replacement and preserves normal main/routes', () => {
     const project = JSON.parse(

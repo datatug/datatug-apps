@@ -2,6 +2,7 @@ import type { FirebaseApp } from 'firebase/app';
 import type { Auth } from 'firebase/auth';
 import {
   ControlledAccessConfig,
+  type ControlledNativeAuthInitializer,
   exactKeys,
   PRODUCT_ISSUER,
 } from './controlled-access-config';
@@ -9,7 +10,10 @@ import { ProductIdentity } from './product-authorization';
 
 /** Private, named, in-memory Firebase context. Never the application's default Auth. */
 export class ControlledNativeReview {
-  constructor(private readonly invalidated: () => void) {}
+  constructor(
+    private readonly invalidated: () => void,
+    private readonly initializeNativeAuth?: ControlledNativeAuthInitializer,
+  ) {}
   private expiry?: ReturnType<typeof setTimeout>;
   private app?: FirebaseApp;
   private auth?: Auth;
@@ -68,12 +72,17 @@ export class ControlledNativeReview {
       )
         throw new Error('Native review realm is unavailable.');
       const [
-        { initializeApp },
-        { initializeAuth, inMemoryPersistence, browserPopupRedirectResolver },
+        { initializeApp, deleteApp },
+        {
+          initializeAuth,
+          inMemoryPersistence,
+          browserPopupRedirectResolver,
+          connectAuthEmulator,
+        },
       ] = await Promise.all([import('firebase/app'), import('firebase/auth')]);
       if (signal.aborted || generation !== this.generation)
         throw new Error('Native review was cancelled.');
-      this.app = initializeApp(
+      const app = initializeApp(
         {
           apiKey: value['apiKey'] as string,
           authDomain: value['authDomain'] as string,
@@ -83,10 +92,24 @@ export class ControlledNativeReview {
         },
         'datatug-controlled-review-' + crypto.randomUUID(),
       );
-      this.auth = initializeAuth(this.app, {
-        persistence: inMemoryPersistence,
-        popupRedirectResolver: browserPopupRedirectResolver,
-      });
+      try {
+        const auth = initializeAuth(app, {
+          persistence: inMemoryPersistence,
+          popupRedirectResolver: browserPopupRedirectResolver,
+        });
+        this.initializeNativeAuth?.(auth, connectAuthEmulator);
+        if (signal.aborted || generation !== this.generation)
+          throw new Error('Native review was cancelled.');
+        this.app = app;
+        this.auth = auth;
+      } catch (error) {
+        try {
+          await deleteApp(app);
+        } catch {
+          // Preserve the original initialization failure; never retain this context.
+        }
+        throw error;
+      }
     }
     const {
       GoogleAuthProvider,
@@ -94,8 +117,10 @@ export class ControlledNativeReview {
       signInWithPopup,
       onIdTokenChanged,
     } = await import('firebase/auth');
-    const auth = this.auth,
-      previous = auth.currentUser;
+    const auth = this.auth;
+    if (signal.aborted || generation !== this.generation || !auth)
+      throw new Error('Native review was cancelled.');
+    const previous = auth.currentUser;
     const result = previous
       ? await reauthenticateWithPopup(previous, new GoogleAuthProvider())
       : await signInWithPopup(auth, new GoogleAuthProvider());

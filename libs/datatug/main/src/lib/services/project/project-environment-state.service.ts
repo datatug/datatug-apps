@@ -167,7 +167,7 @@ export class ProjectEnvironmentStateService {
                   'The access context changed during environment discovery.',
                 ),
             );
-          return this.api.contextualEnvironments(
+          return this.api.watchContextualEnvironments(
             selected,
             () =>
               actor === this.contextualActor() &&

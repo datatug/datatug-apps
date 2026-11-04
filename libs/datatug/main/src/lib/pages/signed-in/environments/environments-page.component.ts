@@ -325,7 +325,8 @@ export class EnvironmentsPageComponent {
             .info()
         : undefined;
       if (info !== this.contextualInfo()) {
-        this.generation++;
+        // The contextual read's switchMap cancels the old native object and owns
+        // its replacement. Keep this visit alive while clearing held display.
         this.contextualReadOnly.set(false);
         this.environments.set(undefined);
         this.reason.set('');
@@ -391,6 +392,8 @@ export class EnvironmentsPageComponent {
       )
       .subscribe((view) => {
         if (!view) return;
+        // Only an accepted owned view clears an earlier metadata-read error.
+        this.loadError.set(false);
         const contextual =
           'contextualReadOnly' in view && view.contextualReadOnly === true;
         const ref = this.projectContext?.ref;

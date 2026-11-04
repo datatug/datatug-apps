@@ -15,7 +15,14 @@ import type {
 import type { GithubProjectCopySource } from '../../project/new-project/github-project-copy-source';
 import { projectApiQuery } from '../../nav/project-api-routing';
 import { type IProjectSummary } from '../../models/definition/project';
-import { DestroyRef, Injector, inject, Injectable } from '@angular/core';
+import {
+  DestroyRef,
+  Injector,
+  inject,
+  Injectable,
+  effect,
+  untracked,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { HttpClient, HttpParams } from '@angular/common/http';
@@ -25,7 +32,9 @@ import {
   readGithubProjectId,
 } from '@datatug/project-address';
 import {
-  type Observable,
+  Observable,
+  EMPTY,
+  distinctUntilChanged,
   throwError,
   Subject,
   tap,
@@ -536,6 +545,73 @@ export class ProjectQueryApiService {
       'environments/all_environments',
       ref.branch ? { branch: ref.branch } : undefined,
     );
+  }
+
+  /** Metadata-only observation: each raw native context owns a fresh read, never a permission or row replay. */
+  watchContextualEnvironments(
+    ref: IProjectRef,
+    scopeCurrent: () => boolean = () => true,
+    onContextChange: () => void = () => undefined,
+  ): Observable<ContextualEnvironmentView> {
+    return defer(() => {
+      if (!contextualEnvironmentReadRef(ref) || !scopeCurrent())
+        throw new Error(
+          'Contextual environments require an unqualified native agent project.',
+        );
+      const selected = { ...ref };
+      const generation = this.contextualGeneration;
+      const handle = this.injector
+        .get(AgentContextService, null)
+        ?.contextFor(agentBaseUrl(selected.storeId));
+      if (!handle) throw new Error('The native agent context is unavailable.');
+      const current = () =>
+        generation === this.contextualGeneration &&
+        equalProjectRef(ref, selected) &&
+        scopeCurrent();
+      const contexts = new Observable<unknown>((subscriber) => {
+        // Synchronous first value preserves the existing one-shot request boundary.
+        subscriber.next(handle.info());
+        const watcher = effect(
+          () => {
+            const info = handle.info();
+            untracked(() => subscriber.next(info));
+          },
+          { injector: this.injector, manualCleanup: true },
+        );
+        const auth = this.injector.get(SneatAuthStateService, null);
+        let initial = true;
+        const authSubscription = auth?.authState.subscribe(() => {
+          if (initial) {
+            initial = false;
+            return;
+          }
+          subscriber.error(
+            new Error(
+              'The access context changed during environment discovery.',
+            ),
+          );
+        });
+        return () => {
+          watcher.destroy();
+          authSubscription?.unsubscribe();
+        };
+      });
+      return contexts.pipe(
+        distinctUntilChanged(),
+        tap(() => onContextChange()),
+        switchMap((emittedInfo) =>
+          this.contextualEnvironments(selected, current).pipe(
+            catchError((error) => {
+              // Signal replacement is synchronous; Angular's observing effect is not.
+              // Keep observing only when this inner read became obsolete before
+              // that effect delivered its replacement. All current-scope errors stay terminal.
+              if (current() && handle.info() !== emittedInfo) return EMPTY;
+              return throwError(() => error);
+            }),
+          ),
+        ),
+      );
+    });
   }
 
   /** One fresh, source-bound read; never routes through ProjectService or owning discovery. */

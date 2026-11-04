@@ -1,4 +1,5 @@
 import { InjectionToken } from '@angular/core';
+import type { Auth, connectAuthEmulator } from 'firebase/auth';
 import { isSharedProjectIdentifier } from '../../core/project-context';
 
 export const PRODUCT_ISSUER = 'https://auth.sneat.co/product-delegation/v1';
@@ -30,6 +31,16 @@ export interface ControlledAccessConfig {
 export const CONTROLLED_ACCESS_CONFIG = new InjectionToken<unknown>(
   'Private controlled access configuration',
 );
+/** Compile-time private composition only; never part of serialized access configuration. */
+export type ControlledNativeAuthInitializer = (
+  auth: Auth,
+  connect: typeof connectAuthEmulator,
+) => undefined;
+export const CONTROLLED_NATIVE_AUTH_INITIALIZER =
+  new InjectionToken<ControlledNativeAuthInitializer>(
+    'Private named Auth initializer',
+  );
+
 export function exactKeys(
   value: unknown,
   keys: readonly string[],

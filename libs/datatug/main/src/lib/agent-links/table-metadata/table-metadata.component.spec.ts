@@ -4,7 +4,11 @@ import {
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { AgentTableRef, classifyAgentError } from '../agent-link-api.service';
+import {
+  AgentTableRef,
+  LinkProblem,
+  classifyAgentError,
+} from '../agent-link-api.service';
 import { TableMetadataComponent } from './table-metadata.component';
 
 const REF: AgentTableRef = {
@@ -118,6 +122,55 @@ describe('TableMetadataComponent', () => {
 });
 
 describe('classifyAgentError', () => {
+  const flatCases: [number, unknown, LinkProblem][] = [
+    [
+      404,
+      { error: 'private message', code: 'NOT_FOUND', field: 'project' },
+      'project-not-found',
+    ],
+    [
+      404,
+      { error: 'private message', code: 'NOT_FOUND', field: 'source' },
+      'database-not-found',
+    ],
+    [404, 'raw missing project', 'read-failed'],
+    [404, { error: 'missing', field: 'project' }, 'read-failed'],
+    [404, { error: 'missing', code: 'OTHER', field: 'project' }, 'read-failed'],
+    [
+      404,
+      { error: 'missing', code: 'NOT_FOUND', field: 'table' },
+      'read-failed',
+    ],
+    [
+      404,
+      { error: 'missing', code: 'NOT_FOUND', field: 'unknown' },
+      'read-failed',
+    ],
+    [404, { error: 1, code: 'NOT_FOUND', field: 'project' }, 'read-failed'],
+    [
+      500,
+      { error: 'missing', code: 'NOT_FOUND', field: 'project' },
+      'read-failed',
+    ],
+    [
+      401,
+      { error: 'missing', code: 'NOT_FOUND', field: 'project' },
+      'link-expired',
+    ],
+    [
+      403,
+      { error: 'missing', code: 'NOT_FOUND', field: 'source' },
+      'access-denied',
+    ],
+  ];
+  it.each(flatCases)(
+    'classifies the bounded flat envelope %# without exposing its message',
+    (status, body, problem) => {
+      expect(
+        classifyAgentError(new HttpErrorResponse({ status, error: body })),
+      ).toBe(problem);
+    },
+  );
   const err = (status: number, field?: string) =>
     new HttpErrorResponse({
       status,

@@ -3,6 +3,7 @@ import { DestroyRef, inject, Injectable, signal } from '@angular/core';
 import {
   ControlledConnection,
   CONTROLLED_ACCESS_CONFIG,
+  CONTROLLED_NATIVE_AUTH_INITIALIZER,
   controlledConfig,
   exactKeys,
   connectionKey,
@@ -39,14 +40,17 @@ export class ControlledProductSessionService {
   private readonly revisionValue = signal(0);
   readonly revision = this.revisionValue.asReadonly();
   readonly mode = signal<'product' | 'native'>('product');
-  private readonly native = new ControlledNativeReview(() => {
-    this.nativeIdentity = undefined;
-    this.nativeConnection = undefined;
-    this.identityValue.set(undefined);
-    this.controller.abort();
-    this.controller = new AbortController();
-    this.revisionValue.update((value) => value + 1);
-  });
+  private readonly native = new ControlledNativeReview(
+    () => {
+      this.nativeIdentity = undefined;
+      this.nativeConnection = undefined;
+      this.identityValue.set(undefined);
+      this.controller.abort();
+      this.controller = new AbortController();
+      this.revisionValue.update((value) => value + 1);
+    },
+    inject(CONTROLLED_NATIVE_AUTH_INITIALIZER, { optional: true }) ?? undefined,
+  );
   private nativeIdentity?: ProductIdentity;
   private nativeConnection?: ControlledConnection;
   constructor() {

@@ -23,6 +23,12 @@ import {
   of,
   takeUntil,
 } from 'rxjs';
+import {
+  AgentTableRef,
+  LinkProblem,
+  classifyAgentError,
+} from '../../agent-links/agent-link-api.service';
+import { LinkProblemComponent } from '../../agent-links/link-problem/link-problem.component';
 import { IProjectRef } from '../../core/project-context';
 import { EnvironmentService } from '../../services/unsorted/environment.service';
 import { agentBaseUrl } from '../../services/repo/agent-url';
@@ -58,79 +64,86 @@ export interface ManagedTableSource {
 @Component({
   selector: 'sneat-datatug-managed-table',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonItem, IonLabel, RouterLink],
-  template: `@if (mode() !== 'legacy') {
-    <ion-item
-      ><ion-label
-        >Controlled table preview
-        <p>{{ source().namespace }}.{{ source().name }}</p></ion-label
-      ></ion-item
-    >
-    @if (message()) {
-      <p role="status">{{ message() }}</p>
-    }
-    <ion-button
-      fill="outline"
-      [disabled]="busy() || !active()"
-      (click)="discover()"
-      >Refresh source</ion-button
-    >
-    @if (descriptor().status === 'available') {
-      <ion-button [disabled]="busy() || !active()" (click)="read()"
-        >Read table</ion-button
+  imports: [IonButton, IonItem, IonLabel, RouterLink, LinkProblemComponent],
+  template: `@if (discoveryProblem(); as failure) {
+      <sneat-datatug-link-problem
+        [problem]="failure.problem"
+        [tableRef]="failure.ref"
+        [storeId]="failure.ref.storeId"
+        (checkAgain)="discover()"
+      />
+    } @else if (mode() !== 'legacy') {
+      <ion-item
+        ><ion-label
+          >Controlled table preview
+          <p>{{ source().namespace }}.{{ source().name }}</p></ion-label
+        ></ion-item
       >
-      @if (accessHref(); as href) {
-        <a [routerLink]="href">Request or review access</a>
+      @if (message()) {
+        <p role="status">{{ message() }}</p>
       }
-      @if (canAuthorize()) {
-        <ion-button
-          fill="outline"
-          [disabled]="busy() || !active()"
-          (click)="authorize()"
-          >Authorize product read</ion-button
+      <ion-button
+        fill="outline"
+        [disabled]="busy() || !active()"
+        (click)="discover()"
+        >Refresh source</ion-button
+      >
+      @if (descriptor().status === 'available') {
+        <ion-button [disabled]="busy() || !active()" (click)="read()"
+          >Read table</ion-button
         >
-      }
-    }
-    <p>
-      Read-only preview. Record, keys, relationships, filters and semantic
-      actions are unavailable here.
-    </p>
-    @if (columns().length) {
-      <h2>Columns</h2>
-      <ul>
-        @for (column of columns(); track $index) {
-          <li>{{ column }}</li>
+        @if (accessHref(); as href) {
+          <a [routerLink]="href">Request or review access</a>
         }
-      </ul>
-      <h2>Grid</h2>
-      <div
-        class="managed-table-grid"
-        role="region"
-        aria-label="Controlled table rows"
-        tabindex="0"
-        style="overflow:auto"
-      >
-        <table>
-          <thead>
-            <tr>
-              @for (column of columns(); track $index) {
-                <th scope="col">{{ column }}</th>
-              }
-            </tr>
-          </thead>
-          <tbody>
-            @for (row of rows(); track $index) {
+        @if (canAuthorize()) {
+          <ion-button
+            fill="outline"
+            [disabled]="busy() || !active()"
+            (click)="authorize()"
+            >Authorize product read</ion-button
+          >
+        }
+      }
+      <p>
+        Read-only preview. Record, keys, relationships, filters and semantic
+        actions are unavailable here.
+      </p>
+      @if (columns().length) {
+        <h2>Columns</h2>
+        <ul>
+          @for (column of columns(); track $index) {
+            <li>{{ column }}</li>
+          }
+        </ul>
+        <h2>Grid</h2>
+        <div
+          class="managed-table-grid"
+          role="region"
+          aria-label="Controlled table rows"
+          tabindex="0"
+          style="overflow:auto"
+        >
+          <table>
+            <thead>
               <tr>
-                @for (cell of row; track $index) {
-                  <td>{{ cell }}</td>
+                @for (column of columns(); track $index) {
+                  <th scope="col">{{ column }}</th>
                 }
               </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-    }
-  }`,
+            </thead>
+            <tbody>
+              @for (row of rows(); track $index) {
+                <tr>
+                  @for (cell of row; track $index) {
+                    <td>{{ cell }}</td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    }`,
 })
 export class ManagedTableComponent {
   readonly source = input.required<ManagedTableSource>();
@@ -140,6 +153,9 @@ export class ManagedTableComponent {
   readonly message = signal(
     'Checking this source before choosing a read transport.',
   );
+  readonly discoveryProblem = signal<
+    { readonly problem: LinkProblem; readonly ref: AgentTableRef } | undefined
+  >(undefined);
   readonly busy = signal(false);
   readonly columns = signal<readonly string[]>([]);
   readonly rows = signal<readonly (readonly string[])[]>([]);
@@ -238,6 +254,7 @@ export class ManagedTableComponent {
     this.rows.set([]);
   }
   private cancel(): void {
+    this.discoveryProblem.set(undefined);
     this.readIntent = undefined;
     this.generation++;
     this.operation?.abort();
@@ -307,8 +324,18 @@ export class ManagedTableComponent {
         );
       }
       return { descriptor, source, current };
-    } catch {
+    } catch (error) {
       if (current()) {
+        this.discoveryProblem.set({
+          problem: classifyAgentError(error),
+          ref: {
+            storeId: source.ref.storeId,
+            project: source.ref.projectId,
+            env: source.environment,
+            source: source.catalog,
+            table: { schema: source.namespace, name: source.name },
+          },
+        });
         this.mode.set('controlled');
         this.message.set(
           'Source discovery failed. Refresh explicitly; a failed read does not prove this is a legacy source.',

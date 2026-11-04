@@ -7,8 +7,11 @@ import {
 } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AgentContextService } from '@sneat/datatug-semantic';
+import { PrivateTokenStoreService } from '@sneat/auth-core';
+import { ProjectService } from './project.service';
+import { DatatugStoreServiceFactory } from '../repo/datatug-store-service-factory.service';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { BehaviorSubject, firstValueFrom, throwError } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, throwError, filter } from 'rxjs';
 import { ProjectQueryApiService } from './project-query-api.service';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
 import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
@@ -87,6 +90,8 @@ describe('native contextual Environments through actual state/API HTTP consumers
       imports: [EnvironmentsPageComponent],
       providers: [
         provideHttpClient(),
+        { provide: PrivateTokenStoreService, useValue: {} },
+        { provide: DatatugStoreServiceFactory, useValue: {} },
         provideHttpClientTesting(),
         provideRouter([
           {
@@ -192,224 +197,223 @@ describe('native contextual Environments through actual state/API HTTP consumers
     expect((await restored).items.map((row) => row.id)).toEqual(['local']);
   });
 
-  const refused: [string, (wire: ReturnType<typeof projection>) => unknown][] =
+  const refused: [string, (wire: ReturnType<typeof projection>) => object][] = [
     [
-      [
-        'old missing marker',
-        (wire) => ({ ...wire, contextualEnvironments: undefined }),
-      ],
-      [
-        'unknown version',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            version: 2,
+      'old missing marker',
+      (wire) => ({ ...wire, contextualEnvironments: undefined }),
+    ],
+    [
+      'unknown version',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          version: 2,
+        },
+      }),
+    ],
+    [
+      'unknown status',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          status: 'ready',
+        },
+      }),
+    ],
+    [
+      'foreign project',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          scope: { ...wire.contextualEnvironments.scope, projectId: 'other' },
+        },
+      }),
+    ],
+    [
+      'foreign environment',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          scope: {
+            ...wire.contextualEnvironments.scope,
+            environmentId: 'other',
           },
-        }),
-      ],
+        },
+      }),
+    ],
+    [
+      'foreign catalog',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          scope: { ...wire.contextualEnvironments.scope, catalogId: 'other' },
+        },
+      }),
+    ],
+    ['raw project mismatch', (wire) => ({ ...wire, id: 'other' })],
+    [
+      'duplicate child',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          items: [
+            ...wire.contextualEnvironments.items,
+            ...wire.contextualEnvironments.items,
+          ],
+        },
+      }),
+    ],
+    [
+      'foreign child',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          items: [{ id: 'other' }],
+        },
+      }),
+    ],
+    [
+      'path child',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          items: [{ id: '../local' }],
+        },
+      }),
+    ],
+    [
+      'missing parent',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          parent: undefined,
+        },
+      }),
+    ],
+    [
+      'writable parent',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          parent: { archived: false, readOnly: false },
+        },
+      }),
+    ],
+    [
+      'unknown marker authority',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          canManage: true,
+        },
+      }),
+    ],
+    [
+      'descriptor in child',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          items: [{ id: 'local', dbServers: [] }],
+        },
+      }),
+    ],
+    ...['icon', 'tone'].flatMap((field) => [
       [
-        'unknown status',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            status: 'ready',
-          },
-        }),
-      ],
-      [
-        'foreign project',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            scope: { ...wire.contextualEnvironments.scope, projectId: 'other' },
-          },
-        }),
-      ],
-      [
-        'foreign environment',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            scope: {
-              ...wire.contextualEnvironments.scope,
-              environmentId: 'other',
-            },
-          },
-        }),
-      ],
-      [
-        'foreign catalog',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            scope: { ...wire.contextualEnvironments.scope, catalogId: 'other' },
-          },
-        }),
-      ],
-      ['raw project mismatch', (wire) => ({ ...wire, id: 'other' })],
-      [
-        'duplicate child',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            items: [
-              ...wire.contextualEnvironments.items,
-              ...wire.contextualEnvironments.items,
-            ],
-          },
-        }),
-      ],
-      [
-        'foreign child',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            items: [{ id: 'other' }],
-          },
-        }),
-      ],
-      [
-        'path child',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            items: [{ id: '../local' }],
-          },
-        }),
-      ],
-      [
-        'missing parent',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            parent: undefined,
-          },
-        }),
-      ],
-      [
-        'writable parent',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            parent: { archived: false, readOnly: false },
-          },
-        }),
-      ],
-      [
-        'unknown marker authority',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            canManage: true,
-          },
-        }),
-      ],
-      [
-        'descriptor in child',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            ...wire.contextualEnvironments,
-            items: [{ id: 'local', dbServers: [] }],
-          },
-        }),
-      ],
-      ...['icon', 'tone'].flatMap((field) => [
-        [
-          `${field} array`,
-          (wire: ReturnType<typeof projection>) => ({
-            ...wire,
-            contextualEnvironments: {
-              ...wire.contextualEnvironments,
-              items: [
-                {
-                  id: 'local',
-                  presentation: {
-                    [field]: [field === 'icon' ? 'cloud-outline' : 'primary'],
-                  },
-                },
-              ],
-            },
-          }),
-        ] as [string, (wire: ReturnType<typeof projection>) => unknown],
-        [
-          `${field} object`,
-          (wire: ReturnType<typeof projection>) => ({
-            ...wire,
-            contextualEnvironments: {
-              ...wire.contextualEnvironments,
-              items: [{ id: 'local', presentation: { [field]: {} } }],
-            },
-          }),
-        ] as [string, (wire: ReturnType<typeof projection>) => unknown],
-        [
-          `${field} number`,
-          (wire: ReturnType<typeof projection>) => ({
-            ...wire,
-            contextualEnvironments: {
-              ...wire.contextualEnvironments,
-              items: [{ id: 'local', presentation: { [field]: 1 } }],
-            },
-          }),
-        ] as [string, (wire: ReturnType<typeof projection>) => unknown],
-      ]),
-      [
-        'invalid display',
-        (wire) => ({
+        `${field} array`,
+        (wire: ReturnType<typeof projection>) => ({
           ...wire,
           contextualEnvironments: {
             ...wire.contextualEnvironments,
             items: [
               {
                 id: 'local',
-                presentation: { icon: 'https://foreign.test/icon.svg' },
+                presentation: {
+                  [field]: [field === 'icon' ? 'cloud-outline' : 'primary'],
+                },
               },
             ],
           },
         }),
-      ],
+      ] as [string, (wire: ReturnType<typeof projection>) => object],
       [
-        'unavailable metadata',
-        (wire) => ({
-          ...wire,
-          contextualEnvironments: {
-            version: 1,
-            status: 'unavailable',
-            scope: wire.contextualEnvironments.scope,
-            reasonCode: 'TEMPORARILY_UNAVAILABLE',
-          },
-        }),
-      ],
-      [
-        'unavailable with items',
-        (wire) => ({
+        `${field} object`,
+        (wire: ReturnType<typeof projection>) => ({
           ...wire,
           contextualEnvironments: {
             ...wire.contextualEnvironments,
-            status: 'unavailable',
-            reasonCode: 'INVALID_REQUEST',
+            items: [{ id: 'local', presentation: { [field]: {} } }],
           },
         }),
-      ],
+      ] as [string, (wire: ReturnType<typeof projection>) => object],
       [
-        'extra raw environment',
-        (wire) => ({
+        `${field} number`,
+        (wire: ReturnType<typeof projection>) => ({
           ...wire,
-          environments: [...wire.environments, { id: 'other', dbServers: [] }],
+          contextualEnvironments: {
+            ...wire.contextualEnvironments,
+            items: [{ id: 'local', presentation: { [field]: 1 } }],
+          },
         }),
-      ],
-    ];
+      ] as [string, (wire: ReturnType<typeof projection>) => object],
+    ]),
+    [
+      'invalid display',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          items: [
+            {
+              id: 'local',
+              presentation: { icon: 'https://foreign.test/icon.svg' },
+            },
+          ],
+        },
+      }),
+    ],
+    [
+      'unavailable metadata',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          version: 1,
+          status: 'unavailable',
+          scope: wire.contextualEnvironments.scope,
+          reasonCode: 'TEMPORARILY_UNAVAILABLE',
+        },
+      }),
+    ],
+    [
+      'unavailable with items',
+      (wire) => ({
+        ...wire,
+        contextualEnvironments: {
+          ...wire.contextualEnvironments,
+          status: 'unavailable',
+          reasonCode: 'INVALID_REQUEST',
+        },
+      }),
+    ],
+    [
+      'extra raw environment',
+      (wire) => ({
+        ...wire,
+        environments: [...wire.environments, { id: 'other', dbServers: [] }],
+      }),
+    ],
+  ];
   it.each(refused)(
     'refuses %s rather than reporting verified empty environments',
     async (_name, change) => {
@@ -497,9 +501,22 @@ describe('native contextual Environments through actual state/API HTTP consumers
     'visit',
   ])('refuses a delayed full result after %s', async (boundary) => {
     let current = true;
-    const result = view(() => current);
+    const result =
+      boundary === 'agent replacement'
+        ? firstValueFrom(
+            TestBed.inject(ProjectQueryApiService).contextualEnvironments(
+              ref,
+              () => current,
+            ),
+          )
+        : view(() => current);
     const rejected = expect(result).rejects.toThrow('changed');
-    const full = deniedState();
+    const full =
+      boundary === 'agent replacement'
+        ? http.expectOne(
+            'http://localhost:18989/datatug/projects/project_full?id=demo',
+          )
+        : deniedState();
     if (boundary === 'actor ABA') {
       auth.next({ status: 'authenticated', user: { uid: 'actor-b' } });
       auth.next({ status: 'authenticated', user: { uid: 'actor-a' } });
@@ -512,7 +529,7 @@ describe('native contextual Environments through actual state/API HTTP consumers
     if (boundary === 'store')
       Object.assign(ref, { storeId: 'http-localhost:18990' });
     if (boundary === 'visit') current = false;
-    full.flush(projection());
+    if (!full.cancelled) full.flush(projection());
     await rejected;
   });
 
@@ -545,6 +562,175 @@ describe('native contextual Environments through actual state/API HTTP consumers
       '/store/http-localhost:18989/project/demo/env/local',
     );
     fixture.destroy();
+  });
+
+  it('cancels held metadata on actual native info emission and admits only a fresh owned read', async () => {
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    fixture.detectChanges();
+    const old = deniedState();
+    info.set({ securityContextId: 'session-b' });
+    TestBed.tick();
+    expect(old.cancelled).toBe(true);
+    expect(
+      fixture.nativeElement.querySelector('a.environment-link'),
+    ).toBeNull();
+    const fresh = http.expectOne(
+      'http://localhost:18989/datatug/projects/project_full?id=demo',
+    );
+    expect(fresh.request.params.keys()).toEqual(['id']);
+    fresh.flush(projection());
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('a.environment-link')?.textContent,
+    ).toContain('Bound local');
+    expect(fixture.nativeElement.textContent).not.toContain('Manage order');
+    expect(fixture.nativeElement.textContent).not.toContain('New environment');
+    expect(legacy).not.toHaveBeenCalled();
+    expect(archiveInventory).not.toHaveBeenCalled();
+    http.expectNone((r) => /records|exec|grant|create|save/.test(r.url));
+    fixture.destroy();
+  });
+
+  it('clears accepted A on raw context replacement and renders accepted B without the stale error', async () => {
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    fixture.detectChanges();
+    deniedState().flush(projection());
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('a.environment-link')?.textContent,
+    ).toContain('Bound local');
+    info.set({ securityContextId: 'session-b' });
+    TestBed.tick();
+    expect(
+      fixture.nativeElement.querySelector('a.environment-link'),
+    ).toBeNull();
+    const fresh = http.expectOne(
+      'http://localhost:18989/datatug/projects/project_full?id=demo',
+    );
+    const next = projection();
+    next.contextualEnvironments.items[0].presentation.label = 'Fresh B';
+    fresh.flush(next);
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('a.environment-link')?.textContent,
+    ).toContain('Fresh B');
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Could not load environments',
+    );
+    expect(fixture.nativeElement.textContent).not.toContain('Bound local');
+    expect(fixture.nativeElement.textContent).not.toContain('Manage order');
+    expect(fixture.nativeElement.textContent).not.toContain('New environment');
+    expect(legacy).not.toHaveBeenCalled();
+    http.expectNone((r) => /records|exec|grant|create|save/.test(r.url));
+    fixture.destroy();
+  });
+
+  it('keeps observation alive when old HTTP responds after signal replacement but before its Angular effect', async () => {
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    fixture.detectChanges();
+    const old = deniedState();
+    info.set({ securityContextId: 'session-b' });
+    // Deliberately deliver A BEFORE flushing Angular effects for B.
+    old.flush(projection());
+    TestBed.tick();
+    expect(
+      fixture.nativeElement.querySelector('a.environment-link'),
+    ).toBeNull();
+    const fresh = http.expectOne(
+      'http://localhost:18989/datatug/projects/project_full?id=demo',
+    );
+    const next = projection();
+    next.contextualEnvironments.items[0].presentation.label = 'Fresh B';
+    fresh.flush(next);
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('a.environment-link')?.textContent,
+    ).toContain('Fresh B');
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Could not load environments',
+    );
+    expect(fixture.nativeElement.textContent).not.toContain('Bound local');
+    expect(fixture.nativeElement.textContent).not.toContain('Manage order');
+    expect(fixture.nativeElement.textContent).not.toContain('New environment');
+    expect(legacy).not.toHaveBeenCalled();
+    http.expectNone((r) => /records|exec|grant|create|save/.test(r.url));
+    fixture.destroy();
+  });
+
+  it('recovers summary403 only as validated contextual metadata without invented summary authority', async () => {
+    const values: unknown[] = [];
+    const subscription = TestBed.inject(ProjectService)
+      .watchProjectSummaryStatus(ref)
+      .subscribe((value) => values.push(value));
+    http
+      .expectOne(
+        'http://localhost:18989/datatug/projects/project_summary?id=demo',
+      )
+      .flush({}, { status: 403, statusText: 'Forbidden' });
+    http
+      .expectOne('http://localhost:18989/datatug/projects/project_full?id=demo')
+      .flush(projection());
+    const contextual = values.filter(
+      (value) =>
+        typeof value === 'object' &&
+        value !== null &&
+        'status' in value &&
+        value.status === 'contextual',
+    );
+    expect(contextual).toHaveLength(1);
+    expect(contextual[0]).toMatchObject({
+      status: 'contextual',
+      projectId: 'demo',
+      view: { contextualReadOnly: true },
+    });
+    expect(contextual[0]).not.toHaveProperty('summary');
+    expect(contextual[0]).not.toHaveProperty('access');
+    expect(contextual[0]).not.toHaveProperty('title');
+    http.expectNone((r) =>
+      /records|exec|grant|create|save|environments\/state/.test(r.url),
+    );
+    subscription.unsubscribe();
+  });
+
+  it.each([401, 403])(
+    'does not promote contextual full denial %s into project metadata',
+    async (status) => {
+      const result = firstValueFrom(
+        TestBed.inject(ProjectService)
+          .watchProjectSummaryStatus(ref)
+          .pipe(filter((status) => status.status !== 'pending')),
+      );
+      const rejected = expect(result).rejects.toMatchObject({ status });
+      http
+        .expectOne(
+          'http://localhost:18989/datatug/projects/project_summary?id=demo',
+        )
+        .flush({}, { status: 403, statusText: 'Forbidden' });
+      http
+        .expectOne(
+          'http://localhost:18989/datatug/projects/project_full?id=demo',
+        )
+        .flush({}, { status, statusText: 'Denied' });
+      await rejected;
+    },
+  );
+
+  it('refuses a malformed contextual summary recovery rather than fabricating display authority', async () => {
+    const result = firstValueFrom(
+      TestBed.inject(ProjectService)
+        .watchProjectSummaryStatus(ref)
+        .pipe(filter((status) => status.status !== 'pending')),
+    );
+    const rejected = expect(result).rejects.toThrow('unavailable');
+    http
+      .expectOne(
+        'http://localhost:18989/datatug/projects/project_summary?id=demo',
+      )
+      .flush({}, { status: 403, statusText: 'Forbidden' });
+    http
+      .expectOne('http://localhost:18989/datatug/projects/project_full?id=demo')
+      .flush({ ...projection(), id: 'foreign' });
+    await rejected;
   });
 
   function ownerState(): EnvironmentState {
@@ -715,14 +901,31 @@ describe('native contextual Environments through actual state/API HTTP consumers
       fixture.nativeElement.querySelector('a.environment-link'),
     ).toBeTruthy();
     info.set({ securityContextId: 'session-b' });
-    await fixture.whenStable();
+    TestBed.tick();
     expect(
       fixture.nativeElement.querySelector('a.environment-link'),
     ).toBeNull();
-    expect(fixture.nativeElement.textContent).toContain(
+    // A fresh context owns a pending metadata read, not a settled denial.
+    expect(
+      fixture.nativeElement.querySelector(
+        '[aria-label="Loading environments"]',
+      ),
+    ).toBeTruthy();
+    expect(fixture.nativeElement.textContent).not.toContain('Bound local');
+    expect(fixture.nativeElement.textContent).not.toContain(
       'Could not load environments',
     );
+    expect(fixture.nativeElement.textContent).not.toContain('Manage order');
+    expect(fixture.nativeElement.textContent).not.toContain('New environment');
+    const replacement = http.expectOne(
+      'http://localhost:18989/datatug/projects/project_full?id=demo',
+    );
+    expect(replacement.request.method).toBe('GET');
+    expect(replacement.request.params.keys()).toEqual(['id']);
+    expect(replacement.request.params.get('id')).toBe('demo');
+    expect(replacement.cancelled).toBe(false);
     fixture.componentInstance.ionViewWillLeave();
+    expect(replacement.cancelled).toBe(true);
     fixture.componentInstance.ionViewWillEnter();
     const pending = deniedState();
     fixture.componentInstance.ionViewWillLeave();
@@ -730,6 +933,10 @@ describe('native contextual Environments through actual state/API HTTP consumers
     expect(
       fixture.nativeElement.querySelector('a.environment-link'),
     ).toBeNull();
+    expect(legacy).not.toHaveBeenCalled();
+    expect(archiveInventory).not.toHaveBeenCalled();
+    expect(manage).not.toHaveBeenCalled();
+    http.expectNone((r) => /records|exec|grant|create|save/.test(r.url));
     fixture.destroy();
   });
 });

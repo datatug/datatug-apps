@@ -1,10 +1,17 @@
 import { requiredFixture } from '../controlled/controlled-access.spec-helper';
 import { TestBed } from '@angular/core/testing';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, signal } from '@angular/core';
 import { provideRouter, Router } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
-import { BehaviorSubject, of, Subject } from 'rxjs';
+import {
+  BehaviorSubject,
+  type Observable,
+  of,
+  Subject,
+  throwError,
+} from 'rxjs';
 import { vi } from 'vitest';
 import { EnvironmentService } from '../../services/unsorted/environment.service';
 import { DataAccessApiService } from '../data-access-api.service';
@@ -60,8 +67,7 @@ const bytes = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value));
 
 async function mount(
-  discovery: () => ReturnType<typeof of> | Subject<unknown> = () =>
-    of(catalog()),
+  discovery: () => Observable<unknown> = () => of(catalog()),
   configured = true,
 ) {
   const auth = new BehaviorSubject({
@@ -206,6 +212,135 @@ async function mount(
 }
 
 describe('managed table rendered consumer', () => {
+  it.each([
+    {
+      status: 404,
+      body: { error: 'private detail', code: 'NOT_FOUND', field: 'project' },
+      problem: 'project-not-found',
+    },
+    {
+      status: 404,
+      body: { error: 'private detail', code: 'NOT_FOUND', field: 'source' },
+      problem: 'database-not-found',
+    },
+    { status: 404, body: 'private detail', problem: 'read-failed' },
+    { status: 0, body: 'private detail', problem: 'agent-unreachable' },
+    {
+      status: 403,
+      body: { error: 'private detail', code: 'NOT_FOUND', field: 'project' },
+      problem: 'access-denied',
+    },
+  ])(
+    'renders discovery $problem and retries discovery only through Check again',
+    async ({ status, body, problem }) => {
+      let failing = true;
+      const h = await mount(() =>
+        failing
+          ? throwError(() => new HttpErrorResponse({ status, error: body }))
+          : of(catalog()),
+      );
+      try {
+        const first = requiredFixture(
+          h.automaticDiscovery.mock.results[0],
+          'initial discovery',
+        );
+        if (first.type !== 'return')
+          throw new Error('Discovery did not return its operation.');
+        await first.value;
+        await h.fixture.whenStable();
+        expect(h.page.discoveryProblem()).toEqual({
+          problem,
+          ref: {
+            storeId: source().ref.storeId,
+            project: 'owned',
+            env: 'local',
+            source: 'catalog',
+            table: { schema: 'main', name: 'B' },
+          },
+        });
+        const root: HTMLElement = h.fixture.nativeElement;
+        expect(
+          root
+            .querySelector('[data-testid="link-problem"]')
+            ?.getAttribute('data-problem'),
+        ).toBe(problem);
+        expect(root.textContent).not.toContain('private detail');
+        expect(h.page.mode()).toBe('controlled');
+        expect(h.page.rows()).toEqual([]);
+        expect(h.page.columns()).toEqual([]);
+        const legacy: boolean[] = [];
+        h.page.legacy.subscribe((value) => legacy.push(value));
+        failing = false;
+        const checkAgain = requiredFixture(
+          root.querySelector<HTMLElement>('[data-testid="link-check-again"]'),
+          'Check again',
+        );
+        checkAgain.click();
+        const retry = requiredFixture(
+          h.automaticDiscovery.mock.results[1],
+          'explicit discovery retry',
+        );
+        if (retry.type !== 'return')
+          throw new Error('Retry did not return its operation.');
+        await retry.value;
+        await h.fixture.whenStable();
+        expect(h.getCatalogTables).toHaveBeenCalledTimes(2);
+        expect(legacy).toEqual([false]);
+        expect(h.page.discoveryProblem()).toBeUndefined();
+        expect(root.querySelector('[data-testid="link-problem"]')).toBeNull();
+        expect(root.textContent).toContain('Read table');
+        expect(h.protection).not.toHaveBeenCalled();
+        expect(h.product.productTableContext).not.toHaveBeenCalled();
+        expect(h.calls).toEqual([]);
+        expect(h.page.rows()).toEqual([]);
+        expect(h.page.columns()).toEqual([]);
+      } finally {
+        h.fixture.destroy();
+      }
+    },
+  );
+
+  it('clears a discovery problem on leave and refuses a late failure from a replaced source', async () => {
+    const deferred = new Subject<unknown>();
+    let hold = false;
+    const h = await mount(() => (hold ? deferred : of(catalog())));
+    try {
+      hold = true;
+      const old = h.page.discover();
+      hold = false;
+      await h.router.navigateByUrl(source('A').href);
+      h.fixture.componentRef.setInput('source', source('A'));
+      await h.fixture.whenStable();
+      deferred.error(
+        new HttpErrorResponse({
+          status: 404,
+          error: { error: 'private', code: 'NOT_FOUND', field: 'project' },
+        }),
+      );
+      await old;
+      await h.fixture.whenStable();
+      expect(h.page.discoveryProblem()).toBeUndefined();
+      expect(
+        h.fixture.nativeElement.querySelector('[data-testid="link-problem"]'),
+      ).toBeNull();
+      expect(h.protection).not.toHaveBeenCalled();
+      expect(h.calls).toEqual([]);
+      h.getCatalogTables.mockImplementation(() =>
+        throwError(() => new HttpErrorResponse({ status: 403 })),
+      );
+      await h.page.discover();
+      await h.fixture.whenStable();
+      expect(h.page.discoveryProblem()?.problem).toBe('access-denied');
+      h.fixture.componentRef.setInput('active', false);
+      await h.fixture.whenStable();
+      expect(h.page.discoveryProblem()).toBeUndefined();
+      expect(h.page.rows()).toEqual([]);
+      expect(h.page.columns()).toEqual([]);
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
   it('discovers first, refuses B, then reads approved B absent from native list only on explicit Read, purges on revoke and freshly reads A', async () => {
     const h = await mount();
     const initialCall = requiredFixture(

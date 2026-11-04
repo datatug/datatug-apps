@@ -155,6 +155,19 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
     );
     const projectRoot = `/store/http-localhost:${port}/project/${project}`;
     const root = `${projectRoot}/meanings`;
+    // Match the complete canonical local scope without depending on query order.
+    const isLocalProjectPage = (path: string) => (url: URL) => {
+      const expected = new URL(path, testInfo.project.use.baseURL);
+      return (
+        url.origin === expected.origin &&
+        url.pathname === expected.pathname &&
+        url.hash === '' &&
+        Array.from(url.searchParams.keys()).sort().join(',') ===
+          'branch,projectApi' &&
+        url.searchParams.get('projectApi') === 'local' &&
+        url.searchParams.get('branch') === 'main'
+      );
+    };
     const projectMenu = page.locator('sneat-datatug-project-menu-top');
     const projectItems = () =>
       page.locator(
@@ -168,7 +181,9 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
         })
         .click();
       await expect(page).toHaveURL(
-        `${projectRoot}/${action === 'archive' ? 'items' : 'archived'}`,
+        isLocalProjectPage(
+          `${projectRoot}/${action === 'archive' ? 'items' : 'archived'}`,
+        ),
       );
       const items = projectItems();
       await expect(items.locator('ion-title')).toHaveText('Project items');
@@ -406,7 +421,7 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
     // Root rows are entities; fields are a properties summary, not field headings.
     // Establish the real active field before checking its later absence.
     await projectMenu.getByText('Meanings', { exact: true }).click();
-    await expect(page).toHaveURL(root);
+    await expect(page).toHaveURL(isLocalProjectPage(root));
     await page.reload();
     await expect(
       customerRow().getByText('Customer ID', { exact: true }),
@@ -426,7 +441,7 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
     // hide it while the saved reference and direct identity remain readable.
     const archivedField = await manageField('archive');
     await projectMenu.getByText('Meanings', { exact: true }).click();
-    await expect(page).toHaveURL(root);
+    await expect(page).toHaveURL(isLocalProjectPage(root));
     await page.reload();
     await expect(customerRow()).toBeVisible();
     await expect(customerRow()).not.toContainText('Customer ID');
@@ -469,7 +484,7 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
 
     expect(await manageField('restore')).toEqual(archivedField);
     await projectMenu.getByText('Meanings', { exact: true }).click();
-    await expect(page).toHaveURL(root);
+    await expect(page).toHaveURL(isLocalProjectPage(root));
     await page.reload();
     await expect(
       customerRow().getByText('Customer ID', { exact: true }),
@@ -572,7 +587,7 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
     // entire disposable project and agent; never touch a persistent fixture.
     expect(await manageField('archive')).toEqual(archivedField);
     await projectMenu.getByText('Meanings', { exact: true }).click();
-    await expect(page).toHaveURL(root);
+    await expect(page).toHaveURL(isLocalProjectPage(root));
     await page.reload();
     await expect(customerRow()).toBeVisible();
     await expect(customerRow()).not.toContainText('Customer ID');
