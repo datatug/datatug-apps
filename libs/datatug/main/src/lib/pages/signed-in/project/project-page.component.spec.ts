@@ -722,6 +722,10 @@ describe('ProjectPage rendering a local-agent store project', () => {
     // Only the name is the link; "by" is plain text beside it.
     expect(credit.textContent).toContain('ImproveIt.now');
     expect(credit.textContent).not.toContain('by');
+    // The external-link arrow ends the link, hidden from assistive technology.
+    const arrow = credit.querySelector('.external-arrow');
+    expect(arrow?.textContent?.trim()).toBe('↗');
+    expect(arrow?.getAttribute('aria-hidden')).toBe('true');
     expect(credit.parentElement?.textContent).toMatch(
       /^\s*by\s+ImproveIt\.now/,
     );
