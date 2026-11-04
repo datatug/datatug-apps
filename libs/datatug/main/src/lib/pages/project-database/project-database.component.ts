@@ -1,3 +1,4 @@
+import { OpenInTerminalComponent } from '../../components/open-in-terminal/open-in-terminal.component';
 import { GraphTableDetailsComponent } from '../../codegrapher/graph-table-details.component';
 import { GraphActionsComponent } from '../../codegrapher/graph-actions.component';
 import { descriptorTables, StorageGraphInput } from '../../codegrapher/graph-projection';
@@ -23,7 +24,7 @@ import { ellipsisVertical } from 'ionicons/icons';
 @Component({
   selector: 'sneat-datatug-project-database',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [GraphTableDetailsComponent, GraphActionsComponent, RouterLink, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonMenuButton, IonTitle, IonToolbar, OvdbDatabaseBrowserComponent],
+  imports: [OpenInTerminalComponent, GraphTableDetailsComponent, GraphActionsComponent, RouterLink, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonMenuButton, IonTitle, IonToolbar, OvdbDatabaseBrowserComponent],
   styles: ['ion-button { min-width: 44px; min-height: 44px; }'],
   template: `
     <ion-header><ion-toolbar color="light">
@@ -42,6 +43,7 @@ import { ellipsisVertical } from 'ionicons/icons';
       @if (connection(); as connection) {
         @if (graphTableRequested()) { @if (graphTable(); as metadata) { <sneat-datatug-graph-table-details [table]="metadata" /> } @else { <p role="alert">This exact table is unavailable in the selected schema.</p> } } @else { <sneat-datatug-ovdb-database-browser [connection]="connection" [basePath]="basePath()" [table]="table()" [navigationQuery]="navigationQuery()" statusText="Public database" /> }
       }
+      <sneat-datatug-open-in-terminal />
     </ion-content>`,
 })
 export class ProjectDatabaseComponent {

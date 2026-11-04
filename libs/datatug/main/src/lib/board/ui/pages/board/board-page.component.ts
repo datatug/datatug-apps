@@ -1,3 +1,4 @@
+import { OpenInTerminalComponent } from '../../../../components/open-in-terminal/open-in-terminal.component';
 import { DemoMutationActionsComponent } from '../../../../project/new-project/demo-mutation-actions.component';
 import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
 import { isReadOnlyDemoProject } from '../../../../services/project/project-mutation-policy';
@@ -190,6 +191,7 @@ function boardParameterScalar(
   templateUrl: './board-page.component.html',
   styleUrl: './board-page.component.scss',
   imports: [
+    OpenInTerminalComponent,
     DemoMutationActionsComponent,ChartSourceEditorComponent,
     ErrorStateComponent,
     // `DatatugNavContextService` (injected below) needs `AppContextService`

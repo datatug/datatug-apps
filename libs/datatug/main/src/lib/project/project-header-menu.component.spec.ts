@@ -69,6 +69,24 @@ describe('ProjectHeaderMenuComponent', () => {
     expect(menu.settingsHref()?.toString()).toMatch(/\/settings$/);
   });
 
+  it('scrolls the shown page to its Open in terminal card', () => {
+    const page = document.createElement('div');
+    page.className = 'ion-page';
+    page.innerHTML =
+      '<sneat-datatug-open-in-terminal><ion-card></ion-card></sneat-datatug-open-in-terminal>';
+    document.body.appendChild(page);
+    const card = page.querySelector('ion-card') as HTMLElement;
+    const scrollIntoView = vi.fn();
+    card.scrollIntoView = scrollIntoView;
+    const { menu } = create(githubRef);
+    (menu as unknown as { showTerminal(): void }).showTerminal();
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      behavior: 'smooth',
+      block: 'start',
+    });
+    page.remove();
+  });
+
   it('copies the page address and says so', async () => {
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
