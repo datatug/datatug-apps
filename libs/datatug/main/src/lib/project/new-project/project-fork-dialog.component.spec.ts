@@ -10,9 +10,7 @@ describe('native GitHub project fork flow', () => {
     url: '/project/source',
     navigateByUrl: vi.fn(async (url: string) => Boolean(url)),
   };
-  const dismiss = vi.fn<
-      (data?: unknown, role?: string, id?: string) => Promise<boolean>
-    >(async () => true),
+  const dismiss = vi.fn<(data?: unknown, role?: string, id?: string) => Promise<boolean>>(async () => true),
     verify = vi.fn(async (): Promise<void> => undefined);
   const signIn = vi.fn(async () => 'test-token');
   beforeEach(() => {
@@ -106,80 +104,38 @@ describe('native GitHub project fork flow', () => {
     expect(dismiss).toHaveBeenCalledTimes(1);
   });
   it('does not begin verification after the parent scope changes before effects run', async () => {
-    const c = component();
-    c.scopeCurrent = () => false;
-    await c.openFork();
-    await c.connectGithub();
-    expect(verify).not.toHaveBeenCalled();
-    expect(signIn).not.toHaveBeenCalled();
-    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    const c = component(); c.scopeCurrent = () => false;
+    await c.openFork(); await c.connectGithub();
+    expect(verify).not.toHaveBeenCalled(); expect(signIn).not.toHaveBeenCalled(); expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
-  it.each(['scope', 'external-dismiss'] as const)(
-    'ignores delayed verification after %s while Ionic keeps the child alive',
-    async (invalidation) => {
-      let complete!: () => void;
-      verify.mockImplementationOnce(
-        () =>
-          new Promise<void>((resolve) => {
-            complete = resolve;
-          }),
-      );
-      const c = component();
-      let current = true;
-      c.scopeCurrent = () => current;
-      const destroyed = vi.spyOn(c, 'ngOnDestroy');
-      const pending = c.openFork();
-      if (invalidation === 'scope') current = false;
-      await dismiss(undefined, 'scope-changed', 'project-fork-dialog');
-      if (invalidation === 'external-dismiss') {
-        const modal = document.createElement('ion-modal');
-        modal.id = 'project-fork-dialog';
-        document.body.appendChild(modal);
-        modal.dispatchEvent(
-          new CustomEvent('ionModalWillDismiss', { bubbles: true }),
-        );
-        modal.remove();
-      }
-      complete();
-      await pending;
-      expect(destroyed).not.toHaveBeenCalled();
-      expect(router.navigateByUrl).not.toHaveBeenCalled();
-      expect(dismiss).toHaveBeenCalledExactlyOnceWith(
-        undefined,
-        'scope-changed',
-        'project-fork-dialog',
-      );
-    },
-  );
+  it.each(['scope', 'external-dismiss'] as const)('ignores delayed verification after %s while Ionic keeps the child alive', async invalidation => {
+    let complete!: () => void;
+    verify.mockImplementationOnce(() => new Promise<void>(resolve => {complete = resolve;}));
+    const c = component(); let current = true; c.scopeCurrent = () => current;
+    const destroyed = vi.spyOn(c, 'ngOnDestroy');
+    const pending = c.openFork();
+    if (invalidation === 'scope') current = false;
+    await dismiss(undefined, 'scope-changed', 'project-fork-dialog');
+    if (invalidation === 'external-dismiss') {
+      const modal = document.createElement('ion-modal'); modal.id = 'project-fork-dialog'; document.body.appendChild(modal);
+      modal.dispatchEvent(new CustomEvent('ionModalWillDismiss', {bubbles: true})); modal.remove();
+    }
+    complete(); await pending;
+    expect(destroyed).not.toHaveBeenCalled(); expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(undefined, 'scope-changed', 'project-fork-dialog');
+  });
   it('does not invalidate verification when a different modal is dismissed', async () => {
     const c = component();
-    const modal = document.createElement('ion-modal');
-    modal.id = 'another-dialog';
-    document.body.appendChild(modal);
-    modal.dispatchEvent(
-      new CustomEvent('ionModalWillDismiss', { bubbles: true }),
-    );
-    modal.remove();
-    await c.openFork();
-    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    const modal = document.createElement('ion-modal'); modal.id = 'another-dialog'; document.body.appendChild(modal);
+    modal.dispatchEvent(new CustomEvent('ionModalWillDismiss', {bubbles: true})); modal.remove();
+    await c.openFork(); expect(router.navigateByUrl).toHaveBeenCalledOnce();
   });
   it('discards a late GitHub sign-in notice after its parent scope changes', async () => {
     let complete!: (value: string) => void;
-    signIn.mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          complete = resolve;
-        }),
-    );
-    const c = component();
-    let current = true;
-    c.scopeCurrent = () => current;
-    const pending = c.connectGithub();
-    current = false;
-    complete('token');
-    await pending;
-    expect(c.notice()).toBe('');
-    expect(verify).not.toHaveBeenCalled();
+    signIn.mockImplementationOnce(() => new Promise<string>(resolve => {complete = resolve;}));
+    const c = component(); let current = true; c.scopeCurrent = () => current;
+    const pending = c.connectGithub(); current = false; complete('token'); await pending;
+    expect(c.notice()).toBe(''); expect(verify).not.toHaveBeenCalled();
   });
   it('allows connecting GitHub for a private fork without starting a provider write', async () => {
     const c = component('private@upstream@');
