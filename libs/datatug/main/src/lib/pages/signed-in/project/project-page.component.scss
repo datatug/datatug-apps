@@ -243,10 +243,14 @@
 }
 .improveit-credit {
   font-size: 0.875rem;
-  color: #3e5a1f;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--dt-text-muted);
   white-space: nowrap;
+
+  a {
+    color: #3e5a1f;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
 }
 .improveit-button {
   --background: #d4ef83;
@@ -265,7 +269,7 @@
   }
 }
 :host-context(.ion-palette-dark) {
-  .improveit-credit {
+  .improveit-credit a {
     color: #b4cb83;
   }
   .improveit-button {
