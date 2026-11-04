@@ -421,7 +421,7 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
         .filter({
           has: page
             .getByTestId('meaning-row-source')
-            .filter({ hasText: /^Project definition$/ }),
+            .filter({ hasText: /^\s*Project definition\s*$/ }),
         });
     // The linked Buyers query also defines Customer; select the project document,
     // not the separate query-defined row with the same title and properties.
