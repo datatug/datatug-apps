@@ -691,6 +691,70 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      # Test-only fixture composition: distinct output/artifact, never selected by deployment.
+      - name: Compile the controlled-access test composition
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          NX_DAEMON: 'false'
+          NX_PARALLEL: '1'
+          NG_BUILD_MAX_WORKERS: '1'
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: pnpm nx run datatug-app:build:controlled-access-e2e --stats-json
+
+      - name: Verify the controlled-access bundle boundary and pinned Core assets
+        run: |
+          node tools/check-browser-provider-bundles.mjs dist/fixtures/datatug-controlled-access-e2e/browser-stats.json
+          python3 tools/recordsetcompare/consume.py verify-dist --dist dist/fixtures/datatug-controlled-access-e2e/browser/assets/recordsetcompare
+
+      - name: Test the whole controlled-access provider composition
+        run: pnpm exec vitest run --config apps/datatug-app/vite.config.mts apps/datatug-app/src/environments/environment.controlled-access-e2e.spec.ts --maxWorkers=1
+
+      - name: Bind controlled-access test artifact to exact source and target profile
+        env:
+          SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess
+          root = pathlib.Path('dist/fixtures/datatug-controlled-access-e2e')
+          if not root.is_dir() or root.is_symlink():
+              raise SystemExit('Missing regular controlled test output directory')
+          profile = pathlib.Path('apps/datatug-app/src/environments/environment.controlled-access-e2e.profile.ts')
+          if not profile.is_file() or profile.is_symlink():
+              raise SystemExit('Missing regular target-only fixture profile')
+          shutil.copyfile(profile, root / 'qualification-target-profile.ts')
+          files = []
+          for path in sorted(root.rglob('*')):
+              if path.is_symlink():
+                  raise SystemExit('Controlled test artifact contains a symlink')
+              if path.is_dir():
+                  continue
+              if not path.is_file():
+                  raise SystemExit('Controlled test artifact contains a nonregular file')
+              data = path.read_bytes()
+              files.append({'path': path.relative_to(root).as_posix(), 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+          if not files:
+              raise SystemExit('Controlled test artifact is empty')
+          git = lambda *args: subprocess.check_output(['git', *args], text=True).strip()
+          manifest = {'schemaVersion': 1, 'purpose': 'test-only-controlled-access-compilation', 'checkoutCommit': git('rev-parse', 'HEAD'), 'checkoutTree': git('rev-parse', 'HEAD^{tree}'), 'sourceHead': os.environ['SOURCE_HEAD'], 'workflowSHA': os.environ['GITHUB_SHA'], 'runID': os.environ['GITHUB_RUN_ID'], 'runAttempt': os.environ['GITHUB_RUN_ATTEMPT'], 'targetProfileSHA256': hashlib.sha256(profile.read_bytes()).hexdigest(), 'requiresFreshRuntimeProof': True, 'files': files}
+          (root / 'qualification-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          PY
+
+      - name: Retain only the isolated controlled-access test artifact
+        id: controlled-access-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: datatug-controlled-access-e2e-${{ github.sha }}
+          path: dist/fixtures/datatug-controlled-access-e2e
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Record controlled-access test artifact digest
+        env:
+          ARTIFACT_DIGEST: ${{ steps.controlled-access-artifact.outputs.artifact-digest }}
+          ARTIFACT_URL: ${{ steps.controlled-access-artifact.outputs.artifact-url }}
+        run: |
+          printf 'Controlled test artifact (no deployment or runtime authority): %s\nSHA256: %s\n' "$ARTIFACT_URL" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
   app-bundle-e2e-optimized:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && needs.preflight.outputs.e2e != 'false' }}

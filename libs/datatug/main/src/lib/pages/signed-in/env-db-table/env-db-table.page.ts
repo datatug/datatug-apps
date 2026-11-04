@@ -1,3 +1,9 @@
+import {
+  ManagedTableComponent,
+  ManagedTableSource,
+} from '../../../data-access/managed-table/managed-table.component';
+import { localProjectStoreId } from '../../../services/project/local-project-api.service';
+import { parseProjectUrl } from '../../../nav/nav-models';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
@@ -123,6 +129,7 @@ addIcons({ pricetag, helpCircleOutline });
   styleUrls: ['./env-db-table.page.scss'],
   providers: [CardLookupService],
   imports: [
+    ManagedTableComponent,
     CellCardPanelComponent,
     CellCardPopoverComponent,
     // `DatatugNavContextService` (injected directly below), and
@@ -187,6 +194,100 @@ addIcons({ pricetag, helpCircleOutline });
   ],
 })
 export class EnvDbTablePageComponent implements OnDestroy {
+  readonly managedSource = signal<ManagedTableSource | undefined>(undefined);
+  readonly managedActive = signal(true);
+  readonly legacyTableAllowed = signal(false);
+  readonly managedSessionRunning = computed(
+    () =>
+      !this.contextSessionId ||
+      !!this.sessionWorkspace?.canExecuteFor(this.contextSessionId),
+  );
+  readonly managedSessionAllowed = computed(
+    () =>
+      this.managedSessionRunning() &&
+      (!this.contextSessionId || this.sessionViewAll()),
+  );
+  private nativeDiscoveryRequired(): boolean {
+    const parsed = parseProjectUrl(this.router.url);
+    const query = new URL(this.router.url, 'https://datatug.app').searchParams;
+    return (
+      parsed.ok &&
+      !!localProjectStoreId(parsed.storeId) &&
+      !parsed.spaceID &&
+      !query.has('projectApi') &&
+      !query.has('branch') &&
+      !query.has('ref')
+    );
+  }
+  private syncManagedSource(): void {
+    if (!this.nativeDiscoveryRequired()) {
+      this.managedSource.set(undefined);
+      this.legacyTableAllowed.set(true);
+      return;
+    }
+    const parsed = parseProjectUrl(this.router.url),
+      ref = this.project?.ref;
+    if (
+      !parsed.ok ||
+      !ref ||
+      ref.storeId !== parsed.storeId ||
+      ref.projectId !== parsed.projectId ||
+      ref.spaceID ||
+      ref.branch ||
+      ref.projectApi ||
+      !this.envId ||
+      !this.dbId ||
+      !this.table
+    ) {
+      this.managedSource.set(undefined);
+      this.legacyTableAllowed.set(false);
+      return;
+    }
+    const current = linkTableRef(this.route.snapshot);
+    if (
+      !current ||
+      current.storeId !== ref.storeId ||
+      current.project !== ref.projectId ||
+      current.table.schema !== this.table.schema ||
+      current.table.name !== this.table.name
+    ) {
+      this.managedSource.set(undefined);
+      this.legacyTableAllowed.set(false);
+      return;
+    }
+    this.envId = current.env;
+    this.dbId = current.source;
+    const source: ManagedTableSource = {
+      ref: { ...ref },
+      environment: this.envId,
+      catalog: this.dbId,
+      namespace: this.table.schema || '',
+      name: this.table.name,
+      href: this.router.url,
+    };
+    if (JSON.stringify(source) !== JSON.stringify(this.managedSource())) {
+      this.legacyTableAllowed.set(false);
+      this.managedSource.set(source);
+    }
+  }
+  managedLegacy(allowed: boolean): void {
+    this.legacyTableAllowed.set(allowed);
+    this.resetTableRead();
+    this.resetSemanticRead();
+    if (allowed && this.managedActive() && this.table) {
+      this.loadData();
+      this.loadSemanticColumns(this.table.name);
+    }
+  }
+  ionViewWillLeave(): void {
+    this.managedActive.set(false);
+    this.resetTableRead();
+    this.resetSemanticRead();
+  }
+  ionViewWillEnter(): void {
+    this.managedActive.set(true);
+    this.syncManagedSource();
+  }
   private readonly sessionWorkspace = inject(SessionWorkspaceService, {
     optional: true,
   });
@@ -285,6 +386,7 @@ export class EnvDbTablePageComponent implements OnDestroy {
   private readonly destroyed = new Subject<void>();
 
   constructor() {
+    this.legacyTableAllowed.set(!this.nativeDiscoveryRequired());
     this.cardLookup.use({
       ref: this.cardRef,
       environment: this.cardEnv,
@@ -344,6 +446,7 @@ export class EnvDbTablePageComponent implements OnDestroy {
             try {
               this.project = currentProject;
               this.cardRef.set(currentProject?.ref);
+              this.syncManagedSource();
             } catch (e) {
               this.errorLogger.logError(e, 'Failed to process current project');
             }
@@ -362,6 +465,7 @@ export class EnvDbTablePageComponent implements OnDestroy {
               this.resetTableRead();
               this.resetSemanticRead();
               this.table = currentTable;
+              this.syncManagedSource();
               if (!currentTable) {
                 return;
               }
@@ -390,8 +494,10 @@ from ${this.tableFromClause(currentTable)}`);
               this.grid.set({
                 columns: this.buildGridColumns(),
               });
-              this.loadData();
-              this.loadSemanticColumns(currentTable.name);
+              if (this.legacyTableAllowed()) {
+                this.loadData();
+                this.loadSemanticColumns(currentTable.name);
+              }
             } catch (e) {
               this.errorLogger.logError(e, 'Failed to process current table');
             }
@@ -506,6 +612,7 @@ from ${this.tableFromClause(currentTable)}`);
 
   // Semantic metadata has its own lifetime: a row refusal/retry must not cancel a fresh schema read.
   private loadSemanticColumns(collection: string): void {
+    if (!this.legacyTableAllowed() || !this.managedActive()) return;
     const generation = this.resetSemanticRead();
     const projectId = this.project?.ref.projectId;
     const environment = this.envId;
@@ -837,6 +944,7 @@ from ${this.tableFromClause(currentTable)}`);
   }
 
   private loadData(): void {
+    if (!this.legacyTableAllowed() || !this.managedActive()) return;
     const generation = this.resetTableRead();
     // Fresh schema columns support metadata-only views; no prior rows are retained.
     if (this.table) this.grid.set({ columns: this.buildGridColumns() });

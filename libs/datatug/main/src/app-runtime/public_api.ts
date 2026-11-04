@@ -41,3 +41,14 @@ export const loadNotFoundPage = () =>
   import('../lib/routes/project-not-found-page.component').then(
     (module) => module.ProjectNotFoundPageComponent,
   );
+
+// The full-App owner may supply a reviewed private cohort; default bootstrap supplies none.
+export const loadControlledDataAccessProviders = (config: unknown) =>
+  import('../lib/data-access/controlled/controlled-access.providers').then(
+    (module) => module.provideControlledDataAccess(config),
+  );
+export type { ControlledAccessConfig } from '../lib/data-access/controlled/controlled-access-config';
+export const loadProductAuthCallback = () =>
+  import('../lib/data-access/controlled/product-auth-callback.component').then(
+    (module) => module.ProductAuthCallbackComponent,
+  );

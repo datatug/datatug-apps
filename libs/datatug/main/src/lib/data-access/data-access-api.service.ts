@@ -1,3 +1,5 @@
+import { ControlledProductSessionService } from './controlled/controlled-product-session.service';
+import { productIdentityMatches } from './controlled/product-authorization';
 import { HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { defer, firstValueFrom, fromEvent, Observable, takeUntil } from 'rxjs';
@@ -17,6 +19,22 @@ import { accessScopeKey, supportedAccessScope } from './data-access-scope';
 @Injectable({ providedIn: 'root' })
 export class DataAccessApiService {
   private readonly api = inject(DatatugApiService);
+  private readonly controlled = inject(ControlledProductSessionService, {
+    optional: true,
+  });
+  private product(project: AccessProject): boolean {
+    return (
+      !!this.controlled?.controls(project) &&
+      this.controlled.mode() === 'product'
+    );
+  }
+  private subject(project: AccessProject, value: unknown): void {
+    if (this.product(project)) {
+      const identity = this.controlled?.currentIdentity();
+      if (!identity || !productIdentityMatches(value, identity))
+        throw new Error('The product subject changed.');
+    }
+  }
 
   async protection(
     project: AccessProject,
@@ -29,7 +47,10 @@ export class DataAccessApiService {
       connectionId,
       signal,
     );
-    return this.protectionView(value, project, connectionId);
+    const checked = this.protectionView(value, project, connectionId);
+    if (this.product(project) && (checked.canApprove || checked.canConfigure))
+      throw new Error('Product credentials cannot review or configure access.');
+    return checked;
   }
 
   async configure(
@@ -58,7 +79,11 @@ export class DataAccessApiService {
       value.catalogConnectionId !== connectionId ||
       value.connection.id !== value.protection?.id ||
       !isSharedProjectIdentifier(value.connection.id) ||
-      !['all', 'none'].includes(value.protection.readPosture) ||
+      !(
+        ['all', 'none'].includes(value.protection.readPosture) ||
+        (value.protection.readPosture === 'exact-v1' &&
+          !!this.controlled?.controls(project))
+      ) ||
       ![value.canRequest, value.canApprove, value.canConfigure].every(
         (flag) => typeof flag === 'boolean',
       ) ||
@@ -116,7 +141,12 @@ export class DataAccessApiService {
       !Number.isFinite(Date.parse(value.serverTime))
     )
       throw new Error('The access request list is unavailable.');
-    value.grants.forEach((view) => this.grant(view, protectionId));
+    value.grants.forEach((view) => {
+      this.grant(view, protectionId);
+      this.subject(project, view.grant.subject);
+      if (this.product(project) && view.canApprove)
+        throw new Error('Product credentials cannot approve access.');
+    });
     return value;
   }
 
@@ -132,6 +162,10 @@ export class DataAccessApiService {
       signal,
     );
     const checked = this.grant(value, expectedScope.connection);
+    this.subject(project, checked.grant.subject);
+    this.subject(project, checked.grant.requestedBy);
+    if (this.product(project) && checked.canApprove)
+      throw new Error('Product credentials cannot approve access.');
     if (accessScopeKey(checked.grant.scope) !== accessScopeKey(expectedScope))
       throw new Error(
         'The returned access scope changed. Refresh this request.',
@@ -160,6 +194,9 @@ export class DataAccessApiService {
       signal,
     );
     const checked = this.grant(value, expectedScope.connection);
+    this.subject(project, checked.grant.subject);
+    if (this.product(project) && checked.canApprove)
+      throw new Error('Product credentials cannot approve access.');
     if (checked.grant.id !== expectedId)
       throw new Error('The decision returned another request.');
     if (accessScopeKey(checked.grant.scope) !== accessScopeKey(expectedScope))
@@ -187,6 +224,12 @@ export class DataAccessApiService {
       !Number.isFinite(Date.parse(value.validUntil))
     ) {
       throw new Error('The access check did not match this connection.');
+    }
+    this.subject(project, value.subject);
+    if (this.product(project)) {
+      if (!Array.isArray(value.grants))
+        throw new Error('The product access result is unsupported.');
+      value.grants.forEach((grant) => this.subject(project, grant.subject));
     }
     return value;
   }
@@ -229,6 +272,15 @@ export class DataAccessApiService {
     this.validateProject(project);
     if (!isSharedProjectIdentifier(connectionId))
       throw new Error('Choose a valid connection.');
+    if (this.controlled?.controls(project)) {
+      return this.controlled.request<T>(
+        { ...project, connectionId },
+        'GET',
+        endpoint,
+        undefined,
+        signal,
+      );
+    }
     return this.result(
       () =>
         this.api.get<T>(
@@ -248,6 +300,18 @@ export class DataAccessApiService {
   ): Promise<T> {
     this.validateProject(body);
     const frozen = structuredClone(body);
+    if (this.controlled?.controls(body)) {
+      const connection = this.controlled.connection(body);
+      if (!connection)
+        throw new Error('Authorize this controlled connection first.');
+      return this.controlled.request<T>(
+        connection,
+        'POST',
+        endpoint,
+        frozen,
+        signal,
+      );
+    }
     // A mutation must never be replayed with a different signed-in identity.
     return this.result(
       () =>

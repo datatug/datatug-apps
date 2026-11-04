@@ -15,7 +15,7 @@ import type {
 import type { GithubProjectCopySource } from '../../project/new-project/github-project-copy-source';
 import { projectApiQuery } from '../../nav/project-api-routing';
 import { type IProjectSummary } from '../../models/definition/project';
-import { DestroyRef, inject, Injectable } from '@angular/core';
+import { DestroyRef, Injector, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { HttpClient, HttpParams } from '@angular/common/http';
@@ -32,6 +32,7 @@ import {
   switchMap,
   catchError,
   defer,
+  map,
 } from 'rxjs';
 import {
   IProjectRef,
@@ -39,7 +40,13 @@ import {
   isLocalProjectRef,
   equalProjectRef,
 } from '../../core/project-context';
-import { buildAgentUrl } from '../repo/agent-url';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import {
+  ContextualEnvironmentView,
+  contextualEnvironmentReadRef,
+  contextualEnvironmentView,
+} from './contextual-environments';
+import { agentBaseUrl, buildAgentUrl } from '../repo/agent-url';
 import { StoreApiService } from '../repo/store-api.service';
 import { GithubAuthorizationStateService } from './github-authorization-state.service';
 import {
@@ -242,12 +249,15 @@ export class ProjectQueryApiService {
   get githubRequestSequence(): number {
     return this.githubState.captureFloor();
   }
+  private readonly injector = inject(Injector);
+  private contextualGeneration = 0;
   private authGeneration = 0;
   private authUID: string | undefined;
   constructor() {
     const auth = inject(SneatAuthStateService, { optional: true });
     const destroy = inject(DestroyRef);
     auth?.authState.pipe(takeUntilDestroyed(destroy)).subscribe((state) => {
+      this.contextualGeneration++;
       const uid =
         state.status === 'authenticated' ? state.user?.uid : undefined;
       if (uid !== this.authUID) {
@@ -526,6 +536,43 @@ export class ProjectQueryApiService {
       'environments/all_environments',
       ref.branch ? { branch: ref.branch } : undefined,
     );
+  }
+
+  /** One fresh, source-bound read; never routes through ProjectService or owning discovery. */
+  contextualEnvironments(
+    ref: IProjectRef,
+    scopeCurrent: () => boolean = () => true,
+  ): Observable<ContextualEnvironmentView> {
+    return defer(() => {
+      if (!contextualEnvironmentReadRef(ref) || !scopeCurrent())
+        throw new Error(
+          'Contextual environments require an unqualified native agent project.',
+        );
+      const selected = { ...ref };
+      const generation = this.contextualGeneration;
+      const agent = this.injector.get(AgentContextService, null);
+      const info = agent?.contextFor(agentBaseUrl(selected.storeId)).info;
+      const identity = info?.();
+      return this.http
+        .get<unknown>(
+          buildAgentUrl(selected.storeId, '/projects/project_full'),
+          { params: { id: selected.projectId } },
+        )
+        .pipe(
+          map((raw) => {
+            if (
+              generation !== this.contextualGeneration ||
+              !equalProjectRef(ref, selected) ||
+              info?.() !== identity ||
+              !scopeCurrent()
+            )
+              throw new Error(
+                'The project or access context changed during environment discovery.',
+              );
+            return contextualEnvironmentView(raw, selected);
+          }),
+        );
+    });
   }
 
   /** The local agent's own identity endpoint: answers whenever the agent is reachable. */

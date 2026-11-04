@@ -1,3 +1,15 @@
+import {
+  managedTableReturn,
+  managedReturnForScope,
+} from './managed-table/managed-table-return';
+import { RetainedTable } from './controlled/retained-table';
+import {
+  TableJson,
+  TableNumber,
+  wireObject,
+  wireString,
+} from './controlled/table-wire-json';
+import { ControlledProductSessionService } from './controlled/controlled-product-session.service';
 import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
@@ -29,6 +41,7 @@ import {
   IonHeader,
   IonItem,
   IonItemDivider,
+  IonInput,
   IonLabel,
   IonList,
   IonSelect,
@@ -43,6 +56,7 @@ import {
   combineLatest,
   firstValueFrom,
   fromEvent,
+  filter,
   map,
   merge,
   takeUntil,
@@ -89,6 +103,7 @@ interface CatalogChoice {
     IonHeader,
     IonItem,
     IonItemDivider,
+    IonInput,
     IonLabel,
     IonList,
     IonSelect,
@@ -104,6 +119,180 @@ export class DataAccessPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly api = inject(DataAccessApiService);
+  protected readonly controlled = inject(ControlledProductSessionService, {
+    optional: true,
+  });
+  protected readonly controlledMode = computed(() => {
+    const ref = this.ref();
+    return (
+      !!this.controlled &&
+      !!ref?.spaceID &&
+      this.controlled.controls({
+        spaceID: ref.spaceID,
+        projectId: ref.projectId,
+      })
+    );
+  });
+  private controlledConnection() {
+    const ref = this.ref();
+    if (!ref?.spaceID)
+      throw new Error('Open controlled access from its Space project.');
+    return {
+      spaceID: ref.spaceID,
+      projectId: ref.projectId,
+      connectionId: this.connectionId(),
+    };
+  }
+  protected readonly controlledAvailable = computed(
+    () =>
+      this.controlledMode() &&
+      !!this.controlled?.configured(this.controlledConnection()) &&
+      !this.query().has('branch') &&
+      !this.query().has('projectApi') &&
+      !this.query().has('ref'),
+  );
+  protected readonly authorizationBusy = signal(false);
+  protected readonly authorizationError = signal('');
+  protected async productSignIn(): Promise<void> {
+    if (this.authorizationBusy() || !this.controlledAvailable()) return;
+    this.authorizationBusy.set(true);
+    this.authorizationError.set('');
+    try {
+      const controlled = this.controlled;
+      if (!controlled)
+        throw new Error('Controlled authorization is unavailable.');
+      await controlled.authorize(this.controlledConnection(), this.router.url);
+    } catch {
+      this.authorizationError.set(
+        'Product sign-in was not completed. Return to this connection and try again.',
+      );
+    } finally {
+      this.authorizationBusy.set(false);
+    }
+  }
+  protected async nativeReview(): Promise<void> {
+    if (this.authorizationBusy() || !this.controlledAvailable()) return;
+    const key = JSON.stringify([
+      this.ref(),
+      this.connectionId(),
+      this.grantId(),
+    ]);
+    const connection = this.controlledConnection();
+    this.authorizationBusy.set(true);
+    this.authorizationError.set('');
+    try {
+      const controlled = this.controlled;
+      if (!controlled)
+        throw new Error('Controlled authorization is unavailable.');
+      await controlled.review(connection);
+    } catch {
+      if (
+        key ===
+        JSON.stringify([this.ref(), this.connectionId(), this.grantId()])
+      )
+        this.authorizationError.set(
+          'Fresh native review is unavailable or was cancelled.',
+        );
+    } finally {
+      this.authorizationBusy.set(false);
+    }
+  }
+  protected leaveControlled(): void {
+    this.controlled?.clear();
+  }
+  ionViewWillLeave(): void {
+    if (this.controlledMode()) {
+      this.actions.abort();
+      this.reads.abort();
+      this.refresh.abort();
+      this.tableOwner?.clear();
+      this.controlled?.clear();
+    }
+  }
+  private tableOwner?: RetainedTable;
+  protected readonly tableBusy = signal(false);
+  protected readonly tableError = signal('');
+  protected readonly tableColumns = signal<readonly string[]>([]);
+  protected readonly tableRows = signal<readonly (readonly string[])[]>([]);
+  protected readonly tableForm = new FormGroup({
+    namespace: new FormControl('', { nonNullable: true }),
+    name: new FormControl('', { nonNullable: true }),
+  });
+  private purgeTable(): void {
+    this.tableColumns.set([]);
+    this.tableRows.set([]);
+  }
+  protected async previewTable(): Promise<void> {
+    if (
+      this.tableBusy() ||
+      !this.controlledAvailable() ||
+      this.controlled?.mode() !== 'product'
+    )
+      return;
+    const settings = this.protection();
+    if (!settings || settings.protection.readPosture !== 'exact-v1') return;
+    const tuple = this.controlledConnection(),
+      identity = this.controlled.currentIdentity();
+    if (!identity) return;
+    this.tableOwner?.clear();
+    const key = this.identity();
+    const transport = this.controlled.productTableContext(tuple),
+      current = transport.current;
+    const owner = new RetainedTable(
+      { ...transport, current: () => current() && key === this.identity() },
+      () => this.purgeTable(),
+    );
+    this.tableOwner = owner;
+    this.tableBusy.set(true);
+    this.tableError.set('');
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
+      v.toString(16).padStart(2, '0'),
+    ).join('');
+    try {
+      await owner.read(
+        {
+          connection: tuple,
+          operation: {
+            object: this.tableForm.getRawValue(),
+            maxRows: 20,
+            maxBytes: 65536,
+          },
+          nonce,
+          subject: {
+            realm: identity.realm,
+            kind: 'user',
+            id: identity.subject,
+          },
+          fingerprint: settings.connection.fingerprint,
+        },
+        (payload) => {
+          if (this.tableOwner !== owner || key !== this.identity()) return;
+          const value = wireObject(payload, ['columns', 'rows', 'preview']);
+          this.tableColumns.set(
+            (value['columns'].value as readonly TableJson[]).map(wireString),
+          );
+          this.tableRows.set(
+            (value['rows'].value as readonly TableJson[]).map((row) =>
+              (row.value as readonly TableJson[]).map((cell) =>
+                cell.value instanceof TableNumber
+                  ? cell.value.token
+                  : typeof cell.value === 'string'
+                    ? cell.value
+                    : cell.raw,
+              ),
+            ),
+          );
+        },
+      );
+    } catch {
+      if (this.tableOwner === owner)
+        this.tableError.set(
+          'Table preview is unavailable or its authority changed. Read again explicitly after access is current.',
+        );
+    } finally {
+      if (this.tableOwner === owner) this.tableBusy.set(false);
+    }
+  }
   private readonly projects = inject(ProjectQueryApiService);
   private readonly pending = inject(PendingTasks);
   private readonly authEvents = inject(SneatAuthStateService).authState;
@@ -140,12 +329,20 @@ export class DataAccessPageComponent {
   private clockReceivedAt = 0;
   private clockServerTime = 0;
 
-  protected readonly signedIn = computed(
-    () =>
+  protected readonly signedIn = computed(() => {
+    if (this.controlledMode()) {
+      this.controlled?.revision();
+      return (
+        this.controlledAvailable() &&
+        !!this.controlled?.signedIn(this.controlledConnection())
+      );
+    }
+    return (
       this.auth()?.status === 'authenticated' &&
       !!this.auth()?.user?.uid &&
-      this.auth()?.user?.isAnonymous !== true,
-  );
+      this.auth()?.user?.isAnonymous !== true
+    );
+  });
   protected readonly ref = computed<IProjectRef | undefined>(() => {
     const params = this.parameters();
     const ref = {
@@ -177,18 +374,43 @@ export class DataAccessPageComponent {
   protected readonly newHref = computed(() =>
     projectPageHref(this.ref(), ['access', 'new']),
   );
-  protected readonly connectionQuery = computed(() => ({
-    connectionId: this.connectionId(),
-  }));
+  protected readonly tableReturn = computed(() => {
+    if (!this.controlledAvailable()) return undefined;
+    const value = this.query().getAll('tableReturn');
+    return value.length === 1 && managedTableReturn(value[0])
+      ? value[0]
+      : undefined;
+  });
+  protected readonly returnTableHref = computed(() => {
+    const path = this.tableReturn(),
+      selected = this.selected();
+    return path && selected
+      ? managedReturnForScope(path, selected.grant.scope)
+      : undefined;
+  });
+  protected readonly connectionQuery = computed(() => {
+    const tableReturn = this.tableReturn();
+    return {
+      connectionId: this.connectionId(),
+      ...(tableReturn ? { tableReturn } : {}),
+    };
+  });
   private readonly identity = computed(() =>
     JSON.stringify([
-      this.auth()?.user?.uid,
-      this.auth()?.status,
+      this.controlledMode()
+        ? [
+            'controlled',
+            this.controlled?.mode(),
+            this.controlled?.currentIdentity(),
+            this.controlled?.revision(),
+          ]
+        : [this.auth()?.user?.uid, this.auth()?.status],
       this.ref(),
       this.connectionId(),
       this.grantId(),
       this.priorGrantId(),
       this.creating(),
+      this.query().get('tableReturn'),
     ]),
   );
 
@@ -240,15 +462,20 @@ export class DataAccessPageComponent {
   });
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => this.tableOwner?.clear());
     const destroy = inject(DestroyRef);
+    this.tableForm.valueChanges
+      .pipe(takeUntilDestroyed(destroy))
+      .subscribe(() => this.tableOwner?.clear());
     destroy.onDestroy(() => {
       this.actions.abort();
+      this.reads.abort();
       this.refresh.abort();
     });
     // Cancel synchronously, before a pending auth bridge can resolve a token
     // for the replacement principal. An Angular effect alone runs too late.
     merge(
-      this.authEvents,
+      this.authEvents.pipe(filter(() => !this.controlledMode())),
       this.route.queryParamMap,
       this.route.paramMap,
       ...this.route.pathFromRoot.map((route) => route.paramMap),
@@ -259,7 +486,9 @@ export class DataAccessPageComponent {
         this.reads.abort();
         this.refresh.abort();
         const owner = JSON.stringify([
-          this.auth()?.user?.uid,
+          this.controlledMode()
+            ? this.controlled?.currentIdentity()
+            : this.auth()?.user?.uid,
           this.ref(),
           this.connectionId(),
           this.grantId(),
@@ -280,8 +509,33 @@ export class DataAccessPageComponent {
         }
         this.revision.update((value) => value + 1);
       });
+    effect(() => {
+      if (!this.controlledMode()) return;
+      const actor = JSON.stringify([
+        this.controlled?.mode(),
+        this.controlled?.currentIdentity(),
+      ]);
+      if (this.draftOwner() !== actor) {
+        this.actions.abort();
+        this.reads.abort();
+        this.refresh.abort();
+        this.form.reset({ reason: '', duration: 0, scope: 'connection' });
+        this.note.reset('');
+        this.configuration.reset({
+          readPosture: 'all',
+          maxReadSeconds: 300,
+          roles: [],
+        });
+        this.scopeRestored.set(false);
+        this.submitted.set(false);
+        this.draftOwner.set(actor);
+      }
+    });
     effect((onCleanup) => {
       const key = this.identity();
+      this.tableOwner?.clear();
+      this.tableBusy.set(false);
+      this.tableError.set('');
       this.revision();
       const ref = this.ref();
       const connection = this.connectionId();
@@ -395,7 +649,7 @@ export class DataAccessPageComponent {
   }
 
   protected requestAgainQuery(view: AccessGrantView): Record<string, string> {
-    return { connectionId: this.connectionId(), priorGrant: view.grant.id };
+    return { ...this.connectionQuery(), priorGrant: view.grant.id };
   }
 
   protected async configure(): Promise<void> {
@@ -405,6 +659,7 @@ export class DataAccessPageComponent {
       this.busy() ||
       this.loading() ||
       !settings?.canConfigure ||
+      !['all', 'none'].includes(settings.protection.readPosture) ||
       this.configuration.invalid ||
       !settings.durationChoicesSeconds.includes(change.maxReadSeconds) ||
       change.roles.some((role) => !settings.roleChoices.includes(role))
@@ -460,7 +715,9 @@ export class DataAccessPageComponent {
       return;
     const scope: AccessScope | undefined =
       selection === 'connection'
-        ? { connection: protection.connection.id, requires: [] }
+        ? protection.protection.readPosture === 'exact-v1'
+          ? undefined
+          : { connection: protection.connection.id, requires: [] }
         : protection.objectScopes?.find(
             (scope) => accessScopeKey(scope) === selection,
           );
@@ -562,25 +819,32 @@ export class DataAccessPageComponent {
     signal: AbortSignal,
   ): Promise<void> {
     try {
-      const catalog = await firstValueFrom(
-        this.projects
-          .connectionCatalog<{ connections: CatalogChoice[] }>(ref)
-          .pipe(takeUntil(fromEvent(signal, 'abort'))),
-      );
-      if (signal.aborted || key !== this.identity()) return;
-      if (
-        !Array.isArray(catalog.connections) ||
-        catalog.connections.some(
-          (choice) => !isSharedProjectIdentifier(choice.id),
+      if (this.controlledMode()) {
+        if (!this.controlledAvailable() || !connectionId)
+          throw new Error('This controlled connection is unavailable.');
+        // The cohort names an explicit connection; no implicit Firebase catalogue read.
+        this.catalog.set([{ id: connectionId }]);
+      } else {
+        const catalog = await firstValueFrom(
+          this.projects
+            .connectionCatalog<{ connections: CatalogChoice[] }>(ref)
+            .pipe(takeUntil(fromEvent(signal, 'abort'))),
+        );
+        if (signal.aborted || key !== this.identity()) return;
+        if (
+          !Array.isArray(catalog.connections) ||
+          catalog.connections.some(
+            (choice) => !isSharedProjectIdentifier(choice.id),
+          )
         )
-      )
-        throw new Error('The connection catalog is unavailable.');
-      this.catalog.set(catalog.connections);
-      if (this.query().has('connectionId') && !connectionId)
-        throw new Error('Choose a valid connection.');
-      if (!connectionId) return;
-      if (!catalog.connections.some((choice) => choice.id === connectionId))
-        throw new Error('This connection is unavailable in this project.');
+          throw new Error('The connection catalog is unavailable.');
+        this.catalog.set(catalog.connections);
+        if (this.query().has('connectionId') && !connectionId)
+          throw new Error('Choose a valid connection.');
+        if (!connectionId) return;
+        if (!catalog.connections.some((choice) => choice.id === connectionId))
+          throw new Error('This connection is unavailable in this project.');
+      }
       const scope = this.scope();
       const protection = await this.api.protection(scope, connectionId, signal);
       if (signal.aborted || key !== this.identity()) return;
@@ -600,6 +864,11 @@ export class DataAccessPageComponent {
       );
       this.protection.set(protection);
       this.requests.set(requests);
+      if (
+        protection.protection.readPosture === 'exact-v1' &&
+        this.form.controls.scope.value === 'connection'
+      )
+        this.form.controls.scope.setValue('');
       if (this.creating() && !this.scopeRestored()) {
         const prior = requests?.grants.find(
           (view) => view.grant.id === this.priorGrantId(),
@@ -616,13 +885,25 @@ export class DataAccessPageComponent {
               'The earlier access scope is unavailable. Choose a scope explicitly.',
             );
         }
+        const returningTable = this.tableReturn();
+        if (!prior && returningTable) {
+          const table = managedTableReturn(returningTable);
+          const exact = protection.objectScopes?.find(
+            (scope) =>
+              scope.objects?.length === 1 &&
+              scope.objects[0].namespace === table?.object.schema &&
+              scope.objects[0].name === table?.object.name,
+          );
+          if (exact) this.form.controls.scope.setValue(accessScopeKey(exact));
+        }
         this.scopeRestored.set(true);
       }
-      this.configuration.setValue({
-        readPosture: protection.protection.readPosture,
-        maxReadSeconds: protection.maxReadSeconds,
-        roles: protection.delegations.map((delegation) => delegation.roleId),
-      });
+      if (protection.protection.readPosture !== 'exact-v1')
+        this.configuration.setValue({
+          readPosture: protection.protection.readPosture,
+          maxReadSeconds: protection.maxReadSeconds,
+          roles: protection.delegations.map((delegation) => delegation.roleId),
+        });
       if (
         !protection.durationChoicesSeconds.includes(
           this.form.controls.duration.value,
