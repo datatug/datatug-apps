@@ -1,3 +1,4 @@
+import { OpenInTerminalComponent } from '../../components/open-in-terminal/open-in-terminal.component';
 import { GraphNavigationService } from '../../codegrapher/graph-navigation.service';
 import { GraphActionsComponent } from '../../codegrapher/graph-actions.component';
 import { descriptorTables, StorageGraphInput } from '../../codegrapher/graph-projection';
@@ -65,7 +66,7 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
 @Component({
   selector: 'sneat-datatug-project-browser-db',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [GraphActionsComponent, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonTitle, IonToolbar, RouterLink, OvdbDatabaseBrowserComponent],
+  imports: [OpenInTerminalComponent, GraphActionsComponent, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonTitle, IonToolbar, RouterLink, OvdbDatabaseBrowserComponent],
   styles: ['ion-button { min-width: 44px; min-height: 44px; } .connection-notice { padding: 0 16px; }'],
   template: `
     <ion-header>
@@ -125,6 +126,7 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
           [statusText]="statusText()"
         />
       }
+      <sneat-datatug-open-in-terminal />
     </ion-content>
   `,
 })

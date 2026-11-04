@@ -1,3 +1,4 @@
+import { OpenInTerminalComponent } from '../../../components/open-in-terminal/open-in-terminal.component';
 import { GraphActionsComponent } from '../../../codegrapher/graph-actions.component';
 import { ProjectForkButtonComponent } from '../../../project/new-project/project-fork-button.component';
 import { CopyToCloudButtonComponent } from '../../../project/new-project/copy-to-cloud-button.component';
@@ -149,6 +150,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   templateUrl: './project-page.component.html',
   styleUrls: ['./project-page.component.scss'],
   imports: [
+    OpenInTerminalComponent,
     ProjectForkButtonComponent,
     CopyToCloudButtonComponent,
     ProjectCloneSourceComponent,

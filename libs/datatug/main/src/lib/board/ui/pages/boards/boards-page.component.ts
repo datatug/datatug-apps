@@ -1,3 +1,4 @@
+import { OpenInTerminalComponent } from '../../../../components/open-in-terminal/open-in-terminal.component';
 import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
 import { ellipsisVertical } from 'ionicons/icons';
 import { ProjectItemCreationService } from '../../../../services/project/project-item-creation.service';
@@ -79,6 +80,7 @@ import { projectPageHref, withQuery } from '../../../../nav/project-page-href';
     .board-row-tags ion-chip { margin: 0; }
   `,
   imports: [
+    OpenInTerminalComponent,
     DatePipe,
     ErrorStateComponent,
     // `DatatugNavContextService` (injected below) was a plain `@Injectable()`

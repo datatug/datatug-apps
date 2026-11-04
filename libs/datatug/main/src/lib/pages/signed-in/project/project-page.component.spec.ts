@@ -668,6 +668,17 @@ describe('ProjectPage rendering a local-agent store project', () => {
     expect(row?.querySelector('sneat-datatug-notice-card')).not.toBeNull();
   });
 
+  it('ends the page body with the Open in terminal card', async () => {
+    const fixture = await createPage('localhost:8989');
+    fixture.detectChanges();
+    const body = fixture.nativeElement.querySelector(
+      'ion-content > sneat-datatug-page-content',
+    ) as HTMLElement;
+    expect(body.lastElementChild?.tagName.toLowerCase()).toBe(
+      'sneat-datatug-open-in-terminal',
+    );
+  });
+
   it('wraps the page body in the standard content wrapper', async () => {
     const fixture = await createPage('localhost:8989');
     fixture.detectChanges();
