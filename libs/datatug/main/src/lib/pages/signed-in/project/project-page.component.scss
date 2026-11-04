@@ -258,6 +258,11 @@
   --border-style: solid;
   --border-width: 1px;
   --box-shadow: none;
+
+  &[aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: default;
+  }
 }
 :host-context(.ion-palette-dark) {
   .improveit-credit {

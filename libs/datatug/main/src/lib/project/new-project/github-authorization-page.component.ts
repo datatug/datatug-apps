@@ -22,10 +22,7 @@ import {
   safeGitHubReconnectReturnUrl,
   type PendingGithubReconnect,
 } from './github-reauthorization-banner.component';
-import {
-  sha256HexOrUndefined,
-  isSha256Hex,
-} from './sha256-hex';
+import { sha256HexOrUndefined, isSha256Hex } from './sha256-hex';
 
 declare global {
   interface Window {
@@ -102,18 +99,23 @@ export class GithubAuthorizationPageComponent {
       });
   }
   private resumeAuthorization(
-    authorization: { code: string; state: string } | { error: string; state: string },
+    authorization:
+      { code: string; state: string } | { error: string; state: string },
     stateHash: string | undefined,
   ): void {
     if ('error' in authorization) {
-      this.message.set('GitHub authorization was canceled. Your project details are saved; retry from the project form.');
+      this.message.set(
+        'GitHub authorization was canceled. Your project details are saved; retry from the project form.',
+      );
       if (hasPendingOAuthProject(stateHash))
         this.newProjectService.returnFromGithubOAuth('denied');
       const reconnect = readPendingGithubReconnect(stateHash);
       if (reconnect) {
         clearPendingGithubReconnect();
         this.reconnectReturnUrl.set(reconnect.returnUrl);
-        this.message.set('GitHub reconnection was canceled. Return to the project and try again when ready.');
+        this.message.set(
+          'GitHub reconnection was canceled. Return to the project and try again when ready.',
+        );
       }
       return;
     }
@@ -123,7 +125,11 @@ export class GithubAuthorizationPageComponent {
     const reconnect = readPendingGithubReconnect(stateHash);
     this.watchAuthChanges(isOAuthProjectFlow, reconnect);
     if (reconnect) {
-      this.completeGithubReconnect(authorization.code, authorization.state, reconnect);
+      this.completeGithubReconnect(
+        authorization.code,
+        authorization.state,
+        reconnect,
+      );
       return;
     }
     if (!isOAuthProjectFlow) {
@@ -157,9 +163,15 @@ export class GithubAuthorizationPageComponent {
       )
       .subscribe({
         next: (result) => {
-          if (result.connected === true && expectedActorID && String(result.actorID) !== expectedActorID) {
+          if (
+            result.connected === true &&
+            expectedActorID &&
+            String(result.actorID) !== expectedActorID
+          ) {
             resetPendingProjectForGitHubActor(String(result.actorID));
-            this.message.set('The GitHub account changed. Choose the repository and branch again before continuing.');
+            this.message.set(
+              'The GitHub account changed. Choose the repository and branch again before continuing.',
+            );
             this.newProjectService.returnFromGithubOAuth('actor-changed');
             return;
           }
@@ -197,15 +209,13 @@ export class GithubAuthorizationPageComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((auth) => {
         this.needsSignIn.set(auth.status === 'notAuthenticated');
-        const uid = auth.status === 'authenticated' ? auth.user?.uid : undefined;
+        const uid =
+          auth.status === 'authenticated' ? auth.user?.uid : undefined;
         if (!this.boundUserID() && uid) {
           this.boundUserID.set(uid);
           return;
         }
-        if (
-          this.boundUserID() &&
-          (!uid || uid !== this.boundUserID())
-        ) {
+        if (this.boundUserID() && (!uid || uid !== this.boundUserID())) {
           this.authChanged.next();
           this.connected.set(false);
           this.message.set('Your sign-in changed. Start Connect GitHub again.');
@@ -230,30 +240,49 @@ export class GithubAuthorizationPageComponent {
         switchMap((auth) => {
           const firebaseUID = auth.user?.uid;
           if (firebaseUID !== reconnect.firebaseUID) {
-            throw new Error('DataTug sign-in changed during GitHub reconnection');
+            throw new Error(
+              'DataTug sign-in changed during GitHub reconnection',
+            );
           }
           this.boundUserID.set(firebaseUID);
-          return this.connection.completeOAuth(reconnect.operationID, code, state);
+          return this.connection.completeOAuth(
+            reconnect.operationID,
+            code,
+            state,
+          );
         }),
         takeUntil(this.authChanged),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
         next: (result) => {
-          if (!result.connected || !reconnect.requiredScopes.every((requiredScope) => result.scopes.some((scope) => scope.split(',').includes(requiredScope)))) {
+          if (
+            !result.connected ||
+            !reconnect.requiredScopes.every((requiredScope) =>
+              result.scopes.some((scope) =>
+                scope.split(',').includes(requiredScope),
+              ),
+            )
+          ) {
             clearPendingGithubReconnect();
             this.reconnectReturnUrl.set(reconnect.returnUrl);
-            this.message.set('GitHub did not grant the requested access. Return to the project and retry reconnect.');
+            this.message.set(
+              'GitHub did not grant the requested access. Return to the project and retry reconnect.',
+            );
             return;
           }
           clearPendingGithubReconnect();
           this.message.set('GitHub reconnected. Returning to your project…');
-          window.location.assign(safeGitHubReconnectReturnUrl(reconnect.returnUrl));
+          window.location.assign(
+            safeGitHubReconnectReturnUrl(reconnect.returnUrl),
+          );
         },
         error: () => {
           clearPendingGithubReconnect();
           this.reconnectReturnUrl.set(reconnect.returnUrl);
-          this.message.set('GitHub could not be reconnected. Return to the project and retry.');
+          this.message.set(
+            'GitHub could not be reconnected. Return to the project and retry.',
+          );
         },
       });
   }
@@ -273,9 +302,14 @@ export class GithubAuthorizationPageComponent {
         next: (result) => {
           if (!result.connected || !this.boundUserID()) return;
           this.connected.set(true);
-          this.message.set('GitHub is connected. Choose a repository and branch to create your project.');
+          this.message.set(
+            'GitHub is connected. Choose a repository and branch to create your project.',
+          );
         },
-        error: () => this.message.set('GitHub could not be connected. Start Connect GitHub again.'),
+        error: () =>
+          this.message.set(
+            'GitHub could not be connected. Start Connect GitHub again.',
+          ),
       });
   }
   signIn(): void {
@@ -290,7 +324,11 @@ export class GithubAuthorizationPageComponent {
     if (!this.connected() || !boundUserID) return;
     const continuation = takeBusinessGithubContinuation(boundUserID);
     if (continuation) {
-      this.newProjectService.navigateToNewProjectPage('github', '/', continuation);
+      this.newProjectService.navigateToNewProjectPage(
+        'github',
+        '/',
+        continuation,
+      );
     } else {
       this.newProjectService.navigateToNewProjectPage('github', '/');
     }
@@ -304,7 +342,8 @@ function readPendingOperationID(): string | undefined {
     );
     if (!value || typeof value !== 'object') return undefined;
     const operationID = (value as { operationID?: unknown }).operationID;
-    return typeof operationID === 'string' && /^[0-9a-f-]{36}$/i.test(operationID)
+    return typeof operationID === 'string' &&
+      /^[0-9a-f-]{36}$/i.test(operationID)
       ? operationID
       : undefined;
   } catch {
@@ -312,7 +351,9 @@ function readPendingOperationID(): string | undefined {
   }
 }
 
-function hasPendingOAuthProject(returnedStateHash: string | undefined): boolean {
+function hasPendingOAuthProject(
+  returnedStateHash: string | undefined,
+): boolean {
   const draft = readPendingDraft();
   return (
     !!returnedStateHash &&
@@ -352,7 +393,11 @@ function bindGitHubActorID(actorID: string): void {
   try {
     sessionStorage.setItem(
       'datatug:new-project:draft',
-      JSON.stringify({ ...draft, githubActorID: actorID, oauthStateHash: undefined }),
+      JSON.stringify({
+        ...draft,
+        githubActorID: actorID,
+        oauthStateHash: undefined,
+      }),
     );
   } catch {
     // The form reports storage failures when it resumes.

@@ -552,7 +552,7 @@ describe('ProjectPage rendering a local-agent store project', () => {
     },
   );
 
-  it('offers an embedded feedback entry that follows the shared owner without collecting page context', async () => {
+  it('always shows the feedback card, whose button follows the shared owner without collecting page context', async () => {
     // The shared setup stubs observers; Ionic needs real mutation delivery.
     const observerWindow = new BrowserWindow();
     onTestFinished(async () => {
@@ -566,9 +566,12 @@ describe('ProjectPage rendering a local-agent store project', () => {
     vi.stubGlobal('MutationObserver', observerWindow.MutationObserver);
     const fixture = await createPage('localhost:8989');
     fixture.detectChanges();
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="project-feedback"]'),
-    ).toBeNull();
+    // The card is always there; with no widget the button says so and does nothing.
+    const unavailable: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback"]',
+    );
+    expect(unavailable.textContent).toContain('Feedback is unavailable here');
+    expect(unavailable.getAttribute('aria-disabled')).toBe('true');
     const port = {
       available: signal(true),
       loading: signal(false),
@@ -600,8 +603,9 @@ describe('ProjectPage rendering a local-agent store project', () => {
     disconnect();
     await fixture.whenStable();
     expect(
-      fixture.nativeElement.querySelector('[data-testid="project-feedback"]'),
-    ).toBeNull();
+      fixture.nativeElement.querySelector('[data-testid="project-feedback"]')
+        .textContent,
+    ).toContain('Feedback is unavailable here');
   });
 
   it('puts the instant Quick Search box on the overview, bound to the project', async () => {

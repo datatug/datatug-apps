@@ -1,25 +1,48 @@
 import { NavigationStart, Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal,
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
 } from '@angular/core';
-import { IonButton, IonCard, IonCardContent, IonItemDivider, IonLabel, IonInput,
+import {
+  IonButton,
+  IonCard,
+  IonCardContent,
+  IonItemDivider,
+  IonLabel,
+  IonInput,
 } from '@ionic/angular';
 import { LocalDemoDbService } from '../../demo-sqlite/local-demodb.service';
 import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import { ProjectMutationService } from '../../services/project/project-mutation.service';
 import { CopyToCloudButtonComponent } from './copy-to-cloud-button.component';
 import {
-  demoCopySlug, demoExportError, localCopyCommands,
+  demoCopySlug,
+  demoExportError,
+  localCopyCommands,
 } from './demo-local-copy';
 import { ProjectCopyOfferSessionService } from './project-copy-offer-session.service';
 
 @Component({
   selector: 'sneat-datatug-project-copy-offer',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonCard, IonCardContent, IonItemDivider, IonLabel, IonInput,
+  imports: [
+    IonButton,
+    IonCard,
+    IonCardContent,
+    IonItemDivider,
+    IonLabel,
+    IonInput,
     CopyToCloudButtonComponent,
   ],
-  styles: 'pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }',
+  styles:
+    'pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }',
   template: `
     @if (expanded()) {
       <ion-card data-testid="project-copy-offer">
@@ -161,11 +184,15 @@ export class ProjectCopyOfferComponent {
       this.downloadError.set(undefined);
       this.clipboardMessage.set(undefined);
     });
-    inject(DestroyRef).onDestroy(() => { this.invalidateSource(); });
-    // Ionic may cache a page rather than destroy it when leaving.
-    inject(Router).events.pipe(takeUntilDestroyed()).subscribe((event) => {
-      if (event instanceof NavigationStart) this.invalidateSource();
+    inject(DestroyRef).onDestroy(() => {
+      this.invalidateSource();
     });
+    // Ionic may cache a page rather than destroy it when leaving.
+    inject(Router)
+      .events.pipe(takeUntilDestroyed())
+      .subscribe((event) => {
+        if (event instanceof NavigationStart) this.invalidateSource();
+      });
   }
   readonly expanded = signal(true);
   readonly local = signal(false);
@@ -178,23 +205,39 @@ export class ProjectCopyOfferComponent {
   readonly exporting = signal(false);
   readonly downloadMessage = signal<string | undefined>(undefined);
   readonly downloadError = signal<string | undefined>(undefined);
-  readonly commands = computed(() => localCopyCommands(this.dataset().trim().toLowerCase(), this.filePath(), this.folder(), this.projectID(),
+  readonly commands = computed(() =>
+    localCopyCommands(
+      this.dataset().trim().toLowerCase(),
+      this.filePath(),
+      this.folder(),
+      this.projectID(),
     ),
   );
 
   async download(): Promise<void> {
     if (this.exporting()) return;
     const session = this.localDb.peek(this.dataset());
-    if (!session) { this.downloadError.set('The edited browser database is unavailable. Return to the demo to reopen it explicitly.',
-      ); return; }
+    if (!session) {
+      this.downloadError.set(
+        'The edited browser database is unavailable. Return to the demo to reopen it explicitly.',
+      );
+      return;
+    }
     const generation = this.sourceGeneration();
     this.exporting.set(true);
     this.downloadError.set(undefined);
     this.downloadMessage.set(undefined);
     try {
       const bytes = await session.export();
-      if (generation !== this.sourceGeneration() || this.localDb.peek(this.dataset()) !== session || !this.expanded()) return;
-      if (!(bytes.buffer instanceof ArrayBuffer)) throw new Error('The database export did not return a supported download buffer. Keep this page open and retry.',
+      if (
+        generation !== this.sourceGeneration() ||
+        this.localDb.peek(this.dataset()) !== session ||
+        !this.expanded()
+      )
+        return;
+      if (!(bytes.buffer instanceof ArrayBuffer))
+        throw new Error(
+          'The database export did not return a supported download buffer. Keep this page open and retry.',
         );
       const filename = `${session.entry.dataset}-edited.sqlite`;
       const exported = new Uint8Array(

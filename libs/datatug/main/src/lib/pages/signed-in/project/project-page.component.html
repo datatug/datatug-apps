@@ -30,6 +30,7 @@
       <sneat-datatug-project-fork-button
         [projectRef]="project()?.ref"
         [compactOnMobile]="true"
+        [cloudCopy]="!!sandboxHref()"
       />
       <!-- Only the Archived badge here: Archive, Restore and Delete are on the project's Settings page. -->
       <sneat-datatug-local-project-actions
@@ -58,9 +59,6 @@
 
 <ion-content color="light">
   <sneat-datatug-page-content>
-    @if (sandboxHref()) {
-      <sneat-datatug-copy-to-cloud-button />
-    }
     @if (project()?.summary?.archiveDiscoveryStatus === 'pending') {
       <p role="status" class="ion-padding-horizontal">
         Checking active project items…
@@ -560,62 +558,67 @@
     <!--						(itemClick)="goEntity($event)"-->
     <!--						(cardTitleClick)="goFolder(Variable)"-->
     <!--	></sneat-datatug-card-list>-->
-    @if (feedback.available()) {
-      <ion-card class="overview-feedback" data-testid="project-feedback-card">
-        <ion-item-divider color="light">
-          <ion-label
-            ><h2 class="card-header-title">
-              Help us improve this page
-            </h2></ion-label
+    <!-- Always shown: the button says when the ImproveIt widget is loading or unavailable. -->
+    <ion-card class="overview-feedback" data-testid="project-feedback-card">
+      <ion-item-divider color="light">
+        <ion-label
+          ><h2 class="card-header-title">
+            Help us improve this page
+          </h2></ion-label
+        >
+      </ion-item-divider>
+      <ion-card-content>
+        <p>
+          Something missing, or something in your way? Tell us what would make
+          this project easier to work with.
+        </p>
+        <div class="improveit-row">
+          <ion-button
+            class="feedback-entry improveit-button"
+            data-testid="project-feedback"
+            type="button"
+            fill="solid"
+            aria-haspopup="dialog"
+            [attr.aria-disabled]="
+              feedback.loading() || !feedback.available() || null
+            "
+            [attr.aria-busy]="feedback.loading()"
+            (click)="feedback.open($event)"
+            ><svg
+              slot="start"
+              class="improveit-mark"
+              data-testid="project-feedback-mark"
+              viewBox="0 0 64 64"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <rect width="64" height="64" rx="18" fill="#d4ef83" />
+              <path
+                d="M18 46 46 18M20 18h26v26"
+                fill="none"
+                stroke="#202c2a"
+                stroke-width="6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              /></svg
+            >{{
+              feedback.available() || feedback.loading()
+                ? feedback.label()
+                : 'Feedback is unavailable here'
+            }}</ion-button
           >
-        </ion-item-divider>
-        <ion-card-content>
-          <p>
-            Something missing, or something in your way? Tell us what would make
-            this project easier to work with.
-          </p>
-          <div class="improveit-row">
-            <ion-button
-              class="feedback-entry improveit-button"
-              data-testid="project-feedback"
-              type="button"
-              fill="solid"
-              aria-haspopup="dialog"
-              [attr.aria-disabled]="feedback.loading() || null"
-              [attr.aria-busy]="feedback.loading()"
-              (click)="feedback.open($event)"
-              ><svg
-                slot="start"
-                class="improveit-mark"
-                data-testid="project-feedback-mark"
-                viewBox="0 0 64 64"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <rect width="64" height="64" rx="18" fill="#d4ef83" />
-                <path
-                  d="M18 46 46 18M20 18h26v26"
-                  fill="none"
-                  stroke="#202c2a"
-                  stroke-width="6"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                /></svg
-              >{{ feedback.label() }}</ion-button
-            >
-            <a
-              class="improveit-credit"
-              href="https://improveit.now"
-              target="_blank"
-              rel="noopener"
-              data-testid="project-feedback-credit"
-              >by ImproveIt.now<span class="sr-only">
-                (opens in a new tab)</span
-              ></a
-            >
-          </div>
-        </ion-card-content>
-      </ion-card>
-    }
+          <a
+            class="improveit-credit"
+            href="https://improveit.now"
+            target="_blank"
+            rel="noopener"
+            data-testid="project-feedback-credit"
+            >by ImproveIt.now<span class="sr-only">
+              (opens in a new tab)</span
+            ></a
+          >
+        </div>
+      </ion-card-content>
+    </ion-card>
   </sneat-datatug-page-content>
 </ion-content>

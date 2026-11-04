@@ -10,8 +10,12 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** Returns the lowercase hex SHA-256 hash of `text`. */
 export async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
-  const hashBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return Array.from(hashBytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const hashBytes = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', bytes),
+  );
+  return Array.from(hashBytes, (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
 }
 
 /** True when `value` has the shape of a hex SHA-256 hash. */

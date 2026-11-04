@@ -128,8 +128,13 @@ import {
     <ion-footer>
       <ion-toolbar>
         <ion-buttons slot="end">
-          <ion-button (click)="openFork()" [disabled]="busy() || !owner.trim() || !repository.trim()">
-            @if (busy()) { <ion-spinner slot="start" /> }
+          <ion-button
+            (click)="openFork()"
+            [disabled]="busy() || !owner.trim() || !repository.trim()"
+          >
+            @if (busy()) {
+              <ion-spinner slot="start" />
+            }
             Open fork
           </ion-button>
         </ion-buttons>
@@ -155,11 +160,19 @@ export class ProjectForkDialogComponent implements OnInit, OnDestroy {
   private disposed = false;
   private closing = false;
   private current(generation = this.generation): boolean {
-    return !this.disposed && !this.closing && generation === this.generation && (!this.scopeCurrent || this.scopeCurrent());
+    return (
+      !this.disposed &&
+      !this.closing &&
+      generation === this.generation &&
+      (!this.scopeCurrent || this.scopeCurrent())
+    );
   }
   @HostListener('document:ionModalWillDismiss', ['$event'])
   protected modalWillDismiss(event: Event): void {
-    if (event.target instanceof HTMLElement && event.target.id === 'project-fork-dialog') {
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.id === 'project-fork-dialog'
+    ) {
       this.closing = true;
       this.generation++;
     }
@@ -202,17 +215,14 @@ export class ProjectForkDialogComponent implements OnInit, OnDestroy {
     await this.modals.dismiss(undefined, 'cancel', 'project-fork-dialog');
   }
   async connectGithub(): Promise<void> {
-    if (this.busy() || !this.current() || this.router.url !== this.origin) return;
+    if (this.busy() || !this.current() || this.router.url !== this.origin)
+      return;
     const generation = ++this.generation;
     this.busy.set(true);
     this.notice.set('');
     try {
       await this.injector.get(GithubOAuthService).signIn();
-      if (
-        !this.current(generation) ||
-        this.router.url !== this.origin
-      )
-        return;
+      if (!this.current(generation) || this.router.url !== this.origin) return;
       this.error.set('');
       this.notice.set('GitHub connected. Open your fork when ready.');
     } catch (error) {
@@ -226,8 +236,7 @@ export class ProjectForkDialogComponent implements OnInit, OnDestroy {
         'GitHub connection was not completed. You can retry, or cancel and return to the project.',
       );
     } finally {
-      if (this.current(generation))
-        this.busy.set(false);
+      if (this.current(generation)) this.busy.set(false);
     }
   }
   async openFork(): Promise<void> {
@@ -287,8 +296,7 @@ export class ProjectForkDialogComponent implements OnInit, OnDestroy {
           'We could not verify this fork, project folder or branch. Check that GitHub finished creating it and that you have GitHub access, then try again.',
         );
     } finally {
-      if (this.current(generation))
-        this.busy.set(false);
+      if (this.current(generation)) this.busy.set(false);
     }
   }
 }

@@ -18,12 +18,20 @@ describe('project copy offer tab session', () => {
     expect(reloaded.dismissed('NORTHWIND')).toBe(true);
     expect(reloaded.dismissed('chinook')).toBe(false);
     reloaded.setDismissed(' NorthWind ', false);
-    expect(new ProjectCopyOfferSessionService().dismissed('northwind')).toBe(false);
+    expect(new ProjectCopyOfferSessionService().dismissed('northwind')).toBe(
+      false,
+    );
   });
 
   it('keeps an in-memory preference when session storage reads and writes are denied', () => {
-    const denied = () => { throw new Error('Storage denied'); };
-    vi.stubGlobal('sessionStorage', { getItem: denied, setItem: denied, removeItem: denied });
+    const denied = () => {
+      throw new Error('Storage denied');
+    };
+    vi.stubGlobal('sessionStorage', {
+      getItem: denied,
+      setItem: denied,
+      removeItem: denied,
+    });
     const session = new ProjectCopyOfferSessionService();
     expect(session.dismissed('northwind')).toBe(false);
     session.setDismissed(' Northwind ', true);

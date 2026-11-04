@@ -1280,9 +1280,9 @@ test('Demo to Cloud: pinned provenance survives reload, referenced query executi
   await page.goto(
     '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/overview',
   );
-  await content(page)
-    .getByRole('button', { name: 'Make my own cloud copy', exact: true })
-    .click();
+  // The overview's Fork menu holds both ways to make the demo your own.
+  await header(page).getByTestId('project-fork-menu').click();
+  await page.getByTestId('project-fork-cloud').click();
   await expect(page).toHaveURL(/\/new-project\?/);
   const title = 'My copied demo';
   await page.locator('ion-input[label="Title"] input').fill(title);

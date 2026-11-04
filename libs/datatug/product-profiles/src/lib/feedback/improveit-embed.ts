@@ -39,6 +39,21 @@ interface Owner {
   ): void;
 }
 
+/** Loopback hosts serve local development builds: the widget is offered there as on the registered origins. */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** The page's origin is one of the product's registered origins, or a loopback development origin. */
+export function feedbackOriginAllowed(
+  origins: readonly string[],
+  location: Pick<Location, 'origin' | 'hostname'>,
+): boolean {
+  return (
+    origins.includes(location.origin) ||
+    LOOPBACK_HOSTS.has(location.hostname) ||
+    location.hostname.endsWith('.localhost')
+  );
+}
+
 // The deployed script has a permanent global guard and an anonymous window listener.
 // Retain its runtime for the document lifetime rather than trying to unload/re-execute it.
 const runtimes = new WeakMap<Document, DocumentWidget>();
@@ -85,7 +100,7 @@ class DocumentWidget {
       eligible &&
       this.owners.has(owner) &&
       owner.enabled &&
-      this.config.origins.includes(this.win.location.origin)
+      feedbackOriginAllowed(this.config.origins, this.win.location)
     );
   }
 
@@ -357,7 +372,7 @@ export class ImproveItEmbed {
     if (!enabled) this.owner.epoch++;
     this.owner.enabled =
       enabled &&
-      this.config.origins.includes(this.win.location.origin) &&
+      feedbackOriginAllowed(this.config.origins, this.win.location) &&
       (this.config.transport === 'sdk' ||
         this.config.transport === 'local-frame');
     if (this.owner.enabled && !this.runtime) {
