@@ -63,13 +63,17 @@ describe('DataTug app routes', () => {
   // (imported once by the beforeAll above); its own budget stays above
   // Vitest's five-second default for the route resolution on a shared runner.
   it('provides the verified compare WASM pin only in the lazy DataTug feature route', async () => {
-    const featureRoute = routes.find((route) => route.path === '' && !route.outlet);
+    const featureRoute = routes.find(
+      (route) => route.path === '' && !route.outlet,
+    );
     if (!featureRoute?.loadChildren) {
       throw new Error('The lazy DataTug feature route should be configured');
     }
     const lazyChildren = await featureRoute.loadChildren();
     if (!Array.isArray(lazyChildren)) {
-      throw new Error('The lazy DataTug feature route should return scoped routes');
+      throw new Error(
+        'The lazy DataTug feature route should return scoped routes',
+      );
     }
     expect(lazyChildren).toHaveLength(1);
     const wrapper = lazyChildren[0];
@@ -79,12 +83,15 @@ describe('DataTug app routes', () => {
       provide: unknown;
       useValue: unknown;
     };
-    expect(String(provider.provide)).toContain('PUBLIC_SQLITE_COMPARE_WASM_PIN');
+    expect(String(provider.provide)).toContain(
+      'PUBLIC_SQLITE_COMPARE_WASM_PIN',
+    );
     const runtime = await import('@sneat/datatug-main/app-runtime');
     expect(provider.provide).toBe(runtime.PUBLIC_SQLITE_COMPARE_WASM_PIN);
     expect(provider.useValue).toEqual({
-      wasmSHA256: '411aa361affa0eae77d1a9025615b0ab5033e27dbd730333e9eb62eceb97d262',
-      wasmBytes: 5911491,
+      wasmSHA256:
+        '1c522f7420ac246e914b1c0a38e6eee5fb6260c389648dbec0a7133bca4a100e',
+      wasmBytes: 5920850,
     });
     expect(Object.isFrozen(provider.useValue)).toBe(true);
     if (!wrapper?.loadChildren) {
@@ -146,7 +153,11 @@ describe('DataTug app routes', () => {
       ],
     });
     const result = TestBed.runInInjectionContext(() =>
-      checkoutOrRoot({ path: 'subscribe' }, []),
+      checkoutOrRoot(
+        { path: 'subscribe' },
+        [],
+        TestBed.inject(Router).routerState.snapshot.root,
+      ),
     );
     expect(
       TestBed.inject(Router).serializeUrl(
@@ -158,7 +169,12 @@ describe('DataTug app routes', () => {
   // G-0: a hand-off from the sites must never fail to match (Sentry's crash-report dialog, the question lost).
   it('has the hand-off route: a matcher (case-insensitive, matrix parameters ignored), lazy, no flag, DataTug profile or the root', () => {
     // demo-sqlite-route.spec.ts and demo-ovdb-route.spec.ts cover the /demo/sqlite and /demo/ovdb matchers.
-    const matching = routes.filter((r) => r.matcher && r.matcher !== demoSqliteMatcher && r.matcher !== demoOvdbMatcher);
+    const matching = routes.filter(
+      (r) =>
+        r.matcher &&
+        r.matcher !== demoSqliteMatcher &&
+        r.matcher !== demoOvdbMatcher,
+    );
     expect(matching.length).toBe(3);
     expect(matching[0].matcher).toBe(legacyChinookDemoMatcher);
     expect(matching[0].canMatch).toEqual([redirectLegacyChinookDemo]);
@@ -173,8 +189,12 @@ describe('DataTug app routes', () => {
     expect(route.children).toBeUndefined();
   });
 
-  it('adds canonical checkout before the unchanged project and hand-off routes', () => {
+  it('keeps the separate product callback and canonical checkout before the project and hand-off routes', () => {
+    expect(routes[0].path).toBe('auth/callback');
+    expect(routes[0].loadComponent).toBeTypeOf('function');
+    expect(routes[0].redirectTo).toBeUndefined();
     expect(routes.map((r) => r.path)).toEqual([
+      'auth/callback', // dedicated product callback, separate from the SDK SSO callback
       'fiddle', // obtains a new strict-policy document, never an SPA component
       'subscriptions/:accountId/transfer',
       'subscriptions/:accountId',
@@ -340,9 +360,7 @@ describe('DataTug app routes', () => {
         'start-chat',
       ];
       // The canonical folder address itself is a project address, not the alias.
-      const folder = exact
-        .slice(0, 5)
-        .map((part) => new UrlSegment(part, {}));
+      const folder = exact.slice(0, 5).map((part) => new UrlSegment(part, {}));
       expect(
         canonicalDemoShortMatcher(folder, new UrlSegmentGroup(folder, {})),
       ).toBeNull();
@@ -394,21 +412,31 @@ describe('DataTug app routes', () => {
       ['datatug.app', '/demo/start'],
       ['datatug.app', '/Demo/Start'],
       ['an-unknown-host.example', '/demo'], // an unrecognized host is the DataTug profile
-    ])('at %s, %s without a question opens the demo project', async (hostname, url) => {
-      resetHandoffAskedForTests();
-      const result = await visit(hostname, url);
-      expect(result.ok).toBe(true);
-      expect(result.component).toBe(ProjectStub);
-      expect(result.url).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1');
-    });
+    ])(
+      'at %s, %s without a question opens the demo project',
+      async (hostname, url) => {
+        resetHandoffAskedForTests();
+        const result = await visit(hostname, url);
+        expect(result.ok).toBe(true);
+        expect(result.component).toBe(ProjectStub);
+        expect(result.url).toBe(
+          '/project/github.com/datatug/datatug-demo-project/demo-project-1',
+        );
+      },
+    );
 
     it('/demo replaces itself in the history: Back does not bounce the visitor into the demo again', async () => {
       resetHandoffAskedForTests();
       TestBed.configureTestingModule({
         providers: [
-          { provide: PRODUCT_PROFILE, useValue: resolveProductProfile({ hostname: 'datatug.app' }) },
+          {
+            provide: PRODUCT_PROFILE,
+            useValue: resolveProductProfile({ hostname: 'datatug.app' }),
+          },
           provideRouter([
-            ...routes.filter((r) => r.matcher).map((r) => ({ ...r, loadComponent: () => HandoffStub })),
+            ...routes
+              .filter((r) => r.matcher)
+              .map((r) => ({ ...r, loadComponent: () => HandoffStub })),
             { path: 'project/**', component: ProjectStub },
             { path: '**', component: OtherStub },
           ]),
@@ -420,7 +448,9 @@ describe('DataTug app routes', () => {
       const go = vi.spyOn(location, 'go');
       const replaceState = vi.spyOn(location, 'replaceState');
       await router.navigateByUrl('/demo');
-      expect(router.url).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1');
+      expect(router.url).toBe(
+        '/project/github.com/datatug/datatug-demo-project/demo-project-1',
+      );
       expect(go).not.toHaveBeenCalled();
       expect(replaceState).toHaveBeenCalledWith(
         '/project/github.com/datatug/datatug-demo-project/demo-project-1',
@@ -668,7 +698,11 @@ describe('DataTug app routes', () => {
             canonical + '?msg=Hello&lang=ru',
           );
           captureDemoHandoff({
-            location: { pathname: canonical, search: '', hash: '' } as Location,
+            location: {
+              pathname: canonical,
+              search: '',
+              hash: '',
+            } as globalThis.Location,
             history: {
               state: null,
               replaceState: () => undefined,
@@ -839,7 +873,11 @@ describe('DataTug app routes', () => {
       });
 
       it('/demo with a question is the holding page, which shows it back and links to the demo project', async () => {
-        for (const search of ['?q=Hello', '?msg=Hello&lang=ru', '?scenario=x&q=Hi&lang=en']) {
+        for (const search of [
+          '?q=Hello',
+          '?msg=Hello&lang=ru',
+          '?scenario=x&q=Hi&lang=en',
+        ]) {
           TestBed.resetTestingModule();
           resetHandoffAskedForTests();
           stash(search);
@@ -868,7 +906,10 @@ describe('DataTug app routes', () => {
           stash(search);
           const result = await visit('datatug.app', '/demo/start');
           expect(result.component, search).toBe(ProjectStub);
-          expect(result.url, search).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1' + query);
+          expect(result.url, search).toBe(
+            '/project/github.com/datatug/datatug-demo-project/demo-project-1' +
+              query,
+          );
         }
       });
 
@@ -887,7 +928,10 @@ describe('DataTug app routes', () => {
           stash(search);
           const result = await visit('datatug.app', '/demo');
           expect(result.component, search).toBe(ProjectStub);
-          expect(result.url, search).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1' + query);
+          expect(result.url, search).toBe(
+            '/project/github.com/datatug/datatug-demo-project/demo-project-1' +
+              query,
+          );
           expect(DEMO_HANDOFF_STASH in window, search).toBe(false);
         }
       });
@@ -897,7 +941,9 @@ describe('DataTug app routes', () => {
         resetHandoffAskedForTests();
         const result = await visit('datatug.app', '/demo?utm_source=x');
         expect(result.component).toBe(ProjectStub);
-        expect(result.url).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1?utm_source=x');
+        expect(result.url).toBe(
+          '/project/github.com/datatug/datatug-demo-project/demo-project-1?utm_source=x',
+        );
         TestBed.resetTestingModule();
         resetHandoffAskedForTests();
         const asked = await visit('datatug.app', '/demo?q=Hello');
@@ -954,7 +1000,8 @@ describe('Fiddle fresh-document boundary', () => {
     },
   ) {
     const fiddleRoute = routes.find((route) => route.path === 'fiddle');
-    if (!fiddleRoute) throw new Error('Fiddle document handoff route is required');
+    if (!fiddleRoute)
+      throw new Error('Fiddle document handoff route is required');
     TestBed.configureTestingModule({
       providers: [
         { provide: PRODUCT_PROFILE, useValue: profile },

@@ -15,7 +15,7 @@ import { NavController } from '@ionic/angular';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
 import { Firestore } from 'firebase/firestore';
-import { Observable, of, Subject, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError, map } from 'rxjs';
 import { Window as BrowserWindow } from 'happy-dom';
 
 import { QueriesService } from '../../../queries/queries.service';
@@ -24,6 +24,7 @@ import { DatatugBoardService } from '../../../board/core/datatug-board.service';
 import { IProjectSummary } from '../../../models/definition/project';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
+import type { ProjectSummaryStatus } from '../../../services/project/shared-project-summary.service';
 import { ProjectService } from '../../../services/project/project.service';
 import { SchemaService } from '../../../services/unsorted/schema.service';
 import { EnvironmentService } from '../../../services/unsorted/environment.service';
@@ -31,9 +32,13 @@ import { EntityService } from '../../../services/unsorted/entity.service';
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { QualifiedLocalReadVersionError } from '../../../services/project/project-query-api.service';
 
+type SummaryWatch = ProjectService['watchProjectSummary'];
+type SummaryWatchMock = ReturnType<typeof vi.fn<SummaryWatch>>;
+
 interface TestDoubles {
   readonly logError: ReturnType<typeof vi.fn>;
-  readonly watchProjectSummary: ReturnType<typeof vi.fn>;
+  readonly watchProjectSummary: SummaryWatchMock;
+  readonly watchProjectSummaryStatus?: ProjectService['watchProjectSummaryStatus'];
 }
 
 function baseProviders(
@@ -106,6 +111,18 @@ function baseProviders(
       provide: ProjectService,
       useValue: {
         watchProjectSummary: doubles.watchProjectSummary,
+        watchProjectSummaryStatus:
+          doubles.watchProjectSummaryStatus ??
+          ((ref: Parameters<SummaryWatch>[0]) =>
+            doubles
+              .watchProjectSummary(ref)
+              .pipe(
+                map((summary: IProjectSummary | undefined) =>
+                  summary
+                    ? { status: 'ready', summary }
+                    : { status: 'pending' },
+                ),
+              )),
         getFull: vi.fn(() => of({ environments: [] })),
       },
     },
@@ -149,7 +166,7 @@ describe('ProjectPage', () => {
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: baseProviders({
         logError: vi.fn(),
-        watchProjectSummary: vi.fn(() => of()),
+        watchProjectSummary: vi.fn<SummaryWatch>(() => of()),
       }),
     })
       .overrideComponent(ProjectPageComponent, {
@@ -348,12 +365,17 @@ describe('ProjectPage qualified summary errors', () => {
   it('renders trusted CLI guidance and clears it when the project ref changes', async () => {
     const lateFirstSummary$ = new Subject<IProjectSummary>();
     let repeatedRefCalls = 0;
-    const watchProjectSummary = vi.fn((ref: { projectId: string }) => {
+    const watchProjectSummary = vi.fn<SummaryWatch>((ref) => {
       if (ref.projectId === 'old')
         return throwError(() => new QualifiedLocalReadVersionError());
       if (ref.projectId === 'repeat' && repeatedRefCalls++ === 0)
         return lateFirstSummary$.asObservable();
-      return of({ id: ref.projectId, title: 'Current project' });
+      const current: IProjectSummary = {
+        id: ref.projectId,
+        title: 'Current project',
+        access: 'private',
+      };
+      return of(current);
     });
     await TestBed.configureTestingModule({
       imports: [ProjectPageComponent],
@@ -465,8 +487,54 @@ describe('ProjectPage rendering a local-agent store project', () => {
   beforeEach(() => {
     doubles = {
       logError: vi.fn(),
-      watchProjectSummary: vi.fn(() => of(summary)),
+      watchProjectSummary: vi.fn<SummaryWatch>(() => of(summary)),
     };
+  });
+
+  it('renders contextual local metadata without fabricated title/access and clears it on pending replacement', async () => {
+    const statuses = new Subject<ProjectSummaryStatus>();
+    doubles = {
+      ...doubles,
+      watchProjectSummaryStatus: () => statuses.asObservable(),
+    };
+    const fixture = await createPage('http-localhost:18989', 'bound-project');
+    fixture.detectChanges();
+    statuses.next({
+      status: 'contextual',
+      projectId: 'bound-project',
+      view: {
+        contextualReadOnly: true,
+        reason: 'Read-only context',
+        items: [{ id: 'local', title: 'Local' }],
+      },
+    });
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('h1.project-title').textContent,
+    ).toContain('bound-project');
+    expect(
+      fixture.nativeElement.querySelector('.project-contextual-readonly')
+        .textContent,
+    ).toContain('Read-only local project view');
+    expect(
+      fixture.nativeElement.querySelector('.project-access-badge'),
+    ).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.project-metadata-unavailable'),
+    ).toBeNull();
+    const page = fixture.componentInstance as unknown as {
+      environments(): unknown;
+      project(): { summary?: unknown; brief?: unknown };
+    };
+    expect(page.project().summary).toBeUndefined();
+    expect(page.project().brief).toBeUndefined();
+    statuses.next({ status: 'pending' });
+    await fixture.whenStable();
+    expect(page.environments()).toBeUndefined();
+    expect(
+      fixture.nativeElement.querySelector('.project-contextual-readonly'),
+    ).toBeNull();
+    fixture.destroy();
   });
 
   it.each(['localhost:8989', '127.0.0.1:8989', 'http-localhost:8989'])(
@@ -982,7 +1050,7 @@ describe('ProjectPage commits the title once it arrives asynchronously (zoneless
     const summary$ = new Subject<IProjectSummary>();
     const doubles: TestDoubles = {
       logError: vi.fn(),
-      watchProjectSummary: vi.fn(() => summary$.asObservable()),
+      watchProjectSummary: vi.fn<SummaryWatch>(() => summary$.asObservable()),
     };
 
     await TestBed.configureTestingModule({
@@ -1031,7 +1099,7 @@ describe('ProjectPage commits the title once it arrives asynchronously (zoneless
     const historyRef = { storeId: 'github.com', projectId: 'cached-project' };
     const routeRef = { storeId: 'github.com', projectId: 'current-project' };
     const summary$ = new Subject<IProjectSummary>();
-    const watchProjectSummary = vi.fn((ref: { projectId: string }) =>
+    const watchProjectSummary = vi.fn<SummaryWatch>((ref) =>
       ref.projectId === 'current-project'
         ? summary$.asObservable()
         : of(undefined),
@@ -1099,7 +1167,10 @@ describe('ProjectPage commits the title once it arrives asynchronously (zoneless
         schemas: [CUSTOM_ELEMENTS_SCHEMA],
         providers: [
           ...baseProviders(
-            { logError: vi.fn(), watchProjectSummary: vi.fn(source) },
+            {
+              logError: vi.fn(),
+              watchProjectSummary: vi.fn<SummaryWatch>(source),
+            },
             ref,
           ),
           { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
@@ -1142,7 +1213,10 @@ describe('ProjectPage overview lists', () => {
       imports: [ProjectPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        ...baseProviders({ logError, watchProjectSummary: vi.fn(() => of()) }),
+        ...baseProviders({
+          logError,
+          watchProjectSummary: vi.fn<SummaryWatch>(() => of()),
+        }),
         {
           provide: ProjectAssetsReadService,
           useValue: {
@@ -1201,7 +1275,7 @@ describe('ProjectPage overview lists', () => {
         providers: [
           ...baseProviders({
             logError,
-            watchProjectSummary: vi.fn(() => of()),
+            watchProjectSummary: vi.fn<SummaryWatch>(() => of()),
           }),
           {
             provide: ProjectAssetsReadService,
@@ -1263,7 +1337,7 @@ describe('ProjectPage overview lists', () => {
       providers: [
         ...baseProviders({
           logError: vi.fn(),
-          watchProjectSummary: vi.fn(() => of()),
+          watchProjectSummary: vi.fn<SummaryWatch>(() => of()),
         }),
         {
           provide: ProjectAssetsReadService,
@@ -1336,7 +1410,7 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
   ) => {
     const doubles: TestDoubles = {
       logError: vi.fn(),
-      watchProjectSummary: vi.fn(() => of(spaceSummary)),
+      watchProjectSummary: vi.fn<SummaryWatch>(() => of(spaceSummary)),
     };
     const getQueriesFolder = vi.fn(() =>
       of({ id: '~', items: [], folders: [] }),

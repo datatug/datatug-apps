@@ -24,6 +24,7 @@ import {
 } from '../../core/project-context';
 import { IProjectSummary } from '../../models/definition/project';
 import { ProjectQueryApiService } from './project-query-api.service';
+import type { ContextualEnvironmentView } from './contextual-environments';
 import { projectSummaryProjection } from './project-summary-projection';
 
 /**
@@ -34,7 +35,12 @@ import { projectSummaryProjection } from './project-summary-projection';
 export type ProjectSummaryStatus =
   | { readonly status: 'pending' }
   | { readonly status: 'ready'; readonly summary: IProjectSummary }
-  | { readonly status: 'failed' };
+  | { readonly status: 'failed' }
+  | {
+      readonly status: 'contextual';
+      readonly projectId: string;
+      readonly view: ContextualEnvironmentView;
+    };
 
 const PENDING: ProjectSummaryStatus = { status: 'pending' };
 const FAILED: ProjectSummaryStatus = { status: 'failed' };

@@ -1,3 +1,4 @@
+import { contextualEnvironmentReadRef } from './contextual-environments';
 import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
 import { annotateProjectSummaryDiscovery } from '../../project/lifecycle/project-summary-discovery';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
@@ -126,17 +127,35 @@ export class ProjectService {
                   : metadata,
             })),
           );
-        if (!['github', 'github.com'].includes(projectRef.storeId) || projectRef.projectApi === 'cloud') return environmentSummary;
-        const archive = this.injector.get(ProjectItemVisibilityService).archived(projectRef).pipe(
-          map(archived => ({archived, status: 'ready' as const})),
-          startWith({archived: undefined, status: 'pending' as const}),
-          catchError(() => of({archived: undefined, status: 'unavailable' as const})),
+        if (
+          !['github', 'github.com'].includes(projectRef.storeId) ||
+          projectRef.projectApi === 'cloud'
+        )
+          return environmentSummary;
+        const archive = this.injector
+          .get(ProjectItemVisibilityService)
+          .archived(projectRef)
+          .pipe(
+            map((archived) => ({ archived, status: 'ready' as const })),
+            startWith({ archived: undefined, status: 'pending' as const }),
+            catchError(() =>
+              of({ archived: undefined, status: 'unavailable' as const }),
+            ),
+          );
+        return combineLatest([environmentSummary, archive]).pipe(
+          map(([result, visibility]): ProjectSummaryStatus =>
+            result.status === 'ready'
+              ? {
+                  ...result,
+                  summary: annotateProjectSummaryDiscovery(
+                    result.summary,
+                    visibility.archived,
+                    visibility.status,
+                  ),
+                }
+              : result,
+          ),
         );
-        return combineLatest([environmentSummary, archive]).pipe(map(([result, visibility]): ProjectSummaryStatus =>
-          result.status === 'ready'
-            ? {...result, summary: annotateProjectSummaryDiscovery(result.summary, visibility.archived, visibility.status)}
-            : result,
-        ));
       }),
     );
   }
@@ -156,6 +175,36 @@ export class ProjectService {
       map((summary): ProjectSummaryStatus =>
         summary ? { status: 'ready', summary } : { status: 'pending' },
       ),
+      catchError((error) => {
+        if (error?.status !== 403 || !contextualEnvironmentReadRef(projectRef))
+          return throwError(() => error);
+        const selected = { ...projectRef };
+        return new Observable<ProjectSummaryStatus>((subscriber) => {
+          const subscription = this.injector
+            .get(ProjectQueryApiService)
+            .watchContextualEnvironments(
+              selected,
+              () =>
+                projectRef.storeId === selected.storeId &&
+                projectRef.projectId === selected.projectId &&
+                projectRef.spaceID === selected.spaceID &&
+                projectRef.projectApi === selected.projectApi &&
+                projectRef.branch === selected.branch,
+              () => subscriber.next({ status: 'pending' }),
+            )
+            .subscribe({
+              next: (view) =>
+                subscriber.next({
+                  status: 'contextual',
+                  projectId: selected.projectId,
+                  view,
+                }),
+              error: (failure) => subscriber.error(failure),
+              complete: () => subscriber.complete(),
+            });
+          return () => subscription.unsubscribe();
+        });
+      }),
     );
   }
 

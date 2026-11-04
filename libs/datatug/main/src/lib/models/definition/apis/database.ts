@@ -91,6 +91,8 @@ export interface IDatabaseFull extends IEnvDatabaseBase {
  * this endpoint actually returns.
  */
 export interface ICatalogTables {
+  /** Untrusted optional routing witness; decode before selecting any read transport. */
+  hostedTableRead?: unknown;
   tables: ITableFull[];
   views: ITableFull[];
 }

@@ -33,7 +33,6 @@ import {
 } from 'rxjs';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IProjectRef } from '../core/project-context';
-import { projectPageHref } from '../nav/project-page-href';
 import { IProjectBrief } from '../models/interfaces';
 import { QueriesService } from '../queries/queries.service';
 import { DatatugUserService } from '../services/base/datatug-user-service';

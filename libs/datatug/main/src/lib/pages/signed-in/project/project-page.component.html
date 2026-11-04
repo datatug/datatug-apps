@@ -102,6 +102,13 @@
       [projectRef]="project()?.ref"
       [launcher]="false"
     />
+    @if (metadataState() === 'contextual') {
+      <p class="project-contextual-readonly" role="status">
+        Read-only local project view. The project identity is shown from its
+        address; project details and management permissions are unavailable in
+        this context.
+      </p>
+    }
     @if (metadataState() === 'unavailable' && !metadataReadError()) {
       <p class="project-metadata-unavailable" role="status">
         Project details are unavailable. Showing the project identity from its

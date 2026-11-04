@@ -21,16 +21,23 @@
         !editing() &&
         !unresolved
       ) {
-        <ion-button color="primary" fill="solid" (click)="add()">New environment</ion-button>
+        <ion-button color="primary" fill="solid" (click)="add()"
+          >New environment</ion-button
+        >
       }
     </ion-buttons>
-  <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions primary="New environment" /></ion-buttons>
+    <ion-buttons slot="end"
+      ><sneat-datatug-demo-mutation-actions primary="New environment"
+    /></ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">
   <sneat-datatug-page-content>
     @if (isReadOnlyDemo()) {
-      <p class="page-note" role="note">This demo project is read-only. Fork it on GitHub to change environments.</p>
+      <p class="page-note" role="note">
+        This demo project is read-only. Fork it on GitHub to change
+        environments.
+      </p>
     } @else if (reason()) {
       <p class="page-note" role="status">{{ reason() }}</p>
     }
@@ -102,7 +109,6 @@
             >Reordering uses project order, not the current sort.</ion-note
           >
         }
-
       } @else {
         <ion-list>
           <ion-item lines="none" aria-label="Loading environments"
@@ -143,8 +149,17 @@
                       presentation(environment).tone === 'danger'
                     "
                   >
-                    @if (editing()) { <strong>{{ presentation(environment).label }}</strong> }
-                    @else { <a class="environment-link" [routerLink]="environmentHref(environment)"><strong>{{ presentation(environment).label }}</strong></a> }
+                    @if (editing()) {
+                      <strong>{{ presentation(environment).label }}</strong>
+                    } @else {
+                      <a
+                        class="environment-link"
+                        [routerLink]="environmentHref(environment)"
+                        ><strong>{{
+                          presentation(environment).label
+                        }}</strong></a
+                      >
+                    }
                   </h3></ion-label
                 >
                 @if (presentation(environment).safetyLabel; as safety) {
@@ -162,8 +177,23 @@
                     /><ion-label>{{ safety }}</ion-label></ion-chip
                   >
                 }
-                @if (!editing() && !creating()) {
-                  <ion-buttons slot="end"><ion-button fill="clear" color="medium" [attr.aria-label]="'Manage environment ' + presentation(environment).label" title="Manage environment" [disabled]="busy() || unresolved" (click)="$event.stopPropagation(); manageEnvironment(environment)"><ion-icon slot="icon-only" [icon]="manageIcon" /></ion-button></ion-buttons>
+                @if (!contextualReadOnly() && !editing() && !creating()) {
+                  <ion-buttons slot="end"
+                    ><ion-button
+                      fill="clear"
+                      color="medium"
+                      [attr.aria-label]="
+                        'Manage environment ' + presentation(environment).label
+                      "
+                      title="Manage environment"
+                      [disabled]="busy() || unresolved"
+                      (click)="
+                        $event.stopPropagation(); manageEnvironment(environment)
+                      "
+                      ><ion-icon
+                        slot="icon-only"
+                        [icon]="manageIcon" /></ion-button
+                  ></ion-buttons>
                 }
                 @if (editing()) {
                   <ion-buttons slot="end">

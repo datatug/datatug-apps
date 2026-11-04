@@ -8,6 +8,7 @@ import {
   Injector,
   afterNextRender,
   computed,
+  effect,
   inject,
   signal,
   viewChild,
@@ -45,7 +46,13 @@ import {
   ellipsisHorizontalOutline,
   warningOutline,
 } from 'ionicons/icons';
-import { combineLatest, firstValueFrom, of, timeout } from 'rxjs';
+import {
+  BehaviorSubject,
+  combineLatest,
+  firstValueFrom,
+  of,
+  timeout,
+} from 'rxjs';
 import {
   environmentTrimName,
   verifyEnvironmentReceipt,
@@ -61,6 +68,8 @@ import {
   switchMap,
   tap,
 } from 'rxjs/operators';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { agentBaseUrl } from '../../../services/repo/agent-url';
 import { equalProjectRef } from '../../../core/project-context';
 import { environmentPresentation } from '../../../models/definition/environment-presentation';
 import { IEnvironmentFull } from '../../../models/definition/environments';
@@ -140,6 +149,10 @@ export class EnvironmentsPageComponent {
   private readonly destroyRef = inject(DestroyRef);
   private projectContext?: IProjectContext;
   private generation = 0;
+  private readonly activeVisit = new BehaviorSubject(true);
+  private readonly contextualInfo = signal<unknown>(undefined);
+  private contextualAuthEpoch = 0;
+  protected readonly contextualReadOnly = signal(false);
   // Discovery metadata belongs to this loaded project/actor view. Owning
   // state reads after a write stay complete and must not re-show hidden rows.
   private archivedEnvironmentIds: ReadonlySet<string> = new Set();
@@ -245,13 +258,15 @@ export class EnvironmentsPageComponent {
         this.creating.set(true);
       } else {
         this.draft.set(
-          operation.request.environmentOrder.filter(id => !this.archivedEnvironmentIds.has(id)).map(
-            (id) =>
-              operation.before.environments.find((row) => row.id === id) || {
-                id,
-                title: id,
-              },
-          ),
+          operation.request.environmentOrder
+            .filter((id) => !this.archivedEnvironmentIds.has(id))
+            .map(
+              (id) =>
+                operation.before.environments.find((row) => row.id === id) || {
+                  id,
+                  title: id,
+                },
+            ),
         );
         this.editing.set(true);
       }
@@ -278,7 +293,47 @@ export class EnvironmentsPageComponent {
     }
   }
 
+  ionViewWillLeave(): void {
+    this.activeVisit.next(false);
+  }
+  ionViewWillEnter(): void {
+    this.activeVisit.next(true);
+  }
+
   constructor() {
+    // Raw auth changes invalidate only contextual data. Duplicate identities must
+    // not reset an owner's editing or durable reconciliation workflow.
+    this.auth.authState
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.contextualAuthEpoch++;
+        if (!this.contextualReadOnly()) return;
+        this.contextualReadOnly.set(false);
+        this.contextualInfo.set(undefined);
+        this.environments.set(undefined);
+        this.reason.set('');
+        this.loadError.set(true);
+      });
+    // An accepted read-only projection must not survive an observed agent/session replacement.
+    effect(() => {
+      if (!this.contextualReadOnly()) return;
+      const ref = this.projectContext?.ref;
+      const info = ref
+        ? this.injector
+            .get(AgentContextService, null)
+            ?.contextFor(agentBaseUrl(ref.storeId))
+            .info()
+        : undefined;
+      if (info !== this.contextualInfo()) {
+        // The contextual read's switchMap cancels the old native object and owns
+        // its replacement. Clear held display while that fresh read is pending;
+        // only its terminal error may settle this visit as unavailable.
+        this.contextualReadOnly.set(false);
+        this.environments.set(undefined);
+        this.reason.set('');
+        this.loadError.set(false);
+      }
+    });
     this.destroyRef.onDestroy(() => {
       this.generation++;
     });
@@ -292,12 +347,15 @@ export class EnvironmentsPageComponent {
         map((auth) => `${auth.status}:${auth.user?.uid || ''}`),
         distinctUntilChanged(),
       ),
+      this.activeVisit.pipe(distinctUntilChanged()),
     ])
       .pipe(
         tap(([project, actor]) => {
           this.actor = actor;
           this.recoveryReady.set(false);
           this.generation++;
+          this.contextualReadOnly.set(false);
+          this.contextualInfo.set(undefined);
           this.projectContext = project;
           this.pending = undefined;
           this.rejected.set(false);
@@ -311,11 +369,13 @@ export class EnvironmentsPageComponent {
           this.busy.set(false);
           this.message.set('');
         }),
-        switchMap(([project]) =>
-          project
+        switchMap(([project, , active]) =>
+          project && active
             ? this.service
-                .view(project.ref, () =>
-                  this.assets.legacyEnvironments(project.ref),
+                .view(
+                  project.ref,
+                  () => this.assets.legacyEnvironments(project.ref),
+                  this.contextualScope(project.ref),
                 )
                 .pipe(
                   catchError((error) => {
@@ -333,6 +393,20 @@ export class EnvironmentsPageComponent {
       )
       .subscribe((view) => {
         if (!view) return;
+        // Only an accepted owned view clears an earlier metadata-read error.
+        this.loadError.set(false);
+        const contextual =
+          'contextualReadOnly' in view && view.contextualReadOnly === true;
+        const ref = this.projectContext?.ref;
+        this.contextualInfo.set(
+          contextual && ref
+            ? this.injector
+                .get(AgentContextService, null)
+                ?.contextFor(agentBaseUrl(ref.storeId))
+                .info()
+            : undefined,
+        );
+        this.contextualReadOnly.set(contextual);
         this.state.set('state' in view ? view.state : undefined);
         this.applyEnvironmentView(view.items);
         this.reason.set(('reason' in view && view.reason) || '');
@@ -341,36 +415,90 @@ export class EnvironmentsPageComponent {
       });
   }
 
+  private contextualScope(ref: IProjectContext['ref']): () => boolean {
+    const generation = this.generation;
+    const authEpoch = this.contextualAuthEpoch;
+    return () =>
+      this.activeVisit.value &&
+      generation === this.generation &&
+      authEpoch === this.contextualAuthEpoch &&
+      equalProjectRef(ref, this.projectContext?.ref);
+  }
+
   private applyEnvironmentView(items: readonly IEnvironmentFull[]): void {
-    this.archivedEnvironmentIds = new Set(items.filter(item => item.archived === true).map(item => item.id));
+    this.archivedEnvironmentIds = new Set(
+      items.filter((item) => item.archived === true).map((item) => item.id),
+    );
     this.environments.set(this.activeEnvironmentRows(items));
   }
-  private activeEnvironmentRows(items: readonly IEnvironmentFull[]): IEnvironmentFull[] {
-    return items.filter(item => item.archived !== true && !this.archivedEnvironmentIds.has(item.id));
+  private activeEnvironmentRows(
+    items: readonly IEnvironmentFull[],
+  ): IEnvironmentFull[] {
+    return items.filter(
+      (item) =>
+        item.archived !== true && !this.archivedEnvironmentIds.has(item.id),
+    );
   }
-  protected async manageEnvironment(environment: IEnvironmentFull): Promise<void> {
-    const ref = this.projectContext?.ref, generation = this.generation;
-    if (!ref || !this.environments()?.includes(environment) || this.busy() || this.editing() || this.creating() || this.pending) return;
+  protected async manageEnvironment(
+    environment: IEnvironmentFull,
+  ): Promise<void> {
+    const ref = this.projectContext?.ref,
+      generation = this.generation;
+    if (
+      !ref ||
+      this.contextualReadOnly() ||
+      !this.environments()?.includes(environment) ||
+      this.busy() ||
+      this.editing() ||
+      this.creating() ||
+      this.pending
+    )
+      return;
     try {
-      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'environment', id: environment.id}, environmentPresentation(environment).label,
-        {scopeCurrent: () => generation === this.generation && !!this.environments()?.includes(environment) && !this.editing() && !this.creating() && !this.pending});
+      const result = await this.injector
+        .get(ProjectLifecycleService)
+        .manage(
+          ref,
+          { kind: 'environment', id: environment.id },
+          environmentPresentation(environment).label,
+          {
+            scopeCurrent: () =>
+              generation === this.generation &&
+              !!this.environments()?.includes(environment) &&
+              !this.editing() &&
+              !this.creating() &&
+              !this.pending,
+          },
+        );
       if (!result?.refresh || generation !== this.generation) return;
-      const view = await firstValueFrom(this.service.view(ref, () => this.assets.legacyEnvironments(ref)));
+      const view = await firstValueFrom(
+        this.service.view(ref, () => this.assets.legacyEnvironments(ref)),
+      );
       if (generation !== this.generation) return;
       this.state.set(view.state);
       this.applyEnvironmentView(view.items);
       this.reason.set(view.reason || '');
       this.service.changed(ref);
     } catch {
-      if (generation === this.generation) this.message.set('Project usage could not be opened or refreshed. Try again.');
+      if (generation === this.generation)
+        this.message.set(
+          'Project usage could not be opened or refreshed. Try again.',
+        );
     }
   }
   protected environmentHref(environment: IEnvironmentFull): string {
     return projectPageHref(this.projectContext?.ref, ['env', environment.id]);
   }
-  protected isReadOnlyDemo(): boolean { return isReadOnlyDemoProject(this.projectContext?.ref); }
+  protected isReadOnlyDemo(): boolean {
+    return isReadOnlyDemoProject(this.projectContext?.ref);
+  }
   protected goEnvironment(environment: IEnvironmentFull): void {
-    if (this.projectContext && !this.editing())
+    if (
+      this.activeVisit.value &&
+      this.projectContext &&
+      !this.editing() &&
+      this.environments()?.includes(environment)
+    )
       this.nav.goEnvironment(this.projectContext, environment);
   }
   protected add(): void {
@@ -485,11 +613,13 @@ export class EnvironmentsPageComponent {
       try {
         environmentOrder = reorderVisibleEnvironmentSlots(
           state.order,
-          (this.environments() || []).map(row => row.id),
-          this.draft().map(row => row.id),
+          (this.environments() || []).map((row) => row.id),
+          this.draft().map((row) => row.id),
         );
       } catch {
-        this.message.set('The environment list changed. Reload it before saving the order.');
+        this.message.set(
+          'The environment list changed. Reload it before saving the order.',
+        );
         return;
       }
     }

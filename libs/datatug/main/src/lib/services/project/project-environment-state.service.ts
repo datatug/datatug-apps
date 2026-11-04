@@ -1,3 +1,4 @@
+import { toSignal } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
 import { inject, Injectable, Injector } from '@angular/core';
@@ -34,6 +35,7 @@ import {
   resolveEnvironmentOrder,
 } from '../../models/definition/environment-order';
 import { ProjectQueryApiService } from './project-query-api.service';
+import { contextualEnvironmentReadRef } from './contextual-environments';
 import { isHostedReadRefused, isSignedOut } from './hosted-read-refused';
 
 type EnvironmentReadResult =
@@ -44,6 +46,7 @@ type EnvironmentReadResult =
         state?: EnvironmentState;
         items: IEnvironmentFull[];
         reason?: string;
+        contextualReadOnly?: true;
       };
     };
 
@@ -52,6 +55,9 @@ export class ProjectEnvironmentStateService {
   private readonly injector = inject(Injector);
   private readonly api = inject(ProjectQueryApiService);
   private readonly auth = inject(SneatAuthStateService);
+  private readonly contextualActor = toSignal(
+    this.auth.authState.pipe(map(() => ({}))),
+  );
   private readonly changes = new Subject<IProjectRef>();
   changed(ref: IProjectRef): void {
     this.changes.next(ref);
@@ -63,6 +69,7 @@ export class ProjectEnvironmentStateService {
     state?: EnvironmentState;
     items: IEnvironmentFull[];
     reason?: string;
+    contextualReadOnly?: true;
   }> {
     return this.triggers(ref).pipe(switchMap(() => this.view(ref, legacy)));
   }
@@ -128,10 +135,12 @@ export class ProjectEnvironmentStateService {
   view(
     ref: IProjectRef,
     legacy: () => Observable<IEnvironmentFull[]>,
+    scopeCurrent: () => boolean = () => true,
   ): Observable<{
     state?: EnvironmentState;
     items: IEnvironmentFull[];
     reason?: string;
+    contextualReadOnly?: true;
   }> {
     // A personal cloud project has no environment state to read (the API answers 400 without a Space).
     if (isPersonalCloudProjectRef(ref))
@@ -143,9 +152,29 @@ export class ProjectEnvironmentStateService {
         })),
       );
     const selected = { ...ref };
+    const actor = this.contextualActor();
     const owning = this.read(selected).pipe(
       map((state) => ({ state, items: [...state.environments] })),
       catchError((error) => {
+        if (
+          (error as { status?: number } | null)?.status === 403 &&
+          contextualEnvironmentReadRef(selected)
+        ) {
+          if (actor !== this.contextualActor() || !scopeCurrent())
+            return throwError(
+              () =>
+                new Error(
+                  'The access context changed during environment discovery.',
+                ),
+            );
+          return this.api.watchContextualEnvironments(
+            selected,
+            () =>
+              actor === this.contextualActor() &&
+              equalProjectRef(ref, selected) &&
+              scopeCurrent(),
+          );
+        }
         if (isPublicGithubRead(ref, error))
           // A signed-out visitor (or one the hosted API refuses) can still read
           // a public GitHub project's environments straight from the
