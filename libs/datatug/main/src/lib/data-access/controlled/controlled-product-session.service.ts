@@ -1,3 +1,12 @@
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import {
+  NavigationCancel,
+  NavigationEnd,
+  NavigationError,
+  NavigationStart,
+  Router,
+} from '@angular/router';
+import { managedTableReturn } from '../managed-table/managed-table-return';
 import { tableCommand } from './table-envelope';
 import { DestroyRef, inject, Injectable, signal } from '@angular/core';
 import {
@@ -53,8 +62,86 @@ export class ControlledProductSessionService {
   );
   private nativeIdentity?: ProductIdentity;
   private nativeConnection?: ControlledConnection;
+  private readonly router = inject(Router, { optional: true });
+  private readonly destination = signal<
+    | {
+        readonly id: number;
+        readonly path: string;
+        readonly connection: ControlledConnection;
+        readonly navigated: boolean;
+        readonly confirmed: boolean;
+      }
+    | undefined
+  >(undefined);
+  private tableOwner?: { readonly path: string; readonly owner: object };
+  private navigationTarget?: { readonly id: number; readonly path: string };
+  private destinationExpiry?: ReturnType<typeof setTimeout>;
   constructor() {
-    inject(DestroyRef).onDestroy(() => {
+    const destroy = inject(DestroyRef);
+    this.router?.events.pipe(takeUntilDestroyed(destroy)).subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        this.navigationTarget = { id: event.id, path: event.url };
+        this.tableOwner = undefined;
+        if (this.destination()) {
+          this.clear();
+          return;
+        }
+        const connection = this.admittedConnection();
+        if (!connection) {
+          this.cancelPendingAuthorization();
+          return;
+        }
+        if (managedTableReturn(event.url)) {
+          // A URL is intent only: suspend every privileged transport until the
+          // actual destination's current discovery proves this exact connection.
+          this.destination.set({
+            id: event.id,
+            path: event.url,
+            connection,
+            navigated: false,
+            confirmed: false,
+          });
+          this.revisionValue.update((value) => value + 1);
+          this.destinationExpiry = setTimeout(() => this.clear(), 10_000);
+        } else if (!accessReturnPath(event.url, connection)) {
+          this.clear();
+        }
+      } else if (
+        event instanceof NavigationCancel ||
+        event instanceof NavigationError
+      ) {
+        if (this.navigationTarget?.id === event.id) {
+          this.navigationTarget = undefined;
+          this.clear();
+        }
+      } else if (event instanceof NavigationEnd) {
+        if (this.navigationTarget?.id === event.id)
+          this.navigationTarget = undefined;
+        const pending = this.destination();
+        if (!pending) {
+          const connection = this.admittedConnection();
+          if (
+            connection &&
+            (managedTableReturn(event.urlAfterRedirects) ||
+              !accessReturnPath(event.urlAfterRedirects, connection))
+          )
+            this.clear();
+          return;
+        }
+        if (
+          event.id !== pending.id ||
+          event.urlAfterRedirects !== pending.path
+        ) {
+          this.clear();
+        } else if (pending.confirmed) {
+          clearTimeout(this.destinationExpiry);
+          this.destination.set(undefined);
+        } else {
+          this.destination.set({ ...pending, navigated: true });
+        }
+      }
+    });
+    destroy.onDestroy(() => {
       this.clear();
       void this.native.dispose();
     });
@@ -89,17 +176,19 @@ export class ControlledProductSessionService {
       throw new Error('Native review is unavailable.');
     this.clear();
     const generation = this.revision();
+    this.authorizationPending = true;
     const identity = await this.native.authenticate(this.config);
     if (generation !== this.revision()) {
-      this.native.clear();
       throw new Error('Native review was cancelled.');
     }
+    this.authorizationPending = false;
     this.nativeIdentity = identity;
     this.nativeConnection = { ...connection };
     this.mode.set('native');
     this.identityValue.set(identity);
     this.revisionValue.update((value) => value + 1);
   }
+  private authorizationPending = false;
   private callbackOwner?: object;
   private session?: Session;
   private controller = new AbortController();
@@ -108,7 +197,78 @@ export class ControlledProductSessionService {
   configured(connection: ControlledConnection): boolean {
     return !!this.config && containsConnection(this.config, connection);
   }
+  private admittedConnection(): ControlledConnection | undefined {
+    const connection =
+      this.mode() === 'native'
+        ? this.nativeConnection
+        : this.session?.connection;
+    return connection && this.admitted(connection) ? connection : undefined;
+  }
+  /** A current component visit owns cleanup, but this registration grants no I/O. */
+  ownTableDestination(path: string, previous?: object): object | undefined {
+    if (this.navigationTarget && this.navigationTarget.path !== path)
+      return undefined;
+    if (this.destination() && this.destination()?.path !== path)
+      return undefined;
+    if (this.router?.url !== path || !managedTableReturn(path))
+      return undefined;
+    if (this.tableOwner) {
+      return this.tableOwner.path === path && this.tableOwner.owner === previous
+        ? previous
+        : undefined;
+    }
+    const owner = {};
+    this.tableOwner = { path, owner };
+    return owner;
+  }
+  /** Called only by current decoded table discovery, never by return-link text. */
+  confirmTableDestination(
+    path: string,
+    connection: ControlledConnection | undefined,
+    owner: object | undefined,
+  ): void {
+    if (
+      !owner ||
+      this.tableOwner?.owner !== owner ||
+      this.tableOwner.path !== path
+    )
+      return;
+    const pending = this.destination();
+    if (pending) {
+      if (
+        path !== pending.path ||
+        this.router?.url !== path ||
+        !connection ||
+        connectionKey(connection) !== connectionKey(pending.connection) ||
+        !this.admitted(connection)
+      ) {
+        this.clear();
+        return;
+      }
+      if (pending.navigated) {
+        clearTimeout(this.destinationExpiry);
+        this.destination.set(undefined);
+      } else {
+        this.destination.set({ ...pending, confirmed: true });
+      }
+      return;
+    }
+    this.cancelPendingAuthorization(connection);
+  }
+  cancelTableDestination(path: string, owner: object | undefined): void {
+    if (
+      !owner ||
+      this.tableOwner?.owner !== owner ||
+      this.tableOwner.path !== path
+    )
+      return;
+    this.tableOwner = undefined;
+    this.cancelPendingAuthorization();
+  }
   signedIn(connection: ControlledConnection): boolean {
+    return !this.destination() && this.admitted(connection);
+  }
+  private admitted(connection: ControlledConnection): boolean {
     if (this.mode() === 'native')
       return (
         !!this.nativeIdentity &&
@@ -122,7 +282,22 @@ export class ControlledProductSessionService {
       connectionKey(this.session.connection) === connectionKey(connection)
     );
   }
+  /** Leave page-owned work without revoking a live proof for this exact connection. */
+  cancelPendingAuthorization(connection?: ControlledConnection): void {
+    if (connection && this.admitted(connection)) return;
+    if (
+      this.session ||
+      this.nativeIdentity ||
+      this.callbackOwner ||
+      this.authorizationPending
+    )
+      this.clear();
+  }
   clear(): void {
+    clearTimeout(this.destinationExpiry);
+    this.destination.set(undefined);
+    this.tableOwner = undefined;
+    this.authorizationPending = false;
     this.callbackOwner = undefined;
     this.controller.abort();
     this.controller = new AbortController();
@@ -145,6 +320,7 @@ export class ControlledProductSessionService {
     const previous = this.currentIdentity()?.subject;
     this.clear();
     const generation = this.revision();
+    this.authorizationPending = true;
     const url = await beginProductAuthorization(
       config,
       connection,

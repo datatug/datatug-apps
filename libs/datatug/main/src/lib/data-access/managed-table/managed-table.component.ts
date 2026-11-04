@@ -185,6 +185,9 @@ export class ManagedTableComponent {
   private visit = new HostedTableVisit();
   private visitKey = '';
   private wasActive = false;
+  private destinationOwner?: readonly unknown[];
+  private destinationPath?: string;
+  private tableDestinationOwner?: object;
   readonly canAuthorize = computed(() => {
     const d = this.descriptor();
     return (
@@ -213,9 +216,31 @@ export class ManagedTableComponent {
     effect(() => {
       const source = this.source(),
         active = this.active();
-      this.account();
-      this.nativeInfo();
+      const account = this.account(),
+        native = this.nativeInfo();
       untracked(() => {
+        const owner = [source, account, native];
+        if (
+          this.wasActive &&
+          this.destinationOwner?.some((value, index) => value !== owner[index])
+        ) {
+          if (this.destinationPath)
+            this.product?.cancelTableDestination(
+              this.destinationPath,
+              this.tableDestinationOwner,
+            );
+          this.product?.cancelTableDestination(
+            source.href,
+            this.tableDestinationOwner,
+          );
+        }
+        this.destinationOwner = owner;
+        this.destinationPath = source.href;
+        if (active)
+          this.tableDestinationOwner = this.product?.ownTableDestination(
+            source.href,
+            this.tableDestinationOwner,
+          );
         const key = JSON.stringify([
           source.ref,
           source.environment,
@@ -230,6 +255,11 @@ export class ManagedTableComponent {
         this.mode.set('pending');
         this.legacy.emit(false);
         if (active) void this.discover();
+        else
+          this.product?.cancelTableDestination(
+            source.href,
+            this.tableDestinationOwner,
+          );
       });
     });
     let productRevision = this.product?.revision();
@@ -241,13 +271,24 @@ export class ManagedTableComponent {
         // Product account changes must not replay an unrelated ordinary native read.
         if (this.mode() === 'legacy' || !this.active()) return;
         this.cancel();
+        this.tableDestinationOwner = this.product?.ownTableDestination(
+          this.source().href,
+          this.tableDestinationOwner,
+        );
         this.mode.set('pending');
         this.legacy.emit(false);
         void this.discover();
       });
     });
     // Component destruction owns all pending fetches and the retained-byte expiry timer.
-    inject(DestroyRef).onDestroy(() => this.cancel());
+    inject(DestroyRef).onDestroy(() => {
+      if (this.destinationPath)
+        this.product?.cancelTableDestination(
+          this.destinationPath,
+          this.tableDestinationOwner,
+        );
+      this.cancel();
+    });
   }
   private purge(): void {
     this.columns.set([]);
@@ -309,6 +350,12 @@ export class ManagedTableComponent {
       );
       if (!current()) return;
       const descriptor = this.visit.decode(result);
+      this.product?.confirmTableDestination(
+        source.href,
+        descriptor.status === 'available' ? descriptor.connection : undefined,
+        this.tableDestinationOwner,
+      );
+      if (!current()) return;
       this.descriptor.set(descriptor);
       if (descriptor.status === 'absent') {
         this.mode.set('legacy');
@@ -326,6 +373,12 @@ export class ManagedTableComponent {
       return { descriptor, source, current };
     } catch (error) {
       if (current()) {
+        this.product?.confirmTableDestination(
+          source.href,
+          undefined,
+          this.tableDestinationOwner,
+        );
+        if (!current()) return;
         this.discoveryProblem.set({
           problem: classifyAgentError(error),
           ref: {

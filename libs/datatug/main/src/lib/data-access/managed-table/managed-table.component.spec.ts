@@ -15,6 +15,7 @@ import {
 import { vi } from 'vitest';
 import { EnvironmentService } from '../../services/unsorted/environment.service';
 import { DataAccessApiService } from '../data-access-api.service';
+import type { ControlledConnection } from '../controlled/controlled-access-config';
 import { ControlledProductSessionService } from '../controlled/controlled-product-session.service';
 import {
   TableEnvelopeBinding,
@@ -69,6 +70,7 @@ const bytes = (value: unknown) =>
 async function mount(
   discovery: () => Observable<unknown> = () => of(catalog()),
   configured = true,
+  navigationHold = false,
 ) {
   const auth = new BehaviorSubject({
     status: 'authenticated',
@@ -79,6 +81,9 @@ async function mount(
   const getCatalogTables = vi.fn(discovery);
   let approved = false,
     protectionFingerprint = fp;
+  let destinationPending = navigationHold,
+    destinationAdmitted = !navigationHold;
+  let tableOwner: { path: string; owner: object } | undefined;
   const calls: string[] = [];
   let authority: unknown;
   const request = vi.fn(
@@ -147,7 +152,53 @@ async function mount(
     revision,
     mode: signal<'product' | 'native'>('product'),
     configured: vi.fn(() => configured),
-    signedIn: vi.fn(() => true),
+    signedIn: vi.fn(
+      (connection: ControlledConnection) =>
+        !destinationPending &&
+        destinationAdmitted &&
+        connection.spaceID === 'S1' &&
+        connection.projectId === 'P1' &&
+        connection.connectionId === 'C1',
+    ),
+    ownTableDestination: vi.fn(
+      (path: string, previous?: object): object | undefined => {
+        if (router.url !== path) return undefined;
+        if (tableOwner)
+          return tableOwner.path === path && tableOwner.owner === previous
+            ? previous
+            : undefined;
+        const owner = {};
+        tableOwner = { path, owner };
+        return owner;
+      },
+    ),
+    confirmTableDestination: vi.fn(
+      (
+        path: string,
+        connection: ControlledConnection | undefined,
+        owner: object | undefined,
+      ) => {
+        if (
+          !destinationPending ||
+          tableOwner?.path !== path ||
+          tableOwner.owner !== owner
+        )
+          return;
+        destinationPending = false;
+        destinationAdmitted =
+          path === router.url &&
+          connection?.spaceID === 'S1' &&
+          connection.projectId === 'P1' &&
+          connection.connectionId === 'C1';
+      },
+    ),
+    cancelTableDestination: vi.fn((path: string, owner: object | undefined) => {
+      if (tableOwner?.path !== path || tableOwner.owner !== owner) return;
+      tableOwner = undefined;
+      if (!navigationHold) return;
+      destinationPending = false;
+      destinationAdmitted = false;
+    }),
     authorize: vi.fn(),
     productTableContext: vi.fn(() => ({
       identity: { realm: 'disposable-test', subject: 'member' },
@@ -155,7 +206,18 @@ async function mount(
       current: () => true,
       request,
     })),
-  };
+  } satisfies Pick<
+    ControlledProductSessionService,
+    | 'revision'
+    | 'mode'
+    | 'configured'
+    | 'signedIn'
+    | 'authorize'
+    | 'ownTableDestination'
+    | 'confirmTableDestination'
+    | 'cancelTableDestination'
+    | 'productTableContext'
+  >;
   const protection = vi.fn(async () => ({
     protection: { readPosture: 'exact-v1' },
     connection: { fingerprint: protectionFingerprint },
@@ -212,6 +274,253 @@ async function mount(
 }
 
 describe('managed table rendered consumer', () => {
+  it('keeps a navigation hold free of privileged IO until its decoded destination witness, then requires a new explicit Read', async () => {
+    const pending = new Subject<unknown>();
+    const h = await mount(() => pending, true, true);
+    try {
+      expect(h.product.signedIn(witness)).toBe(false);
+      await h.page.read();
+      expect(h.product.confirmTableDestination).not.toHaveBeenCalled();
+      expect(h.protection).not.toHaveBeenCalled();
+      expect(h.product.productTableContext).not.toHaveBeenCalled();
+      expect(h.calls).toEqual([]);
+      const initial = requiredFixture(
+        h.automaticDiscovery.mock.results[0],
+        'held destination discovery',
+      );
+      if (initial.type !== 'return')
+        throw new Error('Missing automatic discovery operation.');
+      pending.next(catalog());
+      pending.complete();
+      await initial.value;
+      await h.fixture.whenStable();
+      expect(h.product.confirmTableDestination).toHaveBeenCalledExactlyOnceWith(
+        source().href,
+        {
+          spaceID: 'S1',
+          projectId: 'P1',
+          connectionId: 'C1',
+        },
+        expect.any(Object),
+      );
+      expect(h.product.signedIn(witness)).toBe(true);
+      expect(h.protection).not.toHaveBeenCalled();
+      expect(h.calls).toEqual([]);
+      h.getCatalogTables.mockImplementation(() => of(catalog()));
+      h.approve();
+      const read = vi.spyOn(h.page, 'read');
+      const root: HTMLElement = h.fixture.nativeElement;
+      const button = requiredFixture(
+        Array.from(root.querySelectorAll<HTMLElement>('ion-button')).find(
+          (value) => value.textContent?.trim() === 'Read table',
+        ),
+        'actual Read table',
+      );
+      button.click();
+      const clicked = requiredFixture(
+        read.mock.results[0],
+        'explicit Read operation',
+      );
+      if (clicked.type !== 'return')
+        throw new Error('Read did not return its operation.');
+      await clicked.value;
+      await h.fixture.whenStable();
+      expect(h.protection).toHaveBeenCalledTimes(1);
+      expect(h.product.productTableContext).toHaveBeenCalledTimes(1);
+      expect(h.calls).toEqual(['table/read', 'resolve']);
+      expect(h.page.rows()[0][1]).toBe('B');
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
+  it.each(['source', 'actor', 'native'] as const)(
+    'invalidates an already completed navigation credential on current %s replacement without replay',
+    async (boundary) => {
+      const h = await mount(undefined, true, true);
+      try {
+        const initial = requiredFixture(
+          h.automaticDiscovery.mock.results[0],
+          'completed destination discovery',
+        );
+        if (initial.type !== 'return')
+          throw new Error('Missing automatic discovery operation.');
+        await initial.value;
+        await h.fixture.whenStable();
+        expect(h.product.signedIn(witness)).toBe(true);
+        h.approve();
+        await h.page.read();
+        await h.fixture.whenStable();
+        expect(h.page.rows()).toHaveLength(1);
+        const requests = h.calls.length;
+        if (boundary === 'source')
+          h.fixture.componentRef.setInput('source', source());
+        else if (boundary === 'actor')
+          h.auth.next({ status: 'authenticated', user: { uid: 'native' } });
+        else h.info.set({ securityContextId: 'replacement-native' });
+        await h.fixture.whenStable();
+        expect(h.product.signedIn(witness)).toBe(false);
+        expect(h.page.rows()).toEqual([]);
+        expect(h.page.columns()).toEqual([]);
+        expect(h.calls).toHaveLength(requests);
+        await h.page.read();
+        await h.fixture.whenStable();
+        expect(h.product.signedIn(witness)).toBe(false);
+        expect(h.calls).toHaveLength(requests);
+        expect(h.protection).toHaveBeenCalledTimes(1);
+      } finally {
+        h.fixture.destroy();
+      }
+    },
+  );
+
+  it.each([
+    'absent',
+    'unavailable',
+    'malformed',
+    'foreign',
+    'failure',
+  ] as const)(
+    'refuses navigation-owned credentials for %s discovery without privileged IO',
+    async (kind) => {
+      const pending = new Subject<unknown>();
+      const h = await mount(() => pending, true, true);
+      try {
+        const initial = requiredFixture(
+          h.automaticDiscovery.mock.results[0],
+          'initial destination discovery',
+        );
+        if (initial.type !== 'return')
+          throw new Error('Missing automatic discovery operation.');
+        if (kind === 'failure')
+          pending.error(new HttpErrorResponse({ status: 403 }));
+        else {
+          pending.next(
+            kind === 'absent'
+              ? { tables: [], views: [] }
+              : {
+                  ...catalog(),
+                  hostedTableRead:
+                    kind === 'foreign'
+                      ? { ...witness, connectionId: 'C2' }
+                      : kind === 'malformed'
+                        ? {
+                            ...witness,
+                            fingerprint: {
+                              ...fp,
+                              engineIdentity: 'sha256:' + 'a'.repeat(64),
+                            },
+                          }
+                        : {
+                            version: 1,
+                            status: 'unavailable',
+                            reasonCode: 'source-binding-unavailable',
+                          },
+                },
+          );
+          pending.complete();
+        }
+        await initial.value;
+        await h.fixture.whenStable();
+        expect(h.product.signedIn(witness)).toBe(false);
+        expect(h.product.confirmTableDestination).toHaveBeenCalledTimes(1);
+        if (kind === 'foreign')
+          expect(h.product.confirmTableDestination).toHaveBeenCalledWith(
+            source().href,
+            {
+              spaceID: 'S1',
+              projectId: 'P1',
+              connectionId: 'C2',
+            },
+            expect.any(Object),
+          );
+        else
+          expect(
+            h.product.confirmTableDestination.mock.calls[0]?.[1],
+          ).toBeUndefined();
+        await h.page.read();
+        expect(h.protection).not.toHaveBeenCalled();
+        expect(h.product.productTableContext).not.toHaveBeenCalled();
+        expect(h.calls).toEqual([]);
+        expect(h.page.rows()).toEqual([]);
+      } finally {
+        h.fixture.destroy();
+      }
+    },
+  );
+
+  it.each(['source', 'actor', 'native', 'leave'] as const)(
+    'cancels a navigation hold on %s replacement and ignores the old discovery witness',
+    async (boundary) => {
+      const discoveries: Subject<unknown>[] = [];
+      const h = await mount(
+        () => {
+          const pending = new Subject<unknown>();
+          discoveries.push(pending);
+          return pending;
+        },
+        true,
+        true,
+      );
+      try {
+        const original = requiredFixture(
+          h.automaticDiscovery.mock.results[0],
+          'old destination discovery',
+        );
+        if (original.type !== 'return')
+          throw new Error('Missing old automatic discovery operation.');
+        if (boundary === 'source') {
+          await h.router.navigateByUrl(source('A').href);
+          h.fixture.componentRef.setInput('source', source('A'));
+        } else if (boundary === 'actor')
+          h.auth.next({
+            status: 'authenticated',
+            user: { uid: 'replacement' },
+          });
+        else if (boundary === 'native')
+          h.info.set({ securityContextId: 'replacement-native' });
+        else h.fixture.componentRef.setInput('active', false);
+        await h.fixture.whenStable();
+        expect(h.product.cancelTableDestination).toHaveBeenCalledWith(
+          source().href,
+          expect.any(Object),
+        );
+        if (boundary !== 'leave') {
+          const fresh = requiredFixture(
+            discoveries[1],
+            'replacement discovery',
+          );
+          fresh.next(catalog());
+          fresh.complete();
+          const operation = requiredFixture(
+            h.automaticDiscovery.mock.results[1],
+            'replacement operation',
+          );
+          if (operation.type !== 'return')
+            throw new Error('Missing replacement discovery operation.');
+          await operation.value;
+        }
+        const confirmations =
+          h.product.confirmTableDestination.mock.calls.length;
+        const old = requiredFixture(discoveries[0], 'old deferred discovery');
+        old.next(catalog());
+        old.complete();
+        await original.value;
+        await h.fixture.whenStable();
+        expect(h.product.confirmTableDestination).toHaveBeenCalledTimes(
+          confirmations,
+        );
+        expect(h.product.signedIn(witness)).toBe(false);
+        expect(h.protection).not.toHaveBeenCalled();
+        expect(h.product.productTableContext).not.toHaveBeenCalled();
+        expect(h.calls).toEqual([]);
+        expect(h.page.rows()).toEqual([]);
+      } finally {
+        h.fixture.destroy();
+      }
+    },
+  );
+
   it.each([
     {
       status: 404,

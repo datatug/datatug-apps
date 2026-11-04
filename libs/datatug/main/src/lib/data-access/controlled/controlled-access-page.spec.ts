@@ -1,3 +1,8 @@
+import { ControlledNativeReview } from './controlled-native-review';
+import { Component, signal } from '@angular/core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { EnvironmentService } from '../../services/unsorted/environment.service';
+import { ManagedTableComponent } from '../managed-table/managed-table.component';
 import {
   authorityBinding,
   authoritySource,
@@ -11,9 +16,10 @@ import {
   ActivatedRoute,
   convertToParamMap,
   provideRouter,
+  Router,
 } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, of } from 'rxjs';
 import { DataAccessPageComponent } from '../data-access-page.component';
 import { DataAccessApiService } from '../data-access-api.service';
 import { DatatugApiService } from '../../services/base/datatug-api.service';
@@ -37,6 +43,10 @@ import {
   requiredFixture,
 } from './controlled-access.spec-helper';
 
+@Component({ template: '' })
+class Destination {}
+const tablePath =
+  '/store/http-127.0.0.1:8989/project/owned/env/local/db/catalog/table/B?schema=main';
 const returnPath =
   '/space/S1/store/firestore/project/P1/access?connectionId=C1';
 describe('controlled Access page through the real scoped API and transport', () => {
@@ -68,9 +78,37 @@ describe('controlled Access page through the real scoped API and transport', () 
       throw new Error('No implicit Firebase catalogue is permitted.');
     });
     TestBed.configureTestingModule({
-      imports: [DataAccessPageComponent],
+      imports: [DataAccessPageComponent, ManagedTableComponent],
       providers: [
-        provideRouter([]),
+        provideRouter([{ path: '**', component: Destination }]),
+        {
+          provide: AgentContextService,
+          useValue: {
+            contextFor: () => ({
+              info: signal({ securityContextId: 'native-1' }),
+            }),
+          },
+        },
+        {
+          provide: EnvironmentService,
+          useValue: {
+            getCatalogTables: () =>
+              of({
+                tables: [],
+                views: [],
+                hostedTableRead: {
+                  version: 1,
+                  status: 'available',
+                  ...connection,
+                  fingerprint: {
+                    engine: 'sqlite',
+                    database: 'controlled',
+                    engineIdentity: 'sqlite-file-route-v1:' + 'a'.repeat(64),
+                  },
+                },
+              }),
+          },
+        },
         DataAccessApiService,
         ControlledProductSessionService,
         { provide: CONTROLLED_ACCESS_CONFIG, useValue: profile },
@@ -187,7 +225,7 @@ describe('controlled Access page through the real scoped API and transport', () 
     expect(catalog).not.toHaveBeenCalled();
     expect(ordinary.get).not.toHaveBeenCalled();
   });
-  it('reads the exact connection with product headers and own subject, never auto-submits, and clears on leaving', async () => {
+  it('retains the exact live product session for return to the table while purging Access-local data on leave', async () => {
     await authorize();
     accessResponses();
     const fixture = TestBed.createComponent(DataAccessPageComponent);
@@ -211,8 +249,137 @@ describe('controlled Access page through the real scoped API and transport', () 
     expect(ordinary.post).not.toHaveBeenCalled();
     fixture.componentInstance.ionViewWillLeave();
     await fixture.whenStable();
+    expect(session.currentIdentity()?.subject).toBe('product-subject');
+    expect(session.signedIn(connection)).toBe(true);
+    expect(fixture.componentInstance['protection']()).toBeUndefined();
+    expect(fixture.componentInstance['requests']()).toBeUndefined();
+    const callsAfterLeave = fetchMock.mock.calls.length;
+    await fixture.componentInstance['nativeReview']();
+    await fixture.componentInstance['previewTable']();
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterLeave);
+    // Real Router navigation starts a non-authoritative hold; the actual
+    // destination component must decode its own current connection witness.
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl(tablePath);
+    expect(session.signedIn(connection)).toBe(false);
+    const table = TestBed.createComponent(ManagedTableComponent);
+    table.componentRef.setInput('source', {
+      ref: { storeId: 'http-127.0.0.1:8989', projectId: 'owned' },
+      environment: 'local',
+      catalog: 'catalog',
+      namespace: 'main',
+      name: 'B',
+      href: tablePath,
+    });
+    table.detectChanges();
+    await table.whenStable();
+    expect(session.signedIn(connection)).toBe(true);
+    expect(table.componentInstance.rows()).toEqual([]);
+    expect(table.componentInstance.columns()).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterLeave);
+    // The table now uses this same real service, not ordinary/global auth.
+    const transport = session.productTableContext(connection);
+    fetchMock.mockResolvedValueOnce(response({ resolved: true }));
+    const bytes = await transport.request(
+      'resolve',
+      JSON.stringify(connection),
+      new AbortController().signal,
+    );
+    expect(new TextDecoder().decode(bytes)).toBe('{"resolved":true}');
+    expect(fetchMock.mock.calls.at(-1)?.[1].headers.Authorization).toBe(
+      'Bearer pd1_' + 'A'.repeat(43),
+    );
+    expect(ordinary.get).not.toHaveBeenCalled();
+    expect(ordinary.post).not.toHaveBeenCalled();
+    await router.navigateByUrl(returnPath);
+    table.destroy();
+    accessResponses();
+    fixture.componentInstance.ionViewWillEnter();
+    await fixture.whenStable();
+    expect(fixture.componentInstance['protection']()).toBeDefined();
+    fixture.destroy();
+  });
+  it('cancels pending native authorization on leave and ignores its late hidden-page result', async () => {
+    let finish:
+      ((value: { realm: string; subject: string }) => void) | undefined;
+    vi.spyOn(
+      ControlledNativeReview.prototype,
+      'authenticate',
+    ).mockImplementationOnce(
+      () =>
+        new Promise<{ realm: string; subject: string }>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const pending = fixture.componentInstance['nativeReview']();
+    fixture.componentInstance.ionViewWillLeave();
+    requiredFixture(
+      finish,
+      'pending native review',
+    )({ realm: profile.firebaseProject, subject: 'late-native' });
+    await pending;
+    await fixture.whenStable();
     expect(session.currentIdentity()).toBeUndefined();
-    expect(fixture.nativeElement.textContent).toContain('Product sign-in');
+    expect(fixture.componentInstance['authorizationError']()).toBe('');
+    expect(fixture.componentInstance['protection']()).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(ordinary.get).not.toHaveBeenCalled();
+    expect(ordinary.post).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+  it('does not let destruction of an old Access page cancel newer foreground native authorization', async () => {
+    let finishOld:
+      ((value: { realm: string; subject: string }) => void) | undefined;
+    let finishNew:
+      ((value: { realm: string; subject: string }) => void) | undefined;
+    vi.spyOn(ControlledNativeReview.prototype, 'authenticate')
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ realm: string; subject: string }>((resolve) => {
+            finishOld = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ realm: string; subject: string }>((resolve) => {
+            finishNew = resolve;
+          }),
+      );
+    const identity = { realm: profile.firebaseProject, subject: 'new-native' };
+    vi.spyOn(ControlledNativeReview.prototype, 'current').mockImplementation(
+      (value) => value === identity,
+    );
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const old = fixture.componentInstance['nativeReview']();
+    const current = session.review(connection);
+    fixture.destroy();
+    requiredFixture(finishNew, 'new native review')(identity);
+    await current;
+    requiredFixture(
+      finishOld,
+      'old native review',
+    )({ realm: profile.firebaseProject, subject: 'old-native' });
+    await old;
+    expect(session.currentIdentity()).toBe(identity);
+    expect(session.signedIn(connection)).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('does not let cached Access destruction revoke a newer admitted product session', async () => {
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.componentInstance.ionViewWillLeave();
+    await authorize();
+    const transport = session.productTableContext(connection);
+    fixture.destroy();
+    expect(session.signedIn(connection)).toBe(true);
+    expect(transport.current()).toBe(true);
+    expect(session.currentIdentity()?.subject).toBe('product-subject');
   });
   it('refuses a connection outside the configured tuple without falling back to unrelated global Firebase identity', async () => {
     query.next(convertToParamMap({ connectionId: 'foreign' }));
@@ -223,6 +390,25 @@ describe('controlled Access page through the real scoped API and transport', () 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(catalog).not.toHaveBeenCalled();
     expect(ordinary.get).not.toHaveBeenCalled();
+  });
+  it('revokes the retained session and old table context when the Access connection changes', async () => {
+    await authorize();
+    accessResponses();
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const transport = session.productTableContext(connection);
+    await TestBed.inject(Router).navigateByUrl(
+      '/space/S1/store/firestore/project/P1/access?connectionId=foreign',
+    );
+    query.next(convertToParamMap({ connectionId: 'foreign' }));
+    await fixture.whenStable();
+    expect(session.currentIdentity()).toBeUndefined();
+    expect(transport.current()).toBe(false);
+    expect(fixture.componentInstance['protection']()).toBeUndefined();
+    expect(ordinary.get).not.toHaveBeenCalled();
+    expect(ordinary.post).not.toHaveBeenCalled();
+    fixture.destroy();
   });
   it('rejects a product response claiming native configure/approve authority', async () => {
     await authorize();
@@ -350,6 +536,9 @@ describe('controlled Access page through the real scoped API and transport', () 
     fixture.componentInstance.ionViewWillLeave();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain('authorized B');
+    expect(session.signedIn(connection)).toBe(true);
+    expect(fixture.componentInstance['tableRows']()).toEqual([]);
+    expect(fixture.componentInstance['tableColumns']()).toEqual([]);
     expect(ordinary.get).not.toHaveBeenCalled();
     expect(ordinary.post).not.toHaveBeenCalled();
     expect(catalog).not.toHaveBeenCalled();

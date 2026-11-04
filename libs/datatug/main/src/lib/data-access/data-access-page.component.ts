@@ -145,29 +145,40 @@ export class DataAccessPageComponent {
   }
   protected readonly controlledAvailable = computed(
     () =>
+      this.pageActive() &&
       this.controlledMode() &&
       !!this.controlled?.configured(this.controlledConnection()) &&
       !this.query().has('branch') &&
       !this.query().has('projectApi') &&
       !this.query().has('ref'),
   );
+  private authorizationAttempt?: { revision?: number };
   protected readonly authorizationBusy = signal(false);
   protected readonly authorizationError = signal('');
   protected async productSignIn(): Promise<void> {
     if (this.authorizationBusy() || !this.controlledAvailable()) return;
+    const attempt: { revision?: number } = {};
+    this.authorizationAttempt = attempt;
     this.authorizationBusy.set(true);
     this.authorizationError.set('');
     try {
       const controlled = this.controlled;
       if (!controlled)
         throw new Error('Controlled authorization is unavailable.');
-      await controlled.authorize(this.controlledConnection(), this.router.url);
-    } catch {
-      this.authorizationError.set(
-        'Product sign-in was not completed. Return to this connection and try again.',
+      const pending = controlled.authorize(
+        this.controlledConnection(),
+        this.router.url,
       );
+      attempt.revision = controlled.revision();
+      await pending;
+    } catch {
+      if (this.authorizationAttempt === attempt && this.pageActive())
+        this.authorizationError.set(
+          'Product sign-in was not completed. Return to this connection and try again.',
+        );
     } finally {
-      this.authorizationBusy.set(false);
+      if (this.authorizationAttempt === attempt)
+        this.authorizationBusy.set(false);
     }
   }
   protected async nativeReview(): Promise<void> {
@@ -178,35 +189,58 @@ export class DataAccessPageComponent {
       this.grantId(),
     ]);
     const connection = this.controlledConnection();
+    const attempt: { revision?: number } = {};
+    this.authorizationAttempt = attempt;
     this.authorizationBusy.set(true);
     this.authorizationError.set('');
     try {
       const controlled = this.controlled;
       if (!controlled)
         throw new Error('Controlled authorization is unavailable.');
-      await controlled.review(connection);
+      const pending = controlled.review(connection);
+      attempt.revision = controlled.revision();
+      await pending;
     } catch {
       if (
+        this.authorizationAttempt === attempt &&
+        this.pageActive() &&
         key ===
-        JSON.stringify([this.ref(), this.connectionId(), this.grantId()])
+          JSON.stringify([this.ref(), this.connectionId(), this.grantId()])
       )
         this.authorizationError.set(
           'Fresh native review is unavailable or was cancelled.',
         );
     } finally {
-      this.authorizationBusy.set(false);
+      if (this.authorizationAttempt === attempt)
+        this.authorizationBusy.set(false);
     }
   }
   protected leaveControlled(): void {
     this.controlled?.clear();
   }
+  private readonly pageActive = signal(true);
+  private cancelPendingControlledAuthorization(): void {
+    const attempt = this.authorizationAttempt;
+    if (attempt && attempt.revision === this.controlled?.revision())
+      this.controlled?.cancelPendingAuthorization();
+    this.authorizationAttempt = undefined;
+  }
+  ionViewWillEnter(): void {
+    this.pageActive.set(true);
+  }
   ionViewWillLeave(): void {
     if (this.controlledMode()) {
+      this.pageActive.set(false);
       this.actions.abort();
       this.reads.abort();
       this.refresh.abort();
       this.tableOwner?.clear();
-      this.controlled?.clear();
+      this.catalog.set([]);
+      this.protection.set(undefined);
+      this.requests.set(undefined);
+      this.authorizationBusy.set(false);
+      this.authorizationError.set('');
+      this.cancelPendingControlledAuthorization();
     }
   }
   private tableOwner?: RetainedTable;
@@ -397,6 +431,7 @@ export class DataAccessPageComponent {
   });
   private readonly identity = computed(() =>
     JSON.stringify([
+      this.controlledMode() ? this.pageActive() : true,
       this.controlledMode()
         ? [
             'controlled',
@@ -468,6 +503,8 @@ export class DataAccessPageComponent {
       .pipe(takeUntilDestroyed(destroy))
       .subscribe(() => this.tableOwner?.clear());
     destroy.onDestroy(() => {
+      this.pageActive.set(false);
+      this.cancelPendingControlledAuthorization();
       this.actions.abort();
       this.reads.abort();
       this.refresh.abort();
@@ -482,6 +519,8 @@ export class DataAccessPageComponent {
     )
       .pipe(takeUntilDestroyed(destroy))
       .subscribe(() => {
+        this.cancelPendingControlledAuthorization();
+        this.authorizationBusy.set(false);
         this.actions.abort();
         this.reads.abort();
         this.refresh.abort();
@@ -653,6 +692,7 @@ export class DataAccessPageComponent {
   }
 
   protected async configure(): Promise<void> {
+    if (this.controlledMode() && !this.pageActive()) return;
     const settings = this.protection();
     const change = this.configuration.getRawValue();
     if (
@@ -702,6 +742,7 @@ export class DataAccessPageComponent {
   }
 
   protected async submit(): Promise<void> {
+    if (this.controlledMode() && !this.pageActive()) return;
     this.submitted.set(true);
     const protection = this.protection();
     const { reason, duration, scope: selection } = this.form.getRawValue();
@@ -769,6 +810,7 @@ export class DataAccessPageComponent {
   protected async decide(
     action: 'approve' | 'refuse' | 'revoke',
   ): Promise<void> {
+    if (this.controlledMode() && !this.pageActive()) return;
     const view = this.selected();
     if (
       this.busy() ||
