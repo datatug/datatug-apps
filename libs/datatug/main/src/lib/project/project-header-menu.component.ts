@@ -25,6 +25,7 @@ import {
   linkOutline,
   settingsOutline,
   shareSocialOutline,
+  terminalOutline,
 } from 'ionicons/icons';
 import { IProjectRef, isSharedProjectRef } from '../core/project-context';
 import { projectPageHref } from '../nav/project-page-href';
@@ -33,7 +34,7 @@ let nextMenuId = 0;
 
 /**
  * The project header's ⋯ menu, a popover for every project: Share (DataTug Cloud Space projects), the project's
- * Settings page, the CodeGrapher graph and Copy link. Archive, Restore and Delete live on the Settings page.
+ * Settings page, the CodeGrapher graph, Open in terminal (scrolls to the page's card) and Copy link. Archive, Restore and Delete live on the Settings page.
  */
 @Component({
   selector: 'sneat-datatug-project-header-menu',
@@ -119,6 +120,18 @@ let nextMenuId = 0;
                 button
                 [detail]="false"
                 role="menuitem"
+                data-testid="project-menu-terminal"
+                (click)="showTerminal()"
+                ><ion-icon
+                  slot="start"
+                  name="terminal-outline"
+                  aria-hidden="true"
+                /><ion-label>Open in terminal</ion-label></ion-item
+              >
+              <ion-item
+                button
+                [detail]="false"
+                role="menuitem"
                 data-testid="project-menu-copy-link"
                 (click)="copyLink()"
                 ><ion-icon
@@ -164,7 +177,16 @@ export class ProjectHeaderMenuComponent {
       linkOutline,
       settingsOutline,
       shareSocialOutline,
+      terminalOutline,
     });
+  }
+
+  /** Scrolls the shown page to its "Open in terminal" card (cached Ionic pages stay in the DOM, hidden). */
+  protected showTerminal(): void {
+    const card = document.querySelector<HTMLElement>(
+      '.ion-page:not(.ion-page-hidden) sneat-datatug-open-in-terminal ion-card',
+    );
+    card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   protected async copyLink(): Promise<void> {

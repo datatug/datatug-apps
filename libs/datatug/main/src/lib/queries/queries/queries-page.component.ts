@@ -1,3 +1,4 @@
+import { OpenInTerminalComponent } from '../../components/open-in-terminal/open-in-terminal.component';
 import { Component, inject, Injector, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { combineLatest, of } from 'rxjs';
@@ -41,6 +42,7 @@ type Source = (typeof sources)[number];
   templateUrl: './queries-page.component.html',
   styleUrls: ['./queries-page.component.scss'],
   imports: [
+    OpenInTerminalComponent,
     // `QueriesTabComponent` (rendered in this page's own template below)
     // injects `QueriesService` (still a plain `@Injectable()`, provided by
     // these modules) and `DatatugNavContextService` (now `providedIn: 'root'`,
