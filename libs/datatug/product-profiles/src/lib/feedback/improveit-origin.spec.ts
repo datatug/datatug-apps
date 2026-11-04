@@ -7,16 +7,17 @@ const at = (url: string) => {
 
 describe('feedbackOriginAllowed', () => {
   const origins = ['https://datatug.app'];
+  const datatug = { origins, loopback: true };
 
   it('allows a registered origin and refuses another site', () => {
-    expect(feedbackOriginAllowed(origins, at('https://datatug.app/x'))).toBe(
+    expect(feedbackOriginAllowed(datatug, at('https://datatug.app/x'))).toBe(
       true,
     );
-    expect(feedbackOriginAllowed(origins, at('https://evil.example/'))).toBe(
+    expect(feedbackOriginAllowed(datatug, at('https://evil.example/'))).toBe(
       false,
     );
     expect(
-      feedbackOriginAllowed(origins, at('https://datatug.app.evil.example/')),
+      feedbackOriginAllowed(datatug, at('https://datatug.app.evil.example/')),
     ).toBe(false);
   });
 
@@ -27,9 +28,18 @@ describe('feedbackOriginAllowed', () => {
       'http://[::1]:8080/',
       'http://datatug.localhost:4200/',
     ])
-      expect(feedbackOriginAllowed(origins, at(url))).toBe(true);
+      expect(feedbackOriginAllowed(datatug, at(url))).toBe(true);
     expect(
-      feedbackOriginAllowed(origins, at('http://localhost.evil.example/')),
+      feedbackOriginAllowed(datatug, at('http://localhost.evil.example/')),
     ).toBe(false);
+  });
+
+  it('refuses loopback origins for a product that did not opt in', () => {
+    expect(
+      feedbackOriginAllowed({ origins }, at('http://127.0.0.1:4200/')),
+    ).toBe(false);
+    expect(feedbackOriginAllowed({ origins }, at('http://localhost/'))).toBe(
+      false,
+    );
   });
 });
