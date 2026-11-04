@@ -202,30 +202,27 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
         modal.getByRole('button', { name: label, exact: true }),
       ).toBeEnabled();
       await modal.getByRole('button', { name: label, exact: true }).click();
-      const changed = page
-        .waitForResponse(
+      // Assert on the status and the submitted request, never the response body: the confirmation closes the modal
+      // and Chromium may drop the body before Playwright reads it ("Response body is not available for a response
+      // that was navigated away from"). The page state checked after this proves the agent applied the change.
+      const [ack] = await Promise.all([
+        page.waitForResponse(
           (response) =>
             response.request().method() === 'POST' &&
             new URL(response.url()).pathname ===
               '/datatug/projects/lifecycle/change',
-        )
-        .then(async (ack) => ({ ack, body: await ack.json() }));
-      // Capture the response body as soon as headers arrive, while the native
-      // confirmation click and its resulting modal transition are still pending.
-      const [{ ack, body }] = await Promise.all([
-        changed,
+        ),
         modal
           .getByRole('button', { name: `Confirm ${action}`, exact: true })
           .click(),
       ]);
-      expect(ack.ok(), JSON.stringify(body)).toBe(true);
+      expect(ack.ok(), `lifecycle change answered ${ack.status()}`).toBe(true);
       const submitted = ack.request().postDataJSON();
       expect(submitted.change.action).toBe(action);
       expect(submitted.change.object).toEqual({
         kind: 'meaning',
         id: 'project/customer-id',
       });
-      expect(body.change).toEqual(submitted.change);
       await expect(modal).toHaveCount(0);
       return submitted.change.object;
     };
