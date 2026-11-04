@@ -1,7 +1,6 @@
 import { OpenInTerminalComponent } from '../../../components/open-in-terminal/open-in-terminal.component';
 import { GraphActionsComponent } from '../../../codegrapher/graph-actions.component';
 import { ProjectForkButtonComponent } from '../../../project/new-project/project-fork-button.component';
-import { CopyToCloudButtonComponent } from '../../../project/new-project/copy-to-cloud-button.component';
 import { ProjectCloneSourceComponent } from '../../../project/project-clone-source.component';
 import { LocalProjectActionsComponent } from '../../../project/local-project-actions.component';
 import { ImproveItFeedbackTrigger } from '@datatug/product-profiles';
@@ -152,7 +151,6 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   imports: [
     OpenInTerminalComponent,
     ProjectForkButtonComponent,
-    CopyToCloudButtonComponent,
     ProjectCloneSourceComponent,
     LocalProjectActionsComponent,
     GraphActionsComponent,

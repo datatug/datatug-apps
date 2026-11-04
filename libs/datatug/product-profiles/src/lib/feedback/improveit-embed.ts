@@ -9,6 +9,8 @@ export interface FeedbackConfig {
   readonly app: string;
   readonly space: string;
   readonly origins: readonly string[];
+  /** Also offer the widget on loopback development origins (localhost, 127.0.0.1, [::1], *.localhost). */
+  readonly loopback?: boolean;
   readonly screen?: string;
   /** Trusted source selection; a document cannot switch transports. */
   readonly transport?: 'sdk' | 'local-frame';
@@ -39,6 +41,22 @@ interface Owner {
   ): void;
 }
 
+/** Loopback hosts serve local development builds: a product that opts in is offered the widget there too. */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** The page's origin is one of the product's registered origins, or a loopback development origin it opted into. */
+export function feedbackOriginAllowed(
+  config: Pick<FeedbackConfig, 'origins' | 'loopback'>,
+  location: Pick<Location, 'origin' | 'hostname'>,
+): boolean {
+  return (
+    config.origins.includes(location.origin) ||
+    (!!config.loopback &&
+      (LOOPBACK_HOSTS.has(location.hostname) ||
+        location.hostname.endsWith('.localhost')))
+  );
+}
+
 // The deployed script has a permanent global guard and an anonymous window listener.
 // Retain its runtime for the document lifetime rather than trying to unload/re-execute it.
 const runtimes = new WeakMap<Document, DocumentWidget>();
@@ -51,6 +69,7 @@ export function feedbackConfigKey(config: FeedbackConfig): string {
     config.screen ?? 'app',
     config.transport ?? 'sdk',
     [...new Set(config.origins)].sort(),
+    !!config.loopback,
   ]);
 }
 
@@ -85,7 +104,7 @@ class DocumentWidget {
       eligible &&
       this.owners.has(owner) &&
       owner.enabled &&
-      this.config.origins.includes(this.win.location.origin)
+      feedbackOriginAllowed(this.config, this.win.location)
     );
   }
 
@@ -337,6 +356,7 @@ export class ImproveItEmbed {
       screen: config.screen ?? 'app',
       transport: config.transport ?? 'sdk',
       origins: Object.freeze([...config.origins]),
+      loopback: !!config.loopback,
     });
     this.configKey = feedbackConfigKey(this.config);
     this.owner = {
@@ -357,7 +377,7 @@ export class ImproveItEmbed {
     if (!enabled) this.owner.epoch++;
     this.owner.enabled =
       enabled &&
-      this.config.origins.includes(this.win.location.origin) &&
+      feedbackOriginAllowed(this.config, this.win.location) &&
       (this.config.transport === 'sdk' ||
         this.config.transport === 'local-frame');
     if (this.owner.enabled && !this.runtime) {

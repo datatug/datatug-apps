@@ -552,7 +552,7 @@ describe('ProjectPage rendering a local-agent store project', () => {
     },
   );
 
-  it('offers an embedded feedback entry that follows the shared owner without collecting page context', async () => {
+  it('always shows the feedback card, whose button follows the shared owner without collecting page context', async () => {
     // The shared setup stubs observers; Ionic needs real mutation delivery.
     const observerWindow = new BrowserWindow();
     onTestFinished(async () => {
@@ -566,9 +566,12 @@ describe('ProjectPage rendering a local-agent store project', () => {
     vi.stubGlobal('MutationObserver', observerWindow.MutationObserver);
     const fixture = await createPage('localhost:8989');
     fixture.detectChanges();
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="project-feedback"]'),
-    ).toBeNull();
+    // The card is always there; with no widget the button says so and does nothing.
+    const unavailable: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback"]',
+    );
+    expect(unavailable.textContent).toContain('Feedback is unavailable here');
+    expect(unavailable.getAttribute('aria-disabled')).toBe('true');
     const port = {
       available: signal(true),
       loading: signal(false),
@@ -600,8 +603,9 @@ describe('ProjectPage rendering a local-agent store project', () => {
     disconnect();
     await fixture.whenStable();
     expect(
-      fixture.nativeElement.querySelector('[data-testid="project-feedback"]'),
-    ).toBeNull();
+      fixture.nativeElement.querySelector('[data-testid="project-feedback"]')
+        .textContent,
+    ).toContain('Feedback is unavailable here');
   });
 
   it('puts the instant Quick Search box on the overview, bound to the project', async () => {
@@ -715,12 +719,26 @@ describe('ProjectPage rendering a local-agent store project', () => {
       '[data-testid="project-feedback-credit"]',
     ) as HTMLAnchorElement;
     expect(credit.getAttribute('href')).toBe('https://improveit.now');
+    // Only the name is the link; "by" is plain text beside it.
     expect(credit.textContent).toContain('ImproveIt.now');
-    expect(
-      fixture.nativeElement
-        .querySelector('[data-testid="project-feedback"]')
-        .classList.contains('improveit-button'),
-    ).toBe(true);
+    expect(credit.textContent).not.toContain('by');
+    // The external-link arrow ends the link, hidden from assistive technology.
+    const arrow = credit.querySelector('.external-arrow');
+    expect(arrow?.textContent?.trim()).toBe('↗');
+    expect(arrow?.getAttribute('aria-hidden')).toBe('true');
+    expect(credit.parentElement?.textContent).toMatch(
+      /^\s*by\s+ImproveIt\.now/,
+    );
+    // Next to the button, not in the card header.
+    expect(credit.closest('ion-item-divider')).toBeNull();
+    const button: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback"]',
+    );
+    expect(button.classList.contains('improveit-button')).toBe(true);
+    expect(credit.closest('.improveit-row')).toBe(button.parentElement);
+    // ImproveIt's ↗ mark sits in the button, hidden from assistive technology.
+    const mark = button.querySelector('[data-testid="project-feedback-mark"]');
+    expect(mark?.getAttribute('aria-hidden')).toBe('true');
   });
 
   it('puts the GitHub banner and the sandbox offer in one row container', async () => {

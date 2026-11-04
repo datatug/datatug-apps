@@ -104,6 +104,8 @@ export interface ProductProfile {
     readonly space: string;
     readonly app: string;
     readonly origins: readonly string[];
+    /** Offer the widget on loopback development origins too. */
+    readonly loopback?: boolean;
   };
 
   /**
@@ -136,6 +138,8 @@ export const PRODUCT_PROFILES: Readonly<
         'https://datatug.io',
         'https://datatug.ai',
       ],
+      // Founder 2026-11-04: DataTug's own feedback works on local builds.
+      loopback: true,
     },
     brandName: 'DataTug.app',
     motto: 'Tailored questions. Real answers.',
