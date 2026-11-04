@@ -25,7 +25,32 @@
     </ion-header>
 
     <ion-content>
-      @if (sessionContextNotice()) {
+      @if (managedSource(); as source) {
+      <sneat-datatug-managed-table
+        [source]="source"
+        [active]="managedActive() && managedSessionAllowed()"
+        (legacy)="managedLegacy($event)"
+      />
+      } @if (contextSessionId && !legacyTableAllowed() && !sessionViewAll()) {
+      <ion-item
+        ><ion-label
+          >Resume this session and explicitly choose View all before reading
+          outside its Context Bag.</ion-label
+        ><ion-button
+          [disabled]="!managedSessionRunning()"
+          (click)="viewAllSessionRows()"
+          >View all</ion-button
+        ></ion-item
+      >
+      } @if (!legacyTableAllowed() && !managedSource()) { @if
+      (managedRouteProblem(); as problem) {
+      <p role="alert">{{ problem }}</p>
+      } @else {
+      <p role="status">
+        Waiting for the current project and table route before choosing a read
+        transport.
+      </p>
+      } } @if (legacyTableAllowed()) { @if (sessionContextNotice()) {
       <ion-item color="warning" role="status"
         ><ion-label>{{ sessionContextNotice() }}</ion-label>@if
         (!sessionViewAll()) {
@@ -332,10 +357,10 @@
         <p>No known references.</p>
         } }
       </div>
-      } }
+      } } }
     </ion-content>
   </div>
-  @if (paneOpen() && !contextSessionId) {
+  @if (legacyTableAllowed() && paneOpen() && !contextSessionId) {
   <div class="ion-page context-panel-pane">
     <ion-header>
       <ion-toolbar>
@@ -359,6 +384,5 @@
       }
     </ion-content>
   </div>
-  }
-  <sneat-datatug-cell-card-popover />
+  } @if (legacyTableAllowed()) { <sneat-datatug-cell-card-popover /> }
 </ion-split-pane>

@@ -138,6 +138,23 @@ export function classifyAgentError(err: unknown): LinkProblem {
   if (err.status === 401) {
     return 'link-expired';
   }
+  // Additive metadata-only CLI envelope; raw or differently tagged 404s stay terminal.
+  const flat = err.error as {
+    error?: unknown;
+    code?: unknown;
+    field?: unknown;
+  } | null;
+  if (
+    err.status === 404 &&
+    flat &&
+    typeof flat === 'object' &&
+    !Array.isArray(flat) &&
+    typeof flat.error === 'string' &&
+    flat.code === 'NOT_FOUND'
+  ) {
+    if (flat.field === 'project') return 'project-not-found';
+    if (flat.field === 'source') return 'database-not-found';
+  }
   const body = err.error as { error?: { field?: unknown } } | null;
   const field =
     body && typeof body === 'object' && typeof body.error?.field === 'string'

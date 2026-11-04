@@ -350,7 +350,7 @@ export class ProjectPageComponent
   protected readonly storeDisplayLabel = storeIdToDisplayLabel;
 
   protected readonly metadataState = signal<
-    'loading' | 'available' | 'unavailable'
+    'loading' | 'available' | 'unavailable' | 'contextual'
   >('loading');
   protected readonly metadataReadError = signal<string | undefined>(undefined);
   /** The failure behind `metadataReadError`, so the error state can word a rate limit or an outage plainly. */
@@ -378,6 +378,7 @@ export class ProjectPageComponent
   /** All the overview reads failed together (a rate limit, an outage): the page shows one state, not one per section. */
   protected readonly everythingFailed = computed(
     () =>
+      this.metadataState() !== 'contextual' &&
       !this.project()?.ref?.spaceID &&
       this.environmentError() &&
       this.boardError() &&
@@ -587,10 +588,37 @@ export class ProjectPageComponent
         this.loadSpaceOverview(ref, cancel$);
       }
       this.projectService
-        .watchProjectSummary(ref)
+        .watchProjectSummaryStatus(ref)
         .pipe(takeUntil(cancel$))
         .subscribe({
-          next: (summary) => this.onProjectSummaryChanged(ref, summary),
+          next: (status) => {
+            if (!equalProjectRef(this.project()?.ref, ref)) return;
+            if (status.status === 'contextual') {
+              // No summary/title/access/owner fields are fabricated from a bound projection.
+              this.onProjectSummaryChanged(ref, undefined);
+              this.metadataState.set('contextual');
+              this.metadataFailure.set(undefined);
+              this.metadataReadError.set(undefined);
+              this.metadataGuidance.set(undefined);
+              this.environments.set([...status.view.items]);
+              this.environmentError.set(false);
+              this.environmentFailure.set(undefined);
+              this.environmentErrorMessage.set(status.view.reason);
+              return;
+            }
+            if (
+              status.status === 'pending' &&
+              this.metadataState() === 'contextual'
+            ) {
+              this.environments.set(undefined);
+              this.metadataState.set('loading');
+              return;
+            }
+            this.onProjectSummaryChanged(
+              ref,
+              status.status === 'ready' ? status.summary : undefined,
+            );
+          },
           complete: () => {
             if (
               equalProjectRef(this.project()?.ref, ref) &&

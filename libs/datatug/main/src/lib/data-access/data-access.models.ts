@@ -64,7 +64,7 @@ export interface AccessGrantView {
 export interface AccessProtection {
   readonly id: string;
   readonly name: string;
-  readonly readPosture: 'all' | 'none';
+  readonly readPosture: 'all' | 'none' | 'exact-v1';
   readonly readOnly: boolean;
   readonly revision: number;
 }

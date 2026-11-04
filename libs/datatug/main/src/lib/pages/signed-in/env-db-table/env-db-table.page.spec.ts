@@ -1,3 +1,6 @@
+import { ManagedTableComponent } from '../../../data-access/managed-table/managed-table.component';
+import { EnvironmentService } from '../../../services/unsorted/environment.service';
+import { DataAccessApiService } from '../../../data-access/data-access-api.service';
 import { CardLookupService } from '../../../cards/card-lookup.service';
 import { ProjectCardsService } from '../../../cards/project-cards.service';
 import {
@@ -1311,6 +1314,11 @@ describe('EnvDbTablePage — denied normal table reads', () => {
   async function mountNormalRead({
     metadata = false,
     pendingSemantic = false,
+    managed = false,
+    nativeQuery = 'schema=main',
+    commonLocal = false,
+    github = false,
+    missingProject = false,
   } = {}) {
     const semanticRequests: Subject<{ columns: SemanticColumnMapping[] }>[] =
       [];
@@ -1327,17 +1335,44 @@ describe('EnvDbTablePage — denied normal table reads', () => {
       requests.push(request);
       return request;
     });
+    const storeId = github ? 'github.com' : 'http-127.0.0.1:8989';
     const project: IProjectContext = {
-      ref: { storeId: 'http-127.0.0.1:8989', projectId: 'owned' },
+      ref: {
+        storeId,
+        projectId: 'owned',
+        ...(commonLocal
+          ? { projectApi: 'local' as const, branch: 'main' }
+          : {}),
+      },
     };
     const paramMap = convertToParamMap({
-      storeId: 'http-127.0.0.1:8989',
+      storeId,
       projectId: 'owned',
       environmentId: 'production',
       dbCatalogId: 'sqlite',
       tableType: 'A',
     });
-    const queryParamMap = convertToParamMap(metadata ? { schema: '' } : {});
+    const query = new URLSearchParams(nativeQuery);
+    const queryParamMap = convertToParamMap(
+      managed
+        ? Object.fromEntries(
+            [...new Set(query.keys())].map((key) => [key, query.getAll(key)]),
+          )
+        : metadata
+          ? { schema: '' }
+          : {},
+    );
+    const discovery = vi.fn(() =>
+      of({
+        tables: [{ schema: 'main', name: 'A' }],
+        views: [],
+        hostedTableRead: {
+          version: 1,
+          status: 'unavailable',
+          reasonCode: 'source-binding-unavailable',
+        },
+      }),
+    );
     const snapshot = {
       paramMap,
       queryParamMap,
@@ -1350,17 +1385,30 @@ describe('EnvDbTablePage — denied normal table reads', () => {
       paramMap: of(paramMap),
       queryParamMap: of(queryParamMap),
     };
+    const routerState = {
+      navigate: vi.fn(() => Promise.resolve(true)),
+      url: managed
+        ? `/store/${storeId}/project/owned/env/production/db/sqlite/table/A?${nativeQuery}`
+        : undefined,
+    };
     await TestBed.configureTestingModule({
       imports: [EnvDbTablePageComponent],
       providers: [
         provideMockErrorLogger(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        {
+          provide: EnvironmentService,
+          useValue: {
+            getCatalogTables: discovery,
+          },
+        },
+        { provide: DataAccessApiService, useValue: { protection: vi.fn() } },
         { provide: ActivatedRoute, useValue: route },
         {
           provide: DatatugNavContextService,
           useValue: {
-            currentProject: of(project),
+            currentProject: of(missingProject ? undefined : project),
             currentEnv: of(undefined),
             currentEnvDbTable: tables,
             setCurrentEnvironment: vi.fn(),
@@ -1382,9 +1430,17 @@ describe('EnvDbTablePage — denied normal table reads', () => {
         },
         {
           provide: Router,
-          useValue: { navigate: vi.fn(() => Promise.resolve(true)) },
+          useValue: routerState,
         },
-        { provide: AgentContextService, useValue: agentContextStub() },
+        {
+          provide: AgentContextService,
+          useValue: {
+            ...agentContextStub(),
+            contextFor: () => ({
+              info: signal({ securityContextId: 'native-session' }),
+            }),
+          },
+        },
         ...cardTestProviders,
       ],
     })
@@ -1399,6 +1455,7 @@ describe('EnvDbTablePage — denied normal table reads', () => {
             'utf8',
           ),
           imports: [
+            ManagedTableComponent,
             NormalTableReadGridStub,
             LinkProblemComponent,
             TableMetadataComponent,
@@ -1418,8 +1475,168 @@ describe('EnvDbTablePage — denied normal table reads', () => {
       select,
       schemaHttp: TestBed.inject(HttpTestingController),
       semanticRequests,
+      discovery,
+      router: routerState,
+      route,
     };
   }
+
+  it('gates the actual cold table template before native rows, Columns schema, semantic and card consumers for a present unavailable witness', async () => {
+    const { fixture, page, tables, select, schemaHttp, semanticRequests } =
+      await mountNormalRead({ managed: true, pendingSemantic: true });
+    tables.next({ name: 'A', schema: 'main' });
+    await fixture.whenStable();
+    expect(page.legacyTableAllowed()).toBe(false);
+    expect(select).not.toHaveBeenCalled();
+    expect(semanticRequests).toEqual([]);
+    schemaHttp.expectNone(
+      (request) =>
+        request.url.includes('/records/schema') ||
+        request.url.includes('/exec/select'),
+    );
+    expect(fixture.nativeElement.textContent).toContain('Controlled table');
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-table-metadata'),
+    ).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-cell-card-panel'),
+    ).toBeNull();
+    fixture.destroy();
+  });
+
+  it.each([
+    'branch=x',
+    'branch=',
+    'branch=x&branch=y',
+    'ref=x',
+    'ref=',
+    'projectApi=',
+    'projectApi=other&branch=main',
+    'projectApi=local',
+    'projectApi=local&branch=',
+    'projectApi=local&branch=main&branch=other',
+    'projectApi=local&projectApi=local&branch=main',
+    'projectApi=cloud&branch=main',
+    'projectApi=local&branch=%0A',
+  ])(
+    'never enables legacy rows or schema for a native qualifier %s',
+    async (qualifier) => {
+      const h = await mountNormalRead({
+        managed: true,
+        pendingSemantic: true,
+        nativeQuery: `schema=main&${qualifier}`,
+      });
+      try {
+        h.tables.next({ name: 'A', schema: 'main' });
+        await h.fixture.whenStable();
+        expect(h.page.legacyTableAllowed()).toBe(false);
+        expect(h.page.managedSource()).toBeUndefined();
+        expect(h.fixture.nativeElement.textContent).toContain(
+          'This local table link has unsupported project options.',
+        );
+        expect(h.fixture.nativeElement.textContent).not.toContain(
+          'Waiting for',
+        );
+        expect(h.discovery).not.toHaveBeenCalled();
+        expect(h.select).not.toHaveBeenCalled();
+        expect(h.semanticRequests).toEqual([]);
+        h.schemaHttp.expectNone(
+          (request) =>
+            request.url.includes('/records/schema') ||
+            request.url.includes('/exec/select'),
+        );
+      } finally {
+        h.fixture.destroy();
+      }
+    },
+  );
+
+  it('refuses an unsupported common local project version without stripping its qualifiers or enabling legacy reads', async () => {
+    const h = await mountNormalRead({
+      managed: true,
+      pendingSemantic: true,
+      commonLocal: true,
+      nativeQuery: 'schema=main&projectApi=local&branch=main',
+    });
+    try {
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.router.url).toContain('projectApi=local&branch=main');
+      expect(h.page.managedSource()).toBeUndefined();
+      expect(h.discovery).not.toHaveBeenCalled();
+      expect(h.fixture.nativeElement.textContent).toContain(
+        'This local table link has unsupported project options.',
+      );
+      expect(h.fixture.nativeElement.textContent).not.toContain('Waiting for');
+      expect(h.page.legacyTableAllowed()).toBe(false);
+      expect(h.select).not.toHaveBeenCalled();
+      expect(h.semanticRequests).toEqual([]);
+      h.schemaHttp.expectNone(
+        (request) =>
+          request.url.includes('/records/schema') ||
+          request.url.includes('/exec/select'),
+      );
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
+  it('clears a rejected qualifier message on an actual unqualified route and performs only discovery', async () => {
+    const h = await mountNormalRead({
+      managed: true,
+      nativeQuery: 'schema=main&branch=x',
+    });
+    try {
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.page.managedRouteProblem()).toBeDefined();
+      h.router.url =
+        '/store/http-127.0.0.1:8989/project/owned/env/production/db/sqlite/table/A?schema=main';
+      h.route.snapshot.queryParamMap = convertToParamMap({ schema: 'main' });
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.page.managedRouteProblem()).toBeUndefined();
+      expect(h.fixture.nativeElement.textContent).not.toContain(
+        'unsupported project options',
+      );
+      expect(h.page.managedSource()).toBeDefined();
+      expect(h.discovery).toHaveBeenCalled();
+      expect(h.page.legacyTableAllowed()).toBe(false);
+      expect(h.select).not.toHaveBeenCalled();
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
+  it('keeps an actually missing project pending rather than reporting unsupported qualifiers', async () => {
+    const h = await mountNormalRead({ managed: true, missingProject: true });
+    try {
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.page.managedRouteProblem()).toBeUndefined();
+      expect(h.fixture.nativeElement.textContent).toContain('Waiting for');
+      expect(h.page.legacyTableAllowed()).toBe(false);
+      expect(h.discovery).not.toHaveBeenCalled();
+      expect(h.select).not.toHaveBeenCalled();
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
+  it('keeps the GitHub exemption outside native discovery', async () => {
+    const h = await mountNormalRead({ managed: true, github: true });
+    try {
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.page.managedSource()).toBeUndefined();
+      expect(h.page.legacyTableAllowed()).toBe(true);
+      expect(h.page.managedRouteProblem()).toBeUndefined();
+      expect(h.discovery).not.toHaveBeenCalled();
+      expect(h.select).toHaveBeenCalled();
+    } finally {
+      h.fixture.destroy();
+    }
+  });
 
   const rows = (label: string): ISelectResponse => ({
     columns: ['label'],

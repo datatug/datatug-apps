@@ -15,15 +15,67 @@
   <sneat-datatug-page-content>
     @if (!ref()) {
       <p role="status">Open data access from a Space project.</p>
+    } @else if (controlledMode() && !controlledAvailable()) {
+      <p role="status">Controlled access is unavailable for this connection.</p>
+    } @else if (!signedIn() && controlledMode()) {
+      <p role="status">
+        Authorize this connection to view your access requests. Native review is
+        separate.
+      </p>
+      @if (authorizationError()) {
+        <p role="alert">{{ authorizationError() }}</p>
+      }
+      <ion-button [disabled]="authorizationBusy()" (click)="productSignIn()"
+        >Product sign-in</ion-button
+      >
+      <ion-button
+        fill="outline"
+        [disabled]="authorizationBusy()"
+        (click)="nativeReview()"
+        >Native review</ion-button
+      >
     } @else if (!signedIn()) {
       <p role="status">Sign in to request or review data access.</p>
       <ion-button routerLink="/login">Sign in</ion-button>
     } @else {
+      @if (controlledMode()) {
+        <p role="status">
+          {{
+            controlled?.mode() === 'native' ? 'Native review' : 'Product access'
+          }}
+          · {{ controlled?.currentIdentity()?.subject }}
+        </p>
+        <ion-button
+          fill="outline"
+          [disabled]="authorizationBusy() || busy()"
+          (click)="leaveControlled()"
+          >End authorization</ion-button
+        >
+        @if (controlled?.mode() === 'product') {
+          <ion-button
+            fill="outline"
+            [disabled]="authorizationBusy() || busy()"
+            (click)="nativeReview()"
+            >Native review</ion-button
+          >
+        }
+        @if (authorizationError()) {
+          <p role="alert">{{ authorizationError() }}</p>
+        }
+      }
       @if (error()) {
         <p role="alert">{{ error() }}</p>
       }
       @if (loading()) {
         <p role="status"><ion-spinner name="dots" /> Loading…</p>
+      }
+      @if (returnTableHref(); as href) {
+        <ion-item
+          ><ion-label
+            >Return to the requested table. Reading remains an explicit action
+            after fresh source and access checks.</ion-label
+          ><a slot="end" [routerLink]="href">Return to table</a></ion-item
+        >
       }
       <ion-card>
         <ion-item-divider color="light"
@@ -66,8 +118,64 @@
           </ion-card-content>
         }
       </ion-card>
+      @if (
+        controlledMode() &&
+        controlled?.mode() === 'product' &&
+        protection()?.protection.readPosture === 'exact-v1'
+      ) {
+        <ion-card>
+          <ion-item-divider color="light"
+            ><ion-label>Table preview</ion-label></ion-item-divider
+          >
+          <form [formGroup]="tableForm" (ngSubmit)="previewTable()">
+            <ion-item
+              ><ion-input label="Namespace" formControlName="namespace"
+            /></ion-item>
+            <ion-item
+              ><ion-input label="Table" formControlName="name"
+            /></ion-item>
+            <ion-card-content>
+              <p>
+                Read up to 20 rows from this configured connection. Filters and
+                query execution are unavailable in this preview.
+              </p>
+              <ion-button type="submit" [disabled]="tableBusy()">{{
+                tableBusy() ? 'Reading…' : 'Read table'
+              }}</ion-button>
+              @if (tableError()) {
+                <p role="alert">{{ tableError() }}</p>
+              }
+              @if (tableColumns().length) {
+                <table aria-label="Authorized table preview">
+                  <thead>
+                    <tr>
+                      @for (column of tableColumns(); track $index) {
+                        <th>{{ column }}</th>
+                      }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (row of tableRows(); track $index) {
+                      <tr>
+                        @for (cell of row; track $index) {
+                          <td>{{ cell }}</td>
+                        }
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              }
+            </ion-card-content>
+          </form>
+        </ion-card>
+      }
       @if (protection(); as settings) {
-        @if (!creating() && !grantId() && settings.canConfigure) {
+        @if (
+          !creating() &&
+          !grantId() &&
+          settings.canConfigure &&
+          settings.protection.readPosture !== 'exact-v1'
+        ) {
           <ion-card>
             <ion-item-divider color="light"
               ><ion-label
@@ -150,9 +258,11 @@
                     interface="popover"
                     formControlName="scope"
                   >
-                    <ion-select-option value="connection"
-                      >Entire connection</ion-select-option
-                    >
+                    @if (settings.protection.readPosture !== 'exact-v1') {
+                      <ion-select-option value="connection"
+                        >Entire connection</ion-select-option
+                      >
+                    }
                     @for (
                       scope of settings.objectScopes ?? [];
                       track scopeKey(scope)
@@ -205,7 +315,12 @@
                 }
                 <ion-button
                   type="submit"
-                  [disabled]="busy() || loading() || !settings.canRequest"
+                  [disabled]="
+                    busy() ||
+                    loading() ||
+                    !settings.canRequest ||
+                    (controlledMode() && controlled?.mode() === 'native')
+                  "
                   >{{ busy() ? 'Submitting…' : 'Submit request' }}</ion-button
                 >
                 <ion-button
@@ -288,7 +403,10 @@
                 list.</ion-card-content
               >
             }
-            @if (selected()?.canRequestAgain) {
+            @if (
+              selected()?.canRequestAgain &&
+              (!controlledMode() || controlled?.mode() === 'product')
+            ) {
               <ion-card-content
                 ><ion-button
                   fill="outline"
@@ -311,7 +429,10 @@
           <ion-card>
             <ion-item-divider color="light">
               <ion-label>Access requests</ion-label>
-              @if (settings.canRequest) {
+              @if (
+                settings.canRequest &&
+                (!controlledMode() || controlled?.mode() === 'product')
+              ) {
                 <ion-button
                   slot="end"
                   fill="clear"
