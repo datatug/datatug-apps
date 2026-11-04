@@ -226,20 +226,27 @@
 }
 
 // The feedback card is ImproveIt's: its credit and its colours (ImproveIt's own button, improveit-feedback.component.ts).
+.improveit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.improveit-mark {
+  width: 20px;
+  height: 20px;
+  margin-inline-end: 8px;
+  flex: none;
+  // The mark's own square keeps its edge on the button's same-coloured background.
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px #788d63;
+}
 .improveit-credit {
-  margin-inline-end: 12px;
-  font-size: 0.8rem;
-  color: var(--dt-text-muted);
-  text-decoration: none;
+  font-size: 0.875rem;
+  color: #3e5a1f;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   white-space: nowrap;
-
-  strong {
-    color: #3e5a1f;
-  }
-  &:hover,
-  &:focus-visible {
-    text-decoration: underline;
-  }
 }
 .improveit-button {
   --background: #d4ef83;
@@ -253,7 +260,7 @@
   --box-shadow: none;
 }
 :host-context(.ion-palette-dark) {
-  .improveit-credit strong {
+  .improveit-credit {
     color: #b4cb83;
   }
   .improveit-button {

@@ -715,12 +715,17 @@ describe('ProjectPage rendering a local-agent store project', () => {
       '[data-testid="project-feedback-credit"]',
     ) as HTMLAnchorElement;
     expect(credit.getAttribute('href')).toBe('https://improveit.now');
-    expect(credit.textContent).toContain('ImproveIt.now');
-    expect(
-      fixture.nativeElement
-        .querySelector('[data-testid="project-feedback"]')
-        .classList.contains('improveit-button'),
-    ).toBe(true);
+    expect(credit.textContent).toContain('by ImproveIt.now');
+    // Next to the button, not in the card header.
+    expect(credit.closest('ion-item-divider')).toBeNull();
+    const button: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback"]',
+    );
+    expect(button.classList.contains('improveit-button')).toBe(true);
+    expect(credit.parentElement).toBe(button.parentElement);
+    // ImproveIt's ↗ mark sits in the button, hidden from assistive technology.
+    const mark = button.querySelector('[data-testid="project-feedback-mark"]');
+    expect(mark?.getAttribute('aria-hidden')).toBe('true');
   });
 
   it('puts the GitHub banner and the sandbox offer in one row container', async () => {

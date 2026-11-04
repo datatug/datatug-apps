@@ -568,33 +568,52 @@
               Help us improve this page
             </h2></ion-label
           >
-          <a
-            slot="end"
-            class="improveit-credit"
-            href="https://improveit.now"
-            target="_blank"
-            rel="noopener"
-            data-testid="project-feedback-credit"
-            >by <strong>ImproveIt.now</strong
-            ><span class="sr-only"> (opens in a new tab)</span></a
-          >
         </ion-item-divider>
         <ion-card-content>
           <p>
             Something missing, or something in your way? Tell us what would make
             this project easier to work with.
           </p>
-          <ion-button
-            class="feedback-entry improveit-button"
-            data-testid="project-feedback"
-            type="button"
-            fill="solid"
-            aria-haspopup="dialog"
-            [attr.aria-disabled]="feedback.loading() || null"
-            [attr.aria-busy]="feedback.loading()"
-            (click)="feedback.open($event)"
-            >{{ feedback.label() }}</ion-button
-          >
+          <div class="improveit-row">
+            <ion-button
+              class="feedback-entry improveit-button"
+              data-testid="project-feedback"
+              type="button"
+              fill="solid"
+              aria-haspopup="dialog"
+              [attr.aria-disabled]="feedback.loading() || null"
+              [attr.aria-busy]="feedback.loading()"
+              (click)="feedback.open($event)"
+              ><svg
+                slot="start"
+                class="improveit-mark"
+                data-testid="project-feedback-mark"
+                viewBox="0 0 64 64"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <rect width="64" height="64" rx="18" fill="#d4ef83" />
+                <path
+                  d="M18 46 46 18M20 18h26v26"
+                  fill="none"
+                  stroke="#202c2a"
+                  stroke-width="6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                /></svg
+              >{{ feedback.label() }}</ion-button
+            >
+            <a
+              class="improveit-credit"
+              href="https://improveit.now"
+              target="_blank"
+              rel="noopener"
+              data-testid="project-feedback-credit"
+              >by ImproveIt.now<span class="sr-only">
+                (opens in a new tab)</span
+              ></a
+            >
+          </div>
         </ion-card-content>
       </ion-card>
     }
