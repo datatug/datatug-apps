@@ -10,8 +10,6 @@ export interface ProjectIntroVideo {
   readonly poster: string;
   readonly posterWidth: number;
   readonly posterHeight: number;
-  /** CSS object-position of the poster in its box; the thumb's default (`60% 62%`, the illustrated intro poster) when unset. */
-  readonly objectPosition?: string;
   readonly title: string;
   readonly play: string;
   readonly player: string;
