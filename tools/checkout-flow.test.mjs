@@ -13,8 +13,8 @@ const quote = (overrides = {}) => ({ sessionId: 'cs_test_one', clientSecret: 'cs
 test('Business quote validation accepts only the reviewed 30 percent launch amount in TEST and LIVE', () => {
   for (const mode of ['test', 'live']) {
     for (const plan of [
-      { planID: 'datatug-business-usage-monthly', list: 9900, due: 6930, interval: 'month' },
-      { planID: 'datatug-business-usage-annual', list: 99000, due: 69300, interval: 'year' },
+      { planID: 'datatug-business-usage-monthly', list: 19900, due: 13930, interval: 'month' },
+      { planID: 'datatug-business-usage-annual', list: 199000, due: 139300, interval: 'year' },
     ]) {
       const selection = { spaceID: 'datatug-business-space', planID: plan.planID, mode };
       const businessQuote = {
@@ -544,8 +544,8 @@ test('expired Business payment returns a recovery message without provisioning o
 
 test('renewal terms distinguish permanent and temporary discounts', async () => {
   const { renewalTerms } = await import('../apps/datatug-app/src/app/checkout/checkout-flow.mjs');
-  const amount = { list: 9900, due: 6930 };
-  assert.deepEqual(renewalTerms({ amount, appliedDiscount: { kind: 'launch', percentOff: 30 } }), { renewal: '€69.30', invitationMonths: undefined });
-  assert.deepEqual(renewalTerms({ amount, appliedDiscount: { kind: 'invitation', percentOff: 30, durationMonths: 3 } }), { renewal: '€99.00', invitationMonths: 3 });
-  assert.deepEqual(renewalTerms({ amount, appliedDiscount: { kind: 'invitation', percentOff: 30, durationMonths: 3 }, offer: { reserved: true, percentOff: 30 } }), { renewal: '€69.30', invitationMonths: 3 });
+  const amount = { list: 19900, due: 13930 };
+  assert.deepEqual(renewalTerms({ amount, appliedDiscount: { kind: 'launch', percentOff: 30 } }), { renewal: '€139.30', invitationMonths: undefined });
+  assert.deepEqual(renewalTerms({ amount, appliedDiscount: { kind: 'invitation', percentOff: 30, durationMonths: 3 } }), { renewal: '€199.00', invitationMonths: 3 });
+  assert.deepEqual(renewalTerms({ amount, appliedDiscount: { kind: 'invitation', percentOff: 30, durationMonths: 3 }, offer: { reserved: true, percentOff: 30 } }), { renewal: '€139.30', invitationMonths: 3 });
 });
