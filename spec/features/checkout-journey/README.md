@@ -199,9 +199,9 @@ Complete your DataTug Business subscription
 [Standard white Ionic card]
 DataTug Business
 [Monthly] [Yearly]                                       VAT included
-Regular price                                                  €99.00
-Launch discount (30%)                                          −€29.70
-Final price                                           €69.30 / month
+Regular price                                                 €199.00
+Launch discount (30%)                                          −€59.70
+Final price                                           €139.30 / month
                          Switch to yearly — 2 months free [dashed underline]
 30-day money-back guarantee [Terms]
 First-month unlimited users; base payable. Space linking after payment.
@@ -214,7 +214,7 @@ Back to pricing                         Cancel and return to DataTug
 ```text
 DataTug                                         Receipt   Finish later
 Business purchased
-Payment received: €69.30 monthly [example confirmed quote]
+Payment received: €139.30 monthly [example confirmed quote]
 Choose where to use Business
 ( ) Existing eligible space [name ▼]  [eligibility details]
 ( ) New business [business name — entered after payment]
@@ -233,10 +233,10 @@ Both checkouts must show **regular subscription price → discount amount/percen
 | --- | ---: | ---: | ---: |
 | Pro monthly | €19 / month | −€5.70 | €13.30 / month |
 | Pro yearly | €190 / year | −€57 | €133 / year |
-| Business monthly | €99 / month | −€29.70 | €69.30 / month |
-| Business yearly | €990 / year | −€297 | €693 / year |
+| Business monthly | €199 / month | −€59.70 | €139.30 / month |
+| Business yearly | €1,990 / year | −€597 | €1,393 / year |
 
-These reviewed EUR/VAT-included public values are examples for copy; use the server quote at purchase. **Monthly must promote yearly with “2 months free”** and the full annual amount. Pro: €190 regular annually rather than €228 across 12 monthly payments; Business: €990 rather than €1,188. With the same launch eligibility, annual due is €133 rather than €159.60 / €693 rather than €831.60. Explain annual billing up front; never present an annualized monthly equivalent as the amount charged today. “2 months free” applies to the base subscription, not usage or other add-ons.
+These reviewed EUR/VAT-included public values are examples for copy; use the server quote at purchase. **Monthly must promote yearly with “2 months free”** and the full annual amount. Pro: €190 regular annually rather than €228 across 12 monthly payments; Business: €1,990 rather than €2,388. With the same launch eligibility, annual due is €133 rather than €159.60 / €1,393 rather than €1,671.60. Explain annual billing up front; never present an annualized monthly equivalent as the amount charged today. “2 months free” applies to the base subscription, not usage or other add-ons.
 
 Switching period updates the single canonical selection and summary; preserve buyer, optional destination and rail. If a provider session may already exist, resolve it before replacing the quote/session. Pricing Back must restore selected period rather than silently defaulting to monthly. The marketing `yearly` value and existing Business `annual` plan suffix need one explicit mapping, not two independent period states.
 
@@ -278,8 +278,8 @@ Rough follow-up screens:
 ```text
 Account > Subscriptions
 Pro · Personal space              €13.30/month · renews DATE [Manage]
-Business · Acme                   €69.30/month · renews DATE [Manage]
-Business · Northwind              €693/year · renews DATE   [Manage]
+Business · Acme                   €139.30/month · renews DATE [Manage]
+Business · Northwind              €1,393/year · renews DATE   [Manage]
 Business · Finish setup           Payment received          [Finish setup]
 
 Business > Transfer paid access

@@ -560,8 +560,8 @@ it.each(startingSituations)(
               accountId: 'billing-a',
               amount: {
                 currency: 'eur',
-                list: 9900,
-                due: 6930,
+                list: 19900,
+                due: 13930,
                 taxIncluded: true,
               },
             },
@@ -573,8 +573,8 @@ it.each(startingSituations)(
       'buyer',
       spaces,
     );
-    expect(html.textContent).toContain('€99.00');
-    expect(html.textContent).toContain('€69.30');
+    expect(html.textContent).toContain('€199.00');
+    expect(html.textContent).toContain('€139.30');
     expect(html.textContent).toContain('2 months free');
     expect(html.querySelector('select')).toBeNull();
     const session = fetcher.mock.calls.find(([url]) =>

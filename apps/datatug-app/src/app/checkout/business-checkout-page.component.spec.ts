@@ -121,7 +121,7 @@ function businessQuote(claimed = false) {
     planID: 'datatug-business-usage-monthly',
     mode: 'test',
     accountKind: 'organisation',
-    amount: { currency: 'eur', list: 9900, due: 9900, taxIncluded: true },
+    amount: { currency: 'eur', list: 19900, due: 19900, taxIncluded: true },
     quantity: 1,
     period: { interval: 'month', count: 1 },
     appliedDiscount: { kind: 'none', percentOff: 0 },
@@ -461,7 +461,7 @@ it('supports a cold deep link, gets the authenticated quote before consent, and 
   );
   expect(root.textContent).toContain('Your Business TEST quote');
   expect(root.textContent).toContain('Shared group');
-  expect(root.textContent).toContain('€99.00');
+  expect(root.textContent).toContain('€199.00');
   expect(root.textContent).toContain(
     'subscription will be confirmed before Business access is available',
   );
@@ -640,7 +640,7 @@ it('locks Space and billing-period changes during session creation and same-quot
   state.set({
     stage: 'error',
     retrySameQuote: true,
-    quote: { list: '€99.00', due: '€99.00', interval: 'month' },
+    quote: { list: '€199.00', due: '€199.00', interval: 'month' },
   });
   fixture.detectChanges();
   expect(
