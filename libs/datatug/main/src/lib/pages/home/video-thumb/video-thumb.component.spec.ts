@@ -26,16 +26,20 @@ describe('VideoThumbComponent', () => {
   it('is a plain link plus a local poster with its size set, and no YouTube iframe before a click', () => {
     create();
     const link = root.querySelector<HTMLAnchorElement>('a.video-thumb');
-    expect(link?.getAttribute('href')).toBe('https://youtu.be/tjOzdzB_PGA');
+    expect(link?.getAttribute('href')).toBe('https://youtu.be/Dkq1uoMZa5E');
     const img = root.querySelector('img');
     expect(img?.getAttribute('src')).toBe(
-      'assets/home/intro-video-poster-1280.webp',
+      'assets/home/datatug-in-30-poster-1280.webp',
     );
     expect(img?.getAttribute('width')).toBe('1280');
-    expect(img?.getAttribute('height')).toBe('721');
+    expect(img?.getAttribute('height')).toBe('720');
+    expect(img?.style.objectPosition).toBe('50% 0%');
     expect(root.querySelector('iframe')).toBeNull();
     expect(root.innerHTML).not.toContain('youtube-nocookie');
-    expect(root.querySelector('.duration')?.textContent).toBe('1:01');
+    expect(root.querySelector('.duration')?.textContent).toBe('0:30');
+    expect(root.querySelector('.label')?.textContent).toBe(
+      'Watch DataTug in 30 seconds',
+    );
   });
 
   it('opens the youtube-nocookie player only on click, and removes it on close', () => {
@@ -50,7 +54,7 @@ describe('VideoThumbComponent', () => {
     expect(dialog.showModal).toHaveBeenCalled();
     const iframe = root.querySelector('iframe');
     expect(iframe?.getAttribute('src')).toBe(
-      'https://www.youtube-nocookie.com/embed/tjOzdzB_PGA?autoplay=1&rel=0',
+      'https://www.youtube-nocookie.com/embed/Dkq1uoMZa5E?autoplay=1&rel=0',
     );
 
     el<HTMLButtonElement>('button.close').click();
@@ -80,6 +84,8 @@ describe('VideoThumbComponent', () => {
       'assets/home/intro-video-ru-poster-1280.webp',
     );
     expect(root.querySelector('img')?.getAttribute('height')).toBe('720');
+    // no position of its own: the stylesheet's default for the illustrated poster
+    expect(root.querySelector('img')?.style.objectPosition).toBe('');
   });
 
   it('never embeds an id that is not a plain YouTube id', () => {

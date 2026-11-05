@@ -1,21 +1,25 @@
 import type { ProjectIntroVideo } from '@sneat/datatug-semantic';
 
 /**
- * The DataTug intro film (projects kept as files in Git), one YouTube id per UI language: a YouTube id, the m:ss
- * badge, the local poster and its pixel size, and the labels. One shape with the Overview films' `ProjectIntroVideo`.
+ * The Home page's DataTug film, one per UI language: a YouTube id, the m:ss badge, the local poster and its pixel
+ * size, and the labels. One shape with the Overview films' `ProjectIntroVideo`.
+ * English is "DataTug in 30 seconds" (2026-11-05, the main film). Russian keeps the 1-minute introduction until a
+ * Russian cut exists; then swap INTRO_VIDEO_RU's id, duration, poster and labels the same way.
  */
 export type IntroVideo = ProjectIntroVideo;
 
 export const INTRO_VIDEO_EN: IntroVideo = {
-  id: 'tjOzdzB_PGA',
+  id: 'Dkq1uoMZa5E',
   lang: 'en',
-  duration: '1:01',
-  poster: 'assets/home/intro-video-poster-1280.webp',
+  duration: '0:30',
+  poster: 'assets/home/datatug-in-30-poster-1280.webp',
   posterWidth: 1280,
-  posterHeight: 721,
-  title: 'Watch the 1-minute intro',
-  play: 'Play the DataTug intro video',
-  player: 'DataTug introduction',
+  posterHeight: 720,
+  // a product frame: anchored at its top, so the wide box keeps the DataTug badge whole above the rows and the card
+  objectPosition: '50% 0%',
+  title: 'Watch DataTug in 30 seconds',
+  play: 'Play the 30-second DataTug film',
+  player: 'DataTug in 30 seconds',
   close: 'Close video',
 };
 
