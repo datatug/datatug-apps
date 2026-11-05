@@ -6,6 +6,8 @@ import { defer, firstValueFrom, fromEvent, Observable, takeUntil } from 'rxjs';
 import { isSharedProjectIdentifier } from '../core/project-context';
 import { DatatugApiService } from '../services/base/datatug-api.service';
 import {
+  AccessAgent,
+  AccessAgentList,
   AccessGrantList,
   AccessGrantView,
   AccessProject,
@@ -234,6 +236,157 @@ export class DataAccessApiService {
     return value;
   }
 
+  /** The person's agents in this project (Perimeter D23). */
+  async agents(
+    project: AccessProject,
+    connectionId: string,
+    signal: AbortSignal,
+  ): Promise<AccessAgentList> {
+    const value = await this.read<AccessAgentList>(
+      'agents',
+      project,
+      connectionId,
+      signal,
+    );
+    if (
+      !Array.isArray(value?.agents) ||
+      !Number.isFinite(Date.parse(value.serverTime))
+    )
+      throw new Error('The agent list is unavailable.');
+    value.agents.forEach((agent) => this.agent(agent));
+    return value;
+  }
+
+  async registerAgent(
+    project: AccessProject,
+    name: string,
+    signal: AbortSignal,
+  ): Promise<AccessAgent> {
+    return this.agent(
+      await this.post<AccessAgent>('agents', { ...project, name }, signal),
+    );
+  }
+
+  async disableAgent(
+    project: AccessProject,
+    agent: AccessAgent,
+    signal: AbortSignal,
+  ): Promise<AccessAgent> {
+    if (!isSharedProjectIdentifier(agent.id)) throw new Error('Invalid agent.');
+    const value = this.agent(
+      await this.post<AccessAgent>(
+        `agents/${agent.id}/disable`,
+        { ...project, expectedRevision: agent.revision },
+        signal,
+      ),
+    );
+    if (value.id !== agent.id)
+      throw new Error('The change returned another agent.');
+    return value;
+  }
+
+  /** The person's inbox: their agents' requests on one connection (D25). */
+  async agentRequests(
+    project: AccessProject,
+    catalogConnectionId: string,
+    protectionId: string,
+    signal: AbortSignal,
+  ): Promise<AccessGrantList> {
+    const value = await this.read<AccessGrantList>(
+      'agent-requests',
+      project,
+      catalogConnectionId,
+      signal,
+    );
+    if (
+      !Array.isArray(value?.grants) ||
+      !Number.isFinite(Date.parse(value.serverTime))
+    )
+      throw new Error("Your agents' requests are unavailable.");
+    value.grants.forEach((view) => this.agentGrant(view, protectionId));
+    return value;
+  }
+
+  /** Hands the agent's request on to approvers; only its user, once. */
+  async forward(
+    project: AccessProject,
+    view: AccessGrantView,
+    note: string,
+    signal: AbortSignal,
+  ): Promise<AccessGrantView> {
+    if (!isSharedProjectIdentifier(view.grant.id))
+      throw new Error('Invalid access request.');
+    const expectedId = view.grant.id;
+    const expectedScope = structuredClone(view.grant.scope);
+    const value = await this.post<AccessGrantView>(
+      `grants/${view.grant.id}/forward`,
+      { ...project, expectedRevision: view.grant.revision, note },
+      signal,
+    );
+    const checked = this.agentGrant(value, expectedScope.connection);
+    if (
+      checked.grant.id !== expectedId ||
+      accessScopeKey(checked.grant.scope) !== accessScopeKey(expectedScope)
+    )
+      throw new Error('Forwarding changed this request. Refresh it.');
+    return checked;
+  }
+
+  /** A decision on the person's own agent's request, from their inbox. */
+  async decideForAgent(
+    project: AccessProject,
+    view: AccessGrantView,
+    action: 'approve' | 'refuse' | 'revoke',
+    note: string,
+    signal: AbortSignal,
+  ): Promise<AccessGrantView> {
+    if (!isSharedProjectIdentifier(view.grant.id))
+      throw new Error('Invalid access request.');
+    const expectedId = view.grant.id;
+    const expectedScope = structuredClone(view.grant.scope);
+    const value = await this.post<AccessGrantView>(
+      `grants/${view.grant.id}/${action}`,
+      { ...project, expectedRevision: view.grant.revision, note },
+      signal,
+    );
+    const checked = this.agentGrant(value, expectedScope.connection);
+    if (
+      checked.grant.id !== expectedId ||
+      accessScopeKey(checked.grant.scope) !== accessScopeKey(expectedScope)
+    )
+      throw new Error('The decision changed this request. Refresh it.');
+    return checked;
+  }
+
+  private agent(value: AccessAgent): AccessAgent {
+    if (
+      !value ||
+      !isSharedProjectIdentifier(value.id) ||
+      value.subject?.kind !== 'agent' ||
+      typeof value.name !== 'string' ||
+      !['active', 'disabled'].includes(value.state) ||
+      !Number.isSafeInteger(value.revision) ||
+      value.revision <= 0
+    )
+      throw new Error('The agent did not match this project.');
+    return value;
+  }
+
+  private agentGrant(
+    view: AccessGrantView,
+    protectionId: string,
+  ): AccessGrantView {
+    const checked = this.grant(view, protectionId);
+    if (
+      checked.grant.subject?.kind !== 'agent' ||
+      !checked.grant.agentUser ||
+      (checked.grant.lifetime !== undefined &&
+        !['deadline', 'session'].includes(checked.grant.lifetime))
+    )
+      throw new Error('The agent request is unsupported.');
+    return checked;
+  }
+
   private grant(view: AccessGrantView, protectionId: string): AccessGrantView {
     if (
       !view?.grant ||
@@ -286,7 +439,11 @@ export class DataAccessApiService {
         this.api.get<T>(
           `datatug/access/${endpoint}`,
           new HttpParams({
-            fromObject: { ...project, connectionId },
+            // The agent registry is project-scoped; its query refuses a connection.
+            fromObject:
+              endpoint === 'agents'
+                ? { spaceID: project.spaceID, projectId: project.projectId }
+                : { ...project, connectionId },
           }),
         ),
       signal,

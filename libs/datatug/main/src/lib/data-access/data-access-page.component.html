@@ -479,6 +479,18 @@
               >
             }
           </ion-card>
+          @if (
+            settings.protection.revision !== 0 && accessProject();
+            as project
+          ) {
+            <sneat-datatug-agent-access
+              [project]="project"
+              [connectionId]="connectionId()"
+              [protectionId]="settings.connection.id"
+              [reloadKey]="agentReloadKey()"
+              [canReview]="!controlledMode() || controlled?.mode() === 'native'"
+            />
+          }
         }
       }
     }

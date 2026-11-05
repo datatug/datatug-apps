@@ -52,14 +52,37 @@ export interface AccessGrant {
     readonly by: AccessSubject;
     readonly at: string;
     readonly note?: string;
+    /** The agent's user decided for their own agent. */
+    readonly forOwnAgent?: boolean;
+    /** Approved while the user could not read the scope; waits until they can. */
+    readonly dormant?: boolean;
+    readonly byAgentUser?: boolean;
   };
+  /** Set on every agent-subject grant: the person the agent asks first. */
+  readonly agentUser?: AccessSubject;
+  readonly forwarded?: {
+    readonly by: AccessSubject;
+    readonly at: string;
+    readonly note?: string;
+  };
+  /** When a dormant own-agent approval took effect. */
+  readonly effectiveAt?: string;
+  /** Absent means 'deadline'. */
+  readonly lifetime?: AccessLifetime;
+  readonly agentSessionId?: string;
 }
+export type AccessLifetime = 'deadline' | 'session' | 'once' | 'always';
 export interface AccessGrantView {
   readonly grant: AccessGrant;
   readonly effectiveState: AccessState;
   readonly canApprove: boolean;
   readonly canRevoke: boolean;
   readonly canRequestAgain: boolean;
+  /** Agent requests (Perimeter REQ:agent-asks-its-user). */
+  readonly forOwnAgent?: boolean;
+  readonly canRefuse?: boolean;
+  readonly canForward?: boolean;
+  readonly agentUserLacksAccess?: boolean;
 }
 export interface AccessProtection {
   readonly id: string;
@@ -108,4 +131,16 @@ export interface AccessResolution {
   readonly grants: readonly AccessGrant[];
   readonly serverTime: string;
   readonly validUntil: string;
+}
+export interface AccessAgent {
+  readonly id: string;
+  readonly subject: AccessSubject;
+  readonly name: string;
+  readonly state: 'active' | 'disabled';
+  readonly createdAt: string;
+  readonly revision: number;
+}
+export interface AccessAgentList {
+  readonly agents: readonly AccessAgent[];
+  readonly serverTime: string;
 }
