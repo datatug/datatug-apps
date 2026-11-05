@@ -40,13 +40,15 @@
           </ion-item>
           @if (selected()?.grant?.id === view.grant.id) {
             <ion-card-content data-testid="agent-request-detail">
-              @if (view.grant.lifetime === 'session') {
-                <p>
-                  Lasts only for the agent's current session, and no later than
-                  {{ view.grant.expiresAt | date: 'medium' }}.
-                </p>
-              } @else {
-                <p>Until {{ view.grant.expiresAt | date: 'medium' }}.</p>
+              @if (open(view)) {
+                @if (view.grant.lifetime === 'session') {
+                  <p>
+                    Lasts only for the agent's current session, and no later
+                    than {{ view.grant.expiresAt | date: 'medium' }}.
+                  </p>
+                } @else {
+                  <p>Until {{ view.grant.expiresAt | date: 'medium' }}.</p>
+                }
               }
               @if (view.grant.forwarded; as forwarded) {
                 <p>
@@ -55,8 +57,8 @@
                 </p>
               }
               @if (view.grant.decision; as decision) {
-                <p>
-                  Decided by {{ decision.by.id }} ·
+                <p data-testid="agent-request-decided-by">
+                  Decided by {{ decidedBy(view) }} ·
                   {{ decision.at | date: 'medium' }}
                 </p>
                 @if (decision.note) {
@@ -92,10 +94,12 @@
                   or decline it.
                 </p>
               }
-              <ion-note
-                >Your agent can never read more than you can, whatever you
-                approve.</ion-note
-              >
+              @if (open(view)) {
+                <ion-note
+                  >Your agent can never read more than you can, whatever you
+                  approve.</ion-note
+                >
+              }
             </ion-card-content>
             @if (
               view.canApprove ||

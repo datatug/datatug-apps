@@ -152,7 +152,7 @@ describe('AgentAccessComponent', () => {
 
   it('explains a dormant and a session-bound approval', async () => {
     const decision = {
-      by: { realm: 'r', kind: 'user' as const, id: 'sam' },
+      by: { realm: 'test-realm', kind: 'user' as const, id: 'sam' },
       at: serverTime,
       note: 'ok',
       dormant: true,
@@ -173,11 +173,41 @@ describe('AgentAccessComponent', () => {
     expect(text()).toContain("Lasts only for the agent's current session");
     expect(el('agent-request-dormant')).not.toBeNull();
     expect(text()).toContain('You forwarded it to approvers');
-    expect(text()).toContain('Decided by sam');
+    expect(el('agent-request-decided-by')?.textContent).toContain(
+      'Decided by you',
+    );
     expect(el('agent-request-revoke')?.textContent).toContain('End approval');
     get('agent-request-agentrequest1').click();
     await fixture.whenStable();
     expect(el('agent-request-detail')).toBeNull();
+  });
+
+  it('names another decider and hides lifetime and cap lines once closed', async () => {
+    create(true, [
+      agentRequestFixture(
+        {
+          effectiveState: 'refused',
+          canRevoke: false,
+          canRefuse: false,
+          canForward: false,
+        },
+        {
+          decision: {
+            by: { realm: 'test-realm', kind: 'user', id: 'olga' },
+            at: serverTime,
+          },
+        },
+      ),
+    ]);
+    await fixture.whenStable();
+    get('agent-request-agentrequest1').click();
+    await fixture.whenStable();
+    expect(el('agent-request-decided-by')?.textContent).toContain(
+      'Decided by olga',
+    );
+    const detail = get('agent-request-detail').textContent ?? '';
+    expect(detail).not.toContain('Until ');
+    expect(detail).not.toContain('can never read more');
   });
 
   it('shows when a woken approval took effect', async () => {

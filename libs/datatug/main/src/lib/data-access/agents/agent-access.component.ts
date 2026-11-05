@@ -61,6 +61,15 @@ type AgentAction = 'approve' | 'refuse' | 'revoke' | 'forward';
     IonTextarea,
   ],
   templateUrl: './agent-access.component.html',
+  // Line up with the page's own cards (PageContentComponent's card inset).
+  styles: `
+    :host {
+      display: block;
+    }
+    ion-card {
+      margin-inline: var(--datatug-card-inset, 10px);
+    }
+  `,
 })
 export class AgentAccessComponent {
   private readonly api = inject(DataAccessApiService);
@@ -119,6 +128,26 @@ export class AgentAccessComponent {
   protected agentName(view: AccessGrantView): string {
     const id = view.grant.subject.id;
     return this.agents()?.find((agent) => agent.id === id)?.name ?? id;
+  }
+
+  /** A request still waiting, or an approval still running. */
+  protected open(view: AccessGrantView): boolean {
+    return (
+      view.effectiveState === 'requested' || view.effectiveState === 'approved'
+    );
+  }
+
+  /** "you" when the agent's user decided, otherwise the decider's ID. */
+  protected decidedBy(view: AccessGrantView): string {
+    const by = view.grant.decision?.by,
+      user = view.grant.agentUser;
+    return by &&
+      user &&
+      by.realm === user.realm &&
+      by.kind === user.kind &&
+      by.id === user.id
+      ? 'you'
+      : (by?.id ?? '');
   }
 
   protected select(view: AccessGrantView): void {
@@ -220,7 +249,9 @@ export class AgentAccessComponent {
   }
 
   private run(change: (signal: AbortSignal) => Promise<void>): Promise<void> {
-    return this.pending.run(() => this.change(change));
+    const done = this.change(change);
+    this.pending.run(() => done);
+    return done;
   }
 
   private async change(
