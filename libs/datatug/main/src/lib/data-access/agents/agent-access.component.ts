@@ -10,6 +10,7 @@ import {
   PendingTasks,
   signal,
   untracked,
+  WritableSignal,
 } from '@angular/core';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import {
@@ -88,18 +89,24 @@ export class AgentAccessComponent {
    * routes need a fresh web sign-in (native review).
    */
   readonly canReview = input.required<boolean>();
+  /**
+   * True where agent access may simply not be offered (an ordinary host):
+   * a 503 there hides the cards instead of showing an error on every visit.
+   */
+  readonly hideWhenUnavailable = input(false);
 
   protected readonly agents = signal<readonly AccessAgent[] | undefined>(
     undefined,
   );
+  protected readonly agentsError = signal('');
   protected readonly requests = signal<AccessGrantList | undefined>(undefined);
+  protected readonly requestsError = signal('');
   protected readonly selectedId = signal('');
   protected readonly selected = computed(() =>
     this.requests()?.grants.find((view) => view.grant.id === this.selectedId()),
   );
   protected readonly loading = signal(false);
   protected readonly busy = signal(false);
-  protected readonly error = signal('');
   /** The host does not offer agent access; the cards stay hidden. */
   protected readonly unavailable = signal(false);
   protected readonly status = agentRequestStatus;
@@ -108,6 +115,8 @@ export class AgentAccessComponent {
   protected readonly name = new FormControl('', { nonNullable: true });
   protected readonly note = new FormControl('', { nonNullable: true });
 
+  /** Bumped on every identity, scope or Refresh change; stale work drops out. */
+  private generation = 0;
   private controller = new AbortController();
   private readonly key = computed(() =>
     JSON.stringify([
@@ -116,14 +125,25 @@ export class AgentAccessComponent {
       this.protectionId(),
       this.reloadKey(),
       this.canReview(),
+      this.hideWhenUnavailable(),
     ]),
   );
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.controller.abort());
     effect(() => {
-      const key = this.key();
-      untracked(() => void this.pending.run(() => this.load(key)));
+      this.key();
+      untracked(() => {
+        // A new identity or scope starts clean: no old rows, no stuck action.
+        this.generation++;
+        this.controller.abort();
+        this.controller = new AbortController();
+        this.agents.set(undefined);
+        this.requests.set(undefined);
+        this.selectedId.set('');
+        this.busy.set(false);
+        this.track(this.load(['agents', 'requests']));
+      });
     });
   }
 
@@ -159,42 +179,56 @@ export class AgentAccessComponent {
     this.note.setValue('');
   }
 
-  private async load(key: string): Promise<void> {
-    this.controller.abort();
-    this.controller = new AbortController();
+  /** Loads each card on its own: one failing never blanks the other. */
+  private async load(parts: readonly ('agents' | 'requests')[]): Promise<void> {
+    const generation = this.generation;
     const signal = this.controller.signal;
-    this.agents.set(undefined);
-    this.requests.set(undefined);
-    this.error.set('');
+    const current = () => !signal.aborted && generation === this.generation;
     this.unavailable.set(false);
-    if (!this.canReview()) {
-      this.loading.set(false);
-      return;
-    }
+    if (!this.canReview()) return;
     this.loading.set(true);
-    try {
-      const [agents, requests] = await Promise.all([
-        this.api.agents(this.project(), this.connectionId(), signal),
-        this.api.agentRequests(
+    const hidden = (error: unknown) => {
+      const status = (error as { status?: number } | null)?.status;
+      return status === 404 || (status === 503 && this.hideWhenUnavailable());
+    };
+    const loadAgents = async () => {
+      try {
+        const list = await this.api.agents(
+          this.project(),
+          this.connectionId(),
+          signal,
+        );
+        if (!current()) return;
+        this.agents.set(list.agents);
+        this.agentsError.set('');
+      } catch (error) {
+        if (!current()) return;
+        if (hidden(error)) this.unavailable.set(true);
+        else this.agentsError.set(agentAccessError(error));
+      }
+    };
+    const loadRequests = async () => {
+      try {
+        const list = await this.api.agentRequests(
           this.project(),
           this.connectionId(),
           this.protectionId(),
           signal,
-        ),
-      ]);
-      if (signal.aborted || key !== this.key()) return;
-      this.agents.set(agents.agents);
-      this.requests.set(requests);
-    } catch (error) {
-      if (signal.aborted || key !== this.key()) return;
-      // A host that does not offer agent access answers 404 or 503: show
-      // nothing rather than an error on every visit.
-      const status = (error as { status?: number } | null)?.status;
-      if (status === 404 || status === 503) this.unavailable.set(true);
-      else this.error.set(agentAccessError(error));
-    } finally {
-      if (!signal.aborted && key === this.key()) this.loading.set(false);
-    }
+        );
+        if (!current()) return;
+        this.requests.set(list);
+        this.requestsError.set('');
+      } catch (error) {
+        if (!current()) return;
+        if (hidden(error)) this.unavailable.set(true);
+        else this.requestsError.set(agentAccessError(error));
+      }
+    };
+    await Promise.all([
+      parts.includes('agents') ? loadAgents() : undefined,
+      parts.includes('requests') ? loadRequests() : undefined,
+    ]);
+    if (current()) this.loading.set(false);
   }
 
   protected async act(
@@ -212,10 +246,10 @@ export class AgentAccessComponent {
     if (this.busy() || !allowed) return;
     const note = this.note.getRawValue().trim();
     if (!validNote(note)) {
-      this.error.set('Use a note on one line, up to 256 UTF-8 bytes.');
+      this.requestsError.set('Use a note on one line, up to 256 UTF-8 bytes.');
       return;
     }
-    await this.run(async (signal) => {
+    await this.run(this.requestsError, ['requests'], async (signal) => {
       if (action === 'forward')
         await this.api.forward(this.project(), view, note, signal);
       else
@@ -226,6 +260,7 @@ export class AgentAccessComponent {
           note,
           signal,
         );
+      this.note.setValue('');
     });
   }
 
@@ -237,10 +272,10 @@ export class AgentAccessComponent {
       /\p{Cc}/u.test(name) ||
       new TextEncoder().encode(name).length > 64
     ) {
-      this.error.set('Name the agent on one line, up to 64 UTF-8 bytes.');
+      this.agentsError.set('Name the agent on one line, up to 64 UTF-8 bytes.');
       return;
     }
-    await this.run(async (signal) => {
+    await this.run(this.agentsError, ['agents'], async (signal) => {
       await this.api.registerAgent(this.project(), name, signal);
       this.name.setValue('');
     });
@@ -248,38 +283,42 @@ export class AgentAccessComponent {
 
   protected async disable(agent: AccessAgent): Promise<void> {
     if (this.busy() || agent.state !== 'active') return;
-    await this.run((signal) =>
+    await this.run(this.agentsError, ['agents'], (signal) =>
       this.api
         .disableAgent(this.project(), agent, signal)
         .then(() => undefined),
     );
   }
 
-  private run(change: (signal: AbortSignal) => Promise<void>): Promise<void> {
-    const done = this.change(change);
-    this.pending.run(() => done);
-    return done;
+  private track(work: Promise<void>): Promise<void> {
+    this.pending.run(() => work);
+    return work;
   }
 
-  private async change(
+  /** One change at a time; then reloads only the card it changed. */
+  private run(
+    error: WritableSignal<string>,
+    reload: readonly ('agents' | 'requests')[],
     change: (signal: AbortSignal) => Promise<void>,
   ): Promise<void> {
-    const key = this.key();
+    const generation = this.generation;
     const signal = this.controller.signal;
+    const current = () => !signal.aborted && generation === this.generation;
     this.busy.set(true);
-    this.error.set('');
-    try {
-      await change(signal);
-      if (!signal.aborted && key === this.key()) {
-        this.note.setValue('');
-        await this.load(key);
-      }
-    } catch (error) {
-      if (!signal.aborted && key === this.key())
-        this.error.set(agentAccessError(error));
-    } finally {
-      if (key === this.key()) this.busy.set(false);
-    }
+    error.set('');
+    return this.track(
+      (async () => {
+        try {
+          await change(signal);
+          if (current()) await this.load(reload);
+        } catch (failure) {
+          if (current()) error.set(agentAccessError(failure));
+        } finally {
+          // A newer generation reset busy itself; never leave it stuck.
+          if (generation === this.generation) this.busy.set(false);
+        }
+      })(),
+    );
   }
 }
 

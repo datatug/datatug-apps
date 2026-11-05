@@ -1,5 +1,6 @@
 import { ControlledProductSessionService } from './controlled/controlled-product-session.service';
 import { productIdentityMatches } from './controlled/product-authorization';
+import { accessReadQuery } from './controlled/controlled-product-session.service';
 import { HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { defer, firstValueFrom, fromEvent, Observable, takeUntil } from 'rxjs';
@@ -363,6 +364,8 @@ export class DataAccessApiService {
       !value ||
       !isSharedProjectIdentifier(value.id) ||
       value.subject?.kind !== 'agent' ||
+      value.subject.id !== value.id ||
+      !validTime(value.createdAt) ||
       typeof value.name !== 'string' ||
       !['active', 'disabled'].includes(value.state) ||
       !Number.isSafeInteger(value.revision) ||
@@ -377,11 +380,17 @@ export class DataAccessApiService {
     protectionId: string,
   ): AccessGrantView {
     const checked = this.grant(view, protectionId);
+    const grant = checked.grant;
     if (
-      checked.grant.subject?.kind !== 'agent' ||
-      !checked.grant.agentUser ||
-      (checked.grant.lifetime !== undefined &&
-        !['deadline', 'session'].includes(checked.grant.lifetime))
+      grant.subject?.kind !== 'agent' ||
+      !grant.agentUser ||
+      // The inbox holds only the signed-in person's own agents' requests.
+      checked.forOwnAgent !== true ||
+      (grant.decision && !validTime(grant.decision.at)) ||
+      (grant.forwarded && !validTime(grant.forwarded.at)) ||
+      (grant.effectiveAt !== undefined && !validTime(grant.effectiveAt)) ||
+      (grant.lifetime !== undefined &&
+        !['deadline', 'session'].includes(grant.lifetime))
     )
       throw new Error('The agent request is unsupported.');
     return checked;
@@ -439,11 +448,7 @@ export class DataAccessApiService {
         this.api.get<T>(
           `datatug/access/${endpoint}`,
           new HttpParams({
-            // The agent registry is project-scoped; its query refuses a connection.
-            fromObject:
-              endpoint === 'agents'
-                ? { spaceID: project.spaceID, projectId: project.projectId }
-                : { ...project, connectionId },
+            fromObject: accessReadQuery(endpoint, { ...project, connectionId }),
           }),
         ),
       signal,
@@ -495,4 +500,8 @@ export class DataAccessApiService {
       }).pipe(takeUntil(fromEvent(signal, 'abort'))),
     );
   }
+}
+
+function validTime(value: unknown): boolean {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
 }

@@ -14,11 +14,13 @@ export function agentRequestStatus(view: AccessGrantView): string {
     case 'refused':
       return 'Declined';
     case 'withdrawn':
-      return session ? 'Withdrawn: its session ended' : 'Withdrawn';
+      // A session's end and its user both withdraw; the grant cannot tell.
+      return 'Withdrawn';
     case 'revoked':
       return 'Approval ended';
     case 'expired':
-      return session && grant.decision ? 'Ended with its session' : 'Expired';
+      // Its session's end or its own deadline; the grant cannot tell which.
+      return session && grant.decision ? 'Ended' : 'Expired';
   }
 }
 

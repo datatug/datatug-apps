@@ -9,14 +9,14 @@
         sign-in. Choose Native review to see them.</ion-card-content
       >
     } @else {
-      @if (error()) {
+      @if (requestsError()) {
         <ion-card-content
           ><p role="alert" data-testid="agent-access-error">
-            {{ error() }}
+            {{ requestsError() }}
           </p></ion-card-content
         >
       }
-      @if (loading() && !requests()) {
+      @if (loading() && !requests() && !requestsError()) {
         <ion-card-content role="status">Loading…</ion-card-content>
       }
       @if (requests(); as result) {
@@ -25,6 +25,7 @@
             <ion-item
               button
               [detail]="false"
+              [attr.aria-expanded]="selected()?.grant?.id === view.grant.id"
               [attr.data-testid]="'agent-request-' + view.grant.id"
               (click)="select(view)"
             >
@@ -93,7 +94,7 @@
                 ) {
                   <p data-testid="agent-request-forward-hint">
                     You can't approve this yourself here. Forward it to
-                    approvers, or decline it.
+                    approvers{{ view.canRefuse ? ', or decline it' : '' }}.
                   </p>
                 }
                 @if (open(view)) {
@@ -183,13 +184,20 @@
     }
   </ion-card>
 
-  @if (canReview() && agents(); as list) {
+  @if (canReview() && (agents() || agentsError())) {
     <ion-card data-testid="agents">
       <ion-item-divider color="light">
         <ion-label>Your agents</ion-label>
       </ion-item-divider>
+      @if (agentsError()) {
+        <ion-card-content
+          ><p role="alert" data-testid="agents-error">
+            {{ agentsError() }}
+          </p></ion-card-content
+        >
+      }
       <ion-list>
-        @for (agent of list; track agent.id) {
+        @for (agent of agents() ?? []; track agent.id) {
           <ion-item [attr.data-testid]="'agent-' + agent.id">
             <ion-label class="ion-text-wrap"
               ><h2>{{ agent.name }}</h2>

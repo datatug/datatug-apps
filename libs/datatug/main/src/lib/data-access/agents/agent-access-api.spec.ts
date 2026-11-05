@@ -48,6 +48,17 @@ describe('DataAccessApiService agent access', () => {
     await expect(
       service.agents(accessProjectFixture, 'source1', signal()),
     ).rejects.toThrow('did not match');
+    for (const bad of [
+      agentFixture({ id: 'ag-2' }),
+      agentFixture({ createdAt: 'x' }),
+    ]) {
+      api.get.mockReturnValue(
+        of({ agents: [bad], serverTime: '2026-11-01T10:00:00Z' }),
+      );
+      await expect(
+        service.agents(accessProjectFixture, 'source1', signal()),
+      ).rejects.toThrow('did not match');
+    }
     await expect(
       service.agents(accessProjectFixture, 'bad id', signal()),
     ).rejects.toThrow('valid connection');
@@ -76,7 +87,14 @@ describe('DataAccessApiService agent access', () => {
       ...accessProjectFixture,
       expectedRevision: 1,
     });
-    api.post.mockReturnValue(of(agentFixture({ id: 'ag-2' })));
+    api.post.mockReturnValue(
+      of(
+        agentFixture({
+          id: 'ag-2',
+          subject: { realm: 'test-realm', kind: 'agent', id: 'ag-2' },
+        }),
+      ),
+    );
     await expect(
       service.disableAgent(accessProjectFixture, agentFixture(), signal()),
     ).rejects.toThrow('another agent');
@@ -107,7 +125,20 @@ describe('DataAccessApiService agent access', () => {
     for (const grant of [
       { subject: { realm: 'r', kind: 'user' as const, id: 'x' } },
       { agentUser: undefined },
-      { lifetime: 'always' as const },
+      { lifetime: 'once' as const },
+      {
+        decision: {
+          by: { realm: 'r', kind: 'user' as const, id: 's' },
+          at: 'not a time',
+        },
+      },
+      {
+        forwarded: {
+          by: { realm: 'r', kind: 'user' as const, id: 's' },
+          at: '',
+        },
+      },
+      { effectiveAt: 'soon' },
     ]) {
       api.get.mockReturnValue(
         of({
@@ -124,6 +155,20 @@ describe('DataAccessApiService agent access', () => {
         ),
       ).rejects.toThrow('unsupported');
     }
+    api.get.mockReturnValue(
+      of({
+        grants: [agentRequestFixture({ forOwnAgent: false })],
+        serverTime: '2026-11-01T10:00:00Z',
+      }),
+    );
+    await expect(
+      service.agentRequests(
+        accessProjectFixture,
+        'source1',
+        'protection1',
+        signal(),
+      ),
+    ).rejects.toThrow('unsupported');
     api.get.mockReturnValue(
       of({ grants: null, serverTime: '2026-11-01T10:00:00Z' }),
     );

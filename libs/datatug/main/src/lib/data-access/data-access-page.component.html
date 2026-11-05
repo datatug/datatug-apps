@@ -489,6 +489,7 @@
               [protectionId]="settings.connection.id"
               [reloadKey]="agentReloadKey()"
               [canReview]="!controlledMode() || controlled?.mode() === 'native'"
+              [hideWhenUnavailable]="!controlledMode()"
             />
           }
         }

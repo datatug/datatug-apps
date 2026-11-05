@@ -71,7 +71,7 @@ export interface AccessGrant {
   readonly lifetime?: AccessLifetime;
   readonly agentSessionId?: string;
 }
-export type AccessLifetime = 'deadline' | 'session' | 'once' | 'always';
+export type AccessLifetime = 'deadline' | 'session' | 'once';
 export interface AccessGrantView {
   readonly grant: AccessGrant;
   readonly effectiveState: AccessState;

@@ -260,7 +260,7 @@ describe('AgentAccessComponent', () => {
     get('agent-register').click();
     await fixture.whenStable();
     expect(api['registerAgent']).not.toHaveBeenCalled();
-    expect(el('agent-access-error')?.textContent).toContain('64');
+    expect(el('agents-error')?.textContent).toContain('64');
     const component = fixture.componentInstance as unknown as {
       name: { setValue(v: string): void };
     };
@@ -313,18 +313,87 @@ describe('AgentAccessComponent', () => {
     expect(el('agent-access-error')?.textContent).toContain('changed');
   });
 
-  it.each([404, 503])(
-    'hides the cards where the host does not offer agent access (%s)',
-    async (status) => {
-      create();
-      api['agents'].mockRejectedValue(
-        Object.assign(new Error('x'), { status }),
-      );
-      await fixture.whenStable();
-      expect(el('agent-requests')).toBeNull();
-      expect(el('agents')).toBeNull();
-    },
-  );
+  it('hides the cards where the host has no agent routes (404)', async () => {
+    create();
+    api['agents'].mockRejectedValue(
+      Object.assign(new Error('x'), { status: 404 }),
+    );
+    await fixture.whenStable();
+    expect(el('agent-requests')).toBeNull();
+    expect(el('agents')).toBeNull();
+  });
+
+  it('hides on 503 only where agent access may not be offered', async () => {
+    create();
+    fixture.componentRef.setInput('hideWhenUnavailable', true);
+    api['agentRequests'].mockRejectedValue(
+      Object.assign(new Error('x'), { status: 503 }),
+    );
+    await fixture.whenStable();
+    expect(el('agent-requests')).toBeNull();
+    fixture.componentRef.setInput('hideWhenUnavailable', false);
+    await fixture.whenStable();
+    expect(el('agent-access-error')?.textContent).toContain('not available');
+  });
+
+  it('loads each card on its own', async () => {
+    create();
+    api['agentRequests'].mockRejectedValue(
+      Object.assign(new Error('x'), { status: 403 }),
+    );
+    await fixture.whenStable();
+    expect(el('agent-access-error')?.textContent).toContain('cannot do this');
+    expect(el('agent-ag-1')?.textContent).toContain('Active');
+    api['agentRequests'].mockResolvedValue({
+      grants: [agentRequestFixture()],
+      serverTime,
+    });
+    api['agents'].mockRejectedValue(
+      Object.assign(new Error('x'), { status: 409 }),
+    );
+    fixture.componentRef.setInput('reloadKey', 'k2');
+    await fixture.whenStable();
+    expect(el('agents-error')?.textContent).toContain('changed');
+    expect(el('agent-request-status')?.textContent).toContain(
+      'Waiting for you',
+    );
+  });
+
+  it('never leaves actions disabled when the page refreshes mid-action', async () => {
+    create();
+    await fixture.whenStable();
+    get('agent-request-agentrequest1').click();
+    await fixture.whenStable();
+    const pending = deferred<AccessGrantView>();
+    api['forward'].mockReturnValue(pending.promise);
+    const disabled = (id: string) =>
+      (get(id) as unknown as { disabled: boolean }).disabled;
+    get('agent-request-forward').click();
+    fixture.detectChanges();
+    expect(disabled('agent-request-forward')).toBe(true);
+    // Refresh while the forward is still in flight.
+    fixture.componentRef.setInput('reloadKey', 'k2');
+    fixture.detectChanges();
+    pending.resolve(agentRequestFixture());
+    await fixture.whenStable();
+    get('agent-request-agentrequest1').click();
+    await fixture.whenStable();
+    expect(disabled('agent-request-forward')).toBe(false);
+  });
+
+  it('offers declining in the forward hint only when Decline is there', async () => {
+    create(true, [agentRequestFixture({ canRefuse: false })]);
+    await fixture.whenStable();
+    get('agent-request-agentrequest1').click();
+    await fixture.whenStable();
+    expect(get('agent-request-forward-hint').textContent).not.toContain(
+      'decline',
+    );
+    expect(el('agent-request-decline')).toBeNull();
+    expect(
+      get('agent-request-agentrequest1').getAttribute('aria-expanded'),
+    ).toBe('true');
+  });
 
   it('reloads when the identity or Refresh changes', async () => {
     create();

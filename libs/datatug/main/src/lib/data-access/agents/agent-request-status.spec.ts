@@ -37,7 +37,7 @@ describe('agentRequestStatus', () => {
         { effectiveState: 'withdrawn' },
         { lifetime: 'session' },
       ),
-      'Withdrawn: its session ended',
+      'Withdrawn',
     ],
     [agentRequestFixture({ effectiveState: 'revoked' }), 'Approval ended'],
     [agentRequestFixture({ effectiveState: 'expired' }), 'Expired'],
@@ -53,7 +53,7 @@ describe('agentRequestStatus', () => {
         { effectiveState: 'expired' },
         { lifetime: 'session', decision },
       ),
-      'Ended with its session',
+      'Ended',
     ],
   ])('describes %#', (view, text) => {
     expect(agentRequestStatus(view)).toBe(text);
