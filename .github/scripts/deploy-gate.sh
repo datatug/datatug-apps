@@ -63,7 +63,7 @@ gate_green() {
   [ -n "$conclusions" ] && [ "$(printf '%s\n' "$conclusions" | sort -u)" = "success" ]
 }
 
-# A green documentation-only CI run does not prove that earlier application code reached
+# A green documentation-only (or Incidentius-landing-only) CI run does not prove that earlier application code reached
 # production. Only a receipt uploaded after a successful deploy can anchor a
 # metadata-only gap. An unknown receipt or classifier error takes the normal
 # deployment path.
@@ -74,6 +74,10 @@ skip_if_already_deployed() {
   result="$(python3 .github/scripts/classify-metadata-change.py "$deployed" "$SHA")" || return 0
   if [ "$result" = metadata-only ]; then
     skip "Only documentation changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
+  fi
+  # The Incidentius landing is its own worker (deploy-incidentius); the app bundle reads none of its files.
+  if [ "$result" = incidentius-only ]; then
+    skip "Only the Incidentius landing (and maybe documentation) changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
   fi
 }
 
