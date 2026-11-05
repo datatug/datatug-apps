@@ -100,6 +100,8 @@ export class AgentAccessComponent {
   protected readonly loading = signal(false);
   protected readonly busy = signal(false);
   protected readonly error = signal('');
+  /** The host does not offer agent access; the cards stay hidden. */
+  protected readonly unavailable = signal(false);
   protected readonly status = agentRequestStatus;
   protected readonly lifetime = agentLifetimeLabel;
   protected readonly scopeLabel = accessScopeLabel;
@@ -164,6 +166,7 @@ export class AgentAccessComponent {
     this.agents.set(undefined);
     this.requests.set(undefined);
     this.error.set('');
+    this.unavailable.set(false);
     if (!this.canReview()) {
       this.loading.set(false);
       return;
@@ -183,8 +186,12 @@ export class AgentAccessComponent {
       this.agents.set(agents.agents);
       this.requests.set(requests);
     } catch (error) {
-      if (!signal.aborted && key === this.key())
-        this.error.set(agentAccessError(error));
+      if (signal.aborted || key !== this.key()) return;
+      // A host that does not offer agent access answers 404 or 503: show
+      // nothing rather than an error on every visit.
+      const status = (error as { status?: number } | null)?.status;
+      if (status === 404 || status === 503) this.unavailable.set(true);
+      else this.error.set(agentAccessError(error));
     } finally {
       if (!signal.aborted && key === this.key()) this.loading.set(false);
     }

@@ -307,11 +307,24 @@ describe('AgentAccessComponent', () => {
   it('reports a failed load', async () => {
     create();
     api['agentRequests'].mockRejectedValue(
-      Object.assign(new Error('x'), { status: 503 }),
+      Object.assign(new Error('x'), { status: 409 }),
     );
     await fixture.whenStable();
-    expect(el('agent-access-error')?.textContent).toContain('not available');
+    expect(el('agent-access-error')?.textContent).toContain('changed');
   });
+
+  it.each([404, 503])(
+    'hides the cards where the host does not offer agent access (%s)',
+    async (status) => {
+      create();
+      api['agents'].mockRejectedValue(
+        Object.assign(new Error('x'), { status }),
+      );
+      await fixture.whenStable();
+      expect(el('agent-requests')).toBeNull();
+      expect(el('agents')).toBeNull();
+    },
+  );
 
   it('reloads when the identity or Refresh changes', async () => {
     create();
