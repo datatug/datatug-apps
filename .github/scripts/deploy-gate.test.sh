@@ -90,6 +90,8 @@ wr="EVENT_NAME=push REF=refs/heads/main DEPLOY_GATE_RESULT=success"
 g() { reset; page 7 1 "$@"; }
 reset; check "ci success"             true  0 -- $wr
 reset; check "metadata after actual deploy" false 0 -- $wr DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
+reset; check "Incidentius landing after actual deploy" false 0 -- $wr DEPLOY_BASE=bbb CLASSIFICATION=incidentius-only
+reset; check "Incidentius landing without a deploy receipt" true 0 -- $wr DEPLOY_BASE= CLASSIFICATION=incidentius-only
 reset; check "green code CI but code not deployed" true 0 -- $wr DEPLOY_BASE=bbb "CLASSIFICATION=full: application code changed"
 reset; check "missing actual deploy receipt" true 0 -- $wr DEPLOY_BASE= CLASSIFICATION=metadata-only
 reset; check "QueryDock skips the DataTug receipt" true 0 -- $wr SKIP_DEPLOY_RECEIPT=true DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
