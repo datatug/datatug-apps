@@ -15,7 +15,7 @@ const ADDRESS = 'https://datatug.app' + PROJECT;
 describe('OpenInTerminalComponent', () => {
   const toast = { present: vi.fn(() => Promise.resolve()) };
   const createToast = vi.fn<
-    (opts: { message: string }) => Promise<typeof toast>
+    (options: { message: string }) => Promise<typeof toast>
   >(() => Promise.resolve(toast));
 
   beforeEach(() => {
