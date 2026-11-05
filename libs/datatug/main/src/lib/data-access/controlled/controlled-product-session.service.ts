@@ -1,3 +1,4 @@
+import { accessReadQuery } from '../access-read-query';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   NavigationCancel,
@@ -483,19 +484,7 @@ export class ControlledProductSessionService {
       const identity = this.nativeIdentity;
       if (!config || !identity || !this.signedIn(connection))
         throw new Error('Fresh native review is required.');
-      const alias =
-        method === 'GET' && ['protection', 'requests'].includes(endpoint)
-          ? 'decision/' + endpoint
-          : method === 'POST' &&
-              /^grants\/[A-Za-z0-9_-]{1,128}\/revoke$/.test(endpoint)
-            ? 'decision/' + endpoint
-            : method === 'POST' &&
-                (endpoint === 'protection' ||
-                  /^grants\/[A-Za-z0-9_-]{1,128}\/(?:approve|refuse)$/.test(
-                    endpoint,
-                  ))
-              ? endpoint
-              : undefined;
+      const alias = nativeAlias(method, endpoint);
       if (!alias)
         throw new Error('Return to product authorization for this operation.');
       const generation = this.revision();
@@ -505,7 +494,9 @@ export class ControlledProductSessionService {
         method,
         alias,
         body,
-        method === 'GET' ? new URLSearchParams({ ...connection }) : undefined,
+        method === 'GET'
+          ? new URLSearchParams(accessReadQuery(endpoint, connection))
+          : undefined,
         signal,
       );
       if (generation !== this.revision() || !this.signedIn(connection))
@@ -718,4 +709,34 @@ function scopeString(value: unknown): boolean {
 function assertProduct(value: unknown): void {
   if (value !== 'datatug')
     throw new Error('The controlled product identity is unsupported.');
+}
+
+/**
+ * The native review routes a fresh web sign-in may call. Decision reads, the
+ * person's agent registry, inbox and forwarding use their web review aliases;
+ * approve, refuse and protection changes are decision routes already.
+ */
+export function nativeAlias(
+  method: 'GET' | 'POST',
+  endpoint: string,
+): string | undefined {
+  if (
+    method === 'GET' &&
+    ['protection', 'requests', 'agents', 'agent-requests'].includes(endpoint)
+  )
+    return 'decision/' + endpoint;
+  if (
+    method === 'POST' &&
+    (endpoint === 'agents' ||
+      /^agents\/[A-Za-z0-9_-]{1,128}\/disable$/.test(endpoint) ||
+      /^grants\/[A-Za-z0-9_-]{1,128}\/(?:revoke|forward)$/.test(endpoint))
+  )
+    return 'decision/' + endpoint;
+  if (
+    method === 'POST' &&
+    (endpoint === 'protection' ||
+      /^grants\/[A-Za-z0-9_-]{1,128}\/(?:approve|refuse)$/.test(endpoint))
+  )
+    return endpoint;
+  return undefined;
 }

@@ -78,6 +78,7 @@ import {
   AccessScope,
 } from './data-access.models';
 import { accessScopeKey, accessScopeLabel } from './data-access-scope';
+import { AgentAccessComponent } from './agents/agent-access.component';
 
 interface CatalogChoice {
   readonly id: string;
@@ -94,6 +95,7 @@ interface CatalogChoice {
     ReactiveFormsModule,
     RouterLink,
     PageContentComponent,
+    AgentAccessComponent,
     IonBackButton,
     IonButton,
     IonButtons,
@@ -449,6 +451,17 @@ export class DataAccessPageComponent {
     ]),
   );
 
+  /** The project the agent access cards read, once signed in. */
+  protected readonly accessProject = computed<AccessProject | undefined>(() => {
+    const ref = this.ref();
+    return ref?.spaceID && this.signedIn()
+      ? { spaceID: ref.spaceID, projectId: ref.projectId }
+      : undefined;
+  });
+  /** Reloads the agent access cards with the page's identity and Refresh. */
+  protected readonly agentReloadKey = computed(() =>
+    JSON.stringify([this.identity(), this.revision()]),
+  );
   protected readonly catalog = signal<readonly CatalogChoice[]>([]);
   protected readonly protection = signal<AccessProtectionView | undefined>(
     undefined,

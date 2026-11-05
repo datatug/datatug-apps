@@ -84,3 +84,13 @@ Optional form sections ("More options", "Advanced settings") use `formDisclosure
 # Product architecture
 
 - Before adding or changing a DataTug screen, component or demo workflow, read [rule:datatug-ui-is-domain-neutral](https://github.com/datatug/backstage/blob/main/spec/rules/README.md).
+
+# Batch releases — no per-change PRs to main
+
+datatug-apps is an end-user app: every merge to main runs the full gating CI and a production deploy, so changes ship in batches ([rule:batch-changes-per-repo](https://github.com/sneat-co/backstage/blob/main/spec/rules/batch-changes-per-repo/README.md); founder 2026-11-05).
+
+- Base every change on `batch/next-release` (the accumulation branch; no ruleset), in a wb worktree: `wb worktree create <task> datatug/datatug-apps --base batch/next-release ...`.
+- Never open a PR to main for a single change. Push your branch and hand it to the release owner (named in the open batch PR, or ask the founder), with its head SHA and the checks you ran.
+- The release owner gets each lane head an independent review, merges it locally into `batch/next-release` with a merge commit, runs lint, typecheck, unit tests and a production build, and pushes.
+- The release owner opens the single `batch/next-release` → main PR when the batch is worth a full CI run and deploy, lands it with `wb pr land` after a fresh review of its exact head and the founder's deploy go-ahead, then recreates `batch/next-release` from the new main.
+- Exceptions (hotfix for broken production, security fix, a forced deploy order, a founder "ship now") are the rule's own list; say which one applies in the PR.
