@@ -14,7 +14,9 @@ const ADDRESS = 'https://datatug.app' + PROJECT;
 
 describe('OpenInTerminalComponent', () => {
   const toast = { present: vi.fn(() => Promise.resolve()) };
-  const createToast = vi.fn((_: { message: string }) => Promise.resolve(toast));
+  const createToast = vi.fn<
+    (options: { message: string }) => Promise<typeof toast>
+  >(() => Promise.resolve(toast));
 
   beforeEach(() => {
     localStorage.removeItem(TERMINAL_SHELL_STORAGE_KEY);
