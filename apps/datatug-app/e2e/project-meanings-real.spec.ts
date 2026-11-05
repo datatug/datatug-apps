@@ -459,6 +459,9 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
     await customerRow()
       .getByRole('heading', { name: 'Customer', level: 3, exact: true })
       .click();
+    // Wait for the entity page before reloading, as after the same click above: reloading at once can reload the
+    // list (runs 42004678558 and 42007344747), and the entity page's empty-state text is then never rendered.
+    await expect(page).toHaveURL(/meanings\/entity\?.*concept=customer/);
     await page.reload();
     await expect(
       active().getByText('No active fields.', { exact: true }),
@@ -606,6 +609,9 @@ test('durable meanings authoring, item archive/restore and retained-reference pr
     await customerRow()
       .getByRole('heading', { name: 'Customer', level: 3, exact: true })
       .click();
+    // Wait for the entity page before reloading, as after the same click above: reloading at once can reload the
+    // list (runs 42004678558 and 42007344747), and the entity page's empty-state text is then never rendered.
+    await expect(page).toHaveURL(/meanings\/entity\?.*concept=customer/);
     await page.reload();
     await expect(
       active().getByText('No active fields.', { exact: true }),
