@@ -205,6 +205,14 @@ jobs:
         run: |
           curl -fsSL https://specscore.md/install/get-cli | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Some features `**Implements:**` a capability in datatug/datatug (public). specscore resolves those through the
+      # `projects` paths in specscore.yaml, the first being `../datatug`; without that sibling, v0.53.1 fails every
+      # docs-only or Incidentius-only run with "repository github.com/datatug/datatug is unavailable".
+      - name: Fetch the datatug/datatug spec tree that Implements references resolve against
+        if: steps.classify.outputs.mode == 'metadata-only' && steps.classify.outputs.reused != 'true'
+        run: |
+          git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/datatug/datatug "$GITHUB_WORKSPACE/../datatug"
+          git -C "$GITHUB_WORKSPACE/../datatug" sparse-checkout set spec
       - name: Validate SpecScore tree
         if: steps.classify.outputs.mode == 'metadata-only' && steps.classify.outputs.reused != 'true'
         run: specscore spec lint
