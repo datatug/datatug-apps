@@ -139,9 +139,12 @@ export class AgentAccessComponent {
         this.controller.abort();
         this.controller = new AbortController();
         this.agents.set(undefined);
+        this.agentsError.set('');
         this.requests.set(undefined);
+        this.requestsError.set('');
         this.selectedId.set('');
         this.busy.set(false);
+        this.unavailable.set(false);
         this.track(this.load(['agents', 'requests']));
       });
     });
@@ -184,7 +187,6 @@ export class AgentAccessComponent {
     const generation = this.generation;
     const signal = this.controller.signal;
     const current = () => !signal.aborted && generation === this.generation;
-    this.unavailable.set(false);
     if (!this.canReview()) return;
     this.loading.set(true);
     const hidden = (error: unknown) => {

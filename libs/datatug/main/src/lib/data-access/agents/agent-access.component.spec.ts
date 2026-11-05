@@ -354,6 +354,12 @@ describe('AgentAccessComponent', () => {
     fixture.componentRef.setInput('reloadKey', 'k2');
     await fixture.whenStable();
     expect(el('agents-error')?.textContent).toContain('changed');
+    expect(get('agents').textContent).not.toContain('You have no agents');
+    // A new identity starts without the previous card errors.
+    api['agents'].mockResolvedValue({ agents: [agentFixture()], serverTime });
+    fixture.componentRef.setInput('reloadKey', 'k3');
+    await fixture.whenStable();
+    expect(el('agents-error')).toBeNull();
     expect(el('agent-request-status')?.textContent).toContain(
       'Waiting for you',
     );

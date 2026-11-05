@@ -1,6 +1,6 @@
 import { ControlledProductSessionService } from './controlled/controlled-product-session.service';
 import { productIdentityMatches } from './controlled/product-authorization';
-import { accessReadQuery } from './controlled/controlled-product-session.service';
+import { accessReadQuery } from './access-read-query';
 import { HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { defer, firstValueFrom, fromEvent, Observable, takeUntil } from 'rxjs';

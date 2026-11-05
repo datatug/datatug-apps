@@ -219,12 +219,14 @@
             }
           </ion-item>
         } @empty {
-          <ion-item
-            ><ion-label
-              >You have no agents in this project. Add one to give an AI agent
-              its own account that asks you for access.</ion-label
-            ></ion-item
-          >
+          @if (agents()) {
+            <ion-item
+              ><ion-label
+                >You have no agents in this project. Add one to give an AI agent
+                its own account that asks you for access.</ion-label
+              ></ion-item
+            >
+          }
         }
         <ion-item
           ><ion-input
