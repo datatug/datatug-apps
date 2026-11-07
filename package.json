@@ -120,8 +120,8 @@
     "@sneat/space-components": "0.27.50"
   },
   "devDependencies": {
-    "@analogjs/vite-plugin-angular": "2.9.2",
-    "@analogjs/vitest-angular": "2.9.2",
+    "@analogjs/vite-plugin-angular": "2.9.6",
+    "@analogjs/vitest-angular": "2.9.6",
     "@angular-devkit/core": "22.2.5",
     "@angular-devkit/schematics": "22.2.5",
     "@angular-eslint/eslint-plugin": "22.6.0",
