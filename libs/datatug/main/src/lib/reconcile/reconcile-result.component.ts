@@ -88,13 +88,23 @@ interface InstanceView {
   readonly label: string;
   readonly counts: string;
   readonly unavailable?: string;
+  readonly drift: string;
   readonly limited: boolean;
   readonly limitedTitle: string;
   readonly receipt?: CompareSideReceipt;
 }
 
-function recordSummary(record: RecordDiscrepancy): string {
+function recordSummary(
+  record: RecordDiscrepancy,
+  mode: ReconcileResult['mode'],
+): string {
   const parts: string[] = [];
+  if (record.presenceNoConsensus) {
+    parts.push(
+      `held by ${(record.extra ?? []).join(', ')}, missing in ${(record.missing ?? []).join(', ')} — as many hold it as lack it`,
+    );
+    record = { ...record, missing: [], extra: [] };
+  }
   for (const field of record.fields ?? [])
     parts.push(
       field.noConsensus
@@ -107,7 +117,7 @@ function recordSummary(record: RecordDiscrepancy): string {
     );
   if (record.extra?.length)
     parts.push(
-      `extra in ${record.extra.join(', ')}${record.extraExpected ? ' (allowed)' : ''}`,
+      `${mode === 'baseline' ? 'extra' : 'present only'} in ${record.extra.join(', ')}${record.extraExpected ? ' (allowed)' : ''}`,
     );
   if (record.inconclusive?.length)
     parts.push(`could not be judged in ${record.inconclusive.join(', ')}`);
@@ -154,6 +164,7 @@ export class ReconcileResultComponent {
   protected readonly explanation = computed(() =>
     statusExplanation(this.result().status),
   );
+  protected readonly mode = computed(() => this.result().mode);
   protected readonly groupsOnly = computed(
     () => this.result().disclosure === 'groups-only',
   );
@@ -170,7 +181,9 @@ export class ReconcileResultComponent {
     return (
       result.status === 'inconclusive' ||
       result.status === 'partial' ||
-      result.instances.some((instance) => !!instance.unavailable)
+      result.instances.some(
+        (instance) => !!instance.unavailable || !!instance.driftColumns?.length,
+      )
     );
   });
 
@@ -198,16 +211,21 @@ export class ReconcileResultComponent {
       ].filter(Boolean);
       return {
         instance,
-        ...(incomplete && instance.status === 'consistent'
-          ? { tone: 'medium', label: 'Consistent with the others read' }
-          : {
-              tone: statusTone(instance.status),
-              label: statusLabel(instance.status),
-            }),
+        ...(instance.driftColumns?.length && instance.status === 'consistent'
+          ? { tone: statusTone('partial'), label: statusLabel('partial') }
+          : incomplete && instance.status === 'consistent'
+            ? { tone: 'medium', label: 'Consistent with the others read' }
+            : {
+                tone: statusTone(instance.status),
+                label: statusLabel(instance.status),
+              }),
         counts,
         ...(instance.unavailable
           ? { unavailable: unavailableText(instance.unavailable) }
           : {}),
+        drift: instance.driftColumns?.length
+          ? `Not fully compared: ${instance.driftColumns.join(', ')} (schema differs)`
+          : '',
         limited: policyLimited(instance),
         limitedTitle: limitedParts.join('; '),
         receipt: receipts[instance.instance.id],
@@ -233,9 +251,9 @@ export class ReconcileResultComponent {
       records: readonly RecordDiscrepancy[],
     ): readonly RecordView[] =>
       records.map((record, index) => ({
-        id: `${kind}:${index}:${JSON.stringify(record.key)}`,
-        key: formatKey(record.key),
-        summary: recordSummary(record),
+        id: `${kind}:${index}:${record.ordinal}`,
+        key: formatKey(record.key, record.ordinal),
+        summary: recordSummary(record, result.mode),
         record,
         fields: (record.fields ?? []).map((field) => ({
           field,

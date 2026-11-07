@@ -103,12 +103,6 @@
     },
     "unexpected": [
       {
-        "key": [
-          {
-            "type": "string",
-            "value": "IE"
-          }
-        ],
         "present": [
           "factory-a-prod",
           "factory-b-prod",
@@ -136,7 +130,8 @@
             ],
             "deviating": ["factory-e-prod"]
           }
-        ]
+        ],
+        "ordinal": 1
       }
     ],
     "expected": [],

@@ -89,7 +89,11 @@ export function formatTypedValue(
   }
 }
 
-export function formatKey(key: readonly ReconcileTypedValue[]): string {
+export function formatKey(
+  key: readonly ReconcileTypedValue[] | undefined,
+  ordinal?: number,
+): string {
+  if (!key?.length) return ordinal ? `Record #${ordinal}` : 'Record';
   return key
     .map((part) =>
       part.type === 'string' ? part.value : formatTypedValue(part),

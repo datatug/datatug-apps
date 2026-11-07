@@ -144,7 +144,8 @@
             ],
             "deviating": ["factory-e-prod"]
           }
-        ]
+        ],
+        "ordinal": 1
       }
     ],
     "expected": [],

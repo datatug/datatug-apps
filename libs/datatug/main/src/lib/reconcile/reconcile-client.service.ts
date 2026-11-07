@@ -25,7 +25,7 @@ const list = <T>(value: readonly T[] | null | undefined): readonly T[] =>
 function normalizeRecord(record: RecordDiscrepancy): RecordDiscrepancy {
   return {
     ...record,
-    key: list(record.key),
+    ...(record.key ? { key: list(record.key) } : {}),
     present: list(record.present),
     fields: list(record.fields).map((field) => ({
       ...field,

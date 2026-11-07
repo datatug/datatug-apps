@@ -38,7 +38,8 @@
         "extra": 0,
         "conflicts": 0,
         "expected": 1,
-        "inconclusive": 0
+        "inconclusive": 0,
+        "driftColumns": ["currency"]
       },
       {
         "instance": {
@@ -72,7 +73,8 @@
         "extra": 0,
         "conflicts": 1,
         "expected": 0,
-        "inconclusive": 0
+        "inconclusive": 0,
+        "driftColumns": ["population"]
       }
     ],
     "columns": [
@@ -150,7 +152,8 @@
             ],
             "deviating": ["factory-d-prod"]
           }
-        ]
+        ],
+        "ordinal": 2
       },
       {
         "key": [
@@ -160,7 +163,8 @@
           }
         ],
         "present": ["factory-c-prod"],
-        "extra": ["factory-c-prod"]
+        "extra": ["factory-c-prod"],
+        "ordinal": 3
       }
     ],
     "expected": [
@@ -173,7 +177,8 @@
         ],
         "present": ["central-prod", "factory-c-prod", "factory-d-prod"],
         "missing": ["factory-b-prod"],
-        "missingExpected": true
+        "missingExpected": true,
+        "ordinal": 1
       }
     ],
     "inconclusive": [],

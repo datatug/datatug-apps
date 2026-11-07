@@ -106,6 +106,11 @@
               }
             </p>
           }
+          @if (view.drift) {
+            <p class="unavailable" data-testid="reconcile-drift">
+              {{ view.drift }}
+            </p>
+          }
           @if (view.limited) {
             <p class="muted">{{ view.limitedTitle }}</p>
           }
@@ -211,7 +216,14 @@
             data-testid="reconcile-record-detail"
           >
             <div class="detail">
-              @if (view.record.missing?.length) {
+              @if (view.record.presenceNoConsensus) {
+                <p data-testid="reconcile-presence-tie">
+                  As many databases hold this record ({{
+                    view.record.extra?.join(', ')
+                  }}) as lack it ({{ view.record.missing?.join(', ') }});
+                  neither side is presumed right.
+                </p>
+              } @else if (view.record.missing?.length) {
                 <p>
                   Missing in {{ view.record.missing?.join(', ') }} —
                   {{
@@ -221,9 +233,12 @@
                   }}
                 </p>
               }
-              @if (view.record.extra?.length) {
+              @if (
+                !view.record.presenceNoConsensus && view.record.extra?.length
+              ) {
                 <p>
-                  Extra in {{ view.record.extra?.join(', ') }} —
+                  {{ mode() === 'baseline' ? 'Extra in' : 'Present only in' }}
+                  {{ view.record.extra?.join(', ') }} —
                   {{
                     view.record.extraExpected
                       ? 'allowed by the rule'

@@ -126,7 +126,8 @@
             ],
             "deviating": ["factory-c-prod"]
           }
-        ]
+        ],
+        "ordinal": 2
       }
     ],
     "expected": [
@@ -170,7 +171,8 @@
             ],
             "deviating": ["factory-b-prod"]
           }
-        ]
+        ],
+        "ordinal": 1
       }
     ],
     "inconclusive": [],

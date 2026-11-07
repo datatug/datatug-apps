@@ -5,6 +5,7 @@ import {
   RECONCILE_FIXTURES,
   type ReconcileFixtureName,
 } from './reconcile-fixtures';
+import type { ReconcileResult } from './reconcile.models';
 import { ReconcileResultComponent } from './reconcile-result.component';
 
 async function render(
@@ -84,7 +85,7 @@ describe('ReconcileResultComponent', () => {
 
   it('withholds values under groups-only disclosure', async () => {
     const { fixture, el } = await render('groups-only');
-    el.querySelector<HTMLElement>('[data-record=IE]')?.click();
+    el.querySelector<HTMLElement>('[data-record="Record #1"]')?.click();
     fixture.detectChanges();
     await fixture.whenStable();
     const values = [...el.querySelectorAll('.value')].map(text);
@@ -187,5 +188,68 @@ describe('ReconcileResultComponent', () => {
       'None found among the databases that were read.',
     );
     expect(text(el)).toContain('Consistent with the others read');
+  });
+
+  it('names a keyless groups-only record by its ordinal', async () => {
+    const { el } = await render('groups-only');
+    expect(text(el)).toMatch(/Record #1/);
+  });
+
+  it('shows a drifting instance as partial, never green', async () => {
+    const { el } = await render('schema-drift');
+    const row = el.querySelector('[data-instance=factory-b-prod]');
+    expect(text(row)).toContain(
+      'Not fully compared: currency (schema differs)',
+    );
+    expect(row?.querySelector('ion-chip')?.getAttribute('data-tone')).toBe(
+      'warning',
+    );
+  });
+
+  async function renderModified(
+    name: ReconcileFixtureName,
+    change: (r: ReconcileResult) => ReconcileResult,
+  ) {
+    await TestBed.configureTestingModule({
+      imports: [ReconcileResultComponent],
+      providers: [provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ReconcileResultComponent);
+    const base = normalizeReconcileResponse(RECONCILE_FIXTURES[name]).result;
+    fixture.componentRef.setInput('result', change(base));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    return fixture;
+  }
+
+  it('words consensus presence ties and minority holders without baseline wording', async () => {
+    const fixture = await renderModified('five-factories', (r) => ({
+      ...r,
+      unexpected: [
+        {
+          ordinal: 1,
+          key: [{ type: 'string', value: 'XK' }],
+          present: ['a', 'b'],
+          missing: ['c', 'd'],
+          extra: ['a', 'b'],
+          presenceNoConsensus: true,
+        },
+        {
+          ordinal: 2,
+          key: [{ type: 'string', value: 'ZZ' }],
+          present: ['e'],
+          extra: ['e'],
+        },
+      ],
+    }));
+    const el = fixture.nativeElement as HTMLElement;
+    for (const row of el.querySelectorAll<HTMLElement>('[data-record]'))
+      row.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const html = text(el);
+    expect(html).toContain('neither side is presumed right');
+    expect(html).toContain('present only in e');
+    expect(html).not.toMatch(/extra in/i);
   });
 });

@@ -87,6 +87,8 @@ export interface InstanceResult {
   readonly rowCount: number;
   readonly rowsFiltered?: boolean;
   readonly hiddenColumns?: readonly string[];
+  /** Columns this instance could not be fully compared on (schema drift). */
+  readonly driftColumns?: readonly string[];
   readonly missing: number;
   readonly extra: number;
   readonly conflicts: number;
@@ -134,12 +136,17 @@ export interface FieldDifference {
 }
 
 export interface RecordDiscrepancy {
-  readonly key: readonly ReconcileTypedValue[];
+  /** 1-based position in key order; identifies the record when the key is omitted. */
+  readonly ordinal: number;
+  /** Omitted under groups-only disclosure. */
+  readonly key?: readonly ReconcileTypedValue[];
   readonly present: readonly string[];
   readonly missing?: readonly string[];
   readonly missingExpected?: boolean;
   readonly extra?: readonly string[];
   readonly extraExpected?: boolean;
+  /** Consensus mode: as many instances hold the record as lack it. */
+  readonly presenceNoConsensus?: boolean;
   readonly inconclusive?: readonly string[];
   readonly fields?: readonly FieldDifference[];
 }
