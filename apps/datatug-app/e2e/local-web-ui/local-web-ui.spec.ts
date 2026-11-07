@@ -326,6 +326,10 @@ test.describe.serial('datatug serve --web-ui', () => {
     });
     // Perimeter row filter: only Canadian customers come back.
     await expect(page.getByText('Brazil')).toHaveCount(0);
+    // The distributed build runs AG Grid Community only and points to DataTug.app for the full grid.
+    await expect(
+      page.getByTestId('results-grid-enhanced-hint').first(),
+    ).toContainText('DataTug.app');
     quiet(w);
   });
 

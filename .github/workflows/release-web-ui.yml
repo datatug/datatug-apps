@@ -46,9 +46,10 @@ jobs:
       - name: Unit tests (app)
         run: pnpm nx run datatug-app:test --coverage.enabled=false
 
-      - name: Build (production)
-        # The AG Grid licence key is deliberately NOT passed: the archive is public.
-        run: pnpm nx run datatug-app:build:production
+      - name: Build (distribution)
+        # The distribution build bundles AG Grid Community only (no Enterprise code), and no licence key is passed:
+        # the archive is public. The local UI points to DataTug.app for the full grid.
+        run: pnpm nx run datatug-app:build:distribution
 
       - name: Package
         run: node tools/package-web-ui/package-web-ui.mjs --version "$VERSION" --out dist/web-ui-release

@@ -132,6 +132,12 @@ try {
       `${licences} is missing: the archive must carry the third-party licence notices`,
     );
   }
+  if (
+    /ag-grid-enterprise|ag-charts-enterprise/.test(licenceData.toString('utf8'))
+  )
+    fail(
+      'the build bundles AG Grid / AG Charts Enterprise (see 3rdpartylicenses.txt): build datatug-app:build:distribution',
+    );
   writeFileSync(join(staging, 'browser/3rdpartylicenses.txt'), licenceData);
   manifestFiles.push({
     path: 'browser/3rdpartylicenses.txt',

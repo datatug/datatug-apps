@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isServingAgentStoreId } from './serving-agent';
+import { isLocalWebUi, isServingAgentStoreId } from './serving-agent';
 
 const tag = (content: string | null) => ({
   querySelector: () => ({ getAttribute: () => content }) as unknown as Element,
@@ -41,5 +41,15 @@ describe('isServingAgentStoreId', () => {
   it('is false without a document or location', () => {
     expect(isServingAgentStoreId('x', undefined, loc)).toBe(false);
     expect(isServingAgentStoreId('x', withTag, undefined)).toBe(false);
+  });
+});
+
+describe('isLocalWebUi', () => {
+  it('is true only for a valid local-mode runtime tag', () => {
+    expect(isLocalWebUi(withTag)).toBe(true);
+    expect(isLocalWebUi(withoutTag)).toBe(false);
+    expect(isLocalWebUi(tag('{"mode":"cloud"}'))).toBe(false);
+    expect(isLocalWebUi(tag('{'))).toBe(false);
+    expect(isLocalWebUi(undefined)).toBe(false);
   });
 });

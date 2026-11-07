@@ -199,6 +199,44 @@
             "hidden": true
           }
         },
+        "distribution": {
+          "statsJson": true,
+          "budgets": [
+            {
+              "type": "initial",
+              "maximumWarning": "2.5mb",
+              "maximumError": "3mb"
+            },
+            {
+              "type": "anyComponentStyle",
+              "maximumWarning": "4kb",
+              "maximumError": "6.5kb"
+            }
+          ],
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.prod.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/ag-grid/src/lib/ag-grid-enterprise-loader.ts",
+              "with": "libs/datatug/ag-grid/src/lib/ag-grid-enterprise-loader.distribution.ts"
+            }
+          ],
+          "outputHashing": "all",
+          "sourceMap": {
+            "scripts": true,
+            "hidden": true
+          }
+        },
         "e2e-optimized": {
           "statsJson": true,
           "optimization": {
