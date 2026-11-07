@@ -59,6 +59,8 @@ function signingKey() {
   let pem = process.env.DATATUG_WEB_UI_SIGNING_KEY;
   const file = process.env.DATATUG_WEB_UI_SIGNING_KEY_FILE;
   if (!pem && file) pem = readFileSync(file, 'utf8');
+  // Child processes (git, tar) must not inherit the key.
+  delete process.env.DATATUG_WEB_UI_SIGNING_KEY;
   if (!pem) {
     if (requireSignature)
       fail('--require-signature: set DATATUG_WEB_UI_SIGNING_KEY (or _FILE)');
