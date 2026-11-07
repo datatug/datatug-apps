@@ -51,8 +51,11 @@ jobs:
         # the archive is public. The local UI points to DataTug.app for the full grid.
         run: pnpm nx run datatug-app:build:distribution
 
-      - name: Package
-        run: node tools/package-web-ui/package-web-ui.mjs --version "$VERSION" --out dist/web-ui-release
+      - name: Package (signed)
+        # The Ed25519 release key reaches this step only; datatug-cli trusts its public key (pkg/webui/signing.go).
+        env:
+          DATATUG_WEB_UI_SIGNING_KEY: ${{ secrets.DATATUG_WEB_UI_SIGNING_KEY }}
+        run: node tools/package-web-ui/package-web-ui.mjs --version "$VERSION" --out dist/web-ui-release --require-signature
 
       - uses: actions/setup-go@v6
         with:
@@ -63,7 +66,8 @@ jobs:
           git clone --depth 1 --branch "$CLI_REF" https://github.com/datatug/datatug-cli.git /tmp/datatug-cli
           (cd /tmp/datatug-cli && go build -o /tmp/datatug .)
           export DATATUG_WEB_UI_DIR=$(mktemp -d)
-          # Network-isolated: the install must not need the network.
+          # Network-isolated: the install must not need the network. No --allow-unsigned: the CLI must accept the
+          # signature.
           sudo unshare --net -- sudo -u "$USER" env DATATUG_WEB_UI_DIR="$DATATUG_WEB_UI_DIR" \
             /tmp/datatug web-ui install "dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
           /tmp/datatug web-ui list
@@ -74,7 +78,7 @@ jobs:
         run: |
           pnpm exec playwright install --with-deps chromium
           sudo unshare --net -- sh -c 'set -eu; ip link set lo up; exec sudo -u "$0" env PATH="$1" HOME="$2" \
-            DATATUG_BIN=/tmp/datatug DATATUG_WEB_UI_ARCHIVE="$3" \
+            DATATUG_BIN=/tmp/datatug DATATUG_WEB_UI_ARCHIVE="$3" DATATUG_WEB_UI_EXPECT_SIGNED=1 \
             pnpm exec playwright test -c apps/datatug-app/playwright.local-web-ui.config.ts' \
             "$(id -un)" "$PATH" "$HOME" "$PWD/dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
 
@@ -91,7 +95,8 @@ jobs:
             --notes "Compiled DataTug web UI $VERSION (built from datatug-apps $GITHUB_SHA). Install: \`datatug web-ui install datatug-web-ui-$VERSION.tar.gz\`. Requires local API $(jq -r .requires.localApi dist/web-ui-release/manifest.json)." \
             "dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz" \
             "dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz.sha256" \
-            dist/web-ui-release/manifest.json
+            dist/web-ui-release/manifest.json \
+            dist/web-ui-release/manifest.json.sig
 
       - name: Verify the published release
         env:

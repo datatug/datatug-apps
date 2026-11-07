@@ -176,7 +176,18 @@ const base = (): string =>
 test.describe.serial('datatug serve --web-ui', () => {
   test.beforeAll(async () => {
     home = mkdtempSync(join(tmpdir(), 'datatug-local-web-ui-'));
-    const installed = cli(['web-ui', 'install', archive as string]);
+    // A release archive is signed and installs as is (the release workflow sets DATATUG_WEB_UI_EXPECT_SIGNED); a local
+    // build is unsigned and needs --allow-unsigned.
+    const expectSigned = process.env['DATATUG_WEB_UI_EXPECT_SIGNED'] === '1';
+    const installed = cli([
+      'web-ui',
+      'install',
+      ...(expectSigned ? [] : ['--allow-unsigned']),
+      archive as string,
+    ]);
+    expect(installed).toContain(
+      expectSigned ? 'signed by: DataTug release key' : 'signed by: NOT signed',
+    );
     expect(installed).toContain('installed');
     expect(installed).toContain('compatible with this CLI');
     cli(['demo', 'install']);

@@ -4,10 +4,21 @@
 // REQ:packaging). The archive is public: it must never carry source, source maps, secrets or hosting config.
 //
 //   node tools/package-web-ui/package-web-ui.mjs --version 0.1.0 \
-//     [--input dist/apps/datatug-app/browser] [--out dist/web-ui-release]
+//     [--input dist/apps/datatug-app/browser] [--out dist/web-ui-release] [--require-signature]
 //
 // Output: <out>/datatug-web-ui-<version>.tar.gz, its .sha256 (sha256sum format) and manifest.json.
-import { createHash } from 'node:crypto';
+//
+// Signing (REQ:trust-model): when DATATUG_WEB_UI_SIGNING_KEY holds the Ed25519 release key (PKCS#8 PEM, made by
+// generate-signing-key.mjs), or DATATUG_WEB_UI_SIGNING_KEY_FILE names a file holding it, manifest.json.sig is written
+// into the archive and beside it: `datatug-web-ui-signature/1 ed25519 <key id> <base64 signature over manifest.json>`.
+// --require-signature fails when no key is given (the release workflow); without a key the archive is unsigned and
+// `datatug web-ui install` accepts it only with --allow-unsigned.
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  sign,
+} from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -36,12 +47,41 @@ function fail(message) {
 }
 
 const version = arg('version');
+const requireSignature = process.argv.includes('--require-signature');
 const input = arg('input', join(repoRoot, 'dist/apps/datatug-app/browser'));
 const out = arg('out', join(repoRoot, 'dist/web-ui-release'));
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 if (!version || !SEMVER.test(version))
   fail('--version <semver> is required (e.g. 0.1.0)');
+
+function signingKey() {
+  let pem = process.env.DATATUG_WEB_UI_SIGNING_KEY;
+  const file = process.env.DATATUG_WEB_UI_SIGNING_KEY_FILE;
+  if (!pem && file) pem = readFileSync(file, 'utf8');
+  if (!pem) {
+    if (requireSignature)
+      fail('--require-signature: set DATATUG_WEB_UI_SIGNING_KEY (or _FILE)');
+    return undefined;
+  }
+  let key;
+  try {
+    key = createPrivateKey(pem);
+  } catch {
+    fail('the signing key is not a PEM private key');
+  }
+  if (key.asymmetricKeyType !== 'ed25519')
+    fail('the signing key is not an Ed25519 key');
+  // The raw 32-byte public key is the last 32 bytes of its SPKI DER encoding; its id is what the CLI looks up.
+  const raw = createPublicKey(key)
+    .export({ format: 'der', type: 'spki' })
+    .subarray(-32);
+  return {
+    key,
+    id: createHash('sha256').update(raw).digest('hex').slice(0, 16),
+  };
+}
+const signer = signingKey();
 
 const requires = JSON.parse(
   readFileSync(
@@ -181,6 +221,14 @@ try {
   };
   const manifestJson = JSON.stringify(manifest, null, 2) + '\n';
   writeFileSync(join(staging, 'manifest.json'), manifestJson);
+  const entries = ['manifest.json'];
+  let signature = '';
+  if (signer) {
+    const sig = sign(null, Buffer.from(manifestJson, 'utf8'), signer.key);
+    signature = `datatug-web-ui-signature/1 ed25519 ${signer.id} ${sig.toString('base64')}\n`;
+    writeFileSync(join(staging, 'manifest.json.sig'), signature);
+    entries.push('manifest.json.sig');
+  }
 
   mkdirSync(out, { recursive: true });
   const name = `datatug-web-ui-${version}.tar.gz`;
@@ -191,7 +239,7 @@ try {
     : ['--owner=0', '--group=0', '--numeric-owner', '--sort=name'];
   execFileSync(
     'tar',
-    [...tarArgs, '-czf', archive, '-C', staging, 'manifest.json', 'browser'],
+    [...tarArgs, '-czf', archive, '-C', staging, ...entries, 'browser'],
     {
       env: { ...process.env, COPYFILE_DISABLE: '1' },
     },
@@ -201,8 +249,10 @@ try {
     .digest('hex');
   writeFileSync(`${archive}.sha256`, `${digest}  ${name}\n`);
   writeFileSync(join(out, 'manifest.json'), manifestJson);
+  rmSync(join(out, 'manifest.json.sig'), { force: true });
+  if (signature) writeFileSync(join(out, 'manifest.json.sig'), signature);
   console.log(
-    `package-web-ui: ${archive}\n  files: ${manifestFiles.length} (dropped ${dropped} build by-products)\n  sha256: ${digest}\n  requires.localApi: ${requires.localApi}`,
+    `package-web-ui: ${archive}\n  files: ${manifestFiles.length} (dropped ${dropped} build by-products)\n  sha256: ${digest}\n  requires.localApi: ${requires.localApi}\n  signed by: ${signer ? `release key ${signer.id}` : 'NOT signed (install with --allow-unsigned)'}`,
   );
 } finally {
   rmSync(staging, { recursive: true, force: true });
