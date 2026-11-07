@@ -1,4 +1,5 @@
-import { Component, input, output } from '@angular/core';
+import { Component, input, linkedSignal, output } from '@angular/core';
+import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { ResultsGridComponent } from '../../components/results-grid/results-grid.component';
 import { AuthorCodeEditorComponent } from '../../queries/query/page/author-code-editor.component';
@@ -12,6 +13,8 @@ import { HERO_QUERY } from './try-tugql-hero.fixture';
 @Component({ selector: 'sneat-author-code-editor', template: '<ng-content select="[author-editor-status]" />' })
 class EditorStub {
   readonly text = input('');
+  /** Like CodeMirror: holds the user's edits until the `text` input changes. */
+  readonly value = linkedSignal(() => this.text());
   readonly label = input('');
   readonly toolsMenu = input(true);
   readonly disabled = input(false);
@@ -76,7 +79,18 @@ async function setup(hash: string, search = '') {
 }
 
 describe('TryTugqlPageComponent', () => {
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.unstubAllGlobals();
+  });
+
+  const editor = (fixture: { debugElement: import('@angular/core').DebugElement }) =>
+    fixture.debugElement.query(By.directive(EditorStub)).componentInstance as EditorStub;
+  /** The user types `text` into the editor. */
+  const edit = (fixture: Awaited<ReturnType<typeof setup>>['fixture'], text: string) => {
+    editor(fixture).value.set(text);
+    fixture.componentInstance.text.set(text);
+  };
 
   it('opens the link, runs it at once and shows rows that arrive after the first render (zoneless)', async () => {
     const { fixture, q, federated, pending } = await setup(await encodeTugqlFragment(HERO_QUERY));
@@ -134,6 +148,49 @@ describe('TryTugqlPageComponent', () => {
     await vi.waitFor(async () => {
       await fixture.whenStable();
       expect(q('try-tugql-link-error')?.textContent).toContain('query string');
+    });
+    expect(federated.run).not.toHaveBeenCalled();
+  });
+
+  it('shows the linked query again when the same link is opened after an edit', async () => {
+    const link = await encodeTugqlFragment(HERO_QUERY);
+    const { fixture, federated, view } = await setup(link);
+    await vi.waitFor(() => expect(federated.run).toHaveBeenCalledTimes(1));
+    edit(fixture, 'from x::y as z\n');
+    view.location.hash = link; // the same link, pasted again
+    void fixture.componentInstance.open();
+    await vi.waitFor(() => expect(federated.run).toHaveBeenCalledTimes(2));
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(editor(fixture).value()).toBe(HERO_QUERY);
+    });
+    expect(fixture.componentInstance.text()).toBe(HERO_QUERY);
+  });
+
+  it('empties the editor and shows the hint when the link is removed after an edit', async () => {
+    const { fixture, q, federated, view } = await setup(await encodeTugqlFragment(HERO_QUERY));
+    await vi.waitFor(() => expect(federated.run).toHaveBeenCalledTimes(1));
+    edit(fixture, HERO_QUERY + '\n-- edited\n');
+    view.location.hash = '#';
+    await fixture.componentInstance.open();
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(q('try-tugql-hint')).not.toBeNull();
+    });
+    expect(fixture.componentInstance.text()).toBe('');
+    expect(editor(fixture).value()).toBe('');
+    expect(q('try-tugql-running')).toBeNull();
+  });
+
+  it('shows a failed state, not an unhandled rejection, when the browser cannot encode the link', async () => {
+    const { fixture, q, federated } = await setup('');
+    await vi.waitFor(() => expect(fixture.componentInstance.state().kind).toBe('idle'));
+    fixture.componentInstance.text.set(HERO_QUERY);
+    vi.stubGlobal('CompressionStream', undefined);
+    await expect(fixture.componentInstance.run()).resolves.toBeUndefined();
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(q('try-tugql-failed')?.textContent).toContain('cannot encode the query');
     });
     expect(federated.run).not.toHaveBeenCalled();
   });

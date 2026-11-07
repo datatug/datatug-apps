@@ -138,10 +138,12 @@ function columnType(rows: readonly (readonly TypedValue[])[], index: number): st
           @if (linkError(); as message) {
             <p role="alert" data-testid="try-tugql-link-error">{{ message }}</p>
           }
+          <!-- Re-created on every load, so a link with the same text as an earlier one still replaces the user's edits. -->
+          @for (load of [editorLoad()]; track load.id) {
           <sneat-author-code-editor
             data-testid="try-tugql-editor"
             label="TugQL query"
-            [text]="editorText()"
+            [text]="load.text"
             [toolsMenu]="false"
             [disabled]="state().kind === 'opening'"
             (textChange)="text.set($event)"
@@ -160,6 +162,7 @@ function columnType(rows: readonly (readonly TypedValue[])[], index: number): st
               }
             </div>
           </sneat-author-code-editor>
+          }
           <ion-button
             expand="block"
             data-testid="try-tugql-run"
@@ -224,8 +227,8 @@ export class TryTugqlPageComponent {
   private readonly federated = inject(FederatedQueryService);
   private readonly window = inject(TRY_TUGQL_WINDOW);
 
-  /** The text the editor was last loaded with (from the link); edits go to `text`. */
-  readonly editorText = signal('');
+  /** The text the editor was last loaded with (from the link), with a load counter; edits go to `text`. */
+  readonly editorLoad = signal<{ readonly id: number; readonly text: string }>({ id: 0, text: '' });
   readonly text = signal('');
   readonly linkError = signal<string | undefined>(undefined);
   readonly diagnostics = signal<readonly TugQLDiagnostic[]>([]);
@@ -295,20 +298,23 @@ export class TryTugqlPageComponent {
     } catch (error) {
       if (generation !== this.generation) return;
       this.linkError.set(error instanceof TugqlLinkError ? error.message : 'This TugQL link cannot be opened.');
-      this.empty.set(true);
-      this.state.set({ kind: 'idle' });
-      return;
+      text = undefined;
     }
     if (generation !== this.generation) return;
-    if (text === undefined || !text.trim()) {
+    // The address is what the screen shows: no query in it (or a bad one) empties the editor too.
+    this.load(text?.trim() ? text : '');
+    if (!this.text()) {
       this.empty.set(true);
       this.state.set({ kind: 'idle' });
       return;
     }
     this.empty.set(false);
-    this.editorText.set(text);
+    await this.execute(this.text(), generation);
+  }
+
+  private load(text: string): void {
+    this.editorLoad.update((previous) => ({ id: previous.id + 1, text }));
     this.text.set(text);
-    await this.execute(text, generation);
   }
 
   /** Runs the edited query and writes it back into the address. */
@@ -316,6 +322,7 @@ export class TryTugqlPageComponent {
     const generation = ++this.generation;
     const text = this.text();
     this.linkError.set(undefined);
+    this.empty.set(false);
     try {
       const fragment = await encodeTugqlFragment(text);
       const location = this.window?.location;
@@ -323,7 +330,14 @@ export class TryTugqlPageComponent {
         this.window?.history.replaceState(this.window.history.state, '', location.pathname + fragment);
     } catch (error) {
       // A query too large for a link still runs; only the address is not updated.
-      if (!(error instanceof TugqlLinkError)) throw error;
+      if (!(error instanceof TugqlLinkError)) {
+        if (generation !== this.generation) return;
+        this.state.set({
+          kind: 'failed',
+          message: `This browser cannot encode the query into the address${error instanceof Error && error.message ? `: ${error.message}` : '.'}`,
+        });
+        return;
+      }
     }
     if (generation !== this.generation) return;
     await this.execute(text, generation);
