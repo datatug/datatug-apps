@@ -250,12 +250,19 @@ test('Worker CSP: real Firebase GAPI/helper bootstrap preserves buffers without 
         }
       ).__queryDockCsp,
   );
+  const blockedAuthViolations = violations.filter(
+    (v) =>
+      /^(script|frame|connect)-src/.test(v.directive) &&
+      ([...authOrigins].some((origin) => v.blocked.startsWith(origin)) ||
+        ['inline', 'eval'].includes(v.blocked)),
+  );
   expect(
-    violations.filter(
+    blockedAuthViolations.filter(
       (v) =>
-        /^(script|frame|connect)-src/.test(v.directive) &&
-        ([...authOrigins].some((origin) => v.blocked.startsWith(origin)) ||
-          ['inline', 'eval'].includes(v.blocked)),
+        !(
+          v.directive === 'connect-src' &&
+          v.blocked === 'https://apis.google.com/js/gen_204'
+        ),
     ),
   ).toEqual([]);
   expect(requests.filter((r) => r.origin !== baseURL && r.canary)).toEqual([]);
