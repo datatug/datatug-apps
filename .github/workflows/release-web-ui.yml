@@ -6,8 +6,9 @@ name: Release web UI archive
 # Only compiled output leaves this private repository: tools/package-web-ui refuses source maps,
 # source files, hosting config and secret-shaped strings.
 #
-# Manual only (workflow_dispatch from main). Needs the secret DATATUG_WEB_UI_RELEASE_TOKEN: a
-# fine-grained token with Contents: read & write on datatug/web-ui and nothing else.
+# Manual only (workflow_dispatch from main). Publishes with DATATUG_WEB_UI_RELEASE_TOKEN when set (a token with
+# Contents: read & write on datatug/web-ui only), else the org's DATATUG_RELEASE_TOKEN, which already publishes CLI
+# releases to datatug/datatug; that token must include datatug/web-ui in its repository access.
 on:
   workflow_dispatch:
     inputs:
@@ -78,9 +79,9 @@ jobs:
 
       - name: Publish to datatug/web-ui
         env:
-          GH_TOKEN: ${{ secrets.DATATUG_WEB_UI_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.DATATUG_WEB_UI_RELEASE_TOKEN || secrets.DATATUG_RELEASE_TOKEN }}
         run: |
-          test -n "$GH_TOKEN" || { echo "DATATUG_WEB_UI_RELEASE_TOKEN is not set"; exit 1; }
+          test -n "$GH_TOKEN" || { echo "neither DATATUG_WEB_UI_RELEASE_TOKEN nor DATATUG_RELEASE_TOKEN is available"; exit 1; }
           if gh release view "v$VERSION" -R datatug/web-ui >/dev/null 2>&1; then
             echo "v$VERSION already exists on datatug/web-ui; releases are immutable"; exit 1
           fi
@@ -93,7 +94,7 @@ jobs:
 
       - name: Verify the published release
         env:
-          GH_TOKEN: ${{ secrets.DATATUG_WEB_UI_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.DATATUG_WEB_UI_RELEASE_TOKEN || secrets.DATATUG_RELEASE_TOKEN }}
         run: |
           dir=$(mktemp -d)
           gh release download "v$VERSION" -R datatug/web-ui -D "$dir"
