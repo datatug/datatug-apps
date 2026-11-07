@@ -166,6 +166,19 @@ describe('CardPageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
   };
+  /** The element once it has rendered: a fixed wait is not enough when the whole suite runs in parallel. */
+  const rendered = async <T extends Element = HTMLElement>(
+    selector: string,
+    timeoutMs = 3000,
+  ): Promise<T> => {
+    const deadline = Date.now() + timeoutMs;
+    while (!qn(selector) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+    return q<T>(selector);
+  };
 
   describe('new card', () => {
     it('starts from a template with one tab and one text widget that already validates', async () => {
@@ -778,10 +791,10 @@ describe('CardPageComponent', () => {
           ],
         });
         await settleTimers();
+        const select = await rendered('ion-select[data-preview="required"]');
         const view = fixture.debugElement.query(
           By.directive(ProjectCardViewComponent),
         ).componentInstance as ProjectCardViewComponent;
-        const select = q('ion-select[data-preview="required"]');
         expect(
           select
             .querySelector('ion-select-option[value=""]')
@@ -855,7 +868,7 @@ describe('CardPageComponent', () => {
           fixture.debugElement.query(By.directive(BoardRendererStub));
         expect(renderer()).toBeNull();
         for (const value of ['false', 'true', '']) {
-          const select = q('ion-select[data-preview="required"]');
+          const select = await rendered('ion-select[data-preview="required"]');
           select.dispatchEvent(new Event('pointerdown'));
           select.dispatchEvent(
             new CustomEvent('ionChange', { detail: { value } }),
@@ -924,7 +937,7 @@ describe('CardPageComponent', () => {
         const view = fixture.debugElement.query(
           By.directive(ProjectCardViewComponent),
         ).componentInstance as ProjectCardViewComponent;
-        const select = q('ion-select[data-preview="required"]');
+        const select = await rendered('ion-select[data-preview="required"]');
         select.dispatchEvent(new Event('pointerdown'));
         if (change === 'draft')
           owner.onJson(

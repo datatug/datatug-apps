@@ -13285,6 +13285,8 @@ select (
     });
     fx.localResultFixture.mockReturnValue(throwError(() => targetRequired));
 
+    // As in the app: the definition has loaded (and chosen its editor tab) before anyone can press Run.
+    await runFixture.whenStable();
     component.runQuery();
 
     await runFixture.whenStable();
@@ -13293,6 +13295,8 @@ select (
       { source: 'exchange-rates-http', label: 'Exchange rates (HTTP)' },
     ]);
     expect(component.running()).toBe(false);
+    // The selector is in the Parameters panel: it is shown, never left in a hidden tab.
+    expect(component.workspaceTab()).toBe('parameters');
   });
 
   it('SOURCE_UNAVAILABLE on a live run offers an explicit snapshot retry, never a silent fallback', async () => {

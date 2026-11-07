@@ -1,4 +1,5 @@
 import type { ProjectRouterCommand } from '../nav/project-page-href';
+import { isServingAgentStoreId } from '../core/serving-agent';
 import { ActivatedRouteSnapshot } from '@angular/router';
 import {
   routingParamDbCatalogId,
@@ -92,17 +93,22 @@ export function projectPageCommands(
   // A GitHub project's `?ref=` is, inside the router, the matrix parameter of the repository segment.
   const queryAt = url.indexOf('?');
   const path = queryAt < 0 ? url : url.slice(0, queryAt);
-  const ref = queryAt < 0 ? null : new URLSearchParams(url.slice(queryAt + 1)).get('ref');
+  const ref =
+    queryAt < 0 ? null : new URLSearchParams(url.slice(queryAt + 1)).get('ref');
   const [first, ...rest] = path.slice(1).split('/').map(decodeURIComponent);
   const commands: ProjectRouterCommand[] = [`/${first}`, ...rest];
-  if (ref !== null && first === 'project' && rest.length >= 3) commands.splice(4, 0, { ref });
+  if (ref !== null && first === 'project' && rest.length >= 3)
+    commands.splice(4, 0, { ref });
   return commands;
 }
 
-/** Whether the store is a local agent (`http-127.0.0.1:<port>`, `localhost:<port>`, `[::1]`). */
+/** Whether the store is a local agent (`http-127.0.0.1:<port>`, `localhost:<port>`, `[::1]`, or the agent that served
+ * this page in local mode). */
 export function isLoopbackStore(storeId: string): boolean {
-  return /^(?:https?-)?(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(
-    storeId,
+  return (
+    /^(?:https?-)?(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(
+      storeId,
+    ) || isServingAgentStoreId(storeId)
   );
 }
 
