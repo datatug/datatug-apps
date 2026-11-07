@@ -868,7 +868,7 @@ describe('CardPageComponent', () => {
           fixture.debugElement.query(By.directive(BoardRendererStub));
         expect(renderer()).toBeNull();
         for (const value of ['false', 'true', '']) {
-          const select = q('ion-select[data-preview="required"]');
+          const select = await rendered('ion-select[data-preview="required"]');
           select.dispatchEvent(new Event('pointerdown'));
           select.dispatchEvent(
             new CustomEvent('ionChange', { detail: { value } }),
@@ -937,7 +937,7 @@ describe('CardPageComponent', () => {
         const view = fixture.debugElement.query(
           By.directive(ProjectCardViewComponent),
         ).componentInstance as ProjectCardViewComponent;
-        const select = q('ion-select[data-preview="required"]');
+        const select = await rendered('ion-select[data-preview="required"]');
         select.dispatchEvent(new Event('pointerdown'));
         if (change === 'draft')
           owner.onJson(
