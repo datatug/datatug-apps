@@ -138,6 +138,20 @@ try {
     fail(
       'the build bundles AG Grid / AG Charts Enterprise (see 3rdpartylicenses.txt): build datatug-app:build:distribution',
     );
+  // Second guard, from the same build's bundler metadata: no input path of any output is an Enterprise package.
+  const statsPath = join(input, '..', 'browser-stats.json');
+  let stats = '';
+  try {
+    stats = readFileSync(statsPath, 'utf8');
+  } catch {
+    fail(
+      `${statsPath} is missing: build with --stats-json so the bundle can be checked`,
+    );
+  }
+  if (/ag-(grid|charts)-enterprise[\\/]/.test(stats))
+    fail(
+      'the bundle includes AG Grid / AG Charts Enterprise sources (browser-stats.json): build datatug-app:build:distribution',
+    );
   writeFileSync(join(staging, 'browser/3rdpartylicenses.txt'), licenceData);
   manifestFiles.push({
     path: 'browser/3rdpartylicenses.txt',
