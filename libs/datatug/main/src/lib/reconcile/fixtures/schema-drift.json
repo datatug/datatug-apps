@@ -1,0 +1,238 @@
+{
+  "result": {
+    "mode": "baseline",
+    "baseline": "central-prod",
+    "key": ["code"],
+    "presence": "subset",
+    "disclosure": "values",
+    "status": "discrepancies",
+    "instances": [
+      {
+        "instance": {
+          "id": "central-prod",
+          "tenant": "central",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "authoritative": true,
+        "readAt": "2026-11-07T09:10:00Z",
+        "rowCount": 3,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-b-prod",
+          "tenant": "factory-b",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:11:00Z",
+        "rowCount": 2,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 1,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-c-prod",
+          "tenant": "factory-c",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "discrepancies",
+        "readAt": "2026-11-07T09:11:00Z",
+        "rowCount": 4,
+        "rowsFiltered": true,
+        "hiddenColumns": ["currency"],
+        "missing": 0,
+        "extra": 1,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-d-prod",
+          "tenant": "factory-d",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "discrepancies",
+        "readAt": "2026-11-07T09:12:00Z",
+        "rowCount": 3,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 1,
+        "expected": 0,
+        "inconclusive": 0
+      }
+    ],
+    "columns": [
+      {
+        "column": "currency",
+        "policy": "identical",
+        "missingIn": ["factory-b-prod"],
+        "hiddenIn": ["factory-c-prod"],
+        "compared": true
+      },
+      {
+        "column": "population",
+        "policy": "identical",
+        "types": {
+          "central-prod": "integer",
+          "factory-b-prod": "integer",
+          "factory-c-prod": "integer",
+          "factory-d-prod": "string"
+        },
+        "compared": false
+      }
+    ],
+    "summary": {
+      "instances": 4,
+      "comparedInstances": 4,
+      "records": 4,
+      "consistent": 1,
+      "withUnexpected": 2,
+      "withExpectedOnly": 1,
+      "withInconclusive": 0,
+      "missingRecords": 0,
+      "extraRecords": 1,
+      "conflictingRecords": 1,
+      "expectedDifferences": 1
+    },
+    "unexpected": [
+      {
+        "key": [
+          {
+            "type": "string",
+            "value": "IE"
+          }
+        ],
+        "present": [
+          "central-prod",
+          "factory-b-prod",
+          "factory-c-prod",
+          "factory-d-prod"
+        ],
+        "fields": [
+          {
+            "column": "name",
+            "policy": "identical",
+            "expected": false,
+            "groups": [
+              {
+                "value": {
+                  "type": "string",
+                  "value": "Ireland"
+                },
+                "instances": [
+                  "central-prod",
+                  "factory-b-prod",
+                  "factory-c-prod"
+                ],
+                "authoritative": true
+              },
+              {
+                "value": {
+                  "type": "string",
+                  "value": "Eire"
+                },
+                "instances": ["factory-d-prod"]
+              }
+            ],
+            "deviating": ["factory-d-prod"]
+          }
+        ]
+      },
+      {
+        "key": [
+          {
+            "type": "string",
+            "value": "XK"
+          }
+        ],
+        "present": ["factory-c-prod"],
+        "extra": ["factory-c-prod"]
+      }
+    ],
+    "expected": [
+      {
+        "key": [
+          {
+            "type": "string",
+            "value": "FR"
+          }
+        ],
+        "present": ["central-prod", "factory-c-prod", "factory-d-prod"],
+        "missing": ["factory-b-prod"],
+        "missingExpected": true
+      }
+    ],
+    "inconclusive": [],
+    "truncated": false,
+    "caveats": [
+      "instances were read independently, not from one snapshot: writes that landed between reads can appear as differences",
+      "column \"population\" has conflicting types across instances and was not compared"
+    ]
+  },
+  "receipts": {
+    "central-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-schema-drift-01"
+      },
+      "executedAt": "2026-11-07T09:10:00Z",
+      "rowCount": 3,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-b-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-schema-drift-02"
+      },
+      "executedAt": "2026-11-07T09:11:00Z",
+      "rowCount": 2,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-c-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-schema-drift-03"
+      },
+      "executedAt": "2026-11-07T09:11:00Z",
+      "rowCount": 4,
+      "limitations": [
+        {
+          "policy": "factory-c-regional",
+          "rowsFiltered": true,
+          "hiddenColumns": ["currency"]
+        }
+      ],
+      "reproducible": true
+    },
+    "factory-d-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-schema-drift-04"
+      },
+      "executedAt": "2026-11-07T09:12:00Z",
+      "rowCount": 3,
+      "limitations": [],
+      "reproducible": true
+    }
+  }
+}

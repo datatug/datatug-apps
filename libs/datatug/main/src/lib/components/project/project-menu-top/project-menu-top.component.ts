@@ -51,6 +51,7 @@ import {
   archiveOutline,
   listOutline,
   chatbubblesOutline,
+  gitCompareOutline,
   idCardOutline,
   playCircleOutline,
   warningOutline,
@@ -61,6 +62,7 @@ addIcons({
   listOutline,
   briefcaseOutline,
   chatbubblesOutline,
+  gitCompareOutline,
   idCardOutline,
   playCircleOutline,
   warningOutline,
@@ -225,6 +227,11 @@ export class ProjectMenuTopComponent implements OnDestroy {
         path: 'checks',
         title: 'Checks',
         icon: 'checkmark-done-outline',
+      },
+      {
+        path: 'reconcile',
+        title: 'Reconcile',
+        icon: 'git-compare-outline',
       },
       {
         path: 'detective',

@@ -1,0 +1,133 @@
+{
+  "result": {
+    "mode": "consensus",
+    "key": ["code"],
+    "presence": "required",
+    "disclosure": "values",
+    "status": "inconclusive",
+    "instances": [
+      {
+        "instance": {
+          "id": "factory-a-prod",
+          "tenant": "factory-a",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:01:00Z",
+        "rowCount": 5,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-b-prod",
+          "tenant": "factory-b",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:01:00Z",
+        "rowCount": 5,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-c-prod",
+          "tenant": "factory-c",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:02:00Z",
+        "rowCount": 5,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-d-prod",
+          "tenant": "factory-d",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "inconclusive",
+        "unavailable": {
+          "reason": "permission_denied",
+          "message": "Perimeter policy strict-default refused the read of environment factory-d-prod"
+        },
+        "readAt": "2026-11-07T09:02:00Z",
+        "rowCount": 0,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      }
+    ],
+    "columns": [],
+    "summary": {
+      "instances": 4,
+      "comparedInstances": 3,
+      "records": 5,
+      "consistent": 5,
+      "withUnexpected": 0,
+      "withExpectedOnly": 0,
+      "withInconclusive": 0,
+      "missingRecords": 0,
+      "extraRecords": 0,
+      "conflictingRecords": 0,
+      "expectedDifferences": 0
+    },
+    "unexpected": [],
+    "expected": [],
+    "inconclusive": [],
+    "truncated": false,
+    "caveats": []
+  },
+  "receipts": {
+    "factory-a-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-denied-instance-01"
+      },
+      "executedAt": "2026-11-07T09:01:00Z",
+      "rowCount": 5,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-b-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-denied-instance-02"
+      },
+      "executedAt": "2026-11-07T09:01:00Z",
+      "rowCount": 5,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-c-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-denied-instance-03"
+      },
+      "executedAt": "2026-11-07T09:02:00Z",
+      "rowCount": 5,
+      "limitations": [],
+      "reproducible": true
+    }
+  }
+}

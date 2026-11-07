@@ -326,6 +326,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'queries',
   'query',
   'quick-search',
+  'reconcile',
   'resources',
   'search-schema',
   'server',

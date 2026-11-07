@@ -1,0 +1,557 @@
+<ion-header>
+  <ion-toolbar color="light">
+    <ion-buttons slot="start">
+      <ion-menu-button />
+      <ion-back-button [defaultHref]="backHref()" />
+    </ion-buttons>
+    <ion-title>Reconcile</ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content color="light">
+  <sneat-datatug-page-content>
+    @if (previewing()) {
+      <sneat-datatug-notice-card
+        tone="warning"
+        cardTitle="Preview with recorded data"
+        icon="flask-outline"
+        testId="reconcile-preview-notice"
+      >
+        Development build only. Results are recorded engine output, not a
+        reading of this project's databases.
+        <ion-select
+          noticeActions
+          label="Fixture"
+          interface="popover"
+          [value]="fixture()"
+          (ionChange)="fixture.set(text($event)); response.set(undefined)"
+        >
+          @for (name of harness?.fixtureNames ?? []; track name) {
+            <ion-select-option [value]="name">{{ name }}</ion-select-option>
+          }
+        </ion-select>
+      </sneat-datatug-notice-card>
+    }
+
+    @if (!supported()) {
+      <sneat-datatug-notice-card
+        cardTitle="Reconcile runs on the local agent"
+        icon="git-compare-outline"
+        testId="reconcile-unsupported"
+      >
+        Reconcile reads each database under its own policy through
+        <code>datatug serve</code>. Open this project from its local agent, or
+        run <code>datatug reconcile</code> in a terminal.
+      </sneat-datatug-notice-card>
+    } @else {
+      <ion-card data-testid="reconcile-sources">
+        <ion-item-divider color="light">
+          <ion-label><h2>What to compare</h2></ion-label>
+        </ion-item-divider>
+        <ion-list lines="full">
+          <ion-item lines="none">
+            <ion-segment
+              [value]="source()"
+              (ionChange)="setSource($event.detail.value)"
+              aria-label="Compare a saved query or run a saved profile"
+            >
+              <ion-segment-button value="query">
+                <ion-label>Saved query</ion-label>
+              </ion-segment-button>
+              <ion-segment-button value="profile">
+                <ion-label>Saved profile</ion-label>
+              </ion-segment-button>
+            </ion-segment>
+          </ion-item>
+
+          @if (source() === 'profile') {
+            <ion-item>
+              <ion-input
+                label="Profile id"
+                labelPlacement="stacked"
+                placeholder="reference-countries"
+                [value]="profileId()"
+                (ionInput)="profileId.set(text($event))"
+                data-testid="reconcile-profile-id"
+              />
+            </ion-item>
+            @if (touched() && problems()['profile']; as problem) {
+              <ion-item lines="none"
+                ><ion-label color="danger">{{ problem }}</ion-label></ion-item
+              >
+            }
+            <ion-item lines="none">
+              <ion-note
+                >The agent reads <code>reconciliations/&lt;id&gt;.json</code>:
+                its query, databases and rule.</ion-note
+              >
+            </ion-item>
+          } @else {
+            <ion-item>
+              @if (queryIds().length) {
+                <ion-select
+                  label="Dataset (saved query)"
+                  labelPlacement="stacked"
+                  interface="popover"
+                  placeholder="Choose a query"
+                  [value]="queryId()"
+                  (ionChange)="queryId.set(text($event))"
+                  data-testid="reconcile-query"
+                >
+                  @for (id of queryIds(); track id) {
+                    <ion-select-option [value]="id">{{ id }}</ion-select-option>
+                  }
+                </ion-select>
+              } @else {
+                <ion-input
+                  label="Dataset (saved query id)"
+                  labelPlacement="stacked"
+                  placeholder="reference/countries"
+                  [value]="queryId()"
+                  (ionInput)="queryId.set(text($event))"
+                  data-testid="reconcile-query"
+                />
+              }
+            </ion-item>
+            @if (touched() && problems()['query']; as problem) {
+              <ion-item lines="none"
+                ><ion-label color="danger">{{ problem }}</ion-label></ion-item
+              >
+            }
+
+            @if (candidates() === undefined) {
+              <ion-item lines="none">
+                <ion-spinner name="dots" slot="start" />
+                <ion-label>Reading the project's databases…</ion-label>
+              </ion-item>
+            } @else if (candidatesError()) {
+              <ion-item lines="none">
+                <ion-label color="danger" class="ion-text-wrap">{{
+                  candidatesError()
+                }}</ion-label>
+              </ion-item>
+            } @else if (!families().length) {
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap" color="medium"
+                  >No database in this project names a database model yet.
+                  Databases that share a model can be reconciled.</ion-label
+                >
+              </ion-item>
+            } @else {
+              <ion-item>
+                <ion-select
+                  label="Database model"
+                  labelPlacement="stacked"
+                  interface="popover"
+                  placeholder="Choose a model"
+                  [value]="family()"
+                  (ionChange)="setFamily($event.detail.value)"
+                  data-testid="reconcile-family"
+                >
+                  @for (name of families(); track name) {
+                    <ion-select-option [value]="name">{{
+                      name
+                    }}</ion-select-option>
+                  }
+                </ion-select>
+              </ion-item>
+              <ion-item>
+                <ion-select
+                  label="Environment kind"
+                  labelPlacement="stacked"
+                  interface="popover"
+                  [value]="kind()"
+                  (ionChange)="setKind($event.detail.value)"
+                >
+                  <ion-select-option value="">Any kind</ion-select-option>
+                  @for (name of kinds; track name) {
+                    <ion-select-option [value]="name">{{
+                      name
+                    }}</ion-select-option>
+                  }
+                </ion-select>
+              </ion-item>
+              @if (tenantOptions().length) {
+                <ion-item>
+                  <ion-select
+                    label="Tenants"
+                    labelPlacement="stacked"
+                    interface="popover"
+                    placeholder="All tenants"
+                    [multiple]="true"
+                    [value]="tenants()"
+                    (ionChange)="setTenants($event.detail.value)"
+                  >
+                    @for (name of tenantOptions(); track name) {
+                      <ion-select-option [value]="name">{{
+                        name
+                      }}</ion-select-option>
+                    }
+                  </ion-select>
+                </ion-item>
+              }
+              <ion-item-divider color="light" class="group-divider">
+                <ion-label><h3>Databases</h3></ion-label>
+                <ion-badge slot="end" color="medium">{{
+                  selection().selected.length
+                }}</ion-badge>
+              </ion-item-divider>
+              @for (candidate of matched(); track candidate.environment) {
+                <ion-item [attr.data-environment]="candidate.environment">
+                  <ion-checkbox
+                    labelPlacement="end"
+                    justify="start"
+                    [checked]="included(candidate.environment)"
+                    (ionChange)="
+                      setIncluded(candidate.environment, $event.detail.checked)
+                    "
+                  >
+                    <span class="instance-id">{{ candidate.environment }}</span>
+                    <span class="instance-meta"
+                      >{{ candidate.catalog }}
+                      @if (candidate.kind) {
+                        · {{ candidate.kind }}
+                      }
+                      @if (candidate.tenants?.length) {
+                        · {{ candidate.tenants?.join(', ') }}
+                      }
+                    </span>
+                  </ion-checkbox>
+                </ion-item>
+              } @empty {
+                <ion-item lines="none">
+                  <ion-label color="medium" class="ion-text-wrap"
+                    >Choose a database model to list its databases.</ion-label
+                  >
+                </ion-item>
+              }
+              @if (touched() && problems()['instances']; as problem) {
+                <ion-item lines="none"
+                  ><ion-label color="danger" class="ion-text-wrap">{{
+                    problem
+                  }}</ion-label></ion-item
+                >
+              }
+            }
+          }
+        </ion-list>
+      </ion-card>
+
+      <ion-card data-testid="reconcile-rule">
+        <ion-item-divider color="light">
+          <ion-label><h2>Rule</h2></ion-label>
+        </ion-item-divider>
+        <ion-list lines="full">
+          @if (source() === 'profile') {
+            <ion-item lines="none">
+              <ion-label class="ion-text-wrap" color="medium"
+                >The profile carries its rule. After a run it is shown here, and
+                the saved-query form can change and save a variant.</ion-label
+              >
+            </ion-item>
+          } @else {
+            <ion-item lines="none">
+              <ion-segment
+                [value]="mode()"
+                (ionChange)="setMode($event.detail.value)"
+                aria-label="How authority is assigned"
+              >
+                <ion-segment-button value="consensus">
+                  <ion-label>Consensus</ion-label>
+                </ion-segment-button>
+                <ion-segment-button value="baseline">
+                  <ion-label>Baseline</ion-label>
+                </ion-segment-button>
+              </ion-segment>
+            </ion-item>
+            <ion-item lines="none">
+              <ion-note class="ion-text-wrap">
+                @if (mode() === 'consensus') {
+                  Groups equal values and flags those outside the largest group.
+                  The majority is not assumed to be correct; a tie is reported
+                  as no consensus.
+                } @else {
+                  Compares every database with one you name as authoritative.
+                }
+              </ion-note>
+            </ion-item>
+            @if (mode() === 'baseline') {
+              <ion-item>
+                <ion-select
+                  label="Baseline (authoritative database)"
+                  labelPlacement="stacked"
+                  interface="popover"
+                  placeholder="Choose a database"
+                  [value]="baseline()"
+                  (ionChange)="baseline.set(text($event))"
+                  data-testid="reconcile-baseline"
+                >
+                  @for (id of baselineOptions(); track id) {
+                    <ion-select-option [value]="id">{{ id }}</ion-select-option>
+                  }
+                </ion-select>
+              </ion-item>
+              @if (touched() && problems()['baseline']; as problem) {
+                <ion-item lines="none"
+                  ><ion-label color="danger">{{ problem }}</ion-label></ion-item
+                >
+              }
+            }
+            <ion-item>
+              <ion-input
+                label="Key columns (comma-separated)"
+                labelPlacement="stacked"
+                placeholder="code"
+                [value]="keyText()"
+                (ionInput)="keyText.set(text($event))"
+                data-testid="reconcile-key"
+              />
+            </ion-item>
+            @if (touched() && problems()['key']; as problem) {
+              <ion-item lines="none"
+                ><ion-label color="danger" class="ion-text-wrap">{{
+                  problem
+                }}</ion-label></ion-item
+              >
+            }
+            <ion-item>
+              <ion-select
+                label="Presence"
+                labelPlacement="stacked"
+                interface="popover"
+                [value]="presence()"
+                (ionChange)="presence.set($any(text($event)))"
+              >
+                @for (name of presences; track name) {
+                  <ion-select-option
+                    [value]="name"
+                    [disabled]="
+                      mode() === 'consensus' &&
+                      (name === 'subset' || name === 'superset')
+                    "
+                    >{{
+                      name === 'required'
+                        ? 'Required — every database holds every record'
+                        : name === 'subset'
+                          ? 'Subset — may lack baseline records'
+                          : name === 'superset'
+                            ? 'Superset — may hold more than the baseline'
+                            : 'Any — presence may differ'
+                    }}</ion-select-option
+                  >
+                }
+              </ion-select>
+            </ion-item>
+            @if (touched() && problems()['presence']; as problem) {
+              <ion-item lines="none"
+                ><ion-label color="danger">{{ problem }}</ion-label></ion-item
+              >
+            }
+            <ion-item>
+              <ion-select
+                label="Other columns"
+                labelPlacement="stacked"
+                interface="popover"
+                [value]="defaultField()"
+                (ionChange)="defaultField.set($any(text($event)))"
+              >
+                @for (name of policies; track name) {
+                  <ion-select-option [value]="name">{{
+                    name
+                  }}</ion-select-option>
+                }
+              </ion-select>
+            </ion-item>
+            <ion-item-divider color="light" class="group-divider">
+              <ion-label><h3>Column policies</h3></ion-label>
+              <ion-button
+                slot="end"
+                fill="clear"
+                size="small"
+                (click)="addFieldRow()"
+                data-testid="reconcile-add-field"
+                ><ion-icon name="add-outline" slot="start" />Add</ion-button
+              >
+            </ion-item-divider>
+            @for (row of fieldRows(); track row.id) {
+              <ion-item class="field-row">
+                <ion-input
+                  aria-label="Column"
+                  placeholder="price"
+                  [value]="row.column"
+                  (ionInput)="updateFieldRow(row.id, { column: text($event) })"
+                />
+                <ion-select
+                  aria-label="Policy"
+                  interface="popover"
+                  [value]="row.policy"
+                  (ionChange)="
+                    updateFieldRow(row.id, { policy: $any(text($event)) })
+                  "
+                >
+                  @for (name of policies; track name) {
+                    <ion-select-option [value]="name">{{
+                      name
+                    }}</ion-select-option>
+                  }
+                </ion-select>
+                <ion-button
+                  slot="end"
+                  fill="clear"
+                  color="medium"
+                  aria-label="Remove this column policy"
+                  (click)="removeFieldRow(row.id)"
+                  ><ion-icon slot="icon-only" name="trash-outline"
+                /></ion-button>
+              </ion-item>
+            } @empty {
+              <ion-item lines="none">
+                <ion-note class="ion-text-wrap"
+                  >Every column follows "Other columns". Add a column to mark it
+                  expected to differ, normalised or ignored.</ion-note
+                >
+              </ion-item>
+            }
+            <ion-item>
+              <ion-toggle
+                [checked]="groupsOnly()"
+                (ionChange)="groupsOnly.set($event.detail.checked)"
+                >Groups only — report which databases agree, never the
+                values</ion-toggle
+              >
+            </ion-item>
+            <ion-item>
+              <ion-input
+                label="List at most (per class)"
+                labelPlacement="stacked"
+                type="number"
+                min="1"
+                [value]="limit()"
+                (ionChange)="setLimit(text($event))"
+              />
+            </ion-item>
+          }
+        </ion-list>
+        <ion-card-content class="submit">
+          <ion-button
+            expand="block"
+            fill="solid"
+            [disabled]="running() || (touched() && !valid())"
+            (click)="reconcile()"
+            data-testid="reconcile-run"
+          >
+            @if (running()) {
+              <ion-spinner name="dots" slot="start" />
+              Reading databases…
+            } @else if (source() === 'profile') {
+              Run profile
+            } @else {
+              Reconcile {{ selection().selected.length || '' }} databases
+            }
+          </ion-button>
+          @if (runError()) {
+            <p class="run-error" role="alert" data-testid="reconcile-error">
+              {{ runError() }}
+            </p>
+          }
+          <p class="hint">
+            Read-only: each database is read under its own policy. Nothing is
+            written or synchronised.
+          </p>
+          @if (runCommand(); as command) {
+            <div class="command">
+              <code data-testid="reconcile-run-command">{{ command }}</code>
+              <ion-button
+                fill="clear"
+                size="small"
+                aria-label="Copy the command"
+                (click)="copy('run', command)"
+                ><ion-icon
+                  slot="icon-only"
+                  [name]="
+                    copied() === 'run' ? 'checkmark-outline' : 'copy-outline'
+                  "
+              /></ion-button>
+            </div>
+          }
+        </ion-card-content>
+      </ion-card>
+
+      @if (response(); as current) {
+        <sneat-datatug-reconcile-result
+          [result]="current.result"
+          [receipts]="current.receipts"
+          [projectRef]="projectRef()"
+          [queryId]="resultQueryId()"
+        />
+
+        <ion-card data-testid="reconcile-keep">
+          <ion-item-divider color="light">
+            <ion-label><h2>Keep this reconciliation</h2></ion-label>
+          </ion-item-divider>
+          <ion-list lines="full">
+            @if (source() === 'query') {
+              <ion-item>
+                <ion-input
+                  label="Profile id"
+                  labelPlacement="stacked"
+                  [placeholder]="effectiveSaveId()"
+                  [value]="saveId()"
+                  (ionInput)="saveId.set(text($event))"
+                />
+              </ion-item>
+            }
+          </ion-list>
+          <ion-card-content>
+            <p class="hint">
+              Profiles and Checks are project files, reviewed like code. Saving
+              them from this page is not available yet; run these in the project
+              folder.
+            </p>
+            @if (saveCommand(); as command) {
+              <h3>Save as profile</h3>
+              <div class="command">
+                <code data-testid="reconcile-save-command">{{ command }}</code>
+                <ion-button
+                  fill="clear"
+                  size="small"
+                  aria-label="Copy the save command"
+                  (click)="copy('save', command)"
+                  ><ion-icon
+                    slot="icon-only"
+                    [name]="
+                      copied() === 'save' ? 'checkmark-outline' : 'copy-outline'
+                    "
+                /></ion-button>
+              </div>
+            }
+            @if (checkStep(); as step) {
+              <h3>Use in a Check</h3>
+              <p class="hint">
+                A Check step of kind <code>reconcile</code> passes only when the
+                result is consistent and is inconclusive when a database could
+                not be read.
+              </p>
+              <div class="command">
+                <code data-testid="reconcile-check-step">{{ step }}</code>
+                <ion-button
+                  fill="clear"
+                  size="small"
+                  aria-label="Copy the Check step"
+                  (click)="copy('check', step)"
+                  ><ion-icon
+                    slot="icon-only"
+                    [name]="
+                      copied() === 'check'
+                        ? 'checkmark-outline'
+                        : 'copy-outline'
+                    "
+                /></ion-button>
+              </div>
+            }
+          </ion-card-content>
+        </ion-card>
+      }
+    }
+  </sneat-datatug-page-content>
+</ion-content>

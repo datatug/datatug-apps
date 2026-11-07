@@ -1,0 +1,206 @@
+{
+  "result": {
+    "mode": "consensus",
+    "key": ["code"],
+    "presence": "required",
+    "disclosure": "groups-only",
+    "status": "discrepancies",
+    "instances": [
+      {
+        "instance": {
+          "id": "factory-a-prod",
+          "tenant": "factory-a",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:01:00Z",
+        "rowCount": 5,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-b-prod",
+          "tenant": "factory-b",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:01:00Z",
+        "rowCount": 5,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-c-prod",
+          "tenant": "factory-c",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:02:00Z",
+        "rowCount": 5,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-d-prod",
+          "tenant": "factory-d",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:02:00Z",
+        "rowCount": 5,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-e-prod",
+          "tenant": "factory-e",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "discrepancies",
+        "readAt": "2026-11-07T09:03:00Z",
+        "rowCount": 5,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 1,
+        "expected": 0,
+        "inconclusive": 0
+      }
+    ],
+    "columns": [],
+    "summary": {
+      "instances": 5,
+      "comparedInstances": 5,
+      "records": 5,
+      "consistent": 4,
+      "withUnexpected": 1,
+      "withExpectedOnly": 0,
+      "withInconclusive": 0,
+      "missingRecords": 0,
+      "extraRecords": 0,
+      "conflictingRecords": 1,
+      "expectedDifferences": 0
+    },
+    "unexpected": [
+      {
+        "key": [
+          {
+            "type": "string",
+            "value": "IE"
+          }
+        ],
+        "present": [
+          "factory-a-prod",
+          "factory-b-prod",
+          "factory-c-prod",
+          "factory-d-prod",
+          "factory-e-prod"
+        ],
+        "fields": [
+          {
+            "column": "name",
+            "policy": "identical",
+            "expected": false,
+            "groups": [
+              {
+                "instances": [
+                  "factory-a-prod",
+                  "factory-b-prod",
+                  "factory-c-prod",
+                  "factory-d-prod"
+                ]
+              },
+              {
+                "instances": ["factory-e-prod"]
+              }
+            ],
+            "deviating": ["factory-e-prod"]
+          }
+        ]
+      }
+    ],
+    "expected": [],
+    "inconclusive": [],
+    "truncated": false,
+    "caveats": [
+      "instances were read independently, not from one snapshot: writes that landed between reads can appear as differences"
+    ]
+  },
+  "receipts": {
+    "factory-a-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-groups-only-01"
+      },
+      "executedAt": "2026-11-07T09:01:00Z",
+      "rowCount": 5,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-b-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-groups-only-02"
+      },
+      "executedAt": "2026-11-07T09:01:00Z",
+      "rowCount": 5,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-c-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-groups-only-03"
+      },
+      "executedAt": "2026-11-07T09:02:00Z",
+      "rowCount": 5,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-d-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-groups-only-04"
+      },
+      "executedAt": "2026-11-07T09:02:00Z",
+      "rowCount": 5,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-e-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-groups-only-05"
+      },
+      "executedAt": "2026-11-07T09:03:00Z",
+      "rowCount": 5,
+      "limitations": [],
+      "reproducible": true
+    }
+  }
+}

@@ -93,6 +93,7 @@ import {
   SpaceProjectDatabasesComponent,
 } from './space-project-databases.component';
 import { ProjectIntroPanelComponent } from './intro-panel/project-intro-panel.component';
+import { ReconcileSuggestionComponent } from '../../../reconcile/reconcile-suggestion.component';
 import {
   QueriesService,
   isGithubReadOnlyProject,
@@ -170,6 +171,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     DemoDbConnectionsComponent,
     SpaceProjectDatabasesComponent,
     ProjectIntroPanelComponent,
+    ReconcileSuggestionComponent,
     ProjectQueriesPreviewComponent,
     ProjectDatabaseServersPreviewComponent,
     NoticeCardComponent,

@@ -1,0 +1,316 @@
+<ion-card data-testid="reconcile-verdict" [attr.data-status]="result().status">
+  <ion-item-divider color="light">
+    <ion-label><h2>Result</h2></ion-label>
+    <ion-chip
+      slot="end"
+      class="status-chip"
+      [color]="tone()"
+      [attr.data-tone]="tone()"
+      data-testid="reconcile-overall-status"
+      >{{ label() }}</ion-chip
+    >
+  </ion-item-divider>
+  <ion-card-content>
+    <p class="explanation">{{ explanation() }}</p>
+    <p class="mode-line">{{ modeLine() }}</p>
+    <dl class="summary" data-testid="reconcile-summary">
+      <div>
+        <dt>Records</dt>
+        <dd>{{ result().summary.records }}</dd>
+      </div>
+      <div>
+        <dt>Consistent</dt>
+        <dd>{{ result().summary.consistent }}</dd>
+      </div>
+      <div>
+        <dt>Unexpected</dt>
+        <dd>{{ result().summary.withUnexpected }}</dd>
+      </div>
+      <div>
+        <dt>Expected only</dt>
+        <dd>{{ result().summary.withExpectedOnly }}</dd>
+      </div>
+      <div>
+        <dt>Not judged</dt>
+        <dd>{{ result().summary.withInconclusive }}</dd>
+      </div>
+      <div>
+        <dt>Compared</dt>
+        <dd>
+          {{ result().summary.comparedInstances }} of
+          {{ result().summary.instances }}
+        </dd>
+      </div>
+    </dl>
+    @if (result().caveats.length) {
+      <ul class="caveats" data-testid="reconcile-caveats">
+        @for (caveat of result().caveats; track $index) {
+          <li>
+            <ion-icon
+              name="warning-outline"
+              color="warning"
+              aria-hidden="true"
+            />
+            <span>{{ caveat }}</span>
+          </li>
+        }
+      </ul>
+    }
+    @if (groupsOnly()) {
+      <p class="note">
+        Groups only: the result says which databases agree, never the values.
+      </p>
+    }
+  </ion-card-content>
+</ion-card>
+
+<ion-card data-testid="reconcile-instances">
+  <ion-item-divider color="light">
+    <ion-label><h2>Databases</h2></ion-label>
+    <ion-badge slot="end" color="medium">{{ instances().length }}</ion-badge>
+  </ion-item-divider>
+  <ion-list lines="full">
+    @for (view of instances(); track view.instance.instance.id) {
+      <ion-item
+        [attr.data-instance]="view.instance.instance.id"
+        [attr.data-status]="view.instance.status"
+      >
+        <ion-label class="ion-text-wrap">
+          <h3>
+            {{ view.instance.instance.id }}
+            @if (view.instance.authoritative) {
+              <ion-badge color="primary">Baseline</ion-badge>
+            }
+            @if (view.limited) {
+              <ion-badge
+                color="warning"
+                [title]="view.limitedTitle"
+                data-testid="reconcile-policy-limited"
+                ><ion-icon name="lock-closed-outline" aria-hidden="true" />
+                Policy-limited</ion-badge
+              >
+            }
+          </h3>
+          @if (view.unavailable) {
+            <p class="unavailable" data-testid="reconcile-unavailable">
+              {{ view.unavailable }}
+            </p>
+            @if (view.instance.unavailable?.message; as message) {
+              <p class="muted">{{ message }}</p>
+            }
+          } @else {
+            <p>
+              {{ view.instance.rowCount }} rows
+              @if (view.counts) {
+                · {{ view.counts }}
+              }
+            </p>
+          }
+          @if (view.limited) {
+            <p class="muted">{{ view.limitedTitle }}</p>
+          }
+          <p class="muted">
+            @if (view.instance.instance.tenant; as tenant) {
+              {{ tenant }} ·
+            }
+            @if (view.instance.readAt; as readAt) {
+              <span
+                [title]="
+                  view.receipt
+                    ? 'Execution receipt ' + view.receipt.execution.executionId
+                    : ''
+                "
+                >{{ view.unavailable ? 'Attempted' : 'Read' }}
+                {{ readAt | date: 'short' }}</span
+              >
+            } @else {
+              Not read
+            }
+          </p>
+        </ion-label>
+        <ion-chip
+          slot="end"
+          class="status-chip"
+          [color]="view.tone"
+          [attr.data-tone]="view.tone"
+          >{{ view.label }}</ion-chip
+        >
+      </ion-item>
+    }
+  </ion-list>
+</ion-card>
+
+@if (columns().length) {
+  <ion-card data-testid="reconcile-columns">
+    <ion-item-divider color="light">
+      <ion-label><h2>Column drift</h2></ion-label>
+      <ion-badge slot="end" color="medium">{{ columns().length }}</ion-badge>
+    </ion-item-divider>
+    <ion-list lines="full">
+      @for (view of columns(); track view.column.column) {
+        <ion-item [attr.data-column]="view.column.column">
+          <ion-label class="ion-text-wrap">
+            <h3>
+              {{ view.column.column }}
+              @if (!view.column.compared) {
+                <ion-badge color="warning">Not compared</ion-badge>
+              }
+            </h3>
+            @if (view.column.missingIn?.length) {
+              <p>Missing in {{ view.column.missingIn?.join(', ') }}</p>
+            }
+            @if (view.column.hiddenIn?.length) {
+              <p>Hidden by policy in {{ view.column.hiddenIn?.join(', ') }}</p>
+            }
+            @if (view.types) {
+              <p>Types differ: {{ view.types }}</p>
+            }
+          </ion-label>
+        </ion-item>
+      }
+    </ion-list>
+  </ion-card>
+}
+
+@for (section of sections(); track section.kind) {
+  <ion-card [attr.data-testid]="'reconcile-' + section.kind">
+    <ion-item-divider color="light">
+      <ion-label
+        ><h2>{{ section.title }}</h2></ion-label
+      >
+      <ion-badge slot="end" color="medium">{{ section.total }}</ion-badge>
+    </ion-item-divider>
+    <ion-list lines="full">
+      @for (view of section.records; track view.id) {
+        <ion-item
+          button
+          [detail]="false"
+          class="record-row"
+          [attr.aria-expanded]="isOpen(view.id)"
+          [attr.data-record]="view.key"
+          (click)="toggle(view.id)"
+        >
+          <ion-icon
+            slot="start"
+            [name]="
+              isOpen(view.id)
+                ? 'chevron-down-outline'
+                : 'chevron-forward-outline'
+            "
+            aria-hidden="true"
+          />
+          <ion-label class="ion-text-wrap">
+            <h3 class="record-key">{{ view.key }}</h3>
+            <p>{{ view.summary }}</p>
+          </ion-label>
+        </ion-item>
+        @if (isOpen(view.id)) {
+          <ion-item
+            lines="full"
+            class="record-detail"
+            data-testid="reconcile-record-detail"
+          >
+            <div class="detail">
+              @if (view.record.missing?.length) {
+                <p>
+                  Missing in {{ view.record.missing?.join(', ') }} —
+                  {{
+                    view.record.missingExpected
+                      ? 'allowed by the rule'
+                      : 'not allowed'
+                  }}
+                </p>
+              }
+              @if (view.record.extra?.length) {
+                <p>
+                  Extra in {{ view.record.extra?.join(', ') }} —
+                  {{
+                    view.record.extraExpected
+                      ? 'allowed by the rule'
+                      : 'not allowed'
+                  }}
+                </p>
+              }
+              @if (view.record.inconclusive?.length) {
+                <p class="unavailable">
+                  Absence in {{ view.record.inconclusive?.join(', ') }} could
+                  not be judged: policy filtered rows there — not compared.
+                </p>
+              }
+              @for (field of view.fields; track field.field.column) {
+                <section class="field" [attr.data-field]="field.field.column">
+                  <h4>
+                    {{ field.field.column }}
+                    <span class="muted">· {{ field.policy }}</span>
+                    @if (field.field.noConsensus) {
+                      <ion-badge
+                        color="medium"
+                        data-testid="reconcile-no-consensus"
+                        >No consensus</ion-badge
+                      >
+                    }
+                  </h4>
+                  <ul class="groups">
+                    @for (group of field.groups; track $index) {
+                      <li
+                        class="group"
+                        [class.deviating]="group.role === 'deviating'"
+                        [class.expected]="field.field.expected"
+                        [class.authoritative]="group.role === 'authoritative'"
+                        [attr.data-role]="group.role"
+                      >
+                        <span
+                          class="value"
+                          [class.withheld]="!group.group.value"
+                          >{{ value(group) }}</span
+                        >
+                        @if (group.badge) {
+                          <ion-badge
+                            [color]="
+                              group.role === 'authoritative'
+                                ? 'primary'
+                                : group.role === 'deviating'
+                                  ? field.field.expected
+                                    ? 'warning'
+                                    : 'danger'
+                                  : 'medium'
+                            "
+                            >{{ group.badge }}</ion-badge
+                          >
+                        }
+                        <span class="instances">{{
+                          group.group.instances.join(', ')
+                        }}</span>
+                      </li>
+                    }
+                  </ul>
+                </section>
+              }
+              @if (queryLink(view.record.present[0] ?? '')) {
+                <p class="open-in">
+                  Open the query in:
+                  @for (instance of view.record.present; track instance) {
+                    <a [routerLink]="queryLink(instance)" class="open-link"
+                      ><ion-icon name="open-outline" aria-hidden="true" />
+                      {{ instance }}</a
+                    >
+                  }
+                </p>
+              }
+            </div>
+          </ion-item>
+        }
+      } @empty {
+        <ion-item lines="none">
+          <ion-label color="medium">{{ section.empty }}</ion-label>
+        </ion-item>
+      }
+    </ion-list>
+    @if (section.records.length < section.total) {
+      <p class="note truncated">
+        Showing the first {{ section.records.length }} of {{ section.total }}.
+        Counts are complete; raise the limit to list more.
+      </p>
+    }
+  </ion-card>
+}

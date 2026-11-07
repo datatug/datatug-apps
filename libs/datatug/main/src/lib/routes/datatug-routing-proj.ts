@@ -20,7 +20,7 @@ import {
   routingParamStoreId,
 } from '../core/datatug-routing-params';
 
-// The empty-shell pages (Widgets, Tags, Resources, DB models, Diff) — see
+// The empty-shell pages (Widgets, Tags, Resources, DB models) — see
 // `ENABLE_EMPTY_SHELL_PAGES`. Left out of `datatugProjectRoutes` entirely
 // while the flag is off, so there is no route for a user (or a stale link)
 // to land on. "Variables" used to be here too; it now has a real screen
@@ -58,13 +58,6 @@ const emptyShellProjectRoutes: Routes = [
     loadComponent: () =>
       import('../pages/signed-in/resources/resources-page.component').then(
         (m) => m.ResourcesPageComponent,
-      ),
-  },
-  {
-    path: 'diff',
-    loadComponent: () =>
-      import('../pages/signed-in/diff/diff-page.component').then(
-        (m) => m.DiffPageComponent,
       ),
   },
 ];
@@ -212,6 +205,21 @@ export const datatugProjectRoutes: Routes = [
     path: 'watch',
     loadComponent: () =>
       import('../watch/watch-page.component').then((m) => m.WatchPageComponent),
+  },
+  {
+    // REQ:drill-down (datatug/backstage spec/features/reconcile): N-way, policy-aware
+    // comparison of one saved query across the instances of one database model.
+    path: 'reconcile',
+    loadComponent: () =>
+      import('../reconcile/reconcile-page.component').then(
+        (m) => m.ReconcilePageComponent,
+      ),
+  },
+  {
+    // The former empty "Diff" shell page; Reconcile is the real screen.
+    path: 'diff',
+    pathMatch: 'full',
+    redirectTo: 'reconcile',
   },
   {
     path: 'checks/:checkId',
