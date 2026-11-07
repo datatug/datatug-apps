@@ -100,10 +100,28 @@ test('inline CSP hashes use browser-parsed script text across HTML edge cases', 
       (body) =>
         `sha256-${createHash('sha256').update(body.replace(/\r\n?/g, '\n')).digest('base64')}`,
     );
-    assert.equal(
-      await readFile(join(output, 'worker.mjs'), 'utf8'),
-      `import { createHandler } from './serve.mjs';\nexport default createHandler(${JSON.stringify(hashes)});\n`,
+    const workerSource = await readFile(join(output, 'worker.mjs'), 'utf8');
+    const listed = JSON.parse(
+      workerSource.match(/createHandler\((\[.*])\)/)[1],
     );
+    assert.deepEqual(listed.slice(0, hashes.length), hashes);
+    assert.equal(listed.length, hashes.length + 2);
+    const { parse } = await import('parse5');
+    const { inlineScriptBodies } = await import('./package.mjs');
+    for (const file of ['assets/index.html', 'assets/ru/index.html']) {
+      const ld = [
+        ...inlineScriptBodies(
+          parse(await readFile(join(output, file), 'utf8')),
+        ),
+      ].find((body) => body.includes('"@type":"SoftwareApplication"'));
+      assert.ok(ld, file);
+      assert.ok(
+        listed.includes(
+          `sha256-${createHash('sha256').update(ld).digest('base64')}`,
+        ),
+        file,
+      );
+    }
     assert.equal(
       await readFile(join(output, 'assets/sql/index.html'), 'utf8'),
       html.replace(

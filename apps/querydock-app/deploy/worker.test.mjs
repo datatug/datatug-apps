@@ -108,7 +108,30 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
       embedPolicy,
       /improveit|apis.google|auth.sneat|identitytoolkit|securetoken|\*|['"]unsafe-eval['"]/,
     );
-    assert.equal(embed.headers.get('x-robots-tag'), null);
+    assert.equal(embed.headers.get('x-robots-tag'), 'noindex');
+    for (const path of [
+      '/sql/abcdefghijklmnop',
+      '/sql/abcdefghijklmnop/',
+      '/sql/abcdefghijklmnop/3',
+      '/sql/abcdefghijklmnop/3/',
+    ]) {
+      const shared = await fetch(origin + path);
+      assert.equal(shared.status, 200, path);
+      assert.equal(shared.headers.get('x-robots-tag'), 'noindex', path);
+    }
+    for (const path of [
+      '/sql/',
+      '/sql/postgres',
+      '/sql/sqlite/',
+      '/sql/duckdb',
+      '/sql/example',
+      '/sql/example/',
+      `/sql/example/${'a'.repeat(64)}/join/${'b'.repeat(64)}/`,
+    ]) {
+      const open = await fetch(origin + path);
+      assert.equal(open.status, 200, path);
+      assert.equal(open.headers.get('x-robots-tag'), null, path);
+    }
     for (const path of ['/sql/embed', '/sql/embed/']) {
       const hashEmbed = await fetch(origin + path);
       assert.equal(hashEmbed.status, 200, path);
@@ -122,6 +145,12 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
     }
     for (const path of ['/sql/embed/x', '/sql/embeds'])
       assert.equal((await fetch(origin + path)).status, 404, path);
+    const card = await fetch(origin + '/_querydock/og.png');
+    assert.equal(card.status, 200);
+    const cardBytes = Buffer.from(await card.arrayBuffer());
+    assert.equal(cardBytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(cardBytes.readUInt32BE(16), 1200);
+    assert.equal(cardBytes.readUInt32BE(20), 630);
     const asset =
       '/_querydock/engines/duckdb/1.33.1-dev57.0/duckdb-blocking.mjs';
     const workerAsset = await fetch(origin + asset);
@@ -239,6 +268,46 @@ test('localized homepage, examples and deliberate engine entries have exact serv
           assert.ok(html.includes(`href="/${locale}/sql/${engine}/"`));
         assert.doesNotMatch(html, /name="robots"[^>]*noindex/);
         assert.equal(response.headers.get('x-robots-tag'), null);
+        assert.match(html, /property="og:title"/);
+        assert.match(html, /property="og:description"/);
+        assert.match(html, /property="og:url"/);
+        if (!suffix || suffix === 'examples/') {
+          assert.match(
+            html,
+            /property="og:image" content="https:\/\/querydock.run\/_querydock\/og.png"/,
+          );
+          assert.match(
+            html,
+            /name="twitter:card" content="summary_large_image"/,
+          );
+        }
+        if (!suffix) {
+          assert.match(html, /type="application\/ld\+json"/);
+          assert.match(html, /"applicationCategory":"DeveloperApplication"/);
+          assert.match(html, /"operatingSystem":"Web browser"/);
+          assert.match(html, /"price":"0"/);
+          assert.match(html, new RegExp(`"inLanguage":"${locale}"`));
+          assert.doesNotMatch(
+            html,
+            /aggregateRating|ratingValue|reviewCount|interactionStatistic/,
+          );
+        } else assert.doesNotMatch(html, /application\/ld\+json/);
+        if (suffix === 'examples/') {
+          const description = html.match(
+            /name="description" content="([^"]*)"/,
+          )?.[1];
+          assert.ok(description, path);
+          assert.ok(
+            description.length >= 120 && description.length <= 160,
+            `${path} ${description.length}`,
+          );
+          assert.match(
+            html,
+            new RegExp(
+              `rel="canonical" href="https://querydock.run/${locale}/examples/"`,
+            ),
+          );
+        }
         assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
       }
     }
