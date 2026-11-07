@@ -1,0 +1,91 @@
+name: Release frontend archive
+
+# Publishes the compiled DataTug web app as a portable archive on GitHub Releases of the PUBLIC
+# repository datatug/frontend, for `datatug web-ui install` / `datatug serve --web-ui`
+# (spec: datatug/backstage spec/features/local-frontend-distribution, REQ:release-pipeline).
+# Only compiled output leaves this private repository: tools/package-frontend refuses source maps,
+# source files, hosting config and secret-shaped strings.
+#
+# Manual only (workflow_dispatch from main). Needs the secret DATATUG_FRONTEND_RELEASE_TOKEN: a
+# fine-grained token with Contents: read & write on datatug/frontend and nothing else.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Frontend version (SemVer, no leading v), e.g. 0.1.0
+        type: string
+        required: true
+      cli_ref:
+        description: datatug-cli ref whose `datatug web-ui install` verifies the archive
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-frontend
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/pnpm
+
+      - name: Unit tests (app)
+        run: pnpm nx run datatug-app:test --coverage.enabled=false
+
+      - name: Build (production)
+        # The AG Grid licence key is deliberately NOT passed: the archive is public.
+        run: pnpm nx run datatug-app:build:production
+
+      - name: Package
+        run: node tools/package-frontend/package-frontend.mjs --version "$VERSION" --out dist/frontend-release
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+
+      - name: Verify with the CLI (offline install into a scratch dir)
+        run: |
+          git clone --depth 1 --branch "${{ inputs.cli_ref }}" https://github.com/datatug/datatug-cli.git /tmp/datatug-cli
+          (cd /tmp/datatug-cli && go build -o /tmp/datatug .)
+          export DATATUG_WEB_UI_DIR=$(mktemp -d)
+          # Network-isolated: the install must not need the network.
+          sudo unshare --net -- sudo -u "$USER" env DATATUG_WEB_UI_DIR="$DATATUG_WEB_UI_DIR" \
+            /tmp/datatug web-ui install "dist/frontend-release/datatug-frontend-$VERSION.tar.gz"
+          /tmp/datatug web-ui list
+
+      - name: Publish to datatug/frontend
+        env:
+          GH_TOKEN: ${{ secrets.DATATUG_FRONTEND_RELEASE_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "DATATUG_FRONTEND_RELEASE_TOKEN is not set"; exit 1; }
+          if gh release view "v$VERSION" -R datatug/frontend >/dev/null 2>&1; then
+            echo "v$VERSION already exists on datatug/frontend; releases are immutable"; exit 1
+          fi
+          gh release create "v$VERSION" -R datatug/frontend \
+            --title "DataTug web UI $VERSION" \
+            --notes "Compiled DataTug web UI $VERSION (built from datatug-apps $GITHUB_SHA). Install: \`datatug web-ui install datatug-frontend-$VERSION.tar.gz\`. Requires local API $(jq -r .requires.localApi dist/frontend-release/manifest.json)." \
+            "dist/frontend-release/datatug-frontend-$VERSION.tar.gz" \
+            "dist/frontend-release/datatug-frontend-$VERSION.tar.gz.sha256" \
+            dist/frontend-release/manifest.json
+
+      - name: Verify the published release
+        env:
+          GH_TOKEN: ${{ secrets.DATATUG_FRONTEND_RELEASE_TOKEN }}
+        run: |
+          dir=$(mktemp -d)
+          gh release download "v$VERSION" -R datatug/frontend -D "$dir"
+          (cd "$dir" && sha256sum -c "datatug-frontend-$VERSION.tar.gz.sha256")
+          cmp "$dir/datatug-frontend-$VERSION.tar.gz" "dist/frontend-release/datatug-frontend-$VERSION.tar.gz"
+          DATATUG_WEB_UI_DIR=$(mktemp -d) /tmp/datatug web-ui install "$dir/datatug-frontend-$VERSION.tar.gz"

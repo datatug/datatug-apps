@@ -415,7 +415,11 @@
         var incidentius =
           profile === 'incidentius' ||
           (profile !== 'datatug' && host === 'app.incidentius.com');
-        if (!incidentius) {
+        // Local mode (datatug serve --web-ui): never any optional tracking.
+        var localMode = !!document.querySelector(
+          'meta[name="datatug-runtime"]',
+        );
+        if (!incidentius || localMode) {
           window.__datatugOptionalTrackingDisabled = true;
           ['G-SNF2R7PDY7', 'G-TYBDTV738R', 'G-PROVIDE_IF_NEEDED'].forEach(
             function (id) {

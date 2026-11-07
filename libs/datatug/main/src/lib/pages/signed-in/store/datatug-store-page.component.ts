@@ -1,3 +1,4 @@
+import { isServingAgentStoreId } from '../../../core/serving-agent';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -289,7 +290,11 @@ export class DatatugStorePageComponent
     const port = address?.[2];
     const loopback =
       !!address && (!port || (Number(port) > 0 && Number(port) <= 65535));
-    return this.isGithubStore || loopback ? 'authenticated' : this.authStatus();
+    return this.isGithubStore ||
+      loopback ||
+      isServingAgentStoreId(this.storeId())
+      ? 'authenticated'
+      : this.authStatus();
   }
 
   constructor() {

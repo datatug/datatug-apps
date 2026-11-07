@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+// Packages a production build of datatug-app as a portable frontend archive for `datatug serve --web-ui`
+// (spec: datatug/backstage spec/features/local-frontend-distribution, REQ:archive-layout, REQ:manifest-schema,
+// REQ:packaging). The archive is public: it must never carry source, source maps, secrets or hosting config.
+//
+//   node tools/package-frontend/package-frontend.mjs --version 0.1.0 \
+//     [--input dist/apps/datatug-app/browser] [--out dist/frontend-release]
+//
+// Output: <out>/datatug-frontend-<version>.tar.gz, its .sha256 (sha256sum format) and manifest.json.
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : fallback;
+}
+
+function fail(message) {
+  console.error(`package-frontend: ${message}`);
+  process.exit(1);
+}
+
+const version = arg('version');
+const input = arg('input', join(repoRoot, 'dist/apps/datatug-app/browser'));
+const out = arg('out', join(repoRoot, 'dist/frontend-release'));
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+if (!version || !SEMVER.test(version))
+  fail('--version <semver> is required (e.g. 0.1.0)');
+
+const requires = JSON.parse(
+  readFileSync(
+    join(repoRoot, 'apps/datatug-app/src/local-api-requirement.json'),
+    'utf8',
+  ),
+);
+
+// Dropped silently: build by-products that are not part of the app.
+const DROP = [/\.map$/, /\.d\.ts$/, /(^|\/)_headers$/, /(^|\/)stats\.json$/];
+// Refused: their presence means the build is not what we think it is.
+const REFUSE = [/(^|\/)\.[^/]/, /\.ts$/, /\.env/, /(^|\/)node_modules\//];
+// Secret-shaped strings. Firebase web API keys (AIza…) are public identifiers and are allowed.
+const SECRETS = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'private key'],
+  [/\bAKIA[0-9A-Z]{16}\b/, 'AWS access key id'],
+  [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/, 'GitHub token'],
+  [/\bgithub_pat_[A-Za-z0-9_]{60,}\b/, 'GitHub fine-grained token'],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}\b/, 'Slack token'],
+  [/\bsk_live_[A-Za-z0-9]{16,}\b/, 'Stripe live secret key'],
+  [/\brk_live_[A-Za-z0-9]{16,}\b/, 'Stripe live restricted key'],
+  [/\bsk-ant-[A-Za-z0-9_-]{20,}\b/, 'Anthropic API key'],
+  [/\bsk-(proj-)?[A-Za-z0-9]{32,}\b/, 'OpenAI API key'],
+];
+
+function walk(dir) {
+  const files = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    const st = lstatSync(full);
+    if (st.isSymbolicLink()) fail(`refusing symlink ${relative(input, full)}`);
+    if (st.isDirectory()) files.push(...walk(full));
+    else if (st.isFile()) files.push(full);
+    else fail(`refusing non-regular file ${relative(input, full)}`);
+  }
+  return files;
+}
+
+let indexSeen = false;
+const staging = mkdtempSync(join(tmpdir(), 'datatug-frontend-'));
+const manifestFiles = [];
+let dropped = 0;
+try {
+  for (const full of walk(input).sort()) {
+    const rel = relative(input, full).split(sep).join('/');
+    if (DROP.some((re) => re.test(rel))) {
+      dropped++;
+      continue;
+    }
+    if (REFUSE.some((re) => re.test(rel)))
+      fail(`refusing ${rel}: not allowed in a public archive`);
+    const data = readFileSync(full);
+    if (/\.(js|mjs|css|html|json|txt|webmanifest|svg)$/.test(rel)) {
+      const text = data.toString('utf8');
+      for (const [re, what] of SECRETS) {
+        if (re.test(text))
+          fail(`refusing ${rel}: it contains what looks like a ${what}`);
+      }
+      if (/\/\/# sourceMappingURL=/.test(text))
+        fail(`refusing ${rel}: it references a source map`);
+    }
+    const path = `browser/${rel}`;
+    if (path === 'browser/index.html') indexSeen = true;
+    mkdirSync(dirname(join(staging, path)), { recursive: true });
+    copyFileSync(full, join(staging, path));
+    manifestFiles.push({
+      path,
+      size: data.length,
+      sha256: createHash('sha256').update(data).digest('hex'),
+    });
+  }
+  if (!indexSeen) fail(`${input} has no index.html — build datatug-app first`);
+
+  let commit = '';
+  try {
+    commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot })
+      .toString()
+      .trim();
+  } catch {
+    /* not a git checkout */
+  }
+  const manifest = {
+    schema: 'datatug-frontend/1',
+    name: 'datatug-frontend',
+    version,
+    requires: { localApi: requires.localApi },
+    build: {
+      commit,
+      date: new Date().toISOString(),
+      source: 'datatug/datatug-apps',
+    },
+    files: manifestFiles,
+  };
+  const manifestJson = JSON.stringify(manifest, null, 2) + '\n';
+  writeFileSync(join(staging, 'manifest.json'), manifestJson);
+
+  mkdirSync(out, { recursive: true });
+  const name = `datatug-frontend-${version}.tar.gz`;
+  const archive = join(out, name);
+  const bsd = execFileSync('tar', ['--version']).toString().includes('bsdtar');
+  const tarArgs = bsd
+    ? ['--no-mac-metadata', '--no-xattrs', '--uid', '0', '--gid', '0']
+    : ['--owner=0', '--group=0', '--numeric-owner', '--sort=name'];
+  execFileSync(
+    'tar',
+    [...tarArgs, '-czf', archive, '-C', staging, 'manifest.json', 'browser'],
+    {
+      env: { ...process.env, COPYFILE_DISABLE: '1' },
+    },
+  );
+  const digest = createHash('sha256')
+    .update(readFileSync(archive))
+    .digest('hex');
+  writeFileSync(`${archive}.sha256`, `${digest}  ${name}\n`);
+  writeFileSync(join(out, 'manifest.json'), manifestJson);
+  console.log(
+    `package-frontend: ${archive}\n  files: ${manifestFiles.length} (dropped ${dropped} build by-products)\n  sha256: ${digest}\n  requires.localApi: ${requires.localApi}`,
+  );
+} finally {
+  rmSync(staging, { recursive: true, force: true });
+}

@@ -13875,8 +13875,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       // never a hidden source (api-contract.md: "TARGET_REQUIRED errors return the same
       // authorized target options in error.targets, never hidden source IDs").
       this.availableTargets.set(envelope.error.targets);
+      // The selector lives in the Parameters panel: show it, or the person is asked to choose from a hidden list.
+      this.selectWorkspaceTab('parameters');
       this.runError.set(
-        'This query needs a target — choose one below and run again.',
+        'This query needs a target — choose one in Parameters and run again.',
       );
       return;
     }
