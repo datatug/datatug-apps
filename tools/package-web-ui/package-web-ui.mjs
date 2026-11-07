@@ -102,6 +102,12 @@ try {
       }
       if (/\/\/# sourceMappingURL=/.test(text))
         fail(`refusing ${rel}: it references a source map`);
+      // The AG Grid Enterprise key is licensed to us, not to everyone who downloads a public archive.
+      const agKey = process.env.AG_GRID_LICENSE_KEY;
+      if ((agKey && text.includes(agKey)) || /Using_this_\{?AG_Grid/.test(text))
+        fail(
+          `refusing ${rel}: it contains an AG Grid licence key (build without AG_GRID_LICENSE_KEY)`,
+        );
     }
     const path = `browser/${rel}`;
     if (path === 'browser/index.html') indexSeen = true;
@@ -114,6 +120,24 @@ try {
     });
   }
   if (!indexSeen) fail(`${input} has no index.html — build datatug-app first`);
+
+  // Third-party licence notices: the production build strips licence comments from the bundles and writes the notices
+  // beside browser/; a public archive must carry them.
+  const licences = join(input, '..', '3rdpartylicenses.txt');
+  let licenceData;
+  try {
+    licenceData = readFileSync(licences);
+  } catch {
+    fail(
+      `${licences} is missing: the archive must carry the third-party licence notices`,
+    );
+  }
+  writeFileSync(join(staging, 'browser/3rdpartylicenses.txt'), licenceData);
+  manifestFiles.push({
+    path: 'browser/3rdpartylicenses.txt',
+    size: licenceData.length,
+    sha256: createHash('sha256').update(licenceData).digest('hex'),
+  });
 
   let commit = '';
   try {

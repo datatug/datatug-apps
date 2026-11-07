@@ -17,6 +17,22 @@ export function isServingAgentStoreId(
     : location,
 ): boolean {
   if (!storeId || !doc || !loc) return false;
-  if (!doc.querySelector('meta[name="datatug-runtime"]')) return false;
+  // The same validation as the app's reader (apps/datatug-app/src/app/local-runtime.ts): a tag that is not a local-mode
+  // runtime config makes nothing local.
+  const content = doc
+    .querySelector('meta[name="datatug-runtime"]')
+    ?.getAttribute('content');
+  if (!content) return false;
+  try {
+    const value: unknown = JSON.parse(content);
+    if (
+      typeof value !== 'object' ||
+      value === null ||
+      (value as { mode?: unknown }).mode !== 'local'
+    )
+      return false;
+  } catch {
+    return false;
+  }
   return storeId === `${loc.protocol.replace(':', '')}-${loc.host}`;
 }

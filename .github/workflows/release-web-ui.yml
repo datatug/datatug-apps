@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 45
     env:
       VERSION: ${{ inputs.version }}
+      CLI_REF: ${{ inputs.cli_ref }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -57,13 +58,23 @@ jobs:
 
       - name: Verify with the CLI (offline install into a scratch dir)
         run: |
-          git clone --depth 1 --branch "${{ inputs.cli_ref }}" https://github.com/datatug/datatug-cli.git /tmp/datatug-cli
+          git clone --depth 1 --branch "$CLI_REF" https://github.com/datatug/datatug-cli.git /tmp/datatug-cli
           (cd /tmp/datatug-cli && go build -o /tmp/datatug .)
           export DATATUG_WEB_UI_DIR=$(mktemp -d)
           # Network-isolated: the install must not need the network.
           sudo unshare --net -- sudo -u "$USER" env DATATUG_WEB_UI_DIR="$DATATUG_WEB_UI_DIR" \
             /tmp/datatug web-ui install "dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
           /tmp/datatug web-ui list
+
+      - name: Offline end-to-end journey (network namespace with loopback only)
+        # Browsers are fetched first, online. Then the Playwright runner, Chromium and the datatug CLI it spawns run in a
+        # fresh network namespace whose only interface is loopback: no route to anything else, no DNS.
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          sudo unshare --net -- sh -c 'ip link set lo up && exec sudo -u "$0" env PATH="$1" HOME="$2" \
+            DATATUG_BIN=/tmp/datatug DATATUG_WEB_UI_ARCHIVE="$3" \
+            pnpm exec playwright test -c apps/datatug-app/playwright.local-web-ui.config.ts' \
+            "$USER" "$PATH" "$HOME" "$PWD/dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
 
       - name: Publish to datatug/web-ui
         env:

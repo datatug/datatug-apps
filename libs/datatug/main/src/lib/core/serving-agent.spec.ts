@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { isServingAgentStoreId } from './serving-agent';
 
-const withTag = { querySelector: () => ({}) as Element };
+const tag = (content: string | null) => ({
+  querySelector: () => ({ getAttribute: () => content }) as unknown as Element,
+});
+const withTag = tag('{"mode":"local","agentPath":"/datatug","localApi":"1.0"}');
 const withoutTag = { querySelector: () => null };
 const loc = { protocol: 'http:', host: 'datatug-app.localhost:8989' };
 
@@ -20,6 +23,18 @@ describe('isServingAgentStoreId', () => {
       withoutTag,
     ],
     ['no store', undefined, withTag],
+    [
+      'a tag of another mode',
+      'http-datatug-app.localhost:8989',
+      tag('{"mode":"cloud"}'),
+    ],
+    ['a tag that is not JSON', 'http-datatug-app.localhost:8989', tag('{')],
+    [
+      'a tag that is not an object',
+      'http-datatug-app.localhost:8989',
+      tag('null'),
+    ],
+    ['an empty tag', 'http-datatug-app.localhost:8989', tag(null)],
   ])('is not %s', (_, id, doc) => {
     expect(isServingAgentStoreId(id, doc, loc)).toBe(false);
   });

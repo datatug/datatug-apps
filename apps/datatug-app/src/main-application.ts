@@ -27,7 +27,10 @@ import {
 import { IonicRouteStrategy } from '@ionic/angular/common';
 import { provideIonicAngular } from '@ionic/angular/provide';
 import { DefaultSneatAppApiBaseUrl, SneatApiBaseUrl } from '@sneat/api';
-import { provideSneatAuthenticatedProviders } from '@sneat/app-auth';
+import {
+  provideSneatAuthenticatedProviders,
+  SneatAuthenticatedLifecycle,
+} from '@sneat/app-auth';
 import {
   provideGithubRedirectCapture,
   provideGithubSignOutForget,
@@ -299,6 +302,17 @@ if (localMismatch) {
       // GitHub token — see github-redirect-capture.ts.
       ...(local ? [] : [provideGithubRedirectCapture()]),
       provideSneatAuthenticatedProviders(datatugAppEnvironmentConfig),
+      // Local mode: Firebase initialises (no network without a signed-in user) but its lifecycle never starts — no
+      // getRedirectResult (which can load the auth domain's iframe), no Telegram sign-in, no page-view analytics. The last
+      // provider of a token wins, so this replaces the one registered just above.
+      ...(local
+        ? [
+            {
+              provide: SneatAuthenticatedLifecycle,
+              useValue: { start: (): void => undefined },
+            },
+          ]
+        : []),
       provideFeedbackHostAuth(),
       // Sign-out and account switch remove the GitHub token (github-redirect-capture.ts).
       provideGithubSignOutForget(),
