@@ -206,6 +206,7 @@ describe('DataTug app routes', () => {
       'pricing/return',
       undefined, // /demo/sqlite: DemoDB local SQLite explorer (matcher)
       undefined, // /demo/ovdb: DemoDB hosted PostgreSQL editions through OpenVaultDB (matcher)
+      'try', // tugql.org "Try in DataTug.app": a TugQL text query from #tugql=, run on public demo data
       'demo/logs', // mapped log evidence over an ordinary OVDB collection
       undefined, // exact historical Chinook demo alias
       undefined, // exact shared-project short folder alias
@@ -219,6 +220,12 @@ describe('DataTug app routes', () => {
       '',
       'space/:spaceType/:spaceId', // a Sneat space has no page in DataTug: the post-login target goes to the profile home
     ]);
+  });
+
+  it('has /try for TugQL links: lazy, DataTug profile or the root', () => {
+    const route = routes.find((r) => r.path === 'try');
+    expect(route?.loadComponent).toBeTypeOf('function');
+    expect(route?.canMatch).toEqual([checkoutOrRoot]);
   });
 
   describe('which product profile has the hand-off page', () => {

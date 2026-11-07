@@ -147,6 +147,16 @@ describe('application-owned public OVDB development transport', () => {
     ).toThrow(/Unknown/);
   });
 
+  it('routes a paged /tugql POST (page size and token headers) through the loopback', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'));
+    const transport = createPublicOvdbDevFetch(PUBLIC_OVDB_LOOPBACK_MODE, fetcher, origin);
+    await transport('https://cloud.openvaultdb.com/v1/databases/chinook/tugql', {
+      ...post,
+      headers: { 'Content-Type': 'application/json', 'OVDB-Page-Size': '1000', 'OVDB-Page-Token': 't1' },
+    });
+    expect(fetcher.mock.calls[0][0]).toBe(`${origin}/__datatug_public_ovdb/cloud/v1/databases/chinook/tugql`);
+  });
+
   it('maps both fixed hosts, leaving canonical metadata identity to the caller', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'));
     const transport = createPublicOvdbDevFetch(

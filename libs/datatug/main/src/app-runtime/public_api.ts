@@ -32,6 +32,12 @@ export const loadDemoOvdbPage = () =>
     (module) => module.DemoOvdbPageComponent,
   );
 
+/** `/try#tugql=...`: a TugQL text query from a link (tugql.org "Try in DataTug.app"), run at once on public demo data. */
+export const loadTryTugqlPage = () =>
+  import('../lib/pages/try-tugql/try-tugql-page.component').then(
+    (module) => module.TryTugqlPageComponent,
+  );
+
 export const loadDemoLogsPage = () =>
   import('../lib/pages/demo-logs/demo-logs-page.component').then(
     (module) => module.DemoLogsPageComponent,

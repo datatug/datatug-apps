@@ -1,8 +1,11 @@
 import { PUBLIC_OVDB_LOOPBACK_MODE, type PublicOvdbDevTransport } from '@sneat/datatug-semantic/worker-contract';
 export { PUBLIC_OVDB_LOOPBACK_MODE, type PublicOvdbDevTransport } from '@sneat/datatug-semantic/worker-contract';
 
+// The paging headers the federated executor sends on a paged /tugql POST (OVDB-Page-Size, -Token, -Close) are
+// public paging state, not credentials; without them a paged cross-database query fell back to a direct,
+// CORS-refused request from a dev origin.
 const publicHeaders = new Set(['accept', 'content-type', 'ovdb-page-snapshot',
-  'ovdb-page-offset', 'ovdb-page-limit', 'ovdb-page-close']);
+  'ovdb-page-offset', 'ovdb-page-limit', 'ovdb-page-close', 'ovdb-page-size', 'ovdb-page-token']);
 
 const routes: Readonly<Record<string, string>> = {
   'https://cloud.openvaultdb.com': '/__datatug_public_ovdb/cloud',

@@ -201,3 +201,26 @@ test('Fiddle changes only frame-src while preserving local SQL policy and static
     "frame-src 'none'",
   );
 });
+
+// /try#tugql=… (tugql.org "Try in DataTug.app") is an ordinary app route: the assets binding's SPA fallback serves
+// index.html and the query stays in the fragment, so it never reaches the Worker. The Worker must leave it alone.
+test('/try is served by the SPA fallback, not intercepted by the Worker', async () => {
+  const config = JSON.parse(
+    await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8'),
+  );
+  assert.equal(config.assets.not_found_handling, 'single-page-application');
+  for (const pattern of config.assets.run_worker_first)
+    for (const path of ['/try', '/try/'])
+      assert.equal(patternMatches(pattern, path), false, `${pattern} must not take ${path}`);
+  const seen = [];
+  const response = await fiddleWorker.fetch(new Request('https://datatug.app/try'), {
+    ASSETS: {
+      fetch: async (request) => {
+        seen.push(new URL(request.url).pathname);
+        return new Response('<html>app</html>', { headers: { 'Content-Type': 'text/html' } });
+      },
+    },
+  });
+  assert.deepEqual(seen, ['/try']);
+  assert.equal(response.headers.get('Content-Security-Policy'), null);
+});
