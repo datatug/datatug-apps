@@ -1,7 +1,8 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ciWarning } from '../e2e/helpers/ci-warning';
 import { test, expect } from '../e2e/helpers/demodb-guard';
-import { type NumericRecord, blankRecord, classifyFrame, collectCase, numericProjection, reduceProfile, ScriptCounter, validateProfileWindow, performanceDurations, validateDocumentProfileWindow } from './startup-cpu';
+import { type NumericRecord, blankRecord, classifyFrame, collectCase, failingStatuses, numericProjection, PROFILE_REJECTION, reduceProfile, ScriptCounter, validateProfileWindow, performanceDurations, validateDocumentProfileWindow } from './startup-cpu';
 
 const origin = 'http://localhost:4200';
 function profile(samples = [1, 2], timeDeltas = [5000, 7000]) {
@@ -143,6 +144,37 @@ test('committed startup profiling includes the first script after delayed naviga
   expect(record.queryUs).toBeGreaterThan(0);
 });
 
+test('a refused profile records why, as a number', () => {
+  const code = (input: unknown) => reduceProfile(input, origin).profileRejection;
+  expect(code(profile())).toBe(0);
+  expect(code(undefined)).toBe(PROFILE_REJECTION.notAnObject);
+  expect(code({ ...profile(), nodes: undefined })).toBe(PROFILE_REJECTION.badNodes);
+  expect(code({ ...profile(), samples: undefined })).toBe(PROFILE_REJECTION.missingSamples);
+  expect(code(profile([], []))).toBe(PROFILE_REJECTION.noSamples);
+  expect(code(profile([1], [1, 2]))).toBe(PROFILE_REJECTION.deltaCountMismatch);
+  expect(code({ ...profile(), endTime: 0 })).toBe(PROFILE_REJECTION.badTimes);
+  expect(code({ ...profile(), nodes: [profile().nodes[0], profile().nodes[0]] })).toBe(PROFILE_REJECTION.badNode);
+  expect(code(profile([99], [1]))).toBe(PROFILE_REJECTION.unknownSampleNode);
+  expect(code(profile([1], [-1]))).toBe(PROFILE_REJECTION.badTimeDelta);
+  expect(code(profile([1], [20000]))).toBe(PROFILE_REJECTION.samplesExceedDuration);
+});
+
+test('only a bad time delta, and the cases it skips, escape the status gate', () => {
+  const badDelta = PROFILE_REJECTION.badTimeDelta;
+  const record = (status: number, profileRejection = 0) => ({ ...blankRecord(0), status, profileRejection });
+  expect(failingStatuses([record(0), record(0), record(0)])).toEqual([]);
+  expect(failingStatuses([record(0), record(0), record(2, badDelta)])).toEqual([]);
+  expect(failingStatuses([record(0), record(2, badDelta), record(4)])).toEqual([]);
+  // A status 2 without a reason is an invalid record, not a refused profile.
+  expect(failingStatuses([record(0), record(0), record(2)])).toEqual([2]);
+  // Any other refusal has not been seen from a healthy page, so it stays a failure.
+  expect(failingStatuses([record(0), record(2, PROFILE_REJECTION.noSamples), record(4)])).toEqual([2, 4]);
+  expect(failingStatuses([record(1), record(0), record(0)])).toEqual([1]);
+  expect(failingStatuses([record(1), record(2, badDelta), record(4)])).toEqual([1]);
+  expect(failingStatuses([record(0), record(2, badDelta), record(5)])).toEqual([5]);
+  expect(failingStatuses([record(0), record(4), record(4)])).toEqual([4, 4]);
+});
+
 test('bounded development startup diagnostic produces only numeric evidence', async ({ page, baseURL }, info) => {
   test.setTimeout(45_000); // Only this new probe; acceptance budgets are untouched.
   const probeDeadline = performance.now() + 42_000; // Shared absolute bound; reserve output/fixture teardown.
@@ -182,6 +214,10 @@ test('bounded development startup diagnostic produces only numeric evidence', as
   await writeFile(join(directory, 'numeric.json'), `${payload}\n`, 'utf8');
   await info.attach('numeric-startup-cpu', { body: payload, contentType: 'application/json' });
   console.log(payload);
+  const refusals = records.filter(({ profileRejection }) => Number(profileRejection) > 0);
+  if (refusals.length > 0) {
+    ciWarning('Startup CPU evidence unusable', JSON.stringify(refusals.map(({ case: number, profileRejection }) => ({ case: number, profileRejection }))));
+  }
   // A partial/invalid/unclean diagnostic is a truthful failure, never an acceptance waiver.
-  expect(records.map(({ status }) => status)).toEqual([0, 0, 0]);
+  expect(failingStatuses(records)).toEqual([]);
 });

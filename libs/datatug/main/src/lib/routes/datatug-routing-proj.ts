@@ -70,6 +70,73 @@ const emptyShellProjectRoutes: Routes = [
 ];
 
 export const datatugProjectRoutes: Routes = [
+  {
+    path: 'items',
+    loadComponent: () =>
+      import('../project/lifecycle/archived-items-page.component').then(
+        (m) => m.ArchivedItemsPageComponent,
+      ),
+  },
+  {
+    path: 'archived',
+    loadComponent: () =>
+      import('../project/lifecycle/archived-items-page.component').then(
+        (m) => m.ArchivedItemsPageComponent,
+      ),
+  },
+  {
+    // Compatibility for the former project Teams page address.
+    path: 'teams/access',
+    loadComponent: () =>
+      import('../teams/project-space-access-page.component').then(
+        (m) => m.ProjectSpaceAccessPageComponent,
+      ),
+  },
+  {
+    path: 'teams',
+    pathMatch: 'full',
+    redirectTo: 'settings',
+  },
+  {
+    path: 'settings/teams/access',
+    loadComponent: () =>
+      import('../teams/project-space-access-page.component').then(
+        (m) => m.ProjectSpaceAccessPageComponent,
+      ),
+  },
+  {
+    path: 'menu/teams/access',
+    loadComponent: () =>
+      import('../teams/project-space-access-page.component').then(
+        (m) => m.ProjectSpaceAccessPageComponent,
+      ),
+  },
+  {
+    path: 'menu',
+    pathMatch: 'full',
+    redirectTo: 'settings',
+  },
+  {
+    path: 'settings',
+    loadComponent: () =>
+      import('../project/project-settings-page.component').then(
+        (m) => m.ProjectSettingsPageComponent,
+      ),
+  },
+  {
+    path: 'graph-source/:connectionId/table/:table',
+    loadComponent: () =>
+      import('../codegrapher/graph-source.component').then(
+        (m) => m.GraphSourceComponent,
+      ),
+  },
+  {
+    path: 'graph-source/:connectionId',
+    loadComponent: () =>
+      import('../codegrapher/graph-source.component').then(
+        (m) => m.GraphSourceComponent,
+      ),
+  },
   ...projectMeaningsRoutes,
   {
     path: 'data-models',
@@ -108,10 +175,15 @@ export const datatugProjectRoutes: Routes = [
         (m) => m.QuickSearchPageComponent,
       ),
   },
-  ...['database/:databaseId/table/:table', 'database/:databaseId'].map(path => ({
-    path,
-    loadComponent: () => import('../pages/project-database/project-database.component').then(m => m.ProjectDatabaseComponent),
-  })),
+  ...['database/:databaseId/table/:table', 'database/:databaseId'].map(
+    (path) => ({
+      path,
+      loadComponent: () =>
+        import('../pages/project-database/project-database.component').then(
+          (m) => m.ProjectDatabaseComponent,
+        ),
+    }),
+  ),
   {
     path: 'browser-db/:connectionId/table/:table',
     loadComponent: () =>

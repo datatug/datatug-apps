@@ -9,6 +9,7 @@
     <ion-title>{{
       sectionKind() === 'sessions' ? 'Sample Session' : 'Sample Incident'
     }}</ion-title>
+  <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions [projectRef]="projectRef()" [primary]="sectionKind() === 'sessions' ? 'New session' : 'Report an incident'" /></ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">

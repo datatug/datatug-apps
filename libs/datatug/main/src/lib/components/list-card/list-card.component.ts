@@ -253,6 +253,8 @@ const PARAM_DIRECTION = 'dir';
       text-transform: none;
     }
     .direction {
+      flex-shrink: 0;
+      white-space: nowrap;
       margin: 0;
       text-transform: none;
       letter-spacing: 0;

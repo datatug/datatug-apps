@@ -1,0 +1,31 @@
+{
+  "name": "query-graph",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/query-graph/src",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist/libs/query-graph"],
+      "cache": true,
+      "inputs": ["production", "^production"],
+      "options": {
+        "parallel": false,
+        "commands": [
+          "pnpm exec vite build --config libs/query-graph/vite.build.config.mts",
+          "pnpm exec tsc --project libs/query-graph/tsconfig.lib.json --emitDeclarationOnly"
+        ]
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm exec tsc --project libs/query-graph/tsconfig.lib.json --noEmit"
+      }
+    },
+    "test": {
+      "parallelism": false
+    }
+  }
+}

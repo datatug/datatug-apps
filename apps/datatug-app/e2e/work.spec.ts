@@ -25,7 +25,9 @@ async function login(page: Page, id: 'alice' | 'bob') {
     .fill(password);
   await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(
-    page.getByText(`Signed in as ${email}`, { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible({ timeout: 20_000 });
   return idToken as string;
 }
@@ -265,6 +267,13 @@ test('real Work HTTP: Incident, delegated Case, context isolation and remediatio
   await page
     .getByRole('textbox', { name: 'Title', exact: true })
     .fill('Investigate delayed order 11045');
+  // Optional fields sit behind "More options"; it opens by itself when the
+  // delegated draft prefills one of them.
+  const moreOptions = page.locator(
+    'sneat-work-form ion-item.more-options:visible',
+  );
+  if ((await moreOptions.getAttribute('aria-expanded')) !== 'true')
+    await moreOptions.click();
   await page
     .getByRole('textbox', { name: 'Closure criteria (optional)', exact: true })
     .fill('Retain a completed shipment Check run and link a remediation task.');
@@ -372,7 +381,7 @@ test('real Work HTTP: Incident, delegated Case, context isolation and remediatio
   ).toBeVisible();
   await bob
     .locator('ion-modal:visible')
-    .getByRole('button', { name: 'Done', exact: true })
+    .getByRole('button', { name: 'Close', exact: true })
     .click();
   await expect(
     bob.getByRole('button', { name: /Context · 1 applied/ }),

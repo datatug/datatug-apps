@@ -4,7 +4,7 @@ import {
   type NativeCouchDbDescribe,
   type NativeCouchDbDiscoveredIndex,
   type NativeCouchDbIndex,
-} from '@dal-go/dalgo2couchdb';
+} from '@dalgo/dalgo2couchdb';
 import { isQueryCancelledError } from '@dalgo/adapter-runtime';
 import type { TugQLSchema } from '@dalgo/core';
 import {
@@ -16,8 +16,9 @@ import {
   type BrowserProviderFactory,
 } from '@datatug/browser-provider';
 import { browserProviderAdapterExecutor } from './browser-provider-adapter-executor';
+import { couchDbBrowserProviderDefinition } from './browser-provider-definitions';
 
-const PROVIDER_ID = 'couchdb';
+const PROVIDER_ID = couchDbBrowserProviderDefinition.id;
 const IDENTITY_FIELD = '_id';
 /** The adapter's honest default; the browser runtime may only tighten it. */
 const MAX_QUERY_LIMIT = 1000;
@@ -380,44 +381,7 @@ async function connectCouch(
  * databases and never rewrites documents into a DALgo envelope.
  */
 export const couchDbBrowserProviderFactory: BrowserProviderFactory = Object.freeze({
-  id: PROVIDER_ID,
-  title: 'CouchDB',
-  summary:
-    'Read existing Apache CouchDB documents in this browser. Enter the address of one database; only that database and its one collection are read, and ordered queries use an existing complete JSON index. Credentials stay in this page session.',
-  credentials: Object.freeze([
-    Object.freeze({
-      id: 'username',
-      label: 'Username',
-      secret: false,
-      required: false,
-      placeholder: 'Optional with a bearer token',
-    }),
-    Object.freeze({
-      id: 'password',
-      label: 'Password',
-      secret: true,
-      required: false,
-    }),
-    Object.freeze({
-      id: 'bearer',
-      label: 'Bearer token',
-      secret: true,
-      required: false,
-      placeholder: 'Takes precedence over username and password',
-    }),
-  ]),
-  resource: Object.freeze({
-    resourceLabel: 'Collection',
-    tableLabel: 'Collection',
-    fieldLabel: 'Field',
-    resourcePlaceholder: 'The database name, for example app',
-  }),
-  discovery: 'resources',
-  capabilities: Object.freeze({
-    structuredTugQL: true,
-    pagination: 'cursor',
-    maxLimit: MAX_QUERY_LIMIT,
-  }),
+  ...couchDbBrowserProviderDefinition,
   testConnection: testCouchConnection,
   discover: discoverCouch,
   connect: connectCouch,

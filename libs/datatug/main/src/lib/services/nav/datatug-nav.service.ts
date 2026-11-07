@@ -17,6 +17,7 @@ import {
 } from '../../nav/nav-models';
 import { IProjectRef, isValidProjectRef } from '../../core/project-context';
 import {
+  projectHomePage,
   projectPageHref,
   projectPageInCurrentSession,
 } from '../../nav/project-page-href';
@@ -27,6 +28,9 @@ type NavigationOptions = NonNullable<
 >;
 
 export type ProjectTopLevelPage =
+  | 'items'
+  | 'archived'
+  | 'menu'
   | 'work'
   | 'quick-search'
   | 'sessions'
@@ -106,7 +110,8 @@ export class DatatugNavService {
       return;
     }
     const errMessage = 'Failed to navigate to project page ' + page;
-    const url = this.addressOf({ ...project.ref, storeId }, page, errMessage);
+    const ref = { ...project.ref, storeId };
+    const url = this.addressOf(ref, projectHomePage(ref, page), errMessage);
     if (url === undefined) {
       return;
     }
@@ -151,6 +156,13 @@ export class DatatugNavService {
   // Nothing navigated here before Task 17 item B.1 (S121) — the environment
   // page's own "databases" section either didn't exist or its click handler
   // was commented out (`// goDb(envDb)`, environment-page.component.ts).
+  goDatabase(project: IProjectContext, databaseId: string): void {
+    if (!databaseId) return;
+    const message = 'Failed to navigate to project database';
+    const url = this.addressOf(project.ref, ['database', databaseId], message);
+    if (url !== undefined) this.navForward(url, {}, message);
+  }
+
   goCatalog(project: IProjectContext, envId: string, catalogId: string): void {
     const errMessage = 'Failed to navigate to catalog page';
     const url = this.addressOf(

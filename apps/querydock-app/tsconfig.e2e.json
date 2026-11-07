@@ -8,5 +8,10 @@
     "isolatedModules": true,
     "incremental": false
   },
-  "include": ["playwright.config.ts", "e2e/**/*.ts"]
+  "include": [
+    "playwright.config.ts",
+    "playwright.pwa.config.ts",
+    "e2e/**/*.ts",
+    "graph-acceptance/**/*.ts"
+  ]
 }

@@ -1,3 +1,4 @@
+import { readGithubProjectId } from '@datatug/project-address';
 import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
 import { readFileSync } from 'node:fs';
 import 'fake-indexeddb/auto';
@@ -167,18 +168,43 @@ describe('QueryPage browser-firestore queries', () => {
         {
           provide: GithubProjectReaderService,
           useValue: {
-            getRawJson: vi.fn(() =>
+            readInfo: () =>
               of({
-                connections: [
-                  {
-                    id: 'datatug',
-                    title: 'My DataTug data',
-                    storage: 'firestore',
-                    source: 'sneat-eur3-1',
-                  },
-                ],
+                org: 'datatug',
+                repo: 'my-data',
+                commit: 'a'.repeat(40),
+                state: 'resolved',
+                fromMirror: false,
+                mayBeStale: false,
               }),
-            ),
+            listDirectory: (
+              project: string,
+              path: string,
+              options: unknown,
+            ) => {
+              const address = readGithubProjectId(project);
+              expect(address.ok && address.id.ref).toBe('a'.repeat(40));
+              expect(path).toBe('connections');
+              expect(options).toEqual({ requireComplete: true });
+              return of([{ type: 'file', name: 'fixture.json' }]);
+            },
+            getRawText: vi.fn((project: string, path: string) => {
+              const address = readGithubProjectId(project);
+              expect(address.ok && address.id.ref).toBe('a'.repeat(40));
+              expect(path).toBe('connections/fixture.json');
+              return of(
+                JSON.stringify({
+                  connections: [
+                    {
+                      id: 'datatug',
+                      title: 'My DataTug data',
+                      storage: 'firestore',
+                      source: 'sneat-eur3-1',
+                    },
+                  ],
+                }),
+              );
+            }),
           },
         },
         { provide: BrowserFirestoreQueryService, useValue: { execute } },
@@ -234,7 +260,9 @@ describe('QueryPage browser-firestore queries', () => {
     expect(text(fixture, 'query-read-only-note')).toContain(
       'Read-only: sign in to save changes and to run this query.',
     );
-    expect(fixture.nativeElement.textContent).not.toContain('You can still run this query');
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'You can still run this query',
+    );
     expect(fixture.componentInstance.nativeRunDisabled()).toBe(true);
     // The query text stays readable.
     expect(fixture.componentInstance.queryBodyText()).toContain(
@@ -299,7 +327,11 @@ describe('QueryPage browser-firestore queries', () => {
     bindingsApplied: [],
     truncated: false,
     hasMore: false,
-    provenance: { source: 'My DataTug data', mode: 'live', observedAt: '2026-10-29T00:00:00Z' },
+    provenance: {
+      source: 'My DataTug data',
+      mode: 'live',
+      observedAt: '2026-10-29T00:00:00Z',
+    },
   });
   const signIn = (uid: string): ISneatAuthState => ({
     status: 'authenticated',
@@ -318,7 +350,9 @@ describe('QueryPage browser-firestore queries', () => {
     authState.next({ status: 'notAuthenticated' });
     await fixture.whenStable();
     expect(shownKeys(fixture)).not.toContain('a-project');
-    expect(text(fixture, 'workspace-run-readiness')).toBe('Sign in to view your data');
+    expect(text(fixture, 'workspace-run-readiness')).toBe(
+      'Sign in to view your data',
+    );
   });
 
   it('never shows user A rows that arrive after the account switched to B', async () => {
@@ -340,17 +374,21 @@ describe('QueryPage browser-firestore queries', () => {
 
   it('does not re-read the catalog, or turn the flag off, on a text edit', async () => {
     const { fixture } = await setup();
-    const getRawJson = TestBed.inject(GithubProjectReaderService).getRawJson as ReturnType<typeof vi.fn>;
-    const reads = getRawJson.mock.calls.length;
+    const getRawText = TestBed.inject(GithubProjectReaderService)
+      .getRawText as ReturnType<typeof vi.fn>;
+    const reads = getRawText.mock.calls.length;
     const seen: boolean[] = [];
     fixture.componentInstance.queryDef.set({
       ...definition,
-      request: { ...definition.request, text: (definition.request as ITextQueryRequest).text + 'limit 5\n' } as ITextQueryRequest,
+      request: {
+        ...definition.request,
+        text: (definition.request as ITextQueryRequest).text + 'limit 5\n',
+      } as ITextQueryRequest,
     });
     seen.push(fixture.componentInstance.browserFirestoreQuery());
     await fixture.whenStable();
     seen.push(fixture.componentInstance.browserFirestoreQuery());
-    expect(getRawJson.mock.calls.length).toBe(reads);
+    expect(getRawText.mock.calls.length).toBe(reads);
     expect(seen).toEqual([true, true]);
   });
 });

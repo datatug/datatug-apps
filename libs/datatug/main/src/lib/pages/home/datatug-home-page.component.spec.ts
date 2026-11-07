@@ -1,13 +1,23 @@
+// @vitest-module-isolation
+// The native-shadow ARIA canary needs a fresh Ionic module-level write queue.
+// In the shared suite, normal RAF ran while Ionic writeTask stayed pending.
+// Keep the original native assertion in its own module realm.
 import {
   CUSTOM_ELEMENTS_SCHEMA,
+  signal,
   EnvironmentProviders,
   Provider,
 } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
+import { Window as BrowserWindow } from 'happy-dom';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { PRODUCT_PROFILE, PRODUCT_PROFILES } from '@datatug/product-profiles';
+import {
+  ImproveItFeedbackTrigger,
+  PRODUCT_PROFILE,
+  PRODUCT_PROFILES,
+} from '@datatug/product-profiles';
 
 import { DatatugHomePageComponent } from './datatug-home-page.component';
 
@@ -104,6 +114,89 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
     },
   );
 
+  it('offers an embedded feedback entry that follows the shared owner without collecting page context', async () => {
+    // The shared setup stubs observers; Ionic needs real mutation delivery.
+    const observerWindow = new BrowserWindow();
+    onTestFinished(async () => {
+      try {
+        TestBed.resetTestingModule();
+      } finally {
+        vi.unstubAllGlobals();
+        await observerWindow.happyDOM.close();
+      }
+    });
+    const feedbackButton: { current?: HTMLElement } = {};
+    let observerDelivered = false;
+    const RealMutationObserver = observerWindow.MutationObserver;
+    class FeedbackMutationObserver extends RealMutationObserver {
+      constructor(...args: ConstructorParameters<typeof RealMutationObserver>) {
+        const [callback] = args;
+        super((records, observer) => {
+          if (
+            records.some(
+              (record) =>
+                Object.is(record.target, feedbackButton.current) &&
+                record.attributeName === 'aria-busy',
+            )
+          ) {
+            observerDelivered = true;
+          }
+          callback.call(observer, records, observer);
+        });
+      }
+    }
+    vi.stubGlobal('MutationObserver', FeedbackMutationObserver);
+    const fixture = configure('notAuthenticated');
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="home-feedback"]'),
+    ).toBeNull();
+    const port = {
+      available: signal(true),
+      loading: signal(false),
+      failed: signal(false),
+      label: signal('Suggest an improvement'),
+      open: vi.fn(),
+      retry: vi.fn(),
+    };
+    const disconnect = TestBed.inject(ImproveItFeedbackTrigger).connect(port);
+    await fixture.whenStable();
+    const button: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="home-feedback"]',
+    );
+    feedbackButton.current = button;
+    expect(button.textContent).toContain('Suggest an improvement');
+    // Ionic forwards ARIA attributes to its accessible native shadow button.
+    const nativeButton = button.shadowRoot?.querySelector('button');
+    expect(nativeButton).not.toBeNull();
+    expect(nativeButton?.getAttribute('aria-haspopup')).toBe('dialog');
+    button.click();
+    expect(port.open).toHaveBeenCalledTimes(1);
+    expect(port.open.mock.calls[0][0].target).toBe(button);
+    port.loading.set(true);
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(
+        nativeButton?.getAttribute('aria-busy'),
+        JSON.stringify({
+          ownerLoading: port.loading() === true,
+          hostBusy: button.getAttribute('aria-busy') === 'true',
+          nativeBusy: nativeButton?.getAttribute('aria-busy') === 'true',
+          currentNode:
+            nativeButton === button.shadowRoot?.querySelector('button'),
+          isConnected: nativeButton?.isConnected === true,
+          observerDelivered,
+        }),
+      ).toBe('true'),
+    );
+    button.click();
+    expect(port.open).toHaveBeenCalledTimes(1);
+    disconnect();
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="home-feedback"]'),
+    ).toBeNull();
+  });
+
   it('places the profile-conditional DALgo badge beside the app-version row', () => {
     const fixture = configure(undefined);
     const footer = fixture.nativeElement.querySelector('.home-footer');
@@ -118,6 +211,13 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
     expect(credit.closest('sneat-app-version')).toBeNull();
     expect(credit.closest('ion-item')).toBeNull();
     expect(credit.closest('ion-card')).toBeNull();
+  });
+
+  it('links the header brand to the landing with a full page load', () => {
+    const fixture = configure(undefined);
+    const brand = fixture.nativeElement.querySelector('.home-header-brand');
+    expect(brand.getAttribute('href')).toBe('/');
+    expect(brand.hasAttribute('routerLink')).toBe(false);
   });
 
   it('drops the legacy static sneat-copyright block', () => {

@@ -1,3 +1,6 @@
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { ellipsisVertical } from 'ionicons/icons';
+import { IonButtons, IonIcon } from '@ionic/angular';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { isQueryCreationTime } from '../../../queries/query-creation-time';
 import {
@@ -121,6 +124,8 @@ function previewQueries(
   selector: 'sneat-datatug-project-queries-preview',
   standalone: true,
   imports: [
+    IonButtons,
+    IonIcon,
     ErrorStateComponent,
     RouterLink,
     ListCardComponent,
@@ -169,12 +174,29 @@ function previewQueries(
           >
         </ion-list>
       }
-      <ion-button listActions size="small" fill="outline" [hidden]="!linkToPage()" [disabled]="!ref()" (click)="newQuery()">+ Add</ion-button>
+      @if (linkToPage()) {
+        <ion-button
+          listActions
+          size="small"
+          fill="outline"
+          [disabled]="!ref()"
+          (click)="newQuery()"
+          >+ Add</ion-button
+        >
+      }
       <div listHeader>
         @if (state() === 'ready' && typeChips() && typeItems().length > 1) {
-          <sneat-datatug-selectable-chips class="type-chips" groupLabel="Query type" [items]="typeItems()" [(selected)]="selectedTypes" />
+          <sneat-datatug-selectable-chips
+            class="type-chips"
+            groupLabel="Query type"
+            [items]="typeItems()"
+            [(selected)]="selectedTypes"
+          />
         }
       </div>
+      @if (mutationError()) {
+        <p role="alert" class="ion-padding">{{ mutationError() }}</p>
+      }
       @if (state() === 'ready') {
         <ion-list listRows>
           @for (query of queries(); track query.id) {
@@ -186,6 +208,17 @@ function previewQueries(
               [titleTestId]="'saved-query-' + query.id"
               [loadText]="query.loadText"
             >
+              @if (canRemove(query)) {
+                <ion-buttons slot="end" queryRowActions>
+                  <ion-button
+                    [attr.aria-label]="'Manage query ' + query.title"
+                    [disabled]="!!removing()"
+                    (click)="removeQuery(query)"
+                  >
+                    <ion-icon slot="icon-only" [icon]="manageIcon" />
+                  </ion-button>
+                </ion-buttons>
+              }
               @if (query.personal) {
                 <p queryRowSubtitle>
                   <ion-badge color="medium">Personal</ion-badge>
@@ -217,8 +250,12 @@ function previewQueries(
   `,
   styles: [
     `
-      [listHeader]:empty { display: none; }
-      .type-chips { padding: 0; }
+      [listHeader]:empty {
+        display: none;
+      }
+      .type-chips {
+        padding: 0;
+      }
       .query-limit {
         display: flex;
         flex-wrap: wrap;
@@ -232,7 +269,14 @@ function previewQueries(
   ],
 })
 export class ProjectQueriesPreviewComponent implements OnDestroy {
+  private mutationEpoch = 0;
   constructor() {
+    effect(() => {
+      this.ref();
+      ++this.mutationEpoch;
+      this.removing.set('');
+      this.mutationError.set('');
+    });
     // Personal queries load beside the shared ones; a tree that cannot be read here contributes nothing.
     effect((onCleanup) => {
       const ref = this.ref();
@@ -257,11 +301,57 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
       onCleanup(() => personal.unsubscribe());
     });
   }
+  protected readonly mutationError = signal('');
+  protected readonly removing = signal('');
+  protected readonly manageIcon = ellipsisVertical;
+  private readonly lifecycle = inject(ProjectLifecycleService);
+  protected canRemove(query: QueryLink): boolean {
+    return !query.personal && !!this.ref();
+  }
+  protected async removeQuery(query: QueryLink): Promise<void> {
+    const ref = this.ref();
+    if (
+      !ref ||
+      !this.sharedQueries().includes(query) ||
+      !this.canRemove(query) ||
+      this.removing()
+    )
+      return;
+    const epoch = ++this.mutationEpoch;
+    const current = () =>
+      epoch === this.mutationEpoch &&
+      equalProjectRef(ref, this.ref()) &&
+      this.sharedQueries().includes(query);
+    this.removing.set(query.id);
+    this.mutationError.set('');
+    try {
+      const result = await this.lifecycle.manage(
+        ref,
+        { kind: 'query', id: query.id.replace(/^~\//, '') },
+        query.title,
+        { scopeCurrent: current },
+      );
+      if (current() && result?.refresh) this.retry();
+    } catch {
+      if (current())
+        this.mutationError.set('Project usage could not be opened. Try again.');
+    } finally {
+      if (epoch === this.mutationEpoch) this.removing.set('');
+    }
+  }
   private readonly queriesService = inject(QueriesService);
   private readonly injector = inject(Injector);
   protected newQuery(): void {
     const ref = this.ref();
-    if (ref) this.injector.get(QueriesUiService).openNewQuery(ref).catch(this.injector.get<IErrorLogger>(ErrorLogger).logErrorHandler('Failed to open new query'));
+    if (ref)
+      this.injector
+        .get(QueriesUiService)
+        .openNewQuery(ref)
+        .catch(
+          this.injector
+            .get<IErrorLogger>(ErrorLogger)
+            .logErrorHandler('Failed to open new query'),
+        );
   }
   private readonly router = inject(Router);
   private readonly textPreviews = inject(QueryTextPreviewService);
@@ -354,6 +444,11 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
   protected readonly failure = signal<unknown>(undefined);
   private currentRef?: IProjectRef;
   private readonly ref = signal<IProjectRef | undefined>(undefined);
+
+  /** Re-read a retained list only for its still-current owning project. */
+  public reload(expectedRef: IProjectRef): void {
+    if (equalProjectRef(expectedRef, this.currentRef)) this.retry();
+  }
 
   protected retry(): void {
     this.projectRef = this.currentRef;

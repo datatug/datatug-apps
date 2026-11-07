@@ -1,61 +1,46 @@
 <ion-header>
-  <ion-item>
-    <ion-label>
-      <h1 class="ion-margin">New DB server</h1>
-    </ion-label>
+  <ion-toolbar color="light">
+    <ion-title>New DB server</ion-title>
     <ion-buttons slot="end">
-      <ion-button (click)="close()">
-        <ion-icon name="close-outline" />
+      <ion-button aria-label="Close" (click)="close()">
+        <ion-icon slot="icon-only" name="close-outline" />
       </ion-button>
     </ion-buttons>
-  </ion-item>
+  </ion-toolbar>
 </ion-header>
 <ion-content>
-  @if (readonlyConnection()) {
-    <div class="ion-padding"><p>Database definitions for this project are managed in its configuration.</p>
-      @if (repositoryHref(); as href) {
-        <p>Add an entry to the project's databases collection with its connection ID and public OVDB address. GitHub checks your permission before saving.</p>
-        <ion-button [href]="href" target="_blank" rel="noopener noreferrer">Edit project databases on GitHub</ion-button>
-      } @else { <p>Choose a local project connected to a running DataTug agent to add a database server.</p> }
+  @if (isDemo()) {
+    <div class="ion-padding">
+      <p>
+        The demo project is read-only. Database server creation is not available
+        in this dialog, including for a copied project.
+      </p>
+      <ion-button (click)="cloneDemo()">Fork project</ion-button>
     </div>
   } @else {
-  <ion-list>
-    <ion-item>
-      <ion-label>Driver</ion-label>
-      <ion-select [(ngModel)]="dbServer.driver">
-        <ion-select-option value="sqlserver">MS SQL Server</ion-select-option>
-        <ion-select-option value="mysql" disabled>MySQL</ion-select-option>
-        <ion-select-option value="postgresql" disabled
-          >PostgreSQL</ion-select-option
+    <div
+      class="ion-padding"
+      role="status"
+      data-testid="server-create-unavailable"
+    >
+      <p>{{ unavailableReason }}</p>
+      @if (repositoryHref(); as href) {
+        <ion-button [href]="href" target="_blank" rel="noopener noreferrer"
+          >Open project files on GitHub</ion-button
         >
-        <ion-select-option value="oracle" disabled>Oracle</ion-select-option>
-      </ion-select>
-    </ion-item>
-    <ion-item>
-      <ion-label>Host name</ion-label>
-      <ion-input [disabled]="submitting()" [(ngModel)]="dbServer.host" />
-    </ion-item>
-    <ion-item>
-      <ion-label>Port</ion-label>
-      <ion-input
-        type="number"
-        [disabled]="submitting()"
-        [(ngModel)]="dbServer.port"
-        placeholder="leave empty to use default"
-      />
-    </ion-item>
-    <!--		<ion-item-divider>-->
-    <!--			<ion-label>Environments</ion-label>-->
-    <!--		</ion-item-divider>-->
-    <!--		<ion-item>-->
-    <!--			<ion-checkbox slot="start"></ion-checkbox>-->
-    <!--			<ion-label>Local</ion-label>-->
-    <!--		</ion-item>-->
-  </ion-list>
+      }
+    </div>
   }
-  <div class="ion-margin">
-    @if (!readonlyConnection()) { <ion-button (click)="submit()" [disabled]="submitting() || !dbServer.host.trim()">Add to project</ion-button> }
-    @if (formError()) { <p role="alert">{{ formError() }}</p> }
-    <ion-button color="light" (click)="close()">Cancel</ion-button>
-  </div>
+  @if (formError()) {
+    <p class="ion-padding-horizontal" role="alert">
+      <ion-text color="danger">{{ formError() }}</ion-text>
+    </p>
+  }
 </ion-content>
+<ion-footer>
+  <ion-toolbar>
+    <ion-buttons slot="end"
+      ><ion-button (click)="close()">Close</ion-button></ion-buttons
+    >
+  </ion-toolbar>
+</ion-footer>

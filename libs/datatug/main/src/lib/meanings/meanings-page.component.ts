@@ -1,7 +1,10 @@
+import { CopyToCloudButtonComponent } from '../project/new-project/copy-to-cloud-button.component';
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
 import { isCanonicalPublicDemo } from '../detective/public-scenario-catalog';
 import { NewProjectService } from '../project/new-project/new-project.service';
-import { resolveDemoProjectCopySource } from '../project/new-project/github-project-copy-source';
+import { ProjectMutationService } from '../services/project/project-mutation.service';
+import { projectItemScope } from '../project/lifecycle/project-item-scope';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -64,13 +67,18 @@ import { PageContentComponent } from '../components/page-content/page-content.co
 import { IRecord } from '@sneat/data';
 import { IEntity } from '../models/definition/metapedia/entity';
 import { isAgentStoreId } from '../nav/nav-models';
-import { EntityService } from '../services/unsorted/entity.service';
 import { projectRefToString } from '../core/project-context';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, map, of } from 'rxjs';
 import { projectPageHref } from '../nav/project-page-href';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { ProjectMeaningsService } from './project-meanings.service';
 import { ProjectMeaningsCapacityError } from './project-meanings-contract';
+import {
+  activeMeaningEntities,
+  activeMeaningFields,
+  meaningArchived,
+  archivedMeaningsFromDiscovery,
+} from './meaning-visibility';
 import type {
   MeaningEntity,
   MeaningField,
@@ -147,7 +155,7 @@ const matchEntityFiles = (
 
 @Component({
   selector: 'sneat-datatug-meanings-page',
-  providers: [NewProjectService, EntityService],
+  providers: [NewProjectService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './meanings-page.component.html',
   styles: [
@@ -163,12 +171,6 @@ const matchEntityFiles = (
         border: 0;
         padding: 0;
         margin: 0;
-      }
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 0.5rem;
-        margin-top: 1rem;
       }
       .identity {
         overflow-wrap: anywhere;
@@ -191,6 +193,8 @@ const matchEntityFiles = (
     `,
   ],
   imports: [
+    DemoMutationActionsComponent,
+    CopyToCloudButtonComponent,
     BusinessClockChipComponent,
     ErrorStateComponent,
     ListCardComponent,
@@ -226,7 +230,10 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   private readonly router = inject(Router);
   private readonly navContext = inject(DatatugNavContextService);
   private readonly service = inject(ProjectMeaningsService);
-  private readonly entityService = inject(EntityService);
+  private readonly readScope = projectItemScope(
+    () => this.ref(),
+    () => undefined,
+  );
   private readonly project = toSignal(this.navContext.currentProject, {
     initialValue: undefined,
   });
@@ -248,6 +255,11 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
         'list' | 'entity' | 'field' | 'new-entity' | 'new-field') || 'list',
   );
   readonly catalog = signal<ProjectMeaningsCatalog | undefined>(undefined);
+  private readonly archivedMeanings = signal<ReadonlySet<string> | undefined>(
+    undefined,
+  );
+  readonly archiveVisibilityLoading = signal(false);
+  readonly archiveVisibilityError = signal('');
   readonly loading = signal(false);
   readonly error = signal('');
   readonly pending = signal(false);
@@ -281,7 +293,14 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
           (this.params().get('fieldDocument') ?? this.entity()?.documentId),
     ),
   );
-  /** Project entity files, read beside the meaning catalog so the list shows every entity of the project. */
+  /** Discovery hides archived meanings; selected identities and reference metadata retain the complete catalog. */
+  private meaningArchived(meaning: MeaningIdentity): boolean {
+    return meaningArchived(meaning, this.archivedMeanings());
+  }
+  readonly activeEntityFields = computed(() =>
+    activeMeaningFields(this.entity()?.fields ?? [], this.archivedMeanings()),
+  );
+  /** Retained project definitions for matching and direct links, never active-list authority. */
   readonly entityFiles = signal<IRecord<IEntity>[] | undefined>(undefined);
   readonly entityFilesFailed = signal(false);
   readonly sortOptions = [SORT_BY_NAME] as const;
@@ -290,40 +309,39 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly entityFileMatches = computed(() =>
     matchEntityFiles(this.catalog()?.entities ?? [], this.entityFiles() ?? []),
   );
-  /** Meaning entities and project entity files in one list, one row per concept (matched by id or name). */
+  /** Active meanings enriched with matching retained entity definitions. */
   readonly rows = computed<readonly MeaningRow[]>(() => {
-    const files = this.entityFiles() ?? [];
     const matches = this.entityFileMatches();
-    const matched = new Set<string>();
+    const meanings = this.catalog()?.entities ?? [];
+    const originals = new Map(
+      meanings.map((meaning) => [meaningKey(meaning), meaning]),
+    );
     const result: MeaningRow[] = [];
-    for (const meaning of this.catalog()?.entities ?? []) {
+    for (const meaning of activeMeaningEntities(
+      meanings,
+      this.archivedMeanings(),
+    )) {
       const file = matches.get(meaningKey(meaning));
-      if (file) matched.add(file.id);
+      const original = originals.get(meaningKey(meaning));
+      const hiddenProperties = new Set(
+        (original?.fields ?? [])
+          .filter((field) => this.meaningArchived(field))
+          .map((field) => normalizeKey(field.name)),
+      );
       result.push({
         key: `m:${meaning.documentId}:${meaning.conceptId}`,
         title: meaning.name,
         id: meaning.conceptId,
         properties: uniqueNames([
           ...meaning.fields.map((field) => field.name),
-          ...(file?.dbo?.fields ?? []).map((field) => field.title || field.id),
+          ...(file?.dbo?.fields ?? [])
+            .map((field) => field.title || field.id)
+            .filter((name) => !hiddenProperties.has(normalizeKey(name))),
         ]),
         description: meaning.description,
         source: file ? 'both' : 'meaning',
         meaning,
         entityFileId: file?.id,
-      });
-    }
-    for (const file of files) {
-      if (matched.has(file.id)) continue;
-      result.push({
-        key: `f:${file.id}`,
-        title: file.dbo?.title || file.id,
-        id: file.id,
-        properties: uniqueNames(
-          (file.dbo?.fields ?? []).map((field) => field.title || field.id),
-        ),
-        source: 'entity-file',
-        entityFileId: file.id,
       });
     }
     return result;
@@ -355,6 +373,13 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
       reasons.push(
         'Some definitions or resource associations could not be verified.',
       );
+    const matched = new Set(
+      [...this.entityFileMatches().values()].map((file) => file.id),
+    );
+    if ((this.entityFiles() ?? []).some((file) => !matched.has(file.id)))
+      reasons.push(
+        'Additional entity definitions remain available by direct link. Their active status could not be verified for this list.',
+      );
     if (this.entityFilesFailed()) reasons.push(ENTITY_FILES_FAILED);
     return reasons;
   });
@@ -362,6 +387,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly listLoading = computed(
     () =>
       this.loading() ||
+      (this.mode() === 'list' && this.archiveVisibilityLoading()) ||
       (this.mode() === 'list' &&
         !!this.ref() &&
         this.entityFiles() === undefined),
@@ -394,6 +420,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     if (
       !catalog?.writable ||
       !catalog.referencesComplete ||
+      catalog.lifecycleComplete !== true ||
       entity?.origin !== 'project'
     )
       return false;
@@ -401,7 +428,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
       ? !!this.field() && this.field()?.resources.length === 0
       : this.mode() === 'entity' &&
           entity.resources.length === 0 &&
-          entity.fields.every((field) => field.resources.length === 0);
+          entity.fields.length === 0;
   });
   readonly resources = computed(() =>
     this.mode() === 'field'
@@ -438,6 +465,23 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     }),
   });
 
+  /** A specific message for one field, once it was touched or a save was tried; `undefined` while it is fine. */
+  fieldError(name: 'conceptId' | 'name' | 'description'): string | undefined {
+    const control = this.form.controls[name];
+    if (!control.invalid || !(control.touched || this.submitted()))
+      return undefined;
+    const errors = control.errors ?? {};
+    if (errors['required'])
+      return {
+        conceptId: 'Enter an ID.',
+        name: 'Enter a name.',
+        description: 'Enter a description.',
+      }[name];
+    if (errors['maxlength'])
+      return `The ${name === 'conceptId' ? 'ID' : name} can be at most ${errors['maxlength'].requiredLength} characters.`;
+    return 'Use lowercase letters, numbers and single hyphens, starting with a letter.';
+  }
+
   private readonly formPending = effect(() => {
     if (this.pending()) this.form.disable({ emitEvent: false });
     else this.form.enable({ emitEvent: false });
@@ -452,6 +496,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     this.retryVersion();
     this.mode();
     this.params();
+    const scope = this.readScope();
     this.lifetime++;
     this.catalog.set(undefined);
     this.error.set('');
@@ -464,10 +509,12 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     this.loading.set(true);
     const subscription = this.service.catalog(ref).subscribe({
       next: (catalog) => {
+        if (scope !== this.readScope()) return;
         this.catalog.set(catalog);
         this.loading.set(false);
       },
       error: (failure: unknown) => {
+        if (scope !== this.readScope()) return;
         this.error.set(
           failure instanceof ProjectMeaningsCapacityError
             ? failure.message
@@ -479,9 +526,49 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     onCleanup(() => subscription.unsubscribe());
   });
 
+  /** The owning catalog and direct details remain readable if archive discovery is unavailable. */
+  private readonly loadVisibility = effect((onCleanup) => {
+    const ref = this.ref(),
+      complete = this.catalog(),
+      scope = this.readScope();
+    this.retryVersion();
+    this.mode();
+    this.params();
+    this.archivedMeanings.set(undefined);
+    this.archiveVisibilityError.set('');
+    this.archiveVisibilityLoading.set(!!ref && !!complete);
+    if (!ref || !complete) return;
+    const source = isCanonicalPublicDemo(ref)
+      ? of(new Set<string>())
+      : this.service
+          .discovery(this.service.refForCatalog(ref, complete))
+          .pipe(
+            map((active) => archivedMeaningsFromDiscovery(complete, active)),
+          );
+    const subscription = source.subscribe({
+      next: (archived) => {
+        if (scope !== this.readScope() || complete !== this.catalog()) return;
+        this.archivedMeanings.set(archived);
+        this.archiveVisibilityLoading.set(false);
+      },
+      error: (failure: { status?: number }) => {
+        if (scope !== this.readScope() || complete !== this.catalog()) return;
+        this.archiveVisibilityError.set(
+          [404, 501].includes(failure?.status ?? 0)
+            ? 'Active meaning discovery is unavailable on this server. Update DataTug CLI for a local project, then reload. Direct definitions remain available.'
+            : 'Active meaning lists could not be verified. Reload to retry; direct definitions remain available.',
+        );
+        this.archiveVisibilityLoading.set(false);
+      },
+    });
+    onCleanup(() => subscription.unsubscribe());
+  });
+
   /** Entity files are read once per project (and on Reload), not on every list/detail switch. */
   private readonly loadEntityFiles = effect((onCleanup) => {
     const ref = this.ref();
+    // Reload (and coming back to the page) reads the files again instead of the cached list.
+    const scope = this.readScope();
     this.retryVersion();
     untracked(() => {
       this.entityFiles.set(undefined);
@@ -493,9 +580,12 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
       return;
     }
     const subscription = untracked(() =>
-      this.entityService.getAllEntities(ref).subscribe({
-        next: (entities) => this.entityFiles.set(entities),
+      this.service.entityFiles(ref).subscribe({
+        next: (entities) => {
+          if (scope === this.readScope()) this.entityFiles.set(entities);
+        },
         error: () => {
+          if (scope !== this.readScope()) return;
           this.entityFiles.set([]);
           this.entityFilesFailed.set(true);
         },
@@ -505,30 +595,9 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   });
 
   async copyDemoProject(): Promise<void> {
-    if (!this.canCopyDemo() || this.pending()) return;
-    const context = this.contextKey();
-    this.pending.set(true);
-    this.error.set('');
-    try {
-      const source = await resolveDemoProjectCopySource();
-      if (context === this.contextKey())
-        this.injector
-          .get(NewProjectService)
-          .navigateToNewProjectPage(
-            'github',
-            this.router.url,
-            undefined,
-            source,
-          );
-    } catch {
-      if (context === this.contextKey())
-        this.error.set(
-          'The source project revision could not be verified. Please try again.',
-        );
-    } finally {
-      if (context === this.contextKey()) this.pending.set(false);
-    }
+    await this.injector.get(ProjectMutationService).fork(this.ref());
   }
+
   retry(): void {
     this.retryVersion.update((version) => version + 1);
   }
@@ -575,8 +644,9 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
         ? this.href('entity')
         : this.href();
   }
-  sourceLabel(entity: MeaningEntity): string {
-    const source = this.field()?.source ?? entity.source;
+  sourceLabel(entity: MeaningEntity, useFieldSource = true): string {
+    const source =
+      (useFieldSource ? this.field()?.source : undefined) ?? entity.source;
     if (source)
       return `${source.kind === 'core' ? 'Core meaning' : source.kind === 'custom' ? 'Custom meaning' : 'Project repository'} · ${source.repository.replace('https://github.com/', '')} @ ${source.revision.length === 40 ? source.revision.slice(0, 7) : source.revision}`;
     return entity.origin === 'project'
@@ -685,6 +755,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   private contextKey(): string {
     return JSON.stringify([
       projectRefToString(this.ref()),
+      this.readScope(),
       this.router.url,
       this.mode(),
       this.params().get('document'),

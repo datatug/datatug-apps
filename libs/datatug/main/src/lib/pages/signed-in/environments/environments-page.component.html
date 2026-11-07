@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start"
       ><ion-menu-button /><ion-back-button
     /></ion-buttons>
@@ -21,17 +21,27 @@
         !editing() &&
         !unresolved
       ) {
-        <ion-button (click)="add()">Add environment</ion-button>
+        <ion-button color="primary" fill="solid" (click)="add()"
+          >New environment</ion-button
+        >
       }
     </ion-buttons>
+    <ion-buttons slot="end"
+      ><sneat-datatug-demo-mutation-actions primary="New environment"
+    /></ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">
   <sneat-datatug-page-content>
-    @if (reason()) {
+    @if (isReadOnlyDemo()) {
+      <p class="page-note" role="note">
+        This demo project is read-only. Fork it on GitHub to change
+        environments.
+      </p>
+    } @else if (reason()) {
       <p class="page-note" role="status">{{ reason() }}</p>
     }
-    @if (managementNote(); as note) {
+    @if (!isReadOnlyDemo() && managementNote(); as note) {
       <p
         class="page-note"
         role="status"
@@ -76,22 +86,37 @@
               [disabled]="busy() || unresolved"
               (keyup.enter)="submit('create')"
             />
-            <ion-buttons slot="end"
-              ><ion-button
-                (click)="submit('create')"
-                [disabled]="busy() || unresolved || !name.trim()"
-                >Add</ion-button
-              ><ion-button (click)="cancel()" [disabled]="busy()"
-                >Cancel</ion-button
-              ></ion-buttons
-            >
           </ion-item>
+          <div class="page-actions">
+            <ion-button
+              expand="block"
+              (click)="submit('create')"
+              [disabled]="busy() || unresolved || !name.trim()"
+              >Add environment</ion-button
+            >
+            <ion-button
+              expand="block"
+              fill="clear"
+              color="medium"
+              (click)="cancel()"
+              [disabled]="busy()"
+              >Cancel</ion-button
+            >
+          </div>
         }
         @if (editing() && sort() !== 'order') {
           <ion-note class="reorder-note" data-testid="reorder-note"
             >Reordering uses project order, not the current sort.</ion-note
           >
         }
+      } @else {
+        <ion-list>
+          <ion-item lines="none" aria-label="Loading environments"
+            ><ion-skeleton-text animated style="width: 60%"
+          /></ion-item>
+        </ion-list>
+      }
+      @if (!loadError() && environments()) {
         <ion-list lines="full" listRows>
           <ion-reorder-group
             [disabled]="!editing() || busy() || unresolved"
@@ -104,10 +129,7 @@
               let last = $last
             ) {
               <ion-item
-                [button]="!editing()"
-                [detail]="!editing()"
                 [lines]="last ? 'none' : undefined"
-                (click)="goEnvironment(environment)"
                 data-testid="environment-list-item"
               >
                 @if (editing()) {
@@ -127,7 +149,17 @@
                       presentation(environment).tone === 'danger'
                     "
                   >
-                    <strong>{{ presentation(environment).label }}</strong>
+                    @if (editing()) {
+                      <strong>{{ presentation(environment).label }}</strong>
+                    } @else {
+                      <a
+                        class="environment-link"
+                        [routerLink]="environmentHref(environment)"
+                        ><strong>{{
+                          presentation(environment).label
+                        }}</strong></a
+                      >
+                    }
                   </h3></ion-label
                 >
                 @if (presentation(environment).safetyLabel; as safety) {
@@ -144,6 +176,24 @@
                       aria-hidden="true"
                     /><ion-label>{{ safety }}</ion-label></ion-chip
                   >
+                }
+                @if (!contextualReadOnly() && !editing() && !creating()) {
+                  <ion-buttons slot="end"
+                    ><ion-button
+                      fill="clear"
+                      color="medium"
+                      [attr.aria-label]="
+                        'Manage environment ' + presentation(environment).label
+                      "
+                      title="Manage environment"
+                      [disabled]="busy() || unresolved"
+                      (click)="
+                        $event.stopPropagation(); manageEnvironment(environment)
+                      "
+                      ><ion-icon
+                        slot="icon-only"
+                        [icon]="manageIcon" /></ion-button
+                  ></ion-buttons>
                 }
                 @if (editing()) {
                   <ion-buttons slot="end">
@@ -179,22 +229,25 @@
             }
           </ion-reorder-group>
         </ion-list>
-      } @else {
-        <ion-list>
-          <ion-item lines="none" aria-label="Loading environments"
-            ><ion-skeleton-text animated style="width: 60%"
-          /></ion-item>
-        </ion-list>
       }
     </sneat-datatug-list-card>
     @if (editing()) {
       <div class="page-actions">
-        <ion-button (click)="submit('order')" [disabled]="busy() || unresolved">
+        <ion-button
+          expand="block"
+          (click)="submit('order')"
+          [disabled]="busy() || unresolved"
+        >
           @if (busy()) {
             <ion-spinner slot="start" />
           }
           Save order</ion-button
-        ><ion-button fill="clear" (click)="cancel()" [disabled]="busy()"
+        ><ion-button
+          expand="block"
+          fill="clear"
+          color="medium"
+          (click)="cancel()"
+          [disabled]="busy()"
           >Cancel</ion-button
         >
       </div>

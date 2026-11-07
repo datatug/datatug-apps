@@ -1,0 +1,108 @@
+<ng-template #graphEntry>
+  <ion-button
+    [class.compact-trigger]="compactEntry()"
+    [fill]="compactEntry() ? 'clear' : 'solid'"
+    [color]="compactEntry() ? 'medium' : 'primary'"
+    [title]="copy().noExecution"
+    [attr.aria-description]="copy().noExecution"
+    [attr.aria-label]="
+      compactEntry() ? (graph() || stale() ? copy().again : copy().analyze) : null
+    "
+    [disabled]="!analysisInput() || busy()"
+    (click)="analyze()"
+  >
+    @if (compactEntry()) {
+      <svg
+        aria-hidden="true"
+        focusable="false"
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+      >
+        <path d="M7 6h10M6 8v8m12-8v8M8 18h8" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="6" cy="6" r="3" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="18" cy="6" r="3" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="6" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="18" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="1.5" />
+      </svg>
+    } @else {
+      {{ graph() || stale() ? copy().again : copy().analyze }}
+    }
+  </ion-button>
+</ng-template>
+<section
+  class="query-graph-panel"
+  [class.compact-host]="compactEntry()"
+  [attr.aria-label]="copy().title"
+  data-testid="query-graph-panel"
+>
+  <ng-content />
+  @if (!compactEntry() || busy() || graph() || error() || stale()) {
+    <div [class.expanded-body]="compactEntry()" data-testid="query-graph-body">
+    <div class="actions">
+      @if (!compactEntry()) {
+        <ng-container *ngTemplateOutlet="graphEntry" />
+      }
+      @if (busy()) {
+        <ion-button fill="outline" (click)="cancel()">{{
+          copy().cancel
+        }}</ion-button>
+      }
+      @if (graph()) {
+        <ion-button fill="outline" (click)="open()">{{ copy().open }}</ion-button>
+        <ion-button fill="clear" (click)="download()">{{
+          copy().download
+        }}</ion-button>
+      }
+    </div>
+    @if (busy()) {
+      <p role="status">{{ copy().analyzing }}</p>
+    } @else if (error(); as code) {
+      <p role="alert">{{ copy().errors[code] }}</p>
+    } @else if (stale()) {
+      <p role="status">{{ copy().stale }}</p>
+    } @else if (!graph()) {
+      <p class="hint">{{ copy().noExecution }}</p>
+    }
+    @if (graph(); as result) {
+      <p role="status">
+        {{ copy().snapshot }} · {{ result.nodes.length }} {{ copy().objects }} ·
+        {{ result.status === 'partial' ? copy().partial : copy().noExecution }}
+      </p>
+      @if (inlineStatus() === 'connecting') {
+        <p role="status">{{ copy().connecting }}</p>
+      }
+      @if (inlineStatus() === 'failed' || inlineStatus() === 'closed') {
+        <p role="alert">{{ copy().unavailable }}</p>
+      }
+      @if (popupStatus() === 'blocked' || popupStatus() === 'failed') {
+        <p role="alert">{{ copy().popupBlocked }}</p>
+      }
+      @if (
+        inlineStatus() === 'failed' ||
+        inlineStatus() === 'closed' ||
+        popupStatus() === 'blocked' ||
+        popupStatus() === 'failed'
+      ) {
+        @if (offlineUrl(); as url) {
+          <a [href]="url" target="_blank" rel="noopener noreferrer">{{
+            copy().offline
+          }}</a>
+        }
+      }
+      @if (popupStatus() === 'closed') {
+        <p role="status">{{ copy().popupClosed }}</p>
+      }
+      @if (frameUrl(); as url) {
+        <iframe
+          #graphFrame
+          [src]="url"
+          [title]="copy().frame"
+          sandbox="allow-scripts allow-same-origin"
+          referrerpolicy="no-referrer"
+        ></iframe>
+      }
+    }
+    </div>
+  }
+</section>

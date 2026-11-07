@@ -1,3 +1,5 @@
+import { ellipsisHorizontalOutline } from 'ionicons/icons';
+import { useIncidentManagement } from '../incidents/incident-management';
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
 import { IncidentEmptyStateComponent } from '../incidents/incident-empty-state.component';
@@ -24,6 +26,7 @@ import {
   IonContent,
   IonHeader,
   IonInput,
+  IonIcon,
   IonItem,
   IonLabel,
   IonList,
@@ -69,6 +72,7 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
     IonContent,
     IonHeader,
     IonInput,
+    IonIcon,
     IonItem,
     IonLabel,
     IonList,
@@ -80,17 +84,21 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
     IonTitle,
     IonToolbar,
   ],
+  styles: `.incident-manage-action { min-width: 44px; min-height: 44px; margin-inline: 4px; }`,
   template: `
     <ion-header>
-      <ion-toolbar>
+      <ion-toolbar color="light">
         <ion-buttons slot="start">
           <ion-menu-button />
           <ion-back-button [defaultHref]="listHref()" />
         </ion-buttons>
         <ion-title>Incidents<sneat-datatug-business-clock /></ion-title>
+        @if (mode() === 'detail') { @if (incident(); as item) {
+          <ion-buttons slot="end"><ion-button class="incident-manage-action" fill="clear" color="medium" aria-label="Manage Incident" title="Manage Incident" [disabled]="!incidentManagement.canManage(item)" (click)="manageIncident(item)"><ion-icon slot="icon-only" [icon]="manageIcon" /></ion-button></ion-buttons>
+        } }
         @if (mode() === 'list' && canWrite() && incidents()?.length && !loading() && !loadError() && !scopeLoading() && !scopeError()) {
           <ion-buttons slot="end">
-            <ion-button [routerLink]="newHref()" [queryParams]="{type: 'incident', environment: environment()}">Create Incident</ion-button>
+            <ion-button fill="solid" color="primary" [routerLink]="newHref()" [queryParams]="{type: 'incident', environment: environment()}">Create Incident</ion-button>
           </ion-buttons>
         }
       </ion-toolbar>
@@ -132,9 +140,9 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
                 @if (items.length) {
                   <ion-list aria-label="Project Incidents">
                     @for (item of items; track item.ref.storeId + '/' + item.ref.incidentId) {
-                      <ion-item button detail [routerLink]="detailHref(item)"
-                        [queryParams]="environmentQuery()">
-                        <ion-label><h2>{{ item.ref.incidentId }} — {{ item.title }}</h2><p>{{ item.status }}</p></ion-label>
+                      <ion-item>
+                        <ion-label><h2><a [routerLink]="detailHref(item)" [queryParams]="environmentQuery()">{{ item.ref.incidentId }} — {{ item.title }}</a></h2><p>{{ item.status }}</p></ion-label>
+                        <ion-buttons slot="end"><ion-button class="incident-manage-action" fill="clear" color="medium" aria-label="Manage Incident" title="Manage Incident" [disabled]="!incidentManagement.canManage(item)" (click)="manageIncident(item)"><ion-icon slot="icon-only" [icon]="manageIcon" /></ion-button></ion-buttons>
                       </ion-item>
                     }
                   </ion-list>
@@ -167,16 +175,18 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
                 <p role="status">You can view Incidents in this project, but cannot create them.</p>
               }
               @if (saveError()) { <p role="alert">{{ saveError() }}</p> }
+              <!-- Same submit shape as the local Report an incident page: one solid
+                   full-width primary right under the last field, Cancel clear. -->
               @if (savedIncident(); as saved) {
                 <p role="status">Incident saved. Open its detail to continue.</p>
-                <ion-button (click)="openSavedIncident()">Open saved Incident</ion-button>
+                <ion-button expand="block" fill="solid" color="primary" (click)="openSavedIncident()">Open saved Incident</ion-button>
               } @else {
-              <ion-button (click)="create()" [disabled]="!canWrite() || busy() || !title().trim() || !environment()">
+              <ion-button expand="block" fill="solid" color="primary" (click)="create()" [disabled]="!canWrite() || busy() || !title().trim() || !environment()">
                 @if (busy()) { <ion-spinner slot="start" name="dots" /> }
                 Create incident
               </ion-button>
               }
-              <ion-button fill="clear" [routerLink]="listHref()" (click)="cancelDraft()"
+              <ion-button expand="block" fill="clear" [routerLink]="listHref()" (click)="cancelDraft()"
                 [disabled]="busy()" [queryParams]="environmentQuery()">Cancel</ion-button>
             } @else {
               @if (loading()) {
@@ -187,6 +197,7 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
               } @else if (incident(); as item) {
                 <h1>{{ item.ref.incidentId }} — {{ item.title }}</h1>
                 <p>{{ item.status }}</p>
+                @if (item.workItemId) { <ion-button fill="outline" [routerLink]="workHref(item)">Open work item</ion-button> }
                 @if (item.description) { <p>{{ item.description }}</p> }
                 @if (scope.context(); as context) {
                   @if (context.kind === 'cloud') {
@@ -236,6 +247,7 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
 export class HostedIncidentsPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  protected readonly manageIcon = ellipsisHorizontalOutline;
   private readonly destroyRef = inject(DestroyRef);
   private readonly client = inject(DetectiveClientService);
   protected readonly scope = useDetectivePageContext();
@@ -347,6 +359,18 @@ export class HostedIncidentsPageComponent {
   private pendingCreate?: { key: string; operationId: string };
   private pendingCaseDraft?: { key: string; draft: { id: string; title: string; operationId: string } };
   private activeRecordIdentity?: string;
+  protected readonly incidentManagement = useIncidentManagement(
+    () => this.scope.ref(),
+    () => [this.scope.context(), this.routeData(), this.routeParams().get('incidentStoreId'), this.routeParams().get('incidentId'), this.routeQuery().keys.map(key => [key, this.routeQuery().getAll(key)]), this.environment()],
+    () => this.scope.context()?.kind === 'cloud' && this.mode() !== 'new' && !this.scopeLoading() && !this.scopeError() && !this.loading() && !this.loadError() && !this.busy() && !this.conversationBusy(),
+    () => this.environment(), undefined, true,
+  );
+  protected async manageIncident(item: HostedIncidentView): Promise<void> {
+    try { const result = await this.incidentManagement.manage(item); if (result?.refresh) this.retryLoad(); }
+    catch { if (!this.destroyRef.destroyed) this.saveError.set('Incident management could not be opened. Try again.'); }
+  }
+  protected workHref(item: HostedIncidentView): string { return projectPageHref(this.scope.ref(), ['work', item.workItemId || '']); }
+
 
   private readonly loadScope = effect((onCleanup) => {
     this.scopeKey();
@@ -396,6 +420,7 @@ export class HostedIncidentsPageComponent {
     }
     if (!context || context.kind !== 'cloud' || !environment || mode === 'new') return;
     let cancelled = false;
+    const managementKey = this.incidentManagement.identity();
     this.loading.set(true);
     this.loadError.set('');
     const request: Observable<HostedProjectIncidents | HostedProjectIncident> = mode === 'list'
@@ -403,8 +428,14 @@ export class HostedIncidentsPageComponent {
       : this.client.projectIncident(context, environment, `${incidentStoreId || ''}/${incidentId || ''}`);
     firstValueFrom(request).then((response) => {
       if (cancelled) return;
-      if ('incidents' in response) this.incidents.set(response.incidents);
-      else this.incident.set(response.incident);
+      if ('incidents' in response) {
+        this.incidents.set(response.incidents);
+        this.incidentManagement.acceptLoad(managementKey, response.incidents);
+      } else {
+        this.incident.set(response.incident);
+        if (response.incident.ref.storeId === incidentStoreId && response.incident.ref.incidentId === incidentId)
+          this.incidentManagement.acceptLoad(managementKey, [response.incident]);
+      }
     }).catch((error) => {
       if (!cancelled) this.loadError.set(detectiveErrorMessage(error, true));
     }).finally(() => { if (!cancelled) this.loading.set(false); });
@@ -413,7 +444,10 @@ export class HostedIncidentsPageComponent {
 
   protected updateConversationIncident(item: HostedIncidentView): void {
     const current = this.incident();
-    if (current && item.ref.storeId === current.ref.storeId && item.ref.incidentId === current.ref.incidentId && item.lastSeq >= current.lastSeq) this.incident.set(item);
+    if (current && item.ref.storeId === current.ref.storeId && item.ref.incidentId === current.ref.incidentId && item.lastSeq >= current.lastSeq) {
+      this.incidentManagement.replace(current, item);
+      this.incident.set(item);
+    }
   }
 
   protected listHref(): string { return projectPageHref(this.scope.ref(), 'incidents'); }

@@ -2,7 +2,46 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { localWorker } from './local.mjs';
-test('feedback CSP allows only the widget script and frame on ordinary documents', async () => {
+import { pwaVersions } from './pwa-versions.mjs';
+test('one owned runtime switches genuine PWA packages A to B and back through the pinned front door', async () => {
+  const owner = await pwaVersions();
+  const inventory = async () => {
+    const response = await fetch(
+      owner.origin + '/_querydock/offline-assets.json',
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  try {
+    const a = await inventory();
+    const flip = async () => {
+      const response = await fetch(
+        owner.origin + '/__pwa_test__/switch-version',
+        { method: 'POST' },
+      );
+      assert.equal(response.status, 204);
+    };
+    await flip();
+    const b = await inventory();
+    assert.notEqual(a.version, b.version);
+    const runtimeAssets = (value) =>
+      value.resources.filter((item) => item.url.startsWith('/_querydock/'));
+    assert.deepEqual(runtimeAssets(a), runtimeAssets(b));
+    const document = await fetch(owner.origin + '/sql/');
+    assert.match(await document.text(), new RegExp(b.version));
+    assert.match(
+      document.headers.get('content-security-policy'),
+      /worker-src 'self'/,
+    );
+    await flip();
+    assert.deepEqual(await inventory(), a);
+    const alias = await fetch(owner.origin + '/en/', { redirect: 'manual' });
+    assert.equal(alias.status, 308);
+  } finally {
+    await owner.dispose();
+  }
+});
+test('document CSP admits the widget and exact graph receiver while embeds stay isolated', async () => {
   const { createHandler } = await import('./serve.mjs');
   const handler = createHandler();
   const env = { ASSETS: { fetch: async () => new Response('<html></html>') } };
@@ -18,6 +57,7 @@ test('feedback CSP allows only the widget script and frame on ordinary documents
       /frame-src 'self' https:\/\/auth.sneat.co https:\/\/improveit.now/,
     );
     assert.doesNotMatch(policy, /connect-src [^;]*improveit/);
+    assert.match(policy, /frame-src [^;]* https:\/\/codegrapher\.dev;/);
     assert.doesNotMatch(policy, /https:\/\/\*|['"]unsafe-eval['"]/);
   }
   const embed = await handler.fetch(
@@ -26,7 +66,7 @@ test('feedback CSP allows only the widget script and frame on ordinary documents
   );
   assert.doesNotMatch(
     embed.headers.get('Content-Security-Policy'),
-    /improveit/,
+    /improveit|codegrapher/,
   );
   assert.match(
     embed.headers.get('Content-Security-Policy'),
@@ -152,8 +192,14 @@ test('localized homepage, examples and deliberate engine entries have exact serv
     assert.equal(root.status, 200);
     const rootHtml = await root.text();
     assert.match(rootHtml, /rel="canonical" href="https:\/\/querydock.run\/"/);
-    assert.match(rootHtml, /hreflang="ru" href="https:\/\/querydock.run\/ru\/"/);
-    assert.match(rootHtml, /hreflang="x-default" href="https:\/\/querydock.run\/"/);
+    assert.match(
+      rootHtml,
+      /hreflang="ru" href="https:\/\/querydock.run\/ru\/"/,
+    );
+    assert.match(
+      rootHtml,
+      /hreflang="x-default" href="https:\/\/querydock.run\/"/,
+    );
     assert.match(rootHtml, /data-testid="preboot-home"/);
     assert.match(rootHtml, /Free SQL playground/);
     for (const locale of ['en', 'ru']) {
@@ -176,11 +222,16 @@ test('localized homepage, examples and deliberate engine entries have exact serv
         );
         assert.ok(html.includes('hreflang="en"'));
         assert.ok(html.includes('hreflang="ru"'));
-        assert.ok(html.includes(`hreflang="x-default" href="https://querydock.run${suffix ? '/en/' + suffix : '/'}"`));
+        assert.ok(
+          html.includes(
+            `hreflang="x-default" href="https://querydock.run${suffix ? '/en/' + suffix : '/'}"`,
+          ),
+        );
         assert.match(html, /<noscript>/);
         if (!suffix) {
           assert.match(html, /id="querydock-first-paint"/);
           assert.match(html, /data-testid="preboot-home"/);
+          assert.doesNotMatch(html, /max-width:1440px/);
         } else assert.match(html, /<querydock-root><main><h1>/);
         assert.match(html, /PostgreSQL · SQLite · DuckDB/);
         assert.match(html, /href="https:\/\/datatug.app"/);
@@ -207,4 +258,61 @@ test('localized homepage, examples and deliberate engine entries have exact serv
   } finally {
     await worker.dispose();
   }
+});
+
+test('root official worker control resources have their own CSP and revalidation policy', async () => {
+  const { createHandler } = await import('./serve.mjs');
+  const paths = [];
+  const env = {
+    ASSETS: {
+      fetch: async (request) => {
+        paths.push(new URL(request.url).pathname);
+        return new Response('official bytes');
+      },
+    },
+  };
+  for (const path of ['/ngsw-worker.js', '/safety-worker.js', '/ngsw.json']) {
+    const response = await createHandler().fetch(
+      new Request('https://querydock.run' + path),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'official bytes');
+    assert.equal(response.headers.get('Cache-Control'), 'no-cache');
+    assert.match(
+      response.headers.get('Content-Type'),
+      path.endsWith('.json') ? /application\/json/ : /javascript/,
+    );
+    assert.equal(
+      response.headers.get('Content-Security-Policy'),
+      "script-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'",
+    );
+    assert.doesNotMatch(
+      response.headers.get('Content-Security-Policy'),
+      /connect-src|default-src|unsafe-eval|wasm-unsafe-eval|https:/,
+    );
+  }
+  assert.deepEqual(paths, [
+    '/ngsw-worker.js',
+    '/safety-worker.js',
+    '/ngsw.json',
+  ]);
+  assert.equal(
+    (
+      await createHandler().fetch(
+        new Request('https://querydock.run/ngsw-worker.js', { method: 'POST' }),
+        env,
+      )
+    ).status,
+    405,
+  );
+  assert.equal(
+    (
+      await createHandler().fetch(
+        new Request('https://querydock.run/ngsw-worker.js/extra'),
+        env,
+      )
+    ).status,
+    404,
+  );
 });

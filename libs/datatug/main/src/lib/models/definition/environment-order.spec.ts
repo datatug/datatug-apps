@@ -2,6 +2,7 @@ import goldens from './environment-order.golden.json';
 import {
   compareEnvironmentIds,
   resolveEnvironmentOrder,
+  reorderVisibleEnvironmentSlots,
 } from './environment-order';
 
 describe('shared environment order', () => {
@@ -79,4 +80,29 @@ describe('Core/Apps shared environment order fixtures', () => {
         needsRepair: fixture.needsRepair,
       });
     });
+});
+
+
+describe('visible environment reorder slots', () => {
+  it('reorders active slots while preserving every hidden position and relative order', () => {
+    const full = ['dev', 'staging', 'qa', 'prod', 'retained'];
+    expect(reorderVisibleEnvironmentSlots(full, ['dev', 'qa', 'prod'], ['prod', 'dev', 'qa']))
+      .toEqual(['prod', 'staging', 'dev', 'qa', 'retained']);
+    expect(full).toEqual(['dev', 'staging', 'qa', 'prod', 'retained']);
+  });
+  it('keeps a complete order when all rows are hidden, and supports all-visible reordering', () => {
+    expect(reorderVisibleEnvironmentSlots(['dev', 'prod'], [], [])).toEqual(['dev', 'prod']);
+    expect(reorderVisibleEnvironmentSlots(['dev', 'prod'], ['dev', 'prod'], ['prod', 'dev']))
+      .toEqual(['prod', 'dev']);
+  });
+  it.each([
+    [['dev', 'prod'], ['dev', 'prod'], ['prod']],
+    [['dev', 'prod'], ['dev', 'prod'], ['prod', 'prod']],
+    [['dev', 'prod'], ['dev'], ['foreign']],
+    [['dev', 'prod'], ['foreign'], ['foreign']],
+    [['dev', 'dev'], ['dev'], ['dev']],
+    [['dev', 'prod'], ['dev', 'dev'], ['dev', 'prod']],
+  ])('refuses a stale or ambiguous draft (%#)', (full, visible, draft) => {
+    expect(() => reorderVisibleEnvironmentSlots(full, visible, draft)).toThrow('complete permutation');
+  });
 });

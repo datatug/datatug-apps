@@ -1,21 +1,13 @@
-/** The DataTug intro film (projects kept as files in Git), one YouTube id per UI language. */
-export interface IntroVideo {
-  readonly id: string;
-  readonly lang: 'en' | 'ru';
-  /** m:ss shown as a badge. */
-  readonly duration: string;
-  /** Local poster image and its pixel size. */
-  readonly poster: string;
-  readonly posterWidth: number;
-  readonly posterHeight: number;
-  readonly title: string;
-  readonly play: string;
-  readonly player: string;
-  readonly close: string;
-}
+import type { ProjectIntroVideo } from '@sneat/datatug-semantic';
+
+/**
+ * The DataTug intro film (projects kept as files in Git), one YouTube id per UI language: a YouTube id, the m:ss
+ * badge, the local poster and its pixel size, and the labels. One shape with the Overview films' `ProjectIntroVideo`.
+ */
+export type IntroVideo = ProjectIntroVideo;
 
 export const INTRO_VIDEO_EN: IntroVideo = {
-  id: 'tjOzdzB_PGA',
+  id: '8-KHMVIe1S0',
   lang: 'en',
   duration: '1:01',
   poster: 'assets/home/intro-video-poster-1280.webp',
@@ -28,7 +20,7 @@ export const INTRO_VIDEO_EN: IntroVideo = {
 };
 
 export const INTRO_VIDEO_RU: IntroVideo = {
-  id: 'vZ269hlOMBs',
+  id: 'rMjZr91x6SI',
   lang: 'ru',
   duration: '1:09',
   poster: 'assets/home/intro-video-ru-poster-1280.webp',

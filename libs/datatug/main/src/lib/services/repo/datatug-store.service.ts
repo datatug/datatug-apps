@@ -1,7 +1,7 @@
 import { Observable, throwError } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { map, shareReplay } from 'rxjs/operators';
+import { catchError, map } from 'rxjs/operators';
 import { buildAgentUrl } from './agent-url';
 import { IGridColumn, IGridDef } from '@sneat/grid';
 import { storeCanProvideListOfProjects } from '@sneat/core';
@@ -9,6 +9,7 @@ import { IRecordset } from '../../dto/execute';
 import { IParameter } from '../../models/definition/parameter';
 import { IProjectBase } from '../../models/definition/project';
 import { projectsBriefFromDictToFlatList } from '../../models/interfaces';
+import { LocalProjectApiService } from '../project/local-project-api.service';
 import {
   DatatugUserService,
   IDatatugUserState,
@@ -18,9 +19,7 @@ import {
 export class DatatugStoreService {
   private readonly http = inject(HttpClient);
   private readonly datatugUserService = inject(DatatugUserService);
-
-  private readonly projectsByStore: Record<string, Observable<IProjectBase[]>> =
-    {};
+  private readonly localProjects = inject(LocalProjectApiService);
 
   private datatugUserState?: IDatatugUserState;
 
@@ -57,15 +56,24 @@ export class DatatugStoreService {
         }),
       );
     }
-    let projects = this.projectsByStore[storeId];
-    if (projects) {
-      return projects;
-    }
-    projects = this.http
-      .get<IProjectBase[]>(buildAgentUrl(storeId, '/projects/projects_summary'))
-      .pipe(shareReplay(1));
-    this.projectsByStore[storeId] = projects;
-    return projects;
+    // A fresh registry read includes archived projects and sees creates/restores from another tab.
+    return this.localProjects.registry(storeId).pipe(
+      map((registry) => [...registry.projects]),
+      catchError((error) => {
+        // The owner registry can refuse an otherwise valid paired viewer. The
+        // same agent still authorizes its ordinary active-project projection.
+        // Missing registry endpoints retain the existing older-agent path.
+        if (
+          error?.status !== 403 &&
+          error?.status !== 404 &&
+          error?.status !== 501
+        )
+          return throwError(() => error);
+        return this.http.get<IProjectBase[]>(
+          buildAgentUrl(storeId, '/projects/projects_summary'),
+        );
+      }),
+    );
   }
 }
 

@@ -53,14 +53,17 @@ export interface ValidatorDefinition {
   onUnavailable?: 'block' | 'fail' | 'warn' | 'skip';
 }
 
-export interface PublishedValidator {
+/** Read-only discovery annotation; never part of a saved definition or execution admission. */
+export interface ProjectItemArchiveMetadata { readonly archived?: boolean; }
+
+export interface PublishedValidator extends ProjectItemArchiveMetadata {
   id: string;
   title: string;
   version: number;
   validator: ValidatorDefinition;
 }
 
-export interface QueryValidators {
+export interface QueryValidators extends ProjectItemArchiveMetadata {
   queryId: string;
   version: number;
   validators: ValidatorDefinition[];
@@ -76,7 +79,7 @@ export interface CheckStep {
   onUnavailable?: 'block' | 'fail' | 'warn' | 'skip';
 }
 
-export interface CheckDefinition {
+export interface CheckDefinition extends ProjectItemArchiveMetadata {
   id: string;
   title: string;
   description?: string;
@@ -112,7 +115,7 @@ export interface CaseEvent {
   ref?: string;
 }
 
-export interface DetectiveCase {
+export interface DetectiveCase extends ProjectItemArchiveMetadata {
   /** Canonical shared metadata; evidence remains in the specialised Case. */
   workItemId?: string;
   id: string;
@@ -140,7 +143,7 @@ export interface ScenarioStep {
   bindings?: CheckBinding[];
 }
 
-export interface InvestigationScenario {
+export interface InvestigationScenario extends ProjectItemArchiveMetadata {
   id: string;
   title: string;
   description?: string;

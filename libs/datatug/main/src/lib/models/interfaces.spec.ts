@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { getStoreId, parseDatatugStoreRef } from '../nav/nav-models';
+import { projectPageHref } from '../nav/project-page-href';
 import {
+  allUserProjectsAsFlatList,
   allUserStoresAsFlatList,
+  projectBriefRef,
   isLocalhostAgentStoreId,
   LOCALHOST_AGENT_STORE_ID,
   LOCALHOST_AGENT_URL,
@@ -80,5 +83,44 @@ describe('isLocalhostAgentStoreId', () => {
     ['firestore', false],
   ])('%s → %s', (id, expected) => {
     expect(isLocalhostAgentStoreId(id)).toBe(expected);
+  });
+});
+
+describe('Space project briefs (journey REQ space-project-listing)', () => {
+  const stores = {
+    firestore: {
+      title: 'DataTug cloud',
+      type: 'firestore' as const,
+      projects: {
+        // The backend keys a Space brief so two Spaces' project ids cannot collide; the key is never the address.
+        'space-1_proj-1': { spaceID: 'space-1', projectID: 'proj-1', title: 'My first project', role: 'owner', archived: false },
+        'space-2_proj-1': { spaceID: 'space-2', projectID: 'proj-1', title: 'Joined', role: 'viewer', archived: true },
+        personal: { title: 'Personal' },
+      },
+    },
+  };
+
+  it('lists Space projects next to personal ones and opens them at their Space Overview', () => {
+    const items = allUserProjectsAsFlatList(stores);
+    expect(items.map((item) => item.ref)).toEqual([
+      { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' },
+      { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-2' },
+      { storeId: 'firestore', projectId: 'personal' },
+    ]);
+    expect(projectPageHref(items[0].ref, 'overview')).toBe(
+      '/space/space-1/store/firestore/project/proj-1/overview',
+    );
+  });
+
+  it('keeps the brief role and archived flag for the lists to group by', () => {
+    const items = allUserProjectsAsFlatList(stores);
+    expect(items[0].project).toMatchObject({ role: 'owner', archived: false });
+    expect(items[1].project).toMatchObject({ role: 'viewer', archived: true });
+  });
+
+  it('falls back to the key for a brief without a valid Space address', () => {
+    expect(projectBriefRef('firestore', 'k', { spaceID: 'bad/space', projectID: 'p' })).toEqual({ projectId: 'k', storeId: 'firestore' });
+    expect(projectBriefRef('github.com', 'k', { spaceID: 's', projectID: 'p' })).toEqual({ projectId: 'k', storeId: 'github.com' });
+    expect(projectBriefRef('agent', 'k', { projectApi: 'local', branch: 'main' })).toEqual({ projectId: 'k', storeId: 'agent', projectApi: 'local', branch: 'main' });
   });
 });

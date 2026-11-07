@@ -1,5 +1,7 @@
+import { toSignal } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { inject, Injectable } from '@angular/core';
+import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
+import { inject, Injectable, Injector } from '@angular/core';
 import {
   catchError,
   defer,
@@ -18,6 +20,7 @@ import { IEnvironmentFull } from '../../models/definition/environments';
 import {
   equalProjectRef,
   IProjectRef,
+  isLocalProjectRef,
   isPersonalCloudProjectRef,
 } from '../../core/project-context';
 import {
@@ -27,8 +30,12 @@ import {
   CreateEnvironmentRequest,
   SaveEnvironmentOrderRequest,
 } from '../../models/definition/environment-state';
-import { resolveEnvironmentOrder } from '../../models/definition/environment-order';
+import {
+  assertScalarString,
+  resolveEnvironmentOrder,
+} from '../../models/definition/environment-order';
 import { ProjectQueryApiService } from './project-query-api.service';
+import { contextualEnvironmentReadRef } from './contextual-environments';
 import { isHostedReadRefused, isSignedOut } from './hosted-read-refused';
 
 type EnvironmentReadResult =
@@ -39,13 +46,18 @@ type EnvironmentReadResult =
         state?: EnvironmentState;
         items: IEnvironmentFull[];
         reason?: string;
+        contextualReadOnly?: true;
       };
     };
 
 @Injectable({ providedIn: 'root' })
 export class ProjectEnvironmentStateService {
+  private readonly injector = inject(Injector);
   private readonly api = inject(ProjectQueryApiService);
   private readonly auth = inject(SneatAuthStateService);
+  private readonly contextualActor = toSignal(
+    this.auth.authState.pipe(map(() => ({}))),
+  );
   private readonly changes = new Subject<IProjectRef>();
   changed(ref: IProjectRef): void {
     this.changes.next(ref);
@@ -57,6 +69,7 @@ export class ProjectEnvironmentStateService {
     state?: EnvironmentState;
     items: IEnvironmentFull[];
     reason?: string;
+    contextualReadOnly?: true;
   }> {
     return this.triggers(ref).pipe(switchMap(() => this.view(ref, legacy)));
   }
@@ -122,10 +135,12 @@ export class ProjectEnvironmentStateService {
   view(
     ref: IProjectRef,
     legacy: () => Observable<IEnvironmentFull[]>,
+    scopeCurrent: () => boolean = () => true,
   ): Observable<{
     state?: EnvironmentState;
     items: IEnvironmentFull[];
     reason?: string;
+    contextualReadOnly?: true;
   }> {
     // A personal cloud project has no environment state to read (the API answers 400 without a Space).
     if (isPersonalCloudProjectRef(ref))
@@ -136,9 +151,30 @@ export class ProjectEnvironmentStateService {
             'Environments are available for projects in a Space. Create the project in a Space to add environments.',
         })),
       );
-    return this.read(ref).pipe(
+    const selected = { ...ref };
+    const actor = this.contextualActor();
+    const owning = this.read(selected).pipe(
       map((state) => ({ state, items: [...state.environments] })),
       catchError((error) => {
+        if (
+          (error as { status?: number } | null)?.status === 403 &&
+          contextualEnvironmentReadRef(selected)
+        ) {
+          if (actor !== this.contextualActor() || !scopeCurrent())
+            return throwError(
+              () =>
+                new Error(
+                  'The access context changed during environment discovery.',
+                ),
+            );
+          return this.api.watchContextualEnvironments(
+            selected,
+            () =>
+              actor === this.contextualActor() &&
+              equalProjectRef(ref, selected) &&
+              scopeCurrent(),
+          );
+        }
         if (isPublicGithubRead(ref, error))
           // A signed-out visitor (or one the hosted API refuses) can still read
           // a public GitHub project's environments straight from the
@@ -182,6 +218,124 @@ export class ProjectEnvironmentStateService {
             ),
           );
         return throwError(() => error);
+      }),
+    );
+    // The state remains the complete owning reorder/CAS/reference inventory.
+    // Archive metadata only annotates its separate discovery projection. Keep
+    // this outside the owning-read fallback so a metadata refusal cannot turn
+    // a verified state into an unfiltered public/legacy discovery list.
+    return owning.pipe(
+      switchMap((view) => {
+        const state = 'state' in view ? view.state : undefined;
+        if (!state) return of(view);
+        if (!equalProjectRef(ref, selected))
+          return throwError(
+            () =>
+              new Error(
+                'The selected project changed during environment discovery.',
+              ),
+          );
+        if (isLocalProjectRef(selected)) {
+          if (
+            selected.branch !== undefined &&
+            state.scope.resolvedBranch === undefined
+          )
+            return throwError(
+              () =>
+                new Error(
+                  'The current environment branch could not be verified.',
+                ),
+            );
+          return this.nativeActiveEnvironments(selected, state).pipe(
+            map((items) => {
+              if (!equalProjectRef(ref, selected))
+                throw new Error(
+                  'The selected project changed during environment discovery.',
+                );
+              return { ...view, items };
+            }),
+          );
+        }
+        // Hosted discovery retains its owning visibility contract. Native reads
+        // never require access to the private aggregate management inventory.
+        return this.injector
+          .get(ProjectItemVisibilityService)
+          .archived(selected, { required: true })
+          .pipe(
+            map((archived) => {
+              if (!equalProjectRef(ref, selected))
+                throw new Error(
+                  'The selected project changed during environment discovery.',
+                );
+              return {
+                ...view,
+                items: state.environments.map((item) => ({
+                  ...item,
+                  archived:
+                    item.archived === true ||
+                    archived.has(JSON.stringify(['environment', item.id])),
+                })),
+              };
+            }),
+          );
+      }),
+    );
+  }
+
+  /** Normal native discovery must not depend on private management inventory. */
+  private nativeActiveEnvironments(
+    ref: IProjectRef,
+    state: EnvironmentState,
+  ): Observable<IEnvironmentFull[]> {
+    const branch = state.scope.resolvedBranch;
+    if (
+      (branch !== undefined &&
+        (typeof branch !== 'string' ||
+          !branch ||
+          branch.length > 256 ||
+          branch.trim() !== branch ||
+          containsControlCharacters(branch))) ||
+      (ref.branch !== undefined && ref.branch !== branch)
+    )
+      return throwError(
+        () =>
+          new Error('The current environment branch could not be verified.'),
+      );
+    // A selected branch stays mandatory for Git. A branchless read is admitted
+    // server-side only for a registered non-Git root, under the same read policy.
+    const selected =
+      branch === undefined
+        ? { ...ref }
+        : { ...ref, branch, projectApi: 'local' as const };
+    return this.api.environments<unknown>(selected).pipe(
+      map((rows) => {
+        if (!Array.isArray(rows))
+          throw new Error('Active environments could not be verified.');
+        const known = new Set(state.environments.map((item) => item.id));
+        const active = new Set<string>();
+        for (const row of rows) {
+          const id = row?.id;
+          if (
+            typeof id !== 'string' ||
+            !id ||
+            id.length > 128 ||
+            id.trim() !== id ||
+            id === '.' ||
+            id === '..' ||
+            /[\\/]/.test(id) ||
+            containsControlCharacters(id) ||
+            !known.has(id) ||
+            active.has(id)
+          )
+            throw new Error('Active environments could not be verified.');
+          assertScalarString(id);
+          active.add(id);
+        }
+        // The full state, shared order and mutation/recovery scope stay intact.
+        return state.environments.map((item) => ({
+          ...item,
+          archived: item.archived === true || !active.has(item.id),
+        }));
       }),
     );
   }
@@ -232,6 +386,14 @@ export class ProjectEnvironmentStateService {
   }
 }
 
+function containsControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 const isPublicGithubRead = (ref: IProjectRef, error: unknown): boolean =>
   ['github', 'github.com'].includes(ref.storeId) &&
   ref.projectApi !== 'cloud' &&
@@ -265,9 +427,7 @@ const isPreContractSignal = (error: unknown): boolean => {
 export const isPreContractVersion = (info: unknown): boolean => {
   const version = (info as { version?: unknown } | null)?.version;
   const match =
-    typeof version === 'string'
-      ? /^v?(\d+)\.(\d+)\.(\d+)/.exec(version)
-      : null;
+    typeof version === 'string' ? /^v?(\d+)\.(\d+)\.(\d+)/.exec(version) : null;
   if (!match) return false;
   const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
   for (let i = 0; i < 3; i++) {

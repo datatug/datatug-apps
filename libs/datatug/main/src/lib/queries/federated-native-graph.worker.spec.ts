@@ -164,7 +164,8 @@ describe('native graph Worker/service/storage fixture integration, no publicatio
     phase(8);
     await service.deleteLocalResult(ref.id);
     phase(9);
-  });
+  // Each row drives a real Worker through IndexedDB pages and a reopen; 5 s is too short on a loaded 2-vCPU runner.
+  }, 30_000);
 
   it.each(['pins', 'malformed', 'duplicate', 'ordinal'])('refuses general stage fault %s before any child request or committed artifact', async (fault) => {
     const { service, http } = await workerFixture(); control.stageFault = fault;

@@ -54,7 +54,7 @@ async function downloaded(page: Page, imported = false) {
   const pending = page.waitForEvent('download');
   await page
     .getByRole('button', {
-      name: imported ? 'Download imported fiddle JSON' : 'Download fiddle JSON',
+      name: imported ? 'Download imported fiddle JSON' : 'Download snippet JSON',
       exact: true,
     })
     .click();
@@ -173,7 +173,7 @@ test('complete fragment waits for exact committed snapshot, clears itself and ke
       .allTextContents(),
   ).toEqual([previous.title, value.title]);
   await page
-    .getByRole('textbox', { name: 'Fiddle title', exact: true })
+    .getByRole('textbox', { name: 'Snippet title', exact: true })
     .fill('Edited after confirmed import');
   await expect
     .poll(async () => JSON.stringify(await stored(page)))

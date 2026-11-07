@@ -6,7 +6,8 @@ export const PLATFORM_STATUS_LABEL: Readonly<Record<PlatformStatus, string>> = {
 };
 
 export interface PlatformMechanism {
-  readonly id: 'terminal-app' | 'skills' | 'mcp-server' | 'mcp-web-app';
+  readonly id:
+    'cli' | 'tui' | 'validator' | 'skills' | 'mcp-server' | 'mcp-web-app';
   readonly label: string;
   readonly status: PlatformStatus;
 }
@@ -34,7 +35,13 @@ export const PLATFORM_PARTS: readonly PlatformPart[] = [
     href: 'https://datatug.io/apps/cli/',
     linkLabel: 'Explore the terminal app',
     mechanisms: [
-      { id: 'terminal-app', label: 'Terminal app', status: 'available' },
+      { id: 'cli', label: 'CLI (shell commands)', status: 'available' },
+      { id: 'tui', label: 'TUI', status: 'available' },
+      {
+        id: 'validator',
+        label: 'Project files validator',
+        status: 'available',
+      },
     ],
   },
   {

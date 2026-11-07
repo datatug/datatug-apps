@@ -3,7 +3,13 @@ import { projectMeaningsRoutes } from '../meanings/meanings-routes';
 import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
 import { walkthroughStoryEntryRoutes } from '../walkthroughs/walkthrough-story-entry.routes';
 import { inject, NgModule } from '@angular/core';
-import { Router, RouterModule, Routes } from '@angular/router';
+import {
+  Router,
+  RouterModule,
+  Routes,
+  UrlSegment,
+  type UrlMatcher,
+} from '@angular/router';
 import { SNEAT_AUTH_GUARDS } from '@sneat/auth-core';
 import {
   routingParamIncidentId,
@@ -11,6 +17,10 @@ import {
 } from '../core/datatug-routing-params';
 import { githubProjectRoutes } from './github-project-routes';
 import { isSharedProjectRef } from '../core/project-context';
+import {
+  BROWSER_DB_CONNECTION_ID,
+  BROWSER_DB_TABLE_NAME,
+} from '@datatug/project-address';
 import { projectPageHref } from '../nav/project-page-href';
 import { SessionWorkspaceService } from '../session-context/session-workspace.service';
 import { admitSessionWorkspace } from '../session-context/session-route.guard';
@@ -20,6 +30,24 @@ import {
   profileStartPageGuard,
   START_PAGE_PATH,
 } from './profile-home-redirect.guard';
+
+// Keep the existing Cloud query-ID alphabet for both encoded and decoded split paths.
+function sharedProjectQueryId(segments: UrlSegment[]): string | undefined {
+  if (
+    !segments.length ||
+    segments.some((segment) => Object.keys(segment.parameters).length)
+  )
+    return undefined;
+  const id = segments.map((segment) => segment.path).join('/');
+  return /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(id) ? id : undefined;
+}
+
+const sharedProjectQueryMatcher: UrlMatcher = (segments) => {
+  const id = sharedProjectQueryId(segments);
+  return id
+    ? { consumed: segments, posParams: { queryId: new UrlSegment(id, {}) } }
+    : null;
+};
 
 const loadDatatugHomePage = () =>
   import('../pages/home/datatug-home-page.component').then(
@@ -55,6 +83,31 @@ export const datatugRoutes: Routes = [
       ),
   },
 
+  {
+    path: 'graph-return/:returnId',
+    loadComponent: () =>
+      import('../codegrapher/graph-return.component').then(
+        (m) => m.GraphReturnComponent,
+      ),
+  },
+
+  {
+    path: 'team/:teamId',
+    loadComponent: () =>
+      import('../teams/team-page.component').then((m) => m.TeamPageComponent),
+  },
+  {
+    path: 'teams',
+    loadComponent: () =>
+      import('../teams/teams-page.component').then((m) => m.TeamsPageComponent),
+  },
+  {
+    path: 'settings',
+    loadComponent: () =>
+      import('../settings/datatug-settings-page.component').then(
+        (m) => m.DatatugSettingsPageComponent,
+      ),
+  },
   // The public story direct-entry address. An exact immutable alias replaces
   // itself with its native canonical chapter address; it never floats a pin.
   ...walkthroughStoryEntryRoutes,
@@ -195,7 +248,12 @@ export const datatugRoutes: Routes = [
         (segments.length === 6 ||
           (segments.length === 7 &&
             [
+              'teams',
+              'menu',
+              'settings',
               'overview',
+              'items',
+              'archived',
               'environments',
               'quick-search',
               'tags',
@@ -205,6 +263,7 @@ export const datatugRoutes: Routes = [
               'detective',
               'incidents',
               'work',
+              'access',
               'shipping',
               'boards',
               'board',
@@ -212,6 +271,16 @@ export const datatugRoutes: Routes = [
               'card',
               'meanings',
             ].includes(segments[6].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'teams' &&
+            segments[7].path === 'access') ||
+          (segments.length === 9 &&
+            ['menu', 'settings'].includes(segments[6].path) &&
+            segments[7].path === 'teams' &&
+            segments[8].path === 'access') ||
+          (segments.length === 8 &&
+            segments[6].path === 'access' &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
           (segments.length === 8 &&
             ['work', 'watch'].includes(segments[6].path) &&
             /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
@@ -228,6 +297,8 @@ export const datatugRoutes: Routes = [
             segments[6].path === 'walkthrough' &&
             /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path) &&
             /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[8].path)) ||
+          // The owner's Share view of a DataTug Cloud project (first-cloud-project-journey REQ share-with-a-friend).
+          (segments.length === 7 && segments[6].path === 'share') ||
           (segments.length === 8 &&
             segments[6].path === 'meanings' &&
             ['new-entity', 'entity', 'new-field', 'field'].includes(
@@ -255,9 +326,20 @@ export const datatugRoutes: Routes = [
             segments[6].path === 'detective' &&
             segments[7].path === 'scenario' &&
             /^[A-Za-z0-9_-]+$/.test(segments[8].path)) ||
-          (segments.length === 8 &&
+          (segments.length >= 8 &&
             segments[6].path === 'query' &&
-            /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(segments[7].path)) ||
+            !!sharedProjectQueryId(segments.slice(7))) ||
+          // A DataTug Cloud project's own database and chat (first-cloud-project-journey REQ space-project-routes-and-overview).
+          (segments.length === 7 &&
+            ['chat', 'query'].includes(segments[6].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'browser-db' &&
+            BROWSER_DB_CONNECTION_ID.test(segments[7].path)) ||
+          (segments.length === 10 &&
+            segments[6].path === 'browser-db' &&
+            BROWSER_DB_CONNECTION_ID.test(segments[7].path) &&
+            segments[8].path === 'table' &&
+            BROWSER_DB_TABLE_NAME.test(segments[9].path)) ||
           (segments[6]?.path === 'sessions' &&
             (segments.length === 7 ||
               (/^[A-Za-z0-9_-]{1,128}$/.test(segments[7]?.path ?? '') &&
@@ -281,6 +363,15 @@ export const datatugRoutes: Routes = [
                     ))))))),
     ],
     children: [
+      ...['access/new', 'access/:accessGrantId', 'access'].map((path) => ({
+        path,
+        data: { newAccessRequest: path === 'access/new' },
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../data-access/data-access-page.component').then(
+            (module) => module.DataAccessPageComponent,
+          ),
+      })),
       // These Watch routes stay deliberately outside SNEAT_AUTH_GUARDS: the
       // page must remain reachable for GitHub/local self-host projects, and it
       // presents the hosted sign-in gate itself. Work/Incident routes keep
@@ -330,6 +421,20 @@ export const datatugRoutes: Routes = [
           ),
       },
       ...projectMeaningsRoutes,
+      {
+        path: 'items',
+        loadComponent: () =>
+          import('../project/lifecycle/archived-items-page.component').then(
+            (m) => m.ArchivedItemsPageComponent,
+          ),
+      },
+      {
+        path: 'archived',
+        loadComponent: () =>
+          import('../project/lifecycle/archived-items-page.component').then(
+            (m) => m.ArchivedItemsPageComponent,
+          ),
+      },
       ...['', 'overview'].map((path) => ({
         path,
         loadComponent: () =>
@@ -342,6 +447,53 @@ export const datatugRoutes: Routes = [
         loadComponent: () =>
           import('../pages/signed-in/environments/environments-page.component').then(
             (m) => m.EnvironmentsPageComponent,
+          ),
+      },
+      {
+        // Compatibility for the former project Teams access page address.
+        path: 'teams/access',
+        loadComponent: () =>
+          import('../teams/project-space-access-page.component').then(
+            (m) => m.ProjectSpaceAccessPageComponent,
+          ),
+      },
+      {
+        path: 'teams',
+        pathMatch: 'full',
+        redirectTo: 'settings',
+      },
+      {
+        path: 'settings/teams/access',
+        loadComponent: () =>
+          import('../teams/project-space-access-page.component').then(
+            (m) => m.ProjectSpaceAccessPageComponent,
+          ),
+      },
+      {
+        path: 'menu/teams/access',
+        loadComponent: () =>
+          import('../teams/project-space-access-page.component').then(
+            (m) => m.ProjectSpaceAccessPageComponent,
+          ),
+      },
+      {
+        path: 'menu',
+        pathMatch: 'full',
+        redirectTo: 'settings',
+      },
+      {
+        path: 'settings',
+        loadComponent: () =>
+          import('../project/project-settings-page.component').then(
+            (m) => m.ProjectSettingsPageComponent,
+          ),
+      },
+      {
+        path: 'share',
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../sharing/project-share-page.component').then(
+            (m) => m.ProjectSharePageComponent,
           ),
       },
       {
@@ -400,6 +552,27 @@ export const datatugRoutes: Routes = [
         loadComponent: () =>
           import('../board/ui/pages/boards/boards-page.component').then(
             (m) => m.BoardsPageComponent,
+          ),
+      },
+      {
+        path: 'browser-db/:connectionId/table/:table',
+        loadComponent: () =>
+          import('../pages/project-browser-db/project-browser-db.component').then(
+            (m) => m.ProjectBrowserDbComponent,
+          ),
+      },
+      {
+        path: 'browser-db/:connectionId',
+        loadComponent: () =>
+          import('../pages/project-browser-db/project-browser-db.component').then(
+            (m) => m.ProjectBrowserDbComponent,
+          ),
+      },
+      {
+        path: 'chat',
+        loadComponent: () =>
+          import('../pages/signed-in/chat/chat-page.component').then(
+            (m) => m.ChatPageComponent,
           ),
       },
       // The ordinary /1 walkthrough keeps the same explicit unavailable state
@@ -641,7 +814,16 @@ export const datatugRoutes: Routes = [
         path: 'query',
         children: [
           {
-            path: ':queryId',
+            // An unsaved editor, such as the TugQL draft "Query this table" opens (`?demoDraft=`).
+            path: '',
+            pathMatch: 'full',
+            loadComponent: () =>
+              import('../queries/query/page/query-page.component').then(
+                (m) => m.QueryPageComponent,
+              ),
+          },
+          {
+            matcher: sharedProjectQueryMatcher,
             loadComponent: () =>
               import('../queries/query/page/query-page.component').then(
                 (m) => m.QueryPageComponent,

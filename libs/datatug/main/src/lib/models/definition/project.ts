@@ -32,12 +32,64 @@ export interface ProjectDatabase {
 }
 
 export interface IProjectBase {
+  readonly archived?: boolean;
+  readonly cloneSource?: ProjectCloneSource;
   readonly databases?: readonly ProjectDatabase[];
   readonly coordination?: ProjectCoordination;
   readonly environmentOrder?: readonly string[];
   id: string;
   title: string;
   access: ProjectAccess;
+}
+
+/** Server-recorded provenance of the exact repository revision used for a project copy. */
+export interface ProjectCloneSource {
+  readonly repositoryID: number;
+  readonly owner: string;
+  readonly name: string;
+  readonly folder: string;
+  readonly branch: string;
+  readonly commit: string;
+  readonly tree: string;
+  readonly version: string;
+  readonly versionStatus: 'declared' | 'unavailable';
+}
+
+/** Validate persisted provenance before showing it as a verified source. */
+export function readProjectCloneSource(
+  value: unknown,
+): ProjectCloneSource | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const source = value as Partial<ProjectCloneSource>;
+  if (
+    !Number.isSafeInteger(source.repositoryID) ||
+    (source.repositoryID ?? 0) <= 0 ||
+    ![source.owner, source.name].every(
+      (v) => typeof v === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(v),
+    ) ||
+    typeof source.folder !== 'string' ||
+    !source.folder ||
+    source.folder.length > 256 ||
+    source.folder
+      .split('/')
+      .some(
+        (v) => !v || v === '.' || v === '..' || !/^[A-Za-z0-9_.-]+$/.test(v),
+      ) ||
+    typeof source.branch !== 'string' ||
+    !source.branch ||
+    source.branch.length > 255 ||
+    ![source.commit, source.tree].every(
+      (v) => typeof v === 'string' && /^[0-9a-f]{40}$/i.test(v),
+    ) ||
+    typeof source.version !== 'string' ||
+    source.version.length > 256 ||
+    !(
+      (source.versionStatus === 'declared' && source.version.trim()) ||
+      (source.versionStatus === 'unavailable' && source.version === '')
+    )
+  )
+    return undefined;
+  return source as ProjectCloneSource;
 }
 
 export interface IProjectFull extends IProjectBase {
@@ -50,6 +102,8 @@ export interface IProjectFull extends IProjectBase {
   dbDrivers?: readonly {
     readonly id: string;
     readonly servers?: readonly {
+      readonly id?: string;
+      readonly archived?: boolean;
       readonly server: import('./apis/database').IDbServer;
       readonly catalogs?: readonly unknown[];
     }[];
@@ -57,6 +111,13 @@ export interface IProjectFull extends IProjectBase {
 }
 
 export interface IProjectSummary extends IProjectBase {
+  /** Browser discovery state; never a persisted archive claim or an access restriction. */
+  readonly archiveDiscoveryStatus?: 'pending' | 'unavailable' | 'ready';
+  /**
+   * Set on a project `create_cloud_project` made in its own Space (backend REQ dedicated-space-mark). Absent means
+   * "not a DataTug Cloud project": the Overview then keeps the legacy Space behaviour.
+   */
+  readonly dedicatedSpace?: boolean;
   readonly boards?: IProjBoard[];
   readonly dbModels?: IProjDbModelBrief[];
   readonly entities?: IProjEntity[];
@@ -69,6 +130,7 @@ export interface IProjectSummary extends IProjectBase {
 }
 
 export interface IProjItemBrief {
+  readonly archived?: boolean;
   id: string;
   title?: string;
 }

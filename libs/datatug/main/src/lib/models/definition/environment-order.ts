@@ -88,3 +88,25 @@ export function resolveEnvironmentOrder<T extends { readonly id: string }>(
       savedOrder.some((id, i) => id !== order[i]));
   return { items, order, needsRepair };
 }
+
+/** Reorder visible rows without moving any hidden environment's saved slot. */
+export function reorderVisibleEnvironmentSlots(
+  order: readonly string[],
+  visible: readonly string[],
+  draft: readonly string[],
+): string[] {
+  const fullIds = new Set(order);
+  const visibleIds = new Set(visible);
+  const draftIds = new Set(draft);
+  if (
+    fullIds.size !== order.length ||
+    visibleIds.size !== visible.length ||
+    draftIds.size !== draft.length ||
+    draft.length !== visible.length ||
+    visible.some((id) => !fullIds.has(id)) ||
+    draft.some((id) => !visibleIds.has(id))
+  )
+    throw new Error('The visible environment order is not a complete permutation.');
+  let index = 0;
+  return order.map((id) => visibleIds.has(id) ? draft[index++] : id);
+}

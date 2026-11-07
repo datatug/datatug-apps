@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
-import { catchError, Observable, of, take } from 'rxjs';
+import { DestroyRef, Injectable, inject } from '@angular/core';
+import { catchError, Observable, of, take, throwError } from 'rxjs';
 import { map, switchMap, tap } from 'rxjs/operators';
 import { IEntity } from '../../models/definition/metapedia/entity';
 import { StoreApiService } from '../repo/store-api.service';
@@ -8,6 +8,26 @@ import { ProjectItemsByAgent } from './caching';
 import { IRecord, mapToRecord } from '@sneat/data';
 import { IProjectRef } from '../../core/project-context';
 import { ProjectAssetsReadService } from '../project/project-assets-read.service';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../repo/github/github-user-token';
+
+/**
+ * The entity lists read so far, one per project. Root-scoped because `EntityService` itself is provided per page
+ * module: a page that creates an entity and the Meanings list must see the same cache.
+ */
+@Injectable({ providedIn: 'root' })
+export class EntityListCache extends ProjectItemsByAgent<IRecord<IEntity>> {
+  constructor() {
+    super();
+    // What a signed-in GitHub reader saw goes with the sign-out or the account switch, like every other GitHub read.
+    this.clearOn(
+      [GITHUB_SIGNED_OUT_EVENT, GITHUB_AUTHORITY_CHANGED_EVENT],
+      inject(DestroyRef),
+    );
+  }
+}
 
 @Injectable()
 export class EntityService {
@@ -15,7 +35,7 @@ export class EntityService {
   private readonly http = inject(HttpClient);
   private readonly assets = inject(ProjectAssetsReadService);
 
-  private cache = new ProjectItemsByAgent<IRecord<IEntity>>();
+  private readonly cache = inject(EntityListCache);
 
   public getEntity = (
     ref: IProjectRef,
@@ -121,9 +141,11 @@ export class EntityService {
     project: string,
     request: IEntity,
   ): Observable<IRecord<IEntity>> =>
-    this.agentProvider.put(repo, '/entities/save_entity', request, {
-      params: { project },
-    });
+    request.readOnly
+      ? throwError(() => new Error('This entity is read-only because the current editor cannot preserve all source fields.'))
+      : this.agentProvider.put(repo, '/entities/save_entity', request, {
+          params: { project },
+        });
 
   public deleteEntity = (
     from: IProjectRef,

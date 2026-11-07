@@ -22,7 +22,8 @@
 #    the main-tip check.
 #
 # Inputs (env): EVENT_NAME REPO REF SHA GH_TOKEN, optional RUN_ATTEMPT; for
-# workflow_run: WR_ID WR_SHA WR_EVENT WR_BRANCH WR_HEAD_REPO; for
+# push: DEPLOY_GATE_RESULT, optional DEPLOY_RECEIPT (deploy for datatug.app, the default, or deploy-querydock: whose
+# deploy receipt workflow-baseline.py reads) and SKIP_DEPLOY_RECEIPT (true: never skip for a docs-only gap); for
 # workflow_dispatch: OVERRIDE (true|false) REASON ACTOR.
 # Output: `deploy=true|false` to $GITHUB_OUTPUT.
 set -euo pipefail
@@ -63,17 +64,21 @@ gate_green() {
   [ -n "$conclusions" ] && [ "$(printf '%s\n' "$conclusions" | sort -u)" = "success" ]
 }
 
-# A green metadata CI run does not prove that earlier application code reached
+# A green documentation-only (or Incidentius-landing-only) CI run does not prove that earlier application code reached
 # production. Only a receipt uploaded after a successful deploy can anchor a
 # metadata-only gap. An unknown receipt or classifier error takes the normal
 # deployment path.
 skip_if_already_deployed() {
   local deployed result
-  deployed="$(python3 .github/scripts/workflow-baseline.py deploy)" || return 0
+  deployed="$(python3 .github/scripts/workflow-baseline.py "$RECEIPT")" || return 0
   [ -n "$deployed" ] || return 0
   result="$(python3 .github/scripts/classify-metadata-change.py "$deployed" "$SHA")" || return 0
   if [ "$result" = metadata-only ]; then
-    skip "Only verified SpecScore status metadata changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
+    skip "Only documentation changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
+  fi
+  # The Incidentius landing is its own worker (deploy-incidentius); the app bundle reads none of its files.
+  if [ "$result" = incidentius-only ]; then
+    skip "Only the Incidentius landing (and maybe documentation) changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
   fi
 }
 
@@ -85,25 +90,28 @@ fetch_tip() {
   [[ "$TIP" =~ ^[0-9a-f]{3,64}$ ]] || refuse "Could not read main's current tip (unexpected API answer); refusing to deploy."
 }
 
+RECEIPT="${DEPLOY_RECEIPT:-deploy}"
+case "$RECEIPT" in
+deploy | deploy-querydock) ;;
+*) refuse "Unknown DEPLOY_RECEIPT '$(clean "$RECEIPT")'." ;;
+esac
+
 ATTEMPT="${RUN_ATTEMPT:-1}"
 if [[ "$ATTEMPT" =~ ^[0-9]+$ ]] && [ "$ATTEMPT" -gt 1 ]; then
   echo "::notice title=Deploy re-run::run_attempt=$ATTEMPT (a re-run keeps its original commit $(clean "$SHA"); it is only allowed while that commit is still main's tip)"
 fi
 
 case "$EVENT_NAME" in
-workflow_run)
-  [ "$WR_EVENT" = push ] || skip "CI run was a '$(clean "$WR_EVENT")' event, not a push to main."
-  [ "$WR_BRANCH" = main ] || skip "CI run was for branch '$(clean "$WR_BRANCH")', not main."
-  [ "$WR_HEAD_REPO" = "$REPO" ] || skip "CI run came from '$(clean "$WR_HEAD_REPO")', not this repository."
-  # cf-deploy checks out SHA. It must be the commit CI validated...
-  [ "$SHA" = "$WR_SHA" ] || skip "CI validated $(clean "$WR_SHA") but this run would build $(clean "$SHA"). The newer commit deploys after its own CI."
-  # ...and main's CURRENT tip, so a late run or a 'Re-run jobs' of an old
-  # deploy run can never overwrite a newer deploy with an older commit.
+push)
+  # The deploy-app / deploy-querydock jobs of ci.yml, in the run that validated SHA. The run is still in progress, so
+  # its own deploy-gate result is passed in rather than looked up among completed runs.
+  [ "$REF" = refs/heads/main ] || skip "CI run was for '$(clean "$REF")', not main."
+  [ "${DEPLOY_GATE_RESULT:-}" = success ] || skip "This CI run's deploy-gate ended with '$(clean "${DEPLOY_GATE_RESULT:-missing}")' for $(clean "$SHA")."
+  # A late run or a 'Re-run jobs' of an old run can never overwrite a newer deploy with an older commit.
   fetch_tip
   [ "$SHA" = "$TIP" ] || skip "$(clean "$SHA") is no longer main's tip ($(clean "$TIP")); not deploying an older commit (run_attempt=$ATTEMPT). The tip deploys after its own CI."
-  gate_green "$WR_ID" || skip "CI run $(clean "$WR_ID") has no green deploy-gate job for $(clean "$WR_SHA") (failed, cancelled, skipped or still missing)."
-  skip_if_already_deployed
-  allow "Deploying $(clean "$SHA") (main's tip): CI run $(clean "$WR_ID") deploy-gate passed."
+  [ "${SKIP_DEPLOY_RECEIPT:-false}" = true ] || skip_if_already_deployed
+  allow "Deploying $(clean "$SHA") (main's tip): this CI run's deploy-gate passed."
   ;;
 workflow_dispatch)
   [ "$REF" = refs/heads/main ] || refuse "Manual deploys run only from main (got $(clean "$REF"))."

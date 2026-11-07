@@ -60,6 +60,10 @@ import { isThemeMode, ThemeService } from './theme.service';
       max-width: 20rem;
       container-type: inline-size;
     }
+    ion-segment.theme-switcher {
+      --background: transparent;
+      background: transparent;
+    }
     ion-segment-button {
       min-height: 44px;
       --padding-start: 4px;
@@ -71,7 +75,10 @@ import { isThemeMode, ThemeService } from './theme.service';
     ion-segment-button.ios {
       --color-checked: var(--ion-color-primary-contrast);
     }
-    ion-label, ion-icon { color: inherit; }
+    ion-label,
+    ion-icon {
+      color: inherit;
+    }
     ion-segment-button ion-icon {
       margin: 0 6px 0 0;
     }
@@ -81,7 +88,9 @@ import { isThemeMode, ThemeService } from './theme.service';
         --padding-start: 0;
         --padding-end: 0;
       }
-      ion-segment-button ion-icon { margin: 0; }
+      ion-segment-button ion-icon {
+        margin: 0;
+      }
       ion-label {
         position: absolute;
         width: 1px;

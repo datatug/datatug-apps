@@ -28,6 +28,13 @@ export class DatatugFoldersService {
    * learned about agent store ids).
    */
   watchFolder(ref: IProjectItemRef): Observable<IFolder | null | undefined> {
+    if (ref.spaceID !== undefined)
+      return throwError(
+        () =>
+          new Error(
+            'Generic folders are not supported for Space-backed Cloud projects.',
+          ),
+      );
     let storeService: IDatatugStoreService;
     try {
       storeService = this.storeServiceFactory.getDatatugStoreService(

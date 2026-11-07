@@ -1,3 +1,4 @@
+import { isLocalAgentOrigin } from '../local-runtime';
 import { agentBaseUrlOfPath } from '../agent-base-url';
 
 /**
@@ -36,7 +37,11 @@ export function loopbackAgentOrigin(url: string): string | undefined {
     return undefined;
   }
   const host = parsed.hostname;
-  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]'
+  // Local mode: the agent that served this page, whatever its *.localhost name (datatug-app.localhost).
+  return host === '127.0.0.1' ||
+    host === 'localhost' ||
+    host === '[::1]' ||
+    isLocalAgentOrigin(parsed.origin)
     ? parsed.origin
     : undefined;
 }

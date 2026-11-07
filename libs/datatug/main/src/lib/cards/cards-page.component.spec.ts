@@ -1,9 +1,14 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject, of, throwError } from 'rxjs';
+import { signal } from '@angular/core';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import type { ProjectCardBrief } from '@datatug/board-models';
 import { ErrorStateComponent } from '../components/error-state/error-state.component';
 import { CardsPageComponent } from './cards-page.component';
 import { allText, configureCardsPage, CardsHarness } from './cards-test-harness.spec-helper';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
+import { convertToParamMap } from '@angular/router';
 
 const customer: ProjectCardBrief = {
   id: 'customer',
@@ -64,6 +69,41 @@ describe('CardsPageComponent', () => {
       expect.stringContaining('/cards/new'),
     );
     expect(text()).toContain('New card');
+  });
+  it('keeps a card title link separate from its reference-aware Manage action', async () => {
+    const manage = vi.fn().mockResolvedValue(undefined);
+    await create({query: {environment: 'prod'}, extraProviders: [{provide: ProjectLifecycleService, useValue: {manage}}], service: {listCards: vi.fn(() => of([customer]))}});
+    await settle();
+    const link = fixture.nativeElement.querySelector('a.card-link');
+    const button = fixture.nativeElement.querySelector('ion-button[title="Manage card"]');
+    expect(link).not.toBeNull(); expect(button).not.toBeNull();
+    expect(button.closest('a')).toBeNull();
+    button.click(); await settle();
+    expect(manage).toHaveBeenCalledWith(expect.anything(), {kind: 'card', id: 'customer'}, 'Customer', expect.objectContaining({environment: 'prod', scopeCurrent: expect.any(Function)}));
+    expect(harness.service['deleteCard']).not.toHaveBeenCalled();
+  });
+  it.each(['project', 'environment', 'invented row'] as const)('refuses a stale card list selection after %s before effects', async kind => {
+    const manage = vi.fn();
+    await create({query: {environment: 'prod'}, extraProviders: [{provide: ProjectLifecycleService, useValue: {manage}}], service: {listCards: vi.fn(() => of([customer]))}});
+    await settle();
+    if (kind === 'project') harness.project.next({ref: {storeId: 'localhost:8989', projectId: 'other'}});
+    if (kind === 'environment') harness.route.queryParamMap.next(convertToParamMap({environment: 'test'}));
+    await (fixture.componentInstance as unknown as {manageCard(card: ProjectCardBrief): Promise<void>}).manageCard(kind === 'invented row' ? {...customer} : customer);
+    expect(manage).not.toHaveBeenCalled();
+  });
+  it.each(['account', 'agent session'] as const)('requires a list read under the current %s before management', async kind => {
+    const manage = vi.fn(), security = signal('session-a');
+    const account = new BehaviorSubject({status: 'authenticated', user: {uid: 'actor-a'}});
+    await create({extraProviders: [
+      {provide: ProjectLifecycleService, useValue: {manage}},
+      {provide: SneatAuthStateService, useValue: {authState: account}},
+      {provide: AgentContextService, useValue: {contextFor: () => ({securityContextId: security})}},
+    ], service: {listCards: vi.fn(() => of([customer]))}});
+    await settle();
+    if (kind === 'account') account.next({status: 'authenticated', user: {uid: 'actor-b'}});
+    else security.set('session-b');
+    await (fixture.componentInstance as unknown as {manageCard(card: ProjectCardBrief): Promise<void>}).manageCard(customer);
+    expect(manage).not.toHaveBeenCalled();
   });
 
   it('explains cards in the empty state and offers New card', async () => {

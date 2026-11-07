@@ -42,6 +42,7 @@ import { DatatugNavContextService } from '../../services/nav/datatug-nav-context
   styles: [
     `
       ion-title.compact { position: static; padding: 0; width: 100%; min-width: 0; }
+      @media (max-width: 575px) { ion-title:not(.compact) { padding-inline: 8px; } }
       .dt-page-subtitle {
         display: inline;
         margin-inline-start: .5rem;

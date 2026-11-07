@@ -2,26 +2,55 @@
 <div class="save-footer" [class.has-snippet-actions]="querydockActions()">
   @if (querydockActions()) {
     <div class="footer-snippet-actions" data-testid="footer-snippet-actions">
+      @if (showFocus()) {
+        <ion-button
+          class="footer-focus"
+          fill="clear"
+          color="light"
+          [title]="focusLabel()"
+          [attr.aria-label]="focusLabel()"
+          [attr.aria-pressed]="focused()"
+          (click)="focusRequested.emit()"
+          ><span aria-hidden="true">{{
+            focused() ? '»' : '«'
+          }}</span></ion-button
+        >
+      }
       <ion-button
         title="Create your own editable copy"
         [attr.aria-label]="c.locale() === 'ru' ? 'Клонировать' : 'Clone'"
         [disabled]="
-          !c.workspace.ready() || !!c.workspace.running() || !!c.deletingFiddle() ||
-          c.hasParameterError() || !!c.workspace.validationError()
+          !c.workspace.ready() ||
+          !!c.workspace.running() ||
+          !!c.deletingFiddle() ||
+          c.hasParameterError() ||
+          !!c.workspace.validationError()
         "
         (click)="cloneRequested.emit()"
-        ><span class="action-label">{{ c.locale() === 'ru' ? 'Клонировать' : 'Clone' }}</span>
+        ><span class="action-label">{{
+          c.locale() === 'ru' ? 'Клонировать' : 'Clone'
+        }}</span>
         <span class="action-compact" aria-hidden="true">⧉</span></ion-button
       >
       <ion-button
-        [attr.aria-label]="c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'"
+        class="footer-handoff"
+        [title]="c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'"
+        [attr.aria-label]="
+          c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
+        "
         [disabled]="
-          !c.workspace.ready() || !!c.workspace.running() || !!c.deletingFiddle() ||
-          c.hasParameterError() || !!c.workspace.validationError()
+          !c.workspace.ready() ||
+          !!c.workspace.running() ||
+          !!c.deletingFiddle() ||
+          c.hasParameterError() ||
+          !!c.workspace.validationError()
         "
         (click)="handoffRequested.emit()"
-        ><span class="action-label">{{ c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug' }}</span>
-        <span class="action-compact" aria-hidden="true">DataTug</span></ion-button
+        ><span class="action-label">{{
+          c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
+        }}</span>
+        <span class="action-compact" aria-hidden="true">DataTug</span
+        ><span class="action-tiny" aria-hidden="true">↗</span></ion-button
       >
     </div>
   }
@@ -43,7 +72,9 @@
     <span aria-hidden="true">ⓘ</span>
     <span role="status">
       <span class="storage-full">{{ storageLabel() }}</span>
-      <span class="storage-compact" aria-hidden="true">{{ storageLabel() === 'Только в браузере' ? 'Локально' : storageLabel() }}</span>
+      <span class="storage-compact" aria-hidden="true">{{
+        storageLabel() === 'Только в браузере' ? 'Локально' : storageLabel()
+      }}</span>
     </span>
   </button>
   <section
@@ -88,9 +119,7 @@
     class="footer-run"
     [attr.aria-busy]="!!c.workspace.running()"
     size="small"
-    [attr.aria-label]="
-      c.locale() === 'ru' ? 'Быстро выполнить' : 'Quick Run'
-    "
+    [attr.aria-label]="c.locale() === 'ru' ? 'Быстро выполнить' : 'Quick Run'"
     [disabled]="
       !c.workspace.ready() ||
       !!c.workspace.running() ||
@@ -107,13 +136,19 @@
           ? c.locale() === 'ru'
             ? 'Загрузка…'
             : 'Loading…'
-          : c.locale() === 'ru'
-            ? 'Выполнение…'
-            : 'Running…'
+          : c.workspace.phase() === 'preparing'
+            ? c.locale() === 'ru'
+              ? 'Подготовка…'
+              : 'Preparing…'
+            : c.locale() === 'ru'
+              ? 'Выполнение…'
+              : 'Running…'
       }}</span>
     } @else {
       <span class="footer-run-label">{{ c.t('run') }}</span>
-      <span class="footer-run-compact" aria-hidden="true">{{ c.locale() === 'ru' ? 'Пуск' : 'Run' }}</span>
+      <span class="footer-run-compact" aria-hidden="true">{{
+        c.locale() === 'ru' ? 'Пуск' : 'Run'
+      }}</span>
     }
   </ion-button>
 </div>

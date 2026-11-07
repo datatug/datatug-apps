@@ -8,6 +8,7 @@
 import { setupTestEnvironment } from '@sneat/core/testing';
 import '@sneat/ui';
 import '@sneat/components';
+import '@sneat/space-components';
 import '@sneat/auth-ui';
 import '@sneat/app-auth';
 import '@sneat/grid';

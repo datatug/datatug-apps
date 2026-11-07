@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  projectHomePage,
   projectPageHref,
   projectPageInCurrentSession,
 } from './project-page-href';
@@ -19,12 +20,7 @@ describe('projectPageHref (G-A1c)', () => {
       'queries',
       '/project/github.com/datatug/chinook-demo/queries',
     ],
-    [
-      'github',
-      'r@o@d',
-      'entities',
-      '/project/github.com/o/r/d/-/entities',
-    ],
+    ['github', 'r@o@d', 'entities', '/project/github.com/o/r/d/-/entities'],
     [
       'github.com',
       'r@o@@v1.0.0',
@@ -61,6 +57,31 @@ describe('projectPageHref (G-A1c)', () => {
   });
 });
 
+describe('projectHomePage (first-cloud-project-journey AC projects-listed)', () => {
+  const space = { storeId: 'firestore', spaceID: 'S1', projectId: 'p1' };
+  it('opens a Space project at its Overview when no page is named', () => {
+    expect(projectHomePage(space, undefined)).toBe('overview');
+    expect(projectPageHref(space)).toBe(
+      '/space/S1/store/firestore/project/p1/overview',
+    );
+  });
+  it('keeps a named page, and the bare address of every other project', () => {
+    expect(projectHomePage(space, 'queries')).toBe('queries');
+    expect(projectPageHref(space, 'queries')).toBe(
+      '/space/S1/store/firestore/project/p1/queries',
+    );
+    expect(
+      projectHomePage({ storeId: 'firestore', projectId: 'p1' }, undefined),
+    ).toBeUndefined();
+    expect(
+      projectHomePage(
+        { storeId: 'localhost:8989', projectId: 'p1' },
+        undefined,
+      ),
+    ).toBeUndefined();
+  });
+});
+
 describe('projectPageInCurrentSession', () => {
   it('keeps Meanings inside the current session', () => {
     const ref = { storeId: 'github.com', projectId: 'r@o@d' };
@@ -70,5 +91,32 @@ describe('projectPageInCurrentSession', () => {
       'abc',
       'meanings',
     ]);
+  });
+});
+
+describe('public sample Session navigation', () => {
+  const ref = {
+    storeId: 'github.com',
+    projectId: 'repo@owner@folder/deep@release/context',
+  };
+  const base = '/project/github.com/owner/repo/folder/deep/-';
+  it('leaves the static example namespace without treating examples as a saved Session', () => {
+    const url = `${base}/sessions/examples/customer-coverage-investigation?ref=release/context`;
+    for (const page of ['overview', 'queries']) {
+      expect(projectPageInCurrentSession(ref, page, url)).toBe(page);
+      expect(projectPageHref(ref, page, url)).toBe(
+        `${base}/${page}?ref=release/context`,
+      );
+    }
+  });
+  it('retains a real Session and refuses to carry one across different GitHub refs', () => {
+    const url = `${base}/sessions/session-a/overview?ref=release/context`;
+    expect(projectPageHref(ref, 'queries', url)).toBe(
+      `${base}/sessions/session-a/queries?ref=release/context`,
+    );
+    const otherRef = { ...ref, projectId: 'repo@owner@folder/deep@other' };
+    expect(projectPageHref(otherRef, 'queries', url)).toBe(
+      `${base}/queries?ref=other`,
+    );
   });
 });

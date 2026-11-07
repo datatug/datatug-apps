@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { APIRequestContext, Browser, BrowserContext, expect, Route, test as base, TestInfo } from '@playwright/test';
+import { waitForAngularOnContext } from './angular-ready';
 import { Counter, type HostCounts, type Kind, resolveRequest, type Rules } from './demodb-guard-logic';
 import { readBreaker, type Stored } from './demodb-guard-state';
 import { fulfillFromCheckouts, GITHUB_HOST, GithubCheckouts, type IFakeGithubRepo } from './fake-github';
@@ -342,6 +343,7 @@ export const test = base.extend<{ demodbGuard: DemodbGuard; demodbPassive: boole
       browser.newContext = (async (...args: Parameters<Browser['newContext']>) => {
         const context = await original(...args);
         observe(context);
+        waitForAngularOnContext(context);
         if (!currentPassive) await installRoute(context);
         return context;
       }) as Browser['newContext'];
@@ -366,6 +368,8 @@ export const test = base.extend<{ demodbGuard: DemodbGuard; demodbPassive: boole
       const unpinned: string[] = [];
       currentUnpinned = unpinned;
       observe(context);
+      // Every navigation waits for Angular's bootstrap and first routed page before the spec's first assertion (helpers/angular-ready.ts).
+      waitForAngularOnContext(context);
       if (demodbPassive) await removeRoute(context);
       else await installRoute(context);
       const guard: DemodbGuard = {

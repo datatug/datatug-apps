@@ -1,10 +1,21 @@
-import { Component, OnDestroy, inject, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  Injector,
+  OnDestroy,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import {
   IonBackButton,
   IonBadge,
   IonButtons,
+  IonButton,
   IonCard,
   IonContent,
   IonHeader,
@@ -21,7 +32,7 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { map, takeUntil } from 'rxjs/operators';
-import { combineLatest, Subject } from 'rxjs';
+import { combineLatest, of, Subject, Subscription } from 'rxjs';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import {
   DbServerService,
@@ -36,6 +47,17 @@ import {
   getDbServerFromId,
 } from '../../../models/definition/apis/database';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
+import { IProjectRef } from '../../../core/project-context';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { projectItemScope } from '../../../project/lifecycle/project-item-scope';
+import {
+  projectServerKey,
+  projectServerEndpointKey,
+  PROJECT_SERVER_LIFECYCLE_UNAVAILABLE,
+} from '../../../project/lifecycle/project-server-identity';
+import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
+import { ellipsisVertical } from 'ionicons/icons';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
 
 @Component({
   selector: 'sneat-datatug-dbserver',
@@ -56,6 +78,8 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     IonHeader,
     IonToolbar,
     IonButtons,
+    IonButton,
+    PageContentComponent,
     IonBackButton,
     IonMenuButton,
     IonContent,
@@ -72,12 +96,44 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     FormsModule,
     IonText,
   ],
+  styles: [
+    'ion-button { min-width: 44px; min-height: 44px; } ion-label { white-space: normal; overflow-wrap: anywhere; }',
+  ],
 })
 export class DbserverPageComponent implements OnDestroy {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly dbServerService = inject(DbServerService);
   private readonly projectContextService = inject(ProjectContextService);
+  private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly project = signal<IProjectRef | undefined>(undefined);
+  private readonly ownerSelector = signal<readonly string[]>([]);
+  private readonly scope = projectItemScope(
+    () => this.project(),
+    () => [this.dbServer(), this.ownerSelector()],
+  );
+  readonly ownerChoices = signal<readonly string[]>([]);
+  private readonly choicesScope = signal<string | undefined>(undefined);
+  private declarationRead = 0;
+  private readonly loadedScope = signal<string | undefined>(undefined);
+  private readonly declaredServer = signal<IDbServer | undefined>(undefined);
+  private readonly declaredLifecycleId = signal<string | undefined>(undefined);
+  private reads = new Subscription();
+  private requestedIdentity?: string;
+  readonly managing = signal(false);
+  readonly managementError = signal('');
+  readonly declarationError = signal('');
+  readonly summaryError = signal(false);
+  readonly catalogsError = signal(false);
+  readonly manageIcon = ellipsisVertical;
+  readonly canManage = computed(
+    () => !!this.declaredServer() && this.loadedScope() === this.scope(),
+  );
+
+  readonly verifiedDeclarationId = computed(() =>
+    this.canManage() ? this.declaredLifecycleId() : undefined,
+  );
 
   tab: 'known' | 'unknown' = 'known';
   // Signals, not plain fields: this app is zoneless
@@ -106,11 +162,19 @@ export class DbserverPageComponent implements OnDestroy {
   private readonly destroyed = new Subject<void>();
 
   constructor() {
-    const dbServer$ = this.route.paramMap.pipe(
-      map((q) => {
+    const dbServer$ = combineLatest([
+      this.route.paramMap,
+      this.route.queryParamMap ?? of(undefined),
+    ]).pipe(
+      map(([q, query]) => {
         const id = q.get('dbServerId');
         const driver = q.get('dbDriver');
-        return driver && id ? getDbServerFromId(driver, id) : undefined;
+        const server = driver && id ? getDbServerFromId(driver, id) : undefined;
+        const path = query?.get('serverPath');
+        return {
+          server: server && path ? { ...server, path } : server,
+          owners: query?.getAll?.('declaredServerId') ?? [],
+        };
       }),
     );
     // `route.paramMap` and `projectContextService.current$` used to be two
@@ -131,91 +195,305 @@ export class DbserverPageComponent implements OnDestroy {
     // changes afterwards.
     combineLatest([dbServer$, this.projectContextService.current$])
       .pipe(takeUntil(this.destroyed))
-      .subscribe(([dbServer, target]) => {
-        this.dbServer.set(dbServer);
-        if (dbServer && target) {
-          this.loadData();
-        }
+      .subscribe(([selection, target]) => {
+        this.project.set(target);
+        this.dbServer.set(selection.server);
+        this.ownerSelector.set(selection.owners);
+        this.loadData();
       });
+    effect(() => {
+      const identity = this.scope();
+      untracked(() => {
+        if (identity !== this.requestedIdentity) this.loadData();
+      });
+    });
   }
 
   ngOnDestroy() {
     // console.log('DbserverPage.ngOnDestroy()');
     this.destroyed.next();
+    this.destroyed.complete();
+    this.reads.unsubscribe();
   }
 
   private loadData(): void {
+    this.reads.unsubscribe();
+    this.reads = new Subscription();
+    const identity = this.scope(),
+      project = this.project(),
+      server = this.dbServer();
+    this.requestedIdentity = identity;
+    const read = ++this.declarationRead;
+    this.ownerChoices.set([]);
+    this.choicesScope.set(undefined);
+    this.loadedScope.set(undefined);
+    this.declaredServer.set(undefined);
+    this.declaredLifecycleId.set(undefined);
+    this.dbServerSummary.set(undefined);
+    this.dbServerCatalogs.set(undefined);
+    this.envs.set(undefined);
+    this.readOnlyNotice.set(undefined);
+    this.summaryError.set(false);
+    this.catalogsError.set(false);
+    this.declarationError.set('');
+    if (!project || !server) return;
+    this.loadingSummary.set(false);
+    this.loadingCatalogs.set(false);
+    const current = () =>
+      !this.destroyRef.destroyed &&
+      read === this.declarationRead &&
+      identity === this.scope();
+    const selectors = this.ownerSelector();
+    const selected = selectors[0];
+    if (
+      selectors.length > 1 ||
+      (selected !== undefined && !validDeclaredServerId(selected))
+    ) {
+      this.declarationError.set(
+        'The saved server selection is invalid. Return to Servers to choose one.',
+      );
+      return;
+    }
+    this.reads.add(
+      this.dbServerService.getDbServers(project).subscribe({
+        next: (rows) => {
+          if (!current()) return;
+          this.loadedScope.set(undefined);
+          this.declaredServer.set(undefined);
+          this.declaredLifecycleId.set(undefined);
+          this.ownerChoices.set([]);
+          this.choicesScope.set(undefined);
+          this.declarationError.set('');
+          if (
+            selected !== undefined &&
+            rows.filter((row) => row.lifecycleId === selected).length !== 1
+          ) {
+            this.declarationError.set(
+              'The selected saved server could not be verified. Return to Servers to choose one.',
+            );
+            return;
+          }
+          const matching = rows.filter(
+            (row) =>
+              projectServerEndpointKey(row.dbServer) ===
+              projectServerEndpointKey(server),
+          );
+          const owned = matching.filter((row) => row.lifecycleId);
+          const ids = owned.flatMap((row) =>
+            row.lifecycleId ? [row.lifecycleId] : [],
+          );
+          if (
+            ids.some((id) => !validDeclaredServerId(id)) ||
+            new Set(ids).size !== ids.length
+          ) {
+            this.declarationError.set(
+              'The saved server ownership is ambiguous. Return to Servers to reload.',
+            );
+            return;
+          }
+          if (selected === undefined && owned.length > 1) {
+            this.ownerChoices.set(ids.sort());
+            this.choicesScope.set(identity);
+            this.declarationError.set(
+              'Several saved server definitions use this endpoint. Choose the definition to manage.',
+            );
+            return;
+          }
+          const declared =
+            selected === undefined
+              ? (owned[0] ?? (matching.length === 1 ? matching[0] : undefined))
+              : owned.find((row) => row.lifecycleId === selected);
+          if (!declared) {
+            this.declarationError.set(
+              'This server is not declared in this project. Return to Servers to choose one.',
+            );
+            return;
+          }
+          this.declaredServer.set(declared.dbServer);
+          this.loadedScope.set(identity);
+          this.declaredLifecycleId.set(declared.lifecycleId);
+        },
+        error: () => {
+          if (current()) {
+            this.loadedScope.set(undefined);
+            this.declaredServer.set(undefined);
+            this.ownerChoices.set([]);
+            this.choicesScope.set(undefined);
+            this.declarationError.set(
+              'The saved server could not be verified. Retry before managing it.',
+            );
+          }
+        },
+      }),
+    );
     this.loadSummary();
     this.loadCatalogs();
+  }
+
+  selectDeclaredOwner(id: string): void {
+    if (
+      this.managing() ||
+      this.choicesScope() !== this.scope() ||
+      !this.ownerChoices().includes(id)
+    )
+      return;
+    const router = this.injector.get(Router, null);
+    if (!router) return;
+    // A choice is a selector only: its route emission must perform a fresh read.
+    const identity = this.scope();
+    this.ownerChoices.set([]);
+    this.choicesScope.set(undefined);
+    this.loadedScope.set(undefined);
+    this.declaredServer.set(undefined);
+    void router
+      .navigate([], {
+        relativeTo: this.route,
+        queryParams: { declaredServerId: id },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      })
+      .catch(() => {
+        if (this.scope() === identity)
+          this.declarationError.set(
+            'The saved server selection could not be opened. Retry to choose again.',
+          );
+      });
+  }
+
+  retry(): void {
+    if (!this.managing()) this.loadData();
+  }
+
+  async manageServer(): Promise<void> {
+    const project = this.project(),
+      server = this.declaredServer(),
+      identity = this.loadedScope();
+    if (
+      !project ||
+      !server ||
+      !identity ||
+      !this.canManage() ||
+      this.managing()
+    )
+      return;
+    const current = () =>
+      !this.destroyRef.destroyed &&
+      identity === this.scope() &&
+      server === this.declaredServer();
+    this.managing.set(true);
+    this.managementError.set('');
+    try {
+      const owningId = this.declaredLifecycleId();
+      const id = owningId || projectServerKey(server);
+      const result = await this.injector
+        .get(ProjectLifecycleService)
+        .manage(
+          project,
+          { kind: 'server', id },
+          server.host || server.path || id,
+          {
+            scopeCurrent: () =>
+              current() && this.declaredLifecycleId() === owningId,
+            unavailableReason: owningId
+              ? undefined
+              : PROJECT_SERVER_LIFECYCLE_UNAVAILABLE,
+          },
+        );
+      if (!current() || !result?.refresh) return;
+      if (result.action === 'archive' || result.action === 'delete')
+        this.injector
+          .get(DatatugNavService)
+          .goProject({ ref: project }, 'servers', { replaceUrl: true });
+      else this.loadData();
+    } catch {
+      if (current())
+        this.managementError.set(
+          'Project usage could not be opened. Try again.',
+        );
+    } finally {
+      this.managing.set(false);
+    }
   }
 
   private loadSummary(): void {
     this.loadingSummary.set(true);
     const dbServer = this.dbServer();
+    const identity = this.scope();
     if (!dbServer) {
       return;
     }
-    this.dbServerService
-      .getDbServerSummary(dbServer)
-      .pipe(
-        takeUntil(this.destroyed),
-        // delay(1000),
-      )
-      .subscribe({
-        next: (dbServerSummary) => {
-          this.loadingSummary.set(false);
-          this.readOnlyNotice.set(undefined);
-          this.dbServerSummary.set(dbServerSummary);
-          const envs: string[] = [];
-          dbServerSummary.databases?.forEach((db) => {
-            db.environments?.forEach((env) => {
-              if (!envs.includes(env)) {
-                envs.push(env);
-              }
+    this.reads.add(
+      this.dbServerService
+        .getDbServerSummary(dbServer)
+        .pipe(
+          takeUntil(this.destroyed),
+          // delay(1000),
+        )
+        .subscribe({
+          next: (dbServerSummary) => {
+            if (identity !== this.scope() || this.destroyRef.destroyed) return;
+            this.loadingSummary.set(false);
+            this.readOnlyNotice.set(undefined);
+            this.dbServerSummary.set(dbServerSummary);
+            const envs: string[] = [];
+            dbServerSummary.databases?.forEach((db) => {
+              db.environments?.forEach((env) => {
+                if (!envs.includes(env)) {
+                  envs.push(env);
+                }
+              });
             });
-          });
-          this.envs.set(envs);
-          this.removeAddedCatalogs();
-        },
-        error: (err) => {
-          this.loadingSummary.set(false);
-          if (isGithubReadOnlyError(err)) {
-            this.readOnlyNotice.set(GITHUB_DBSERVER_DETAIL_MESSAGE);
-            return;
-          }
-          this.errorLogger.logError(err, 'Failed to load DB server summary');
-        },
-      });
+            this.envs.set(envs);
+            this.removeAddedCatalogs();
+          },
+          error: (err) => {
+            if (identity !== this.scope() || this.destroyRef.destroyed) return;
+            this.loadingSummary.set(false);
+            if (isGithubReadOnlyError(err)) {
+              this.readOnlyNotice.set(GITHUB_DBSERVER_DETAIL_MESSAGE);
+              return;
+            }
+            this.summaryError.set(true);
+            this.errorLogger.logError(err, 'Failed to load DB server summary');
+          },
+        }),
+    );
   }
 
   private loadCatalogs(): void {
     this.loadingCatalogs.set(true);
     const dbServer = this.dbServer();
+    const identity = this.scope();
     if (!dbServer) {
       return;
     }
-    this.dbServerService
-      .getServerDatabases({ dbServer })
-      .pipe(
-        takeUntil(this.destroyed),
-        // delay(1000),
-      )
-      .subscribe({
-        next: (catalogs) => {
-          this.loadingCatalogs.set(false);
-          this.readOnlyNotice.set(undefined);
-          this.dbServerCatalogs.set(catalogs);
-          this.removeAddedCatalogs();
-        },
-        error: (err) => {
-          this.loadingCatalogs.set(false);
-          if (isGithubReadOnlyError(err)) {
-            this.readOnlyNotice.set(GITHUB_DBSERVER_DETAIL_MESSAGE);
-            return;
-          }
-          this.errorLogger.logError(err, 'Failed to load DB catalogs');
-        },
-      });
+    this.reads.add(
+      this.dbServerService
+        .getServerDatabases({ dbServer })
+        .pipe(
+          takeUntil(this.destroyed),
+          // delay(1000),
+        )
+        .subscribe({
+          next: (catalogs) => {
+            if (identity !== this.scope() || this.destroyRef.destroyed) return;
+            this.loadingCatalogs.set(false);
+            this.readOnlyNotice.set(undefined);
+            this.dbServerCatalogs.set(catalogs);
+            this.removeAddedCatalogs();
+          },
+          error: (err) => {
+            if (identity !== this.scope() || this.destroyRef.destroyed) return;
+            this.loadingCatalogs.set(false);
+            if (isGithubReadOnlyError(err)) {
+              this.readOnlyNotice.set(GITHUB_DBSERVER_DETAIL_MESSAGE);
+              return;
+            }
+            this.catalogsError.set(true);
+            this.errorLogger.logError(err, 'Failed to load DB catalogs');
+          },
+        }),
+    );
   }
 
   private removeAddedCatalogs(): void {
@@ -241,4 +519,24 @@ export class DbserverPageComponent implements OnDestroy {
  */
 function isGithubReadOnlyError(err: unknown): boolean {
   return err instanceof Error && err.message === GITHUB_DBSERVER_DETAIL_MESSAGE;
+}
+
+function validDeclaredServerId(id: string): boolean {
+  const parts = id.split('/');
+  return (
+    id.length <= 512 &&
+    parts.length === 2 &&
+    parts.every(
+      (part) =>
+        !!part &&
+        part.length <= 256 &&
+        part.trim() === part &&
+        part !== '.' &&
+        part !== '..' &&
+        !part.includes('\\') &&
+        !Array.from(part).some(
+          (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
+        ),
+    )
+  );
 }

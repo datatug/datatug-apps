@@ -279,6 +279,32 @@ describe('StorePageComponent', () => {
     });
   });
 
+  describe('archived cloud projects', () => {
+    it('are kept out of the main list and listed apart as archived', () => {
+      setHistoryState({
+        store: {
+          ref: { type: 'firestore' },
+          brief: {
+            type: 'firestore',
+            title: 'DataTug cloud',
+            projects: {
+              live: { title: 'Live' },
+              old: { title: 'Old', archived: true },
+            },
+          },
+        },
+      });
+      fixture = TestBed.createComponent(DatatugStorePageComponent);
+      component = fixture.componentInstance;
+      const view = component as unknown as {
+        activeProjects(): { id: string }[] | undefined;
+        archivedProjects(): { id: string }[];
+      };
+      expect(view.activeProjects()?.map((p) => p.id)).toEqual(['live']);
+      expect(view.archivedProjects().map((p) => p.id)).toEqual(['old']);
+    });
+  });
+
   describe('constructor with an agent store passed via window.history.state', () => {
     // Agent stores are explicitly unchanged: their project list has to come
     // from the live agent (the existing `watchAgentInfo`/`loadProjects` path
@@ -365,6 +391,23 @@ describe('StorePageComponent', () => {
       ['localhost:8989', '50%', '/'],
     ])('the row of %s project %s links to %s', (storeId, id, link) => {
       expect(linkOf(storeId, id)).toBe(link);
+    });
+
+    it('opens a Space project brief at its Space address, not its brief key', () => {
+      component.storeId.set('firestore');
+      const project = { id: 'space-1_proj-1', spaceID: 'space-1', projectID: 'proj-1', title: 'T', access: 'private' };
+      const view = component as unknown as {
+        projectLink(project: unknown): string;
+        goProject(project: unknown, event: Event): void;
+      };
+      expect(view.projectLink(project)).toBe('/space/space-1/store/firestore/project/proj-1/overview');
+      view.goProject(project, new Event('click'));
+      const nav = TestBed.inject(DatatugNavService);
+      expect(vi.mocked(nav.goProject).mock.lastCall?.[0]?.ref).toEqual({
+        storeId: 'firestore',
+        projectId: 'proj-1',
+        spaceID: 'space-1',
+      });
     });
   });
 
@@ -668,7 +711,7 @@ describe('StorePageComponent', () => {
       add?.click();
       expect(
         TestBed.inject(NewProjectService).navigateToNewProjectPage,
-      ).toHaveBeenCalledWith('github');
+      ).toHaveBeenCalledExactlyOnceWith('github', undefined, undefined, undefined, undefined, undefined);
     });
 
     it('anonymous + firestore: still shows "Please sign in to see projects" (unchanged)', () => {

@@ -80,6 +80,8 @@ describe('Quick Search grouped typed results', () => {
       },
     ];
     const documents = schemaDocuments(models);
+    expect(schemaDocuments(models.map((model) => ({ ...model, archived: true })))).toEqual([]);
+    expect(models[0].schemas[0].tables).toHaveLength(1);
     expect(documents.map((item) => item.kind)).toEqual(['table', 'column']);
     expect(JSON.stringify(documents)).not.toMatch(
       /password|select secret|dbType/,

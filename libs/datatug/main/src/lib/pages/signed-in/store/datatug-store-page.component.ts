@@ -1,11 +1,15 @@
+import { isServingAgentStoreId } from '../../../core/serving-agent';
 import {
   ChangeDetectionStrategy,
   Component,
   OnDestroy,
   OnInit,
+  computed,
   inject,
   signal,
 } from '@angular/core';
+import { addIcons } from 'ionicons';
+import { archiveOutline, chevronDown, chevronUp } from 'ionicons/icons';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   IonBackButton,
@@ -41,7 +45,12 @@ import {
 import { merge, Subject } from 'rxjs';
 import { filter, takeUntil, tap } from 'rxjs/operators';
 import { IProjectBase } from '../../../models/definition/project';
-import { projectsBriefFromDictToFlatList } from '../../../models/interfaces';
+import {
+  type IProjectBrief,
+  projectBriefRef,
+  projectsBriefFromDictToFlatList,
+} from '../../../models/interfaces';
+import { uniqueProjectsByRef } from '../../../models/project-list';
 import {
   DEMO_PROJECT_REF,
   formatGithubProjectId,
@@ -62,6 +71,7 @@ import {
   IAgentState,
 } from '../../../services/repo/agent-state.service';
 import { DatatugStoreService } from '../../../services/repo/datatug-store.service';
+import type { IProjectRef } from '../../../core/project-context';
 import { DatatugServicesStoreModule } from '../../../services/repo/datatug-services-store.module';
 
 /**
@@ -143,6 +153,11 @@ function resolveStateStoreId(ref: IStoreRef): string {
   return ref.url || ref.type;
 }
 
+addIcons({ archiveOutline, chevronDown, chevronUp });
+
+const isArchived = (project: IProjectBase): boolean =>
+  !!(project as { archived?: boolean }).archived;
+
 @Component({
   selector: 'sneat-datatug-store-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -208,6 +223,20 @@ export class DatatugStorePageComponent
 
   public readonly storeId = signal<string | null | undefined>(undefined);
   public readonly projects = signal<IProjectBase[] | undefined>(undefined);
+  /** Archived personal cloud projects are listed apart, under a collapsed "Archived" row. */
+  protected readonly activeProjects = computed(() => {
+    const projects = this.projects();
+    return projects
+      ? uniqueProjectsByRef(
+          projects.filter((project) => !isArchived(project)),
+          (project) => this.projectRefOf(project),
+        )
+      : undefined;
+  });
+  protected readonly archivedProjects = computed(
+    () => this.projects()?.filter(isArchived) ?? [],
+  );
+  protected readonly showArchived = signal(false);
   public readonly error = signal<{ readonly message: string } | undefined>(
     undefined,
   );
@@ -261,7 +290,11 @@ export class DatatugStorePageComponent
     const port = address?.[2];
     const loopback =
       !!address && (!port || (Number(port) > 0 && Number(port) <= 65535));
-    return this.isGithubStore || loopback ? 'authenticated' : this.authStatus();
+    return this.isGithubStore ||
+      loopback ||
+      isServingAgentStoreId(this.storeId())
+      ? 'authenticated'
+      : this.authStatus();
   }
 
   constructor() {
@@ -272,8 +305,7 @@ export class DatatugStorePageComponent
       window.history.state,
     );
     const store = window.history.state?.store as
-      | IDatatugStoreContext
-      | undefined;
+      IDatatugStoreContext | undefined;
     // Only a non-agent store (firestore, github, ...) gets seeded from router
     // state here. An agent store's project list has to come from the live
     // agent (`processStoreId()`'s agent branch below, unchanged), so a state
@@ -309,7 +341,11 @@ export class DatatugStorePageComponent
 
   ionViewDidEnter(): void {
     const storeId = this.storeId();
-    if (storeId) this.processStoreId(storeId);
+    if (storeId) {
+      if (storeId !== 'firestore' && !isGithubStoreId(storeId))
+        this.loadProjects(storeId);
+      else this.processStoreId(storeId);
+    }
   }
 
   ngOnInit() {
@@ -428,7 +464,7 @@ export class DatatugStorePageComponent
     const storeId = this.storeId();
     if (!storeId) return;
     const projectContext: IProjectContext = {
-      ref: { projectId: project.id, storeId },
+      ref: this.projectRefOf(project),
       store: { ref: parseDatatugStoreRef(storeId) },
       brief: {
         access: project.access,
@@ -439,8 +475,29 @@ export class DatatugStorePageComponent
   }
 
   create(): void {
+    const storeId = this.storeId();
     this.newProjectService.navigateToNewProjectPage(
-      this.isGithubStore ? 'github' : undefined,
+      this.isGithubStore
+        ? 'github'
+        : storeId && storeId !== 'firestore'
+          ? 'local'
+          : undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      storeId && !this.isGithubStore && storeId !== 'firestore'
+        ? storeId
+        : undefined,
+    );
+  }
+
+  /** The ref a row opens: a Space project at its Space, whatever its brief key. */
+  private projectRefOf(project: IProjectBase): IProjectRef {
+    return projectBriefRef(
+      this.storeId() ?? '',
+      project.id,
+      project as Partial<IProjectBrief>,
     );
   }
 
@@ -448,7 +505,13 @@ export class DatatugStorePageComponent
   protected projectLink(project: IProjectBase): string {
     const storeId = this.storeId();
     return projectPageHref(
-      storeId ? { storeId, projectId: project.id } : undefined,
+      storeId
+        ? projectBriefRef(
+            storeId,
+            project.id,
+            project as Partial<IProjectBrief>,
+          )
+        : undefined,
     );
   }
 

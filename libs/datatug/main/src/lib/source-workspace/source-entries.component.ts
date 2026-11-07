@@ -25,6 +25,7 @@ import { SOURCE_ADAPTER_REGISTRATIONS } from './source-workspace-contract';
       margin-block: 0.75rem;
       color: var(--ion-text-color);
     }
+    :host:empty { display: none; margin: 0; }
     h2 {
       font-size: 1rem;
       margin: 0.25rem 0;
@@ -86,6 +87,7 @@ export class SourceEntriesComponent {
       this.page?.identity(),
       this.page?.ref(),
       this.page?.currentEnvironment()?.id,
+      this.page?.detectiveRoutesOpen(),
       this.generation(),
     ]),
   );
@@ -120,6 +122,9 @@ export class SourceEntriesComponent {
       this.loading.set(false);
       this.unavailable.set(false);
       if (!page || !ref || !actor || !identity) return;
+      // Sources (Shipping) are not offered on a DataTug Cloud project: datatug-cloud refuses detective/state and
+      // shipping/component there, so nothing is discovered until the summary says it is a Detective/Shipping project.
+      if (!page.detectiveRoutesOpen()) return;
       const abort = new AbortController();
       cleanup(() => abort.abort());
       this.loading.set(true);

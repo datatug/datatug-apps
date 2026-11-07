@@ -1,6 +1,6 @@
 @if (showHeader) {
   <ion-header>
-    <ion-toolbar>
+    <ion-toolbar color="light">
       <ion-buttons slot="start">
         <ion-menu-button />
         <ion-back-button [defaultHref]="scenariosHref()" />
@@ -58,6 +58,7 @@
           [(sort)]="sort"
           [(direction)]="direction"
         >
+          <sneat-datatug-demo-mutation-actions listActions [projectRef]="projectRef()" primary="New Scenario" />
           <ion-item lines="full">
             <ion-label class="ion-text-wrap"
               ><p>
@@ -139,6 +140,7 @@
                 <h1 id="public-scenarios-heading">{{ item.title }}</h1>
                 <p>{{ item.id }} · version {{ item.version }}</p>
               </ion-label>
+              <sneat-datatug-demo-mutation-actions slot="end" [projectRef]="projectRef()" [primary]="''" edit="Manage Scenario" />
             </ion-item-divider>
             <ion-card-content>
               @if (item.description) {

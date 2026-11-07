@@ -20,12 +20,21 @@
           ></ion-menu-button>
         </ion-buttons>
         <ion-title size="small">
-          <a
-            class="brand-home-link compact-brand"
-            routerLink="/"
-            [attr.aria-label]="profile.brandName + ' home'"
-            >{{ profile.brandName }}</a
-          >
+          @if (brandOpensLanding()) {
+            <a
+              class="brand-home-link compact-brand"
+              href="/"
+              [attr.aria-label]="profile.brandName + ' home'"
+              >{{ profile.brandName }}</a
+            >
+          } @else {
+            <a
+              class="brand-home-link compact-brand"
+              routerLink="/"
+              [attr.aria-label]="profile.brandName + ' home'"
+              >{{ profile.brandName }}</a
+            >
+          }
           @if (profile.motto) {
             <span class="compact-motto">{{ profile.motto }}</span>
           }
@@ -67,7 +76,7 @@
     </ion-menu>
     <ion-router-outlet id="main-content" />
   </ion-split-pane>
-  <datatug-improveit-feedback [config]="profile.feedback" />
+  <datatug-improveit-feedback [config]="profile.feedback" [launcher]="false" />
   <!--
     One lazily instantiated root watcher of the admitted walkthrough chapter
     lifetime. It is referenced only here and renders no UI: the coordinator it

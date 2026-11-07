@@ -27,6 +27,7 @@ import { ProjectAssetsApiService } from '../services/project/project-assets-api.
 import { githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import {
   GITHUB_READ_ONLY_MESSAGE,
   StoreApiService,
@@ -140,6 +141,7 @@ export class ProjectCardsService {
   private readonly hosted = inject(ProjectAssetsApiService);
   private readonly qualified = inject(ProjectQueryApiService);
   private readonly github = inject(GithubProjectReaderService);
+  private readonly visibility = inject(ProjectItemVisibilityService);
 
   private readonly lists = new Map<string, Observable<ProjectCardBrief[]>>();
   private readonly cards = new Map<string, Observable<ProjectCard>>();
@@ -276,7 +278,7 @@ export class ProjectCardsService {
       return this.hosted.cards(ref, environment || '').pipe(map(normalise));
     if (ref.projectApi !== undefined)
       return this.qualified.cards<unknown>(ref).pipe(map(normalise));
-    if (isGithub(ref)) return this.githubList(ref);
+    if (isGithub(ref)) return this.visibility.active(ref, 'card', this.githubList(ref));
     if (this.isLocalAgent(ref))
       return this.store
         .get<unknown>(ref.storeId, '/cards/all_cards', {

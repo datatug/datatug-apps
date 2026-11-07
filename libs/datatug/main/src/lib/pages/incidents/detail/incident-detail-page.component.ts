@@ -1,3 +1,9 @@
+import { ellipsisHorizontalOutline } from 'ionicons/icons';
+import {
+  agentIncidentManagementUnavailable,
+  projectIncidentManagementRef,
+  useIncidentManagement,
+} from '../../../incidents/incident-management';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -13,6 +19,7 @@ import {
   IonCardContent,
   IonContent,
   IonHeader,
+  IonIcon,
   IonItem,
   IonLabel,
   IonList,
@@ -56,8 +63,16 @@ import { projectPageHref } from '../../../nav/project-page-href';
 @Component({
   selector: 'sneat-datatug-incident-detail',
   templateUrl: './incident-detail-page.component.html',
+  styles: `
+    .incident-manage-action {
+      min-width: 44px;
+      min-height: 44px;
+      margin-inline: 4px;
+    }
+  `,
   imports: [
     IonHeader,
+    IonIcon,
     IonToolbar,
     IonButtons,
     IonBackButton,
@@ -77,6 +92,7 @@ import { projectPageHref } from '../../../nav/project-page-href';
 })
 export class IncidentDetailPageComponent {
   private readonly router = inject(Router);
+  protected readonly manageIcon = ellipsisHorizontalOutline;
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly incidentClient = inject(IncidentClientService);
   private readonly destroyRef = inject(DestroyRef);
@@ -90,11 +106,21 @@ export class IncidentDetailPageComponent {
     string,
     AppendIncidentEventRequest
   >();
+  private managementLoadKey?: string;
   private readonly page = useIncidentPageReads({
     onTargetChange: () => {
       this.contextMutationInFlight.set(undefined);
       this.contextMutationError.set(undefined);
       this.pendingContextMutations.clear();
+    },
+    onReadStart: () => { this.managementLoadKey = this.incidentManagement.identity(); },
+    onIncidentLoaded: (item) => {
+      const context = this.requestContext();
+      if (
+        item.ref.storeId === context?.scope.storeId &&
+        item.ref.incidentId === this.incidentId()
+      )
+        this.incidentManagement.acceptLoad(this.managementLoadKey, [item]);
     },
   });
   private readonly routeParams = this.page.routeParams;
@@ -111,6 +137,42 @@ export class IncidentDetailPageComponent {
   protected readonly evidence = this.page.evidence;
   protected readonly participants = this.page.participants;
   protected readonly projects = this.page.projects;
+  protected projectIncidentRoute(): boolean {
+    return !!incidentProjectRefFromUrl(this.router.url);
+  }
+  protected readonly incidentManagement = useIncidentManagement(
+    () => projectIncidentManagementRef(this.router.url, this.requestContext()),
+    () => [
+      this.requestContext(),
+      this.routeParams().get(routingParamStoreId),
+      this.incidentId(),
+      this.page
+        .queryParams()
+        .keys.map((key) => [key, this.page.queryParams().getAll(key)]),
+    ],
+    () =>
+      !this.isLoading() &&
+      !this.unavailableMessage() &&
+      !this.contextMutationInFlight(),
+    () => this.requestContext()?.scope.environment || '',
+    agentIncidentManagementUnavailable,
+    false,
+    () => this.requestContext(),
+  );
+  protected async manageIncident(): Promise<void> {
+    const item = this.incident();
+    if (!item) return;
+    try {
+      const result = await this.incidentManagement.manage(item);
+      if (result?.refresh && !this.destroyRef.destroyed)
+        await this.router.navigateByUrl(this.incidentListUrl());
+    } catch {
+      if (!this.destroyRef.destroyed)
+        this.contextMutationError.set(
+          'Incident management could not be opened. Try again.',
+        );
+    }
+  }
 
   protected readonly incidentListUrl = computed(() => {
     const context = this.requestContext();

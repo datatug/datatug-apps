@@ -49,18 +49,43 @@ describe('PlatformBlockComponent', () => {
     expect(root.querySelector('h2')?.closest('ion-card')).toBeNull();
     expect(
       Array.from(
-        root.querySelectorAll('ion-card > ion-item-divider[color="light"]'),
+        root.querySelectorAll(
+          'ion-card > ion-item-divider[color="light"] .name',
+        ),
       ).map((header) => header.textContent?.trim()),
     ).toEqual(['Terminal / CLI', 'AI Agents']);
   });
 
   it('marks CLI skills available and both MCP mechanisms planned', () => {
-    expect(statuses('terminal')).toEqual(['available']);
+    expect(statuses('terminal')).toEqual([
+      'available',
+      'available',
+      'available',
+    ]);
     expect(statuses('agent')).toEqual(['available', 'planned', 'planned']);
     expect(part('agent').textContent).toContain('CLI skills');
     expect(part('agent').textContent).toContain('MCP server');
     expect(part('agent').textContent).toContain('MCP web app');
     expect(part('agent').textContent).toContain('Planned');
+  });
+
+  it('lists the CLI, the TUI and the project files validator on the terminal card', () => {
+    const labels = Array.from(
+      part('terminal').querySelectorAll('.mechanisms li span:first-child'),
+    ).map((label) => label.textContent?.trim());
+    expect(labels).toEqual([
+      'CLI (shell commands)',
+      'TUI',
+      'Project files validator',
+    ]);
+  });
+
+  it('puts each Explore link in its card header', () => {
+    for (const id of ['terminal', 'agent']) {
+      expect(
+        part(id).querySelector('ion-item-divider a[slot="end"]'),
+      ).not.toBeNull();
+    }
   });
 
   it('links each option to its current product documentation', () => {

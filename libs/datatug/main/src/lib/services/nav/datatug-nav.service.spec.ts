@@ -43,12 +43,23 @@ describe('DatatugNavService', () => {
   it('should be created', () => {
     expect(service).toBeTruthy();
   });
+  it('opens a configured database through the canonical qualified project address', () => {
+    service.goDatabase({ref: {storeId: 'http-localhost:8989', projectId: 'demo', projectApi: 'local', branch: 'main'}}, 'music');
+    expect(navMock.navigateForward).toHaveBeenCalledWith('/store/http-localhost:8989/project/demo/database/music?projectApi=local&branch=main', {});
+  });
 
-  it('navigates a shared reference to its scoped overview and queries while refusing chat and table pages', () => {
+  it('navigates a shared reference to its scoped overview, queries and chat while refusing table pages', () => {
     const project: IProjectContext = {
       ref: { storeId: 'firestore', spaceID: 'S1', projectId: 'same' },
     };
     service.goProject(project, 'overview');
+    expect(navMock.navigateRoot).toHaveBeenCalledWith(
+      '/space/S1/store/firestore/project/same/overview',
+      undefined,
+    );
+    navMock.navigateRoot?.mockClear();
+    // My projects names no page: a Space project still opens at its Overview (AC projects-listed).
+    service.goProject(project);
     expect(navMock.navigateRoot).toHaveBeenCalledWith(
       '/space/S1/store/firestore/project/same/overview',
       undefined,
@@ -60,7 +71,13 @@ describe('DatatugNavService', () => {
       undefined,
     );
     navMock.navigateRoot?.mockClear();
+    // Chat opens for a DataTug Cloud project in its Space (first-cloud-project-journey REQ chat-on-cloud-project).
     service.goProject(project, 'chat');
+    expect(navMock.navigateRoot).toHaveBeenCalledWith(
+      '/space/S1/store/firestore/project/same/chat',
+      undefined,
+    );
+    navMock.navigateRoot?.mockClear();
     service.goTable({
       project,
       env: 'local',

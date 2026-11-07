@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { canonicalizeJson, type JsonValue } from '@datatug/querydock';
 import { readCuratedExample, CURATED_ROUTE } from './curated-examples';
 import { SAMPLE_SNAPSHOT } from './sample';
+import GUIDANCE from './curated-guidance.json';
 
 const hash = (value: unknown) =>
   createHash('sha256')
@@ -64,6 +65,42 @@ function fixture(datasetPatch = {}, queryPatch = {}) {
 }
 
 describe('immutable curated article snapshots', () => {
+  it('attaches bounded expected output only to an exact shipped snapshot identity', () => {
+    const pins = new Set(
+      catalogs.flatMap(([, json]) =>
+        Object.values(JSON.parse(json).examples).map(
+          (entry) => (entry as { snapshotDigest: string }).snapshotDigest,
+        ),
+      ),
+    );
+    for (const [pin, lesson] of Object.entries(GUIDANCE)) {
+      expect(pins.has(pin)).toBe(true);
+      expect(lesson.goal.length).toBeGreaterThan(10);
+      expect(lesson.why.length).toBeGreaterThan(10);
+      expect(lesson.ruGoal.length).toBeGreaterThan(10);
+      expect(lesson.ruWhy.length).toBeGreaterThan(20);
+      expect(lesson.tryNext.length).toBeGreaterThan(10);
+      expect(lesson.ruTryNext.length).toBeGreaterThan(10);
+      expect(lesson.why).not.toContain('Follow the selected columns');
+      expect(lesson.rows.length).toBeLessThanOrEqual(3);
+      expect(lesson.rows.length).toBeLessThanOrEqual(lesson.rowCount);
+      expect(
+        lesson.rows.every((row) => row.length === lesson.columns.length),
+      ).toBe(true);
+    }
+    expect(Object.keys(GUIDANCE)).toHaveLength(pins.size);
+    for (const field of [
+      'goal',
+      'why',
+      'ruGoal',
+      'ruWhy',
+      'tryNext',
+      'ruTryNext',
+    ] as const)
+      expect(
+        new Set(Object.values(GUIDANCE).map((lesson) => lesson[field])).size,
+      ).toBe(pins.size);
+  });
   it('validates every retained catalog, dataset, query and complete snapshot with shared canonicalization', async () => {
     expect(catalogs.length).toBeGreaterThan(0);
     let count = 0;

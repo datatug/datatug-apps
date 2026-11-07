@@ -198,6 +198,9 @@ function watchGithubRequests(page: Page): string[] {
  * nothing of GitHub at all.
  */
 test.describe('GitHub-store project — request budget (G-A2)', () => {
+  // A budget overrun seen once must never pass on retry.
+  test.describe.configure({ retries: 0 });
+
   const SHA_IN_URL =
     /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/([0-9a-f]{40})\//;
 
@@ -723,8 +726,9 @@ test.describe('GitHub-store project — every side-menu page loads without error
     await activePage(page).getByText('customers', { exact: true }).click();
     await activePage(page)
       .locator('ion-item', { hasText: 'Customer invoices' })
-      .getByTitle('Edit')
+      .locator('.query-row-main')
       .click();
+    await expect(page.locator('ion-modal#project-fork-dialog')).toHaveCount(0);
 
     // The one page header (its h1) carries the selected query's title; the title input only appears for a new
     // query (one header, #513).
@@ -768,8 +772,9 @@ test.describe('GitHub-store project — every side-menu page loads without error
     await activePage(page).getByText('albums', { exact: true }).click();
     await activePage(page)
       .locator('ion-item', { hasText: 'Albums by title' })
-      .getByTitle('Edit')
+      .locator('.query-row-main')
       .click();
+    await expect(page.locator('ion-modal#project-fork-dialog')).toHaveCount(0);
 
     // See the previous test's own doc comment: the title is the page header's h1.
     await expect(

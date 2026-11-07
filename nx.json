@@ -55,7 +55,8 @@
         "libs/datatug/project-address/**/*",
         "libs/datatug/semantic/**/*",
         "libs/testing/**/*",
-        "libs/querydock/**/*"
+        "libs/querydock/**/*",
+        "libs/query-graph/**/*"
       ]
     },
     {

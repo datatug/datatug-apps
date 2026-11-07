@@ -6,6 +6,7 @@ import {
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { BoardChoicesService } from '../board/core/board-choices.service';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { SneatApiAuthTokenBridge } from '@sneat/api';
 import { DatatugApiBaseUrl } from '@sneat/datatug-semantic';
 import type { ProjectCard } from '@datatug/board-models';
@@ -225,6 +226,7 @@ describe('ProjectCardsService: hosted shared-asset API', () => {
 });
 
 describe('ProjectCardsService: GitHub reader (read-only)', () => {
+  const lifecycleCatalog = vi.fn();
   const ghRef: IProjectRef = { storeId: 'github.com', projectId: 'datatug/demo-project' };
   const files: Record<string, unknown> = {
     'cards/customer/card.json': customer,
@@ -236,6 +238,7 @@ describe('ProjectCardsService: GitHub reader (read-only)', () => {
   let reader: { listDirectory: ReturnType<typeof vi.fn>; getRawJson: ReturnType<typeof vi.fn> };
   let service: ProjectCardsService;
   beforeEach(() => {
+    lifecycleCatalog.mockReturnValue(of({ revision: 'visibility-1', complete: false, archiveSupported: true, items: [] }));
     reader = {
       listDirectory: vi.fn(() =>
         of([
@@ -254,9 +257,16 @@ describe('ProjectCardsService: GitHub reader (read-only)', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: GithubProjectReaderService, useValue: reader },
+        { provide: SneatAuthStateService, useValue: { authState: of({ status: 'authenticated', user: { uid: 'reader' } }) } },
+        { provide: ProjectQueryApiService, useValue: { lifecycleCatalog } },
       ],
     });
     service = TestBed.inject(ProjectCardsService);
+  });
+  it('hides an archived source Card from discovery while a saved Board CardRef can still read its complete definition', async () => {
+    lifecycleCatalog.mockReturnValue(of({ revision: 'visibility-2', complete: false, archiveSupported: true, items: [{ ref: { kind: 'card', id: customer.id }, archived: true }] }));
+    expect((await firstValueFrom(service.listCards(ghRef))).some((card) => card.id === customer.id)).toBe(false);
+    expect(await firstValueFrom(service.getCard(ghRef, customer.id))).toEqual(customer);
   });
 
   it('lists folder and flat cards (folder wins), skipping broken files', async () => {

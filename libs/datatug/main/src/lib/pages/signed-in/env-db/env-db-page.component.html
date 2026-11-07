@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button defaultHref="../.." />
@@ -7,7 +7,7 @@
     <sneat-datatug-page-title
       [pageTitle]="
         envDb
-          ? envDb.id + ' (' + (env?.id || '') + ')'
+          ? envDb.id + ' (' + (selectedEnvironmentId() || '') + ')'
           : loading()
             ? 'Database: loading...'
             : 'Database: ' + (dbId || 'unavailable')
@@ -17,7 +17,19 @@
 </ion-header>
 
 <ion-content>
-  @if (loadError(); as error) {
+  @if (graphStorage(); as storage) {
+    <sneat-datatug-graph-actions
+      [projectRef]="project?.ref"
+      [storage]="storage"
+    />
+  }
+  @if (catalogProblem(); as problem) {
+    <sneat-datatug-link-problem
+      [problem]="problem"
+      [storeId]="project?.ref?.storeId"
+      (checkAgain)="retry()"
+    />
+  } @else if (loadError(); as error) {
     <ion-card>
       <ion-card-content>
         <p role="alert">{{ error }}</p>
