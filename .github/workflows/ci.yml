@@ -1112,7 +1112,7 @@ jobs:
           persist-credentials: false
       - name: Set up Go for the real fixture
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: tmp/access-cloud/go.mod
           cache: false
@@ -1331,7 +1331,7 @@ jobs:
 
       - name: Set up Go for datatug-cloud
         if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: tmp/datatug-cloud-src/go.mod
           # The binary cache above already covers warm runs.
