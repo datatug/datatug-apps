@@ -5,6 +5,8 @@ import { DataType } from '../types';
 export type EntityContentType = 'json' | 'csv' | 'xml';
 
 export interface IEntity extends IOptionallyTitled {
+  /** Display-only provider capability; the server also protects the stored original. */
+  readonly readOnly?: boolean;
   extends?: { def: string };
   fields: IEntityFieldDef[];
   /** Field IDs that let a person recognise a record (parameter-lookup REQ:display-columns). */

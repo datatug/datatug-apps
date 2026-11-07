@@ -1,3 +1,9 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  ProjectLifecycleService,
+  ProjectLifecycleResult,
+} from '../../../project/lifecycle/project-lifecycle.service';
+import { OvdbConfirmService } from '../../../ovdb/ovdb-confirm.service';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ModalController, NavController } from '@ionic/angular';
@@ -33,7 +39,10 @@ const noopEnvironmentServiceProvider = {
 };
 const noopProjectServiceProvider = {
   provide: ProjectService,
-  useValue: { getFull: vi.fn(() => of({})), watchProjectSummary: vi.fn(() => of({ databases: [] })) },
+  useValue: {
+    getFull: vi.fn(() => of({})),
+    watchProjectSummary: vi.fn(() => of({ databases: [] })),
+  },
 };
 const noopProjectQueryApiProvider = {
   provide: ProjectQueryApiService,
@@ -58,6 +67,10 @@ describe('ServersPage', () => {
           },
         },
         provideMockErrorLogger(),
+        {
+          provide: OvdbConfirmService,
+          useValue: { confirm: vi.fn(async () => true) },
+        },
         { provide: ModalController, useValue: { create: vi.fn() } },
         {
           provide: NavController,
@@ -65,7 +78,7 @@ describe('ServersPage', () => {
         },
         {
           provide: DbServerService,
-          useValue: { getDbServers: vi.fn(), deleteDbServer: vi.fn() },
+          useValue: { listActiveDbServers: vi.fn(), deleteDbServer: vi.fn() },
         },
         noopEnvironmentServiceProvider,
         noopProjectServiceProvider,
@@ -130,12 +143,19 @@ describe('ServersPage signed-out public GitHub declarations', () => {
           },
         },
         provideMockErrorLogger(),
+        {
+          provide: OvdbConfirmService,
+          useValue: { confirm: vi.fn(async () => true) },
+        },
         { provide: ModalController, useValue: { create: vi.fn() } },
         { provide: NavController, useValue: { navigateForward: vi.fn() } },
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => of([])),
+            listActiveDbServers: vi.fn(() => of([])),
+            listActiveServerInventory: vi.fn(() =>
+              of({ rows: [], headers: [] }),
+            ),
             deleteDbServer: vi.fn(),
           },
         },
@@ -241,8 +261,14 @@ describe('ServersPage signed-out public GitHub declarations', () => {
   });
 
   it.each([
-    ['409 github_not_connected', { status: 409, error: { error: { code: 'github_not_connected' } } }],
-    ['409 reauthorization_required', { status: 409, error: { error: { code: 'reauthorization_required' } } }],
+    [
+      '409 github_not_connected',
+      { status: 409, error: { error: { code: 'github_not_connected' } } },
+    ],
+    [
+      '409 reauthorization_required',
+      { status: 409, error: { error: { code: 'reauthorization_required' } } },
+    ],
     ['503 unavailable', { status: 503 }],
     ['500', { status: 500 }],
     ['a network failure', new Error('boom')],
@@ -355,7 +381,8 @@ describe('ServersPage source discovery lifecycle', () => {
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => {
+            listActiveDeclaredServerHeaders: vi.fn(() => of([])),
+            listActiveDbServers: vi.fn(() => {
               const result = new Subject<IProjDbServerSummary[]>();
               serversByRequest.push(result);
               return result;
@@ -394,26 +421,69 @@ describe('ServersPage source discovery lifecycle', () => {
   });
 
   it('renders connection declarations when optional project metadata is unavailable', async () => {
-    vi.mocked(TestBed.inject(ProjectService).watchProjectSummary).mockReturnValue(of(undefined));
-    current$.next({ storeId: 'http://agent', projectId: 'p' });
-    serversByRequest[0].next([]); environmentsByRequest[0].next([]);
-    catalogsByRequest[0].next({ connections: [{ id: 'music', dataset: 'music', storage: 'postgresql' }] });
-    await fixture.whenStable();
-    expect(fixture.nativeElement.textContent).toContain('music');
-    expect(fixture.nativeElement.textContent).not.toContain('Loading database sources');
-  });
-
-  it.each([true, false])('links an actual OVDB database entry to its project browser with matching catalog: %s', async (hasCatalog) => {
-    const service = TestBed.inject(ProjectService);
-    vi.mocked(service.watchProjectSummary).mockReturnValue(of({ id: 'p', title: 'Project', access: 'public', databases: [{ id: 'music', connectionId: 'music-postgresql', ovdb: { baseUrl: 'https://public.example', databaseId: 'music-postgresql' } }] }));
+    vi.mocked(
+      TestBed.inject(ProjectService).watchProjectSummary,
+    ).mockReturnValue(of(undefined));
     current$.next({ storeId: 'http://agent', projectId: 'p' });
     serversByRequest[0].next([]);
     environmentsByRequest[0].next([]);
-    catalogsByRequest[0].next({ connections: hasCatalog ? [{ id: 'music-postgresql', dataset: 'music', storage: 'postgresql', environments: [] }] : [] });
+    catalogsByRequest[0].next({
+      connections: [{ id: 'music', dataset: 'music', storage: 'postgresql' }],
+    });
     await fixture.whenStable();
-    fixture.nativeElement.querySelector('[data-testid="database-database:music"] .instance-action').click();
-    expect(navigateForward).toHaveBeenCalledWith('/store/http-agent/project/p/database/music');
+    expect(fixture.nativeElement.textContent).toContain('music');
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Loading database sources',
+    );
   });
+
+  it.each([true, false])(
+    'links an actual OVDB database entry to its project browser with matching catalog: %s',
+    async (hasCatalog) => {
+      const service = TestBed.inject(ProjectService);
+      vi.mocked(service.watchProjectSummary).mockReturnValue(
+        of({
+          id: 'p',
+          title: 'Project',
+          access: 'public',
+          databases: [
+            {
+              id: 'music',
+              connectionId: 'music-postgresql',
+              ovdb: {
+                baseUrl: 'https://public.example',
+                databaseId: 'music-postgresql',
+              },
+            },
+          ],
+        }),
+      );
+      current$.next({ storeId: 'http://agent', projectId: 'p' });
+      serversByRequest[0].next([]);
+      environmentsByRequest[0].next([]);
+      catalogsByRequest[0].next({
+        connections: hasCatalog
+          ? [
+              {
+                id: 'music-postgresql',
+                dataset: 'music',
+                storage: 'postgresql',
+                environments: [],
+              },
+            ]
+          : [],
+      });
+      await fixture.whenStable();
+      fixture.nativeElement
+        .querySelector(
+          '[data-testid="database-database:music"] .instance-action',
+        )
+        .click();
+      expect(navigateForward).toHaveBeenCalledWith(
+        '/store/http-agent/project/p/database/music',
+      );
+    },
+  );
 
   it('shows six datasets while keeping their 18 declared formats and access requirements distinct', async () => {
     current$.next({
@@ -960,7 +1030,7 @@ describe('ServersPage replaces "Loading..." once DB servers arrive (zoneless)', 
       setCurrent: vi.fn(),
     };
     const dbServerServiceMock = {
-      getDbServers: vi.fn(() => getDbServers$.asObservable()),
+      listActiveDbServers: vi.fn(() => getDbServers$.asObservable()),
       deleteDbServer: vi.fn(),
     };
 
@@ -970,6 +1040,10 @@ describe('ServersPage replaces "Loading..." once DB servers arrive (zoneless)', 
       providers: [
         { provide: ProjectContextService, useValue: projectContextServiceMock },
         provideMockErrorLogger(),
+        {
+          provide: OvdbConfirmService,
+          useValue: { confirm: vi.fn(async () => true) },
+        },
         { provide: ModalController, useValue: { create: vi.fn() } },
         {
           provide: NavController,
@@ -1006,7 +1080,7 @@ describe('ServersPage replaces "Loading..." once DB servers arrive (zoneless)', 
     fixture.detectChanges(); // initial render — nothing has arrived yet
     expect(fixture.nativeElement.innerHTML).toContain('Loading...');
 
-    const target: IProjectRef = { storeId: 'firestore', projectId: 'p1' };
+    const target: IProjectRef = { storeId: 'http://agent', projectId: 'p1' };
     const dbServers: IProjDbServerSummary[] = [
       {
         dbServer: { driver: 'sqlserver', host: 'db1' },
@@ -1047,20 +1121,32 @@ describe('ServersPage replaces "Loading..." once DB servers arrive (zoneless)', 
 describe("ServersPage clears the delete button's disabled state once deletion completes (zoneless)", () => {
   let component: ServersPageComponent;
   let fixture: ComponentFixture<ServersPageComponent>;
-  let deleteDbServer$: Subject<void>;
-  const target: IProjectRef = { storeId: 'firestore', projectId: 'p1' };
+  let management: Promise<ProjectLifecycleResult | undefined>;
+  let resolveManagement: (value: ProjectLifecycleResult | undefined) => void;
+  let rejectManagement: (reason: unknown) => void;
+  const manage = vi.fn();
+  const getDbServers = vi.fn();
+  const deleteDbServer = vi.fn();
+  const target: IProjectRef = { storeId: 'http://agent', projectId: 'p1' };
   const dbServer: IProjDbServerSummary = {
     dbServer: { driver: 'sqlserver', host: 'db1' },
     databasesCount: 1,
   };
 
   beforeEach(async () => {
-    deleteDbServer$ = new Subject<void>();
+    management = new Promise((resolve, reject) => {
+      resolveManagement = resolve;
+      rejectManagement = reject;
+    });
+    manage.mockReset().mockReturnValue(management);
+    getDbServers.mockReset().mockReturnValue(of([dbServer]));
+    deleteDbServer.mockReset();
 
     await TestBed.configureTestingModule({
       imports: [ServersPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        { provide: ProjectLifecycleService, useValue: { manage } },
         {
           provide: ProjectContextService,
           useValue: {
@@ -1070,6 +1156,10 @@ describe("ServersPage clears the delete button's disabled state once deletion co
           },
         },
         provideMockErrorLogger(),
+        {
+          provide: OvdbConfirmService,
+          useValue: { confirm: vi.fn(async () => true) },
+        },
         { provide: ModalController, useValue: { create: vi.fn() } },
         {
           provide: NavController,
@@ -1078,8 +1168,8 @@ describe("ServersPage clears the delete button's disabled state once deletion co
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => of([dbServer])),
-            deleteDbServer: vi.fn(() => deleteDbServer$.asObservable()),
+            listActiveDbServers: getDbServers,
+            deleteDbServer,
           },
         },
         noopEnvironmentServiceProvider,
@@ -1107,11 +1197,37 @@ describe("ServersPage clears the delete button's disabled state once deletion co
   });
 
   function deleteButton(): (HTMLElement & { disabled?: boolean }) | null {
-    const icon = fixture.nativeElement.querySelector(
-      'ion-icon[name="trash-outline"]',
+    return fixture.nativeElement.querySelector(
+      'ion-button[aria-label="Manage database server"]',
     );
-    return icon?.closest('ion-button') ?? null;
   }
+  it('rejects an old row with the same server key and invalidates the write guard on reload', async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await component.deleteDbServer(new Event('click'), { ...dbServer });
+    expect(manage).not.toHaveBeenCalled();
+    (
+      component as unknown as {
+        removeDatabaseServer(event: Event, target: unknown): void;
+      }
+    ).removeDatabaseServer(new Event('click'), {
+      kind: 'server',
+      server: { ...dbServer.dbServer },
+    });
+    expect(manage).not.toHaveBeenCalled();
+    const pending = component.deleteDbServer(new Event('click'), dbServer);
+    await Promise.resolve();
+    expect(manage.mock.calls[0][3].unavailableReason).toContain(
+      'no verified project-wide server identity',
+    );
+    const guard = manage.mock.calls[0][3].scopeCurrent;
+    expect(guard()).toBe(true);
+    getDbServers.mockReturnValue(of([]));
+    (component as unknown as { retryDbServers(): void }).retryDbServers();
+    expect(guard()).toBe(false);
+    resolveManagement(undefined);
+    await pending;
+  });
 
   it('disables the row while deleting, then clears it on success with no explicit detectChanges()', async () => {
     fixture.detectChanges();
@@ -1122,7 +1238,8 @@ describe("ServersPage clears the delete button's disabled state once deletion co
     // detectChanges() only renders the synchronous part of deleteDbServer()
     // (the `setDeleting(id, true)` call) — the same way Angular's own event
     // binding would after a real click.
-    component.deleteDbServer(new Event('click'), dbServer);
+    const managing = component.deleteDbServer(new Event('click'), dbServer);
+    await Promise.resolve();
     fixture.detectChanges();
     expect(deleteButton()?.disabled).toBe(true);
 
@@ -1130,10 +1247,13 @@ describe("ServersPage clears the delete button's disabled state once deletion co
     // between this and the assertions below; only whenStable(). Removing
     // the server from `dbServers()` also removes its row/button entirely,
     // which is itself proof the success handler's signal writes propagated.
-    deleteDbServer$.next();
-    deleteDbServer$.complete();
+    getDbServers.mockReturnValue(of([]));
+    resolveManagement({ refresh: true, action: 'archive' });
+    await managing;
     await fixture.whenStable();
 
+    expect(deleteDbServer).not.toHaveBeenCalled();
+    expect(getDbServers).toHaveBeenCalledTimes(2);
     expect(deleteButton()).toBeNull();
     expect(fixture.nativeElement.innerHTML).not.toContain('db1');
   });
@@ -1142,13 +1262,16 @@ describe("ServersPage clears the delete button's disabled state once deletion co
     fixture.detectChanges();
     await fixture.whenStable();
 
-    component.deleteDbServer(new Event('click'), dbServer);
+    const managing = component.deleteDbServer(new Event('click'), dbServer);
+    await Promise.resolve();
     fixture.detectChanges();
     expect(deleteButton()?.disabled).toBe(true);
 
-    deleteDbServer$.error(new Error('boom'));
+    rejectManagement(new Error('boom'));
+    await managing;
     await fixture.whenStable();
 
+    expect(deleteDbServer).not.toHaveBeenCalled();
     expect(deleteButton()?.disabled).toBeFalsy();
   });
 });
@@ -1305,6 +1428,10 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
           },
         },
         provideMockErrorLogger(),
+        {
+          provide: OvdbConfirmService,
+          useValue: { confirm: vi.fn(async () => true) },
+        },
         { provide: ModalController, useValue: { create: vi.fn() } },
         {
           provide: NavController,
@@ -1313,7 +1440,10 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => of(dbServers)),
+            listActiveDbServers: vi.fn(() => of(dbServers)),
+            listActiveServerInventory: vi.fn(() =>
+              of({ rows: dbServers, headers: [] }),
+            ),
             deleteDbServer: vi.fn(),
           },
         },
@@ -1479,7 +1609,10 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => of([])),
+            listActiveDbServers: vi.fn(() => of([])),
+            listActiveServerInventory: vi.fn(() =>
+              of({ rows: [], headers: [] }),
+            ),
             deleteDbServer: vi.fn(),
           },
         },
@@ -1540,6 +1673,25 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
     expect(logError).not.toHaveBeenCalled();
   });
 
+  it('carries the exact selected declaration through existing endpoint navigation', async () => {
+    const { component, navigateForward } = await setup(oldDemo);
+    for (const owner of ['alpha', 'beta']) {
+      component.goDbServer({
+        ...withHostAndPort,
+        lifecycleId: `sqlserver/${owner}`,
+      });
+      expect(navigateForward.mock.lastCall).toEqual([
+        '/project/github.com/datatug/datatug-demo-projects/demo-project-1/-/servers/db/sqlserver/localhost%3A1433',
+        {
+          queryParams: {
+            serverPath: null,
+            declaredServerId: `sqlserver/${owner}`,
+          },
+          queryParamsHandling: 'merge',
+        },
+      ]);
+    }
+  });
   it('navigates nowhere, and says so, for a project that has no exact address', async () => {
     const { component, navigateForward, logError } = await setup({
       storeId: 'localhost:8989',
@@ -1580,4 +1732,315 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
     expect(navigateForward).not.toHaveBeenCalled();
     expect(logError).not.toHaveBeenCalled();
   });
+});
+
+describe('ServersPage ordinary saved identity headers', () => {
+  it.each([
+    { storeId: 'firestore', regression: 'sort' },
+    { storeId: 'github.com', regression: 'sort' },
+    { storeId: 'firestore', regression: 'filter' },
+    { storeId: 'github.com', regression: 'filter' },
+  ])(
+    'keeps $storeId saved identities usable through $regression without invented connection authority and provides refusal retry',
+    async ({ storeId, regression }) => {
+      const target =
+        storeId === 'firestore'
+          ? { storeId, spaceID: 'space', projectId: 'cloud' }
+          : { storeId, projectId: 'repo@owner@project', branch: 'main' };
+      const declared = [
+        { lifecycleId: 'postgres/warehouse' },
+        { lifecycleId: 'mysql/alpha' },
+      ];
+      const headers = vi.fn(() => of(declared));
+      const endpoints = vi.fn();
+      const inventory = vi.fn(() =>
+        headers().pipe(map((headers) => ({ rows: [], headers }))),
+      );
+      const nav = vi.fn();
+      await TestBed.configureTestingModule({
+        imports: [ServersPageComponent],
+        providers: [
+          provideRouter([]),
+          provideMockErrorLogger(),
+          {
+            provide: ProjectContextService,
+            useValue: { current$: of(target), current: target },
+          },
+          {
+            provide: OvdbConfirmService,
+            useValue: { confirm: vi.fn(async () => true) },
+          },
+          { provide: ModalController, useValue: { create: vi.fn() } },
+          { provide: NavController, useValue: { navigateForward: nav } },
+          {
+            provide: DbServerService,
+            useValue: {
+              listActiveDeclaredServerHeaders: headers,
+              listActiveDbServers: endpoints,
+              listActiveServerInventory: inventory,
+            },
+          },
+          {
+            provide: GithubProjectReaderService,
+            useValue: { listDirectory: vi.fn(() => of([])) },
+          },
+          noopEnvironmentServiceProvider,
+          {
+            provide: ProjectService,
+            useValue: {
+              getFull: vi.fn(() =>
+                of({
+                  environments: [
+                    {
+                      id: 'dev',
+                      dbServers: [
+                        {
+                          driver: 'sqlite',
+                          host: 'public.example',
+                          catalogs: ['northwind'],
+                        },
+                      ],
+                    },
+                  ],
+                }),
+              ),
+              watchProjectSummary: vi.fn(() => of({ databases: [] })),
+            },
+          },
+          {
+            provide: ProjectQueryApiService,
+            useValue: {
+              connectionCatalog: vi.fn(() =>
+                of({
+                  connections: [
+                    {
+                      id: 'northwind-sqlite',
+                      dataset: 'northwind',
+                      storage: 'sqlite',
+                      readiness: 'public-api',
+                    },
+                  ],
+                }),
+              ),
+            },
+          },
+        ],
+      })
+        .overrideComponent(ServersPageComponent, {
+          set: {
+            imports: [ListCardComponent, ProjectDatabaseSourcesComponent],
+            schemas: [CUSTOM_ELEMENTS_SCHEMA],
+            providers: [],
+          },
+        })
+        .compileComponents();
+      const fixture = TestBed.createComponent(ServersPageComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const visibleIds = () =>
+        Array.from(
+          fixture.nativeElement.querySelectorAll(
+            '[data-testid="declared-server-header"] strong',
+          ) as NodeListOf<HTMLElement>,
+        ).map((item) => item.textContent?.trim());
+      const row = Array.from(
+        fixture.nativeElement.querySelectorAll(
+          '[data-testid="declared-server-header"]',
+        ) as NodeListOf<HTMLElement>,
+      ).find(
+        (item) =>
+          item.querySelector('strong')?.textContent?.trim() ===
+          'postgres/warehouse',
+      );
+      if (!row) throw new Error('Expected the declared warehouse identity.');
+      const identity = row.querySelector('strong');
+      const limitation = row.querySelector('p');
+      expect(identity).not.toBeNull();
+      expect(limitation).not.toBeNull();
+      expect(row.contains(identity)).toBe(true);
+      expect(identity?.textContent?.trim()).toBe('postgres/warehouse');
+      expect(limitation?.textContent).toContain(
+        'connection details are not available',
+      );
+      expect(row.textContent).not.toMatch(/\b0\b/);
+      expect(row.textContent).not.toContain('archived');
+      expect(row.querySelector('a, ion-button')).toBeNull();
+      row.click();
+      expect(nav).not.toHaveBeenCalled();
+      expect(endpoints).not.toHaveBeenCalled();
+      expect(
+        storeId === 'firestore' ? headers : inventory,
+      ).toHaveBeenCalledWith(target);
+      const page = fixture.componentInstance as unknown as {
+        filterText: { set(value: string): void };
+        direction: { set(value: 'asc' | 'desc'): void };
+        catalogError: () => string | undefined;
+        dbServers: () => unknown;
+      };
+      page.filterText.set('northwind');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(visibleIds()).toEqual([]);
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="server-filter-empty"]',
+        )?.textContent,
+      ).toContain('No saved server identities match your filter.');
+      expect(
+        fixture.nativeElement.querySelector(
+          'sneat-datatug-project-database-sources',
+        )?.textContent,
+      ).toContain('northwind');
+      expect(fixture.nativeElement.textContent).not.toContain(
+        'No database sources match the current filters.',
+      );
+      expect(
+        fixture.nativeElement.querySelector('ion-item[listFooter]'),
+      ).toBeNull();
+      page.filterText.set('');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="server-filter-empty"]',
+        ),
+      ).toBeNull();
+      if (regression === 'sort') {
+        expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+        page.direction.set('desc');
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual(['postgres/warehouse', 'mysql/alpha']);
+        page.direction.set('asc');
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+        expect(declared.map((item) => item.lifecycleId)).toEqual([
+          'postgres/warehouse',
+          'mysql/alpha',
+        ]);
+      } else {
+        page.filterText.set('warehouse');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual(['postgres/warehouse']);
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="server-filter-empty"]',
+          ),
+        ).toBeNull();
+        expect(fixture.nativeElement.textContent).not.toContain(
+          'No database sources match the current filters.',
+        );
+        page.filterText.set('no-such-identity');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual([]);
+        const emptyStatus = fixture.nativeElement.querySelector(
+          '[data-testid="server-filter-empty"]',
+        );
+        expect(emptyStatus).not.toBeNull();
+        expect(emptyStatus.getAttribute('role')).toBe('status');
+        expect(emptyStatus.textContent).toContain(
+          'No saved server identities match your filter.',
+        );
+        expect(fixture.nativeElement.textContent).not.toContain(
+          'No database sources match the current filters.',
+        );
+        if (storeId === 'firestore') {
+          expect(page.catalogError()).toBe(
+            'Database connection declarations are unavailable for shared projects.',
+          );
+          expect(fixture.nativeElement.textContent).toContain(
+            'Retry declarations',
+          );
+        } else expect(page.catalogError()).toBeUndefined();
+        page.filterText.set('');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="server-filter-empty"]',
+          ),
+        ).toBeNull();
+        expect(fixture.nativeElement.textContent).not.toContain(
+          'No database sources match the current filters.',
+        );
+      }
+      headers.mockReturnValue(throwError(() => ({ status: 404 })));
+      fixture.componentInstance['retryDbServers']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="declared-server-header"]',
+        ),
+      ).toBeNull();
+      const errorLabel = fixture.nativeElement.querySelector(
+        '[data-testid="server-discovery-error"] ion-label',
+      );
+      expect(errorLabel?.textContent).toContain(
+        storeId === 'firestore'
+          ? 'Saved server identities could not be loaded'
+          : 'Database servers could not be loaded',
+      );
+      const retry = fixture.nativeElement.querySelector(
+        '[data-testid="server-discovery-error"] ion-button',
+      );
+      expect(retry).not.toBeNull();
+      expect(retry.textContent).toContain('Retry servers');
+      const capabilityMessage =
+        'Server discovery is not supported for this project with your current access.';
+      const unsupported = {
+        error: { code: 'server_discovery_scope_unsupported' },
+      };
+      for (const [status, error, expected] of [
+        [501, unsupported, capabilityMessage],
+        [403, unsupported, errorLabel.textContent],
+        [501, { error: { code: 'other' } }, errorLabel.textContent],
+        [
+          501,
+          { code: 'server_discovery_scope_unsupported' },
+          errorLabel.textContent,
+        ],
+        [501, JSON.stringify(unsupported), errorLabel.textContent],
+        [501, null, errorLabel.textContent],
+      ] as const) {
+        headers.mockReturnValue(
+          throwError(() => new HttpErrorResponse({ status, error })),
+        );
+        retry.click();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="server-discovery-error"] ion-label',
+          )?.textContent,
+        ).toBe(expected);
+        expect(visibleIds()).toEqual([]);
+        expect(page.dbServers()).toBeUndefined();
+        expect(fixture.nativeElement.textContent).not.toContain(
+          'No databases are configured',
+        );
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="server-filter-empty"]',
+          ),
+        ).toBeNull();
+      }
+      headers.mockReturnValue(of(declared));
+      retry.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(visibleIds()).toEqual(['mysql/alpha', 'postgres/warehouse']);
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="server-discovery-error"]',
+        ),
+      ).toBeNull();
+      expect(endpoints).not.toHaveBeenCalled();
+      expect(nav).not.toHaveBeenCalled();
+    },
+  );
 });

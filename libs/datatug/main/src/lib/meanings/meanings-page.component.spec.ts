@@ -1,3 +1,8 @@
+import { CopyToCloudButtonComponent } from '../project/new-project/copy-to-cloud-button.component';
+import { NewProjectService } from '../project/new-project/new-project.service';
+import { signal } from '@angular/core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { By } from '@angular/platform-browser';
 import type { IProjectRef } from '../core/project-context';
 import { TestBed } from '@angular/core/testing';
@@ -8,11 +13,10 @@ import {
   Router,
   RouterLink,
 } from '@angular/router';
-import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError, tap } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeaningsPageComponent } from './meanings-page.component';
 import { ProjectMeaningsService } from './project-meanings.service';
-import { EntityService } from '../services/unsorted/entity.service';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import type { ProjectMeaningsCatalog } from './project-meanings-contract';
 
@@ -47,21 +51,41 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
   let params: BehaviorSubject<ReturnType<typeof convertToParamMap>>,
     data: BehaviorSubject<{ meaningMode: string }>,
     project: BehaviorSubject<{ ref: IProjectRef }>;
-  const service = { catalog: vi.fn(), change: vi.fn(), refForCatalog: vi.fn() };
-  const entityService = { getAllEntities: vi.fn() };
+  const service = {
+    catalog: vi.fn(),
+    discovery: vi.fn(),
+    entityFiles: vi.fn(),
+    change: vi.fn(),
+    refForCatalog: vi.fn(),
+  };
+  let latestCatalog = catalog;
+  const security = signal('agent-a');
+  let account: BehaviorSubject<{ status: string; user?: { uid: string } }>;
   beforeEach(async () => {
     params = new BehaviorSubject(convertToParamMap({}));
     data = new BehaviorSubject({ meaningMode: 'list' });
     project = new BehaviorSubject<{ ref: IProjectRef }>({ ref });
     vi.resetAllMocks();
+    security.set('agent-a');
+    account = new BehaviorSubject<{ status: string; user?: { uid: string } }>({
+      status: 'authenticated',
+      user: { uid: 'reader' },
+    });
     service.catalog.mockReturnValue(of(catalog));
     service.change.mockReturnValue(of(catalog));
     service.refForCatalog.mockImplementation((value) => value);
-    entityService.getAllEntities.mockReturnValue(of([]));
+    service.entityFiles.mockReturnValue(of([]));
+    latestCatalog = catalog;
+    service.discovery.mockImplementation(() => of(latestCatalog));
     await TestBed.configureTestingModule({
       imports: [MeaningsPageComponent],
       providers: [
         provideRouter([]),
+        { provide: SneatAuthStateService, useValue: { authState: account } },
+        {
+          provide: AgentContextService,
+          useValue: { contextFor: () => ({ securityContextId: security }) },
+        },
         {
           provide: ActivatedRoute,
           useValue: {
@@ -76,17 +100,338 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         },
         { provide: ProjectMeaningsService, useValue: service },
       ],
-    })
-      .overrideProvider(EntityService, { useValue: entityService })
-      .compileComponents();
+    }).compileComponents();
   });
   async function render() {
+    const read = service.catalog.getMockImplementation();
+    if (!read) throw new Error('Expected a catalog mock implementation.');
+    service.catalog.mockImplementation((...args: unknown[]) =>
+      read(...args).pipe(
+        tap((value: ProjectMeaningsCatalog) => (latestCatalog = value)),
+      ),
+    );
     const fixture = TestBed.createComponent(MeaningsPageComponent);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
     return fixture;
   }
+  function expectRenderedDescription(
+    host: HTMLElement,
+    expected: string,
+  ): void {
+    // Ionic projects these children: the host's aggregate textContent can omit
+    // them in happy-dom. Assert the actual attached description paragraph.
+    const paragraph = host.querySelector(
+      'ion-card ion-item[lines="full"] ion-label > p:not(.identity)',
+    );
+    expect(paragraph).not.toBeNull();
+    expect(host.contains(paragraph)).toBe(true);
+    expect(paragraph?.textContent?.trim()).toBe(expected);
+  }
+  it('hides an archived meaning row and its matched entity file fallback while retaining direct entity metadata', async () => {
+    service.discovery.mockReturnValue(of({ ...catalog, entities: [] }));
+    service.entityFiles.mockReturnValue(
+      of([{ id: 'customer', dbo: { title: 'Customer' } }]),
+    );
+    project.next({ ref: { storeId: 'local', projectId: 'p1' } });
+    const fixture = await render();
+    expect(fixture.componentInstance.rows()).toEqual([]);
+    expect(fixture.componentInstance.catalog()?.entities).toEqual(
+      catalog.entities,
+    );
+    data.next({ meaningMode: 'entity' });
+    params.next(
+      convertToParamMap({ document: 'project', concept: 'customer' }),
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.entity()).toEqual(catalog.entities[0]);
+    expectRenderedDescription(fixture.nativeElement, 'A buyer');
+  });
+  it('never lists an archived unmatched retained definition but preserves retained detail links and reference metadata', async () => {
+    project.next({ ref: { storeId: 'localhost:8989', projectId: 'p1' } });
+    service.entityFiles.mockReturnValue(
+      of([
+        {
+          id: 'archived-unmatched',
+          dbo: {
+            title: 'Archived legacy entity',
+            fields: [{ id: 'retained-field' }],
+          },
+        },
+        { id: 'customer', dbo: { title: 'Customer', fields: [] } },
+      ]),
+    );
+    const fixture = await render();
+    expect(fixture.componentInstance.rows().map((row) => row.id)).toEqual([
+      'customer',
+    ]);
+    expect(
+      fixture.componentInstance.entityFiles()?.map((file) => file.id),
+    ).toContain('archived-unmatched');
+    expect(fixture.componentInstance.discoveryReasons().join(' ')).toContain(
+      'active status could not be verified',
+    );
+    data.next({ meaningMode: 'entity' });
+    params.next(
+      convertToParamMap({ document: 'project', concept: 'customer' }),
+    );
+    await fixture.whenStable();
+    expect(fixture.componentInstance.selectedEntityFileHref()).toMatch(
+      /\/entity\/customer$/,
+    );
+    expect(fixture.componentInstance.catalog()?.entities[0].fields).toEqual(
+      catalog.entities[0].fields,
+    );
+  });
+  it('hides archived fields in active parent discovery while a cold field URL keeps its exact metadata', async () => {
+    service.discovery.mockReturnValue(
+      of({ ...catalog, entities: [{ ...catalog.entities[0], fields: [] }] }),
+    );
+    data.next({ meaningMode: 'field' });
+    params.next(
+      convertToParamMap({
+        document: 'project',
+        concept: 'customer',
+        field: 'customer-id',
+      }),
+    );
+    const fixture = await render();
+    expect(fixture.componentInstance.rows()[0].properties).toEqual([]);
+    expect(fixture.componentInstance.activeEntityFields()).toEqual([]);
+    expect(fixture.componentInstance.field()).toEqual(
+      catalog.entities[0].fields[0],
+    );
+    expectRenderedDescription(fixture.nativeElement, 'Buyer identifier');
+    data.next({ meaningMode: 'entity' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Customer ID');
+  });
+  it('refreshes archive visibility on re-entry and restores the unchanged semantic catalog to the list', async () => {
+    service.discovery.mockReturnValueOnce(of({ ...catalog, entities: [] }));
+    const fixture = await render();
+    const page = fixture.componentInstance;
+    expect(page.rows()).toEqual([]);
+    page.ionViewWillEnter();
+    page.ionViewWillLeave();
+    page.ionViewWillEnter();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.rows().map((row) => row.id)).toEqual(['customer']);
+    expect(page.catalog()?.entities).toEqual(catalog.entities);
+    expect(service.discovery).toHaveBeenCalledTimes(2);
+  });
+  it('keeps a cold field detail readable on ordinary discovery 503 while the active list shows a retry error', async () => {
+    service.discovery.mockReturnValue(throwError(() => ({ status: 503 })));
+    data.next({ meaningMode: 'field' });
+    params.next(
+      convertToParamMap({
+        document: 'project',
+        concept: 'customer',
+        field: 'customer-id',
+      }),
+    );
+    const fixture = await render();
+    const page = fixture.componentInstance;
+    expect(page.field()).toEqual(catalog.entities[0].fields[0]);
+    expectRenderedDescription(fixture.nativeElement, 'Buyer identifier');
+    expect(page.rows()).toEqual([]);
+    expect(page.catalog()?.entities).toEqual(catalog.entities);
+    data.next({ meaningMode: 'list' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="meanings-visibility-error"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="meanings-list-card"]'),
+    ).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'No meanings are declared',
+    );
+  });
+  it('explains an older provider without substituting all meanings as active, and retries the ordinary read', async () => {
+    service.discovery.mockReturnValueOnce(throwError(() => ({ status: 404 })));
+    const fixture = await render(),
+      page = fixture.componentInstance;
+    expect(page.rows()).toEqual([]);
+    expect(page.archiveVisibilityError()).toContain('Update DataTug CLI');
+    expect(page.catalog()?.entities).toEqual(catalog.entities);
+    page.retry();
+    await fixture.whenStable();
+    expect(page.rows().map((row) => row.id)).toEqual(['customer']);
+  });
+  it('drops a late discovery response after selecting a different project and retains only the new complete scope', async () => {
+    const late = new Subject<ProjectMeaningsCatalog>();
+    service.discovery.mockReturnValueOnce(late);
+    const fixture = await render(),
+      page = fixture.componentInstance;
+    const other = {
+      ...catalog,
+      scope: { ...catalog.scope, project: 'other' },
+      entities: [{ ...catalog.entities[0], conceptId: 'other-customer' }],
+    };
+    service.catalog.mockReturnValue(of(other));
+    service.discovery.mockReturnValue(of(other));
+    project.next({ ref: { ...ref, projectId: 'other' } });
+    await fixture.whenStable();
+    late.next({ ...catalog, entities: [] });
+    expect(page.catalog()).toEqual(other);
+    expect(page.rows().map((row) => row.id)).toEqual(['other-customer']);
+  });
+  it('does not publish old ordinary eligibility after an agent security context change', async () => {
+    project.next({
+      ref: {
+        storeId: 'http-localhost:8989',
+        projectId: 'p1',
+        branch: 'selected',
+        projectApi: 'local',
+      },
+    });
+    const delayed = new Subject<ProjectMeaningsCatalog>();
+    service.discovery.mockReturnValueOnce(delayed);
+    const fixture = await render(),
+      page = fixture.componentInstance;
+    security.set('agent-b');
+    await fixture.whenStable();
+    delayed.next({ ...catalog, entities: [] });
+    expect(page.rows().map((row) => row.id)).toEqual(['customer']);
+    expect(service.discovery).toHaveBeenCalledTimes(2);
+  });
+  it('composes the real Cloud copy entry only for the canonical read-only demo and keeps GitHub fork secondary', async () => {
+    const navigate = vi.fn();
+    TestBed.overrideComponent(CopyToCloudButtonComponent, {
+      set: {
+        providers: [
+          {
+            provide: NewProjectService,
+            useValue: { navigateToNewProjectPage: navigate },
+          },
+        ],
+      },
+    });
+    service.catalog.mockReturnValue(of({ ...catalog, writable: false }));
+    project.next({
+      ref: {
+        storeId: 'github.com',
+        projectId: 'datatug-demo-project@datatug@demo-project-1',
+      },
+    });
+    const fixture = await render();
+    const child = fixture.debugElement.query(
+      By.directive(CopyToCloudButtonComponent),
+    );
+    expect(child).not.toBeNull();
+    expect(child.componentInstance).toBeInstanceOf(CopyToCloudButtonComponent);
+    expect(child.injector.get(NewProjectService).navigateToNewProjectPage).toBe(
+      navigate,
+    );
+    expect(
+      child.nativeElement.querySelector('[data-testid="project-copy-cloud"]')
+        .textContent,
+    ).toContain('Make my own cloud copy');
+    const fork = Array.from(
+      fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
+    ).find((button) => button.textContent?.includes('Fork project on GitHub'));
+    expect(fork?.getAttribute('fill')).toBe('clear');
+    expect(navigate).not.toHaveBeenCalled();
+    project.next({
+      ref: { storeId: 'github.com', projectId: 'other@owner@project' },
+    });
+    await fixture.whenStable();
+    expect(
+      fixture.debugElement.query(By.directive(CopyToCloudButtonComponent)),
+    ).toBeNull();
+  });
+  it('distinguishes admitted same-name rows with their own escaped source labels without extra reads', async () => {
+    project.next({
+      ref: {
+        storeId: 'github.com',
+        projectId: 'datatug-demo-project@datatug@demo-project-1',
+      },
+    });
+    const entities = [
+      {
+        ...catalog.entities[0],
+        documentId: 'repo-one',
+        source: {
+          kind: 'custom' as const,
+          repository: 'https://github.com/example/one',
+          revision: 'a'.repeat(40),
+        },
+      },
+      {
+        ...catalog.entities[0],
+        documentId: 'repo-two',
+        source: {
+          kind: 'core' as const,
+          repository: 'https://github.com/example/two',
+          revision: 'b'.repeat(40),
+        },
+      },
+      {
+        ...catalog.entities[0],
+        documentId: 'query-source',
+        origin: 'external' as const,
+        resources: [
+          {
+            kind: 'query' as const,
+            id: 'reports/customer',
+            title: 'Saved <b>query</b>',
+          },
+        ],
+      },
+      { ...catalog.entities[0], documentId: 'project-source' },
+    ];
+    service.catalog.mockReturnValue(of({ ...catalog, entities }));
+    const fixture = await render();
+    const rows = fixture.debugElement.queryAll(
+      By.css('[data-testid="meaning-row"]'),
+    );
+    expect(rows).toHaveLength(4);
+    const labels = rows.map((row) =>
+      (row.nativeElement as HTMLElement)
+        .querySelector('[data-testid="meaning-row-source"]')
+        ?.textContent?.trim(),
+    );
+    expect(labels).toEqual([
+      'Custom meaning · example/one @ aaaaaaa',
+      'Core meaning · example/two @ bbbbbbb',
+      'Defined in Saved <b>query</b>',
+      'Project definition',
+    ]);
+    for (const [index, row] of rows.entries()) {
+      expect(
+        (row.nativeElement as HTMLElement).querySelector('strong')?.textContent,
+      ).toBe('Customer');
+      expect(
+        (row.nativeElement as HTMLElement).querySelector('.identity')
+          ?.textContent,
+      ).toContain('Customer ID');
+      expect(
+        (row.nativeElement as HTMLElement).querySelector(
+          '[data-testid="meaning-row-source"] b',
+        ),
+      ).toBeNull();
+      const href = fixture.componentInstance.rowHref(
+        fixture.componentInstance.rows()[index],
+      );
+      expect(href).toContain(`document=${entities[index].documentId}`);
+      expect(href).toContain('concept=customer');
+      expect(row.injector.get(RouterLink).urlTree).toBeTruthy();
+    }
+    expect(service.catalog).toHaveBeenCalledTimes(1);
+  });
   it('keeps cross-repository field links and source provenance distinct on a cold URL with consistent gutters', async () => {
     const source = {
       repository: 'https://github.com/example/graph',
@@ -129,6 +474,8 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         'ion-content > sneat-datatug-page-content',
       ),
     ).not.toBeNull();
+    expect(page.sourceLabel(entity, false)).toContain('example/graph');
+    expect(page.sourceLabel(entity)).toContain('example/child');
     expect(page.href('field', entity, entity.fields[0])).toContain(
       'fieldDocument=meaning%3Achild',
     );
@@ -139,9 +486,14 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     );
     expect(fixture.nativeElement.textContent).not.toContain('Delete field');
   });
-  it('allows managed deletion despite incomplete optional repository discovery', async () => {
+  it('allows verified leaf deletion despite incomplete optional repository discovery', async () => {
     service.catalog.mockReturnValue(
-      of({ ...catalog, discoveryComplete: false }),
+      of({
+        ...catalog,
+        lifecycleComplete: true,
+        discoveryComplete: false,
+        entities: [{ ...catalog.entities[0], fields: [] }],
+      }),
     );
     data.next({ meaningMode: 'entity' });
     params.next(
@@ -149,6 +501,31 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     );
     const fixture = await render();
     expect(fixture.componentInstance.canDelete()).toBe(true);
+  });
+  it('disables deletion when retained history coverage is absent or incomplete', async () => {
+    const leaf = {
+      ...catalog,
+      entities: [{ ...catalog.entities[0], fields: [] }],
+    };
+    service.catalog.mockReturnValue(of(leaf));
+    data.next({ meaningMode: 'entity' });
+    params.next(
+      convertToParamMap({ document: 'project', concept: 'customer' }),
+    );
+    const fixture = await render();
+    expect(fixture.componentInstance.canDelete()).toBe(false);
+    fixture.componentInstance.catalog.set({
+      ...leaf,
+      lifecycleComplete: false,
+    });
+    expect(fixture.componentInstance.canDelete()).toBe(false);
+    fixture.componentInstance.catalog.set({ ...leaf, lifecycleComplete: true });
+    expect(fixture.componentInstance.canDelete()).toBe(true);
+    fixture.componentInstance.catalog.set({
+      ...catalog,
+      lifecycleComplete: true,
+    });
+    expect(fixture.componentInstance.canDelete()).toBe(false);
   });
   it('renders entity fields after an asynchronous load with no manual change detection', async () => {
     const response = new Subject<ProjectMeaningsCatalog>();
@@ -208,27 +585,25 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
       Array.from(
         fixture.nativeElement.querySelectorAll('[data-testid="meaning-row"]'),
       ).map((row) => row.querySelector('strong')?.textContent);
-    it('lists one row per concept, deduped by id or name, with rows from either source', async () => {
-      entityService.getAllEntities.mockReturnValue(
+    it('enriches active concepts with matching definitions and suppresses unverified unmatched files', async () => {
+      service.entityFiles.mockReturnValue(
         of([
           file('Customer', 'Customer', ['CustomerId', 'Phone']),
           file('Invoice', 'Invoice', ['InvoiceId', 'Total']),
         ]),
       );
       const fixture = await render();
-      expect(names(fixture)).toEqual(['Customer', 'Invoice']);
+      expect(names(fixture)).toEqual(['Customer']);
       const rows = fixture.componentInstance.rows();
-      expect(rows.map((row) => row.source)).toEqual(['both', 'entity-file']);
+      expect(rows.map((row) => row.source)).toEqual(['both']);
       // Meaning fields and entity-file columns are merged without duplicates.
       expect(rows[0].properties).toEqual(['Customer ID', 'Phone']);
-      const invoice = fixture.componentInstance.rowHref(rows[1]);
-      expect(invoice).toMatch(/\/entity\/Invoice$/);
       expect(fixture.componentInstance.rowHref(rows[0])).toMatch(
         /\/meanings\/entity\?document=project&concept=customer$/,
       );
     });
     it('links a meaning entity to its matching project entity definition', async () => {
-      entityService.getAllEntities.mockReturnValue(
+      service.entityFiles.mockReturnValue(
         of([file('Customer', 'Customer', ['CustomerId'])]),
       );
       data.next({ meaningMode: 'entity' });
@@ -249,7 +624,7 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         const catalog$ = new Subject<ProjectMeaningsCatalog>();
         const files$ = new Subject<ReturnType<typeof file>[]>();
         service.catalog.mockReturnValue(catalog$);
-        entityService.getAllEntities.mockReturnValue(files$);
+        service.entityFiles.mockReturnValue(files$);
         const fixture = await render();
         const text = () => fixture.nativeElement.innerHTML as string;
         const arrive = async (first: boolean) => {
@@ -263,24 +638,37 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         expect(text()).not.toContain('No meanings are declared');
         await arrive(order !== 'catalog first');
         expect(text()).not.toContain('Loading meanings');
-        expect(names(fixture)).toEqual(['Invoice']);
+        expect(names(fixture)).toEqual([]);
       },
     );
-    it('shows entity files even when the project has no meanings, and filters by field name', async () => {
+    it('does not turn retained unmatched files into active rows when no meanings are declared', async () => {
       service.catalog.mockReturnValue(of({ ...catalog, entities: [] }));
-      entityService.getAllEntities.mockReturnValue(
+      service.entityFiles.mockReturnValue(
         of([file('Invoice', 'Invoice', ['InvoiceId', 'Total'])]),
       );
       const fixture = await render();
-      expect(names(fixture)).toEqual(['Invoice']);
+      expect(names(fixture)).toEqual([]);
       fixture.componentInstance.filter.set('total');
-      expect(fixture.componentInstance.filteredRows()).toHaveLength(1);
+      expect(fixture.componentInstance.filteredRows()).toHaveLength(0);
       fixture.componentInstance.filter.set('nothing');
       expect(fixture.componentInstance.filteredRows()).toHaveLength(0);
     });
     it('names the first six properties then +N', async () => {
-      entityService.getAllEntities.mockReturnValue(
+      service.entityFiles.mockReturnValue(
         of([file('Wide', 'Wide', ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'])]),
+      );
+      service.catalog.mockReturnValue(
+        of({
+          ...catalog,
+          entities: [
+            {
+              ...catalog.entities[0],
+              conceptId: 'wide',
+              name: 'Wide',
+              fields: [],
+            },
+          ],
+        }),
       );
       const fixture = await render();
       const [wide] = fixture.componentInstance
@@ -291,8 +679,18 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
       );
     });
     it('sorts A-Z and reverses', async () => {
-      entityService.getAllEntities.mockReturnValue(
+      service.entityFiles.mockReturnValue(
         of([file('Alpha', 'Alpha', []), file('Zulu', 'Zulu', [])]),
+      );
+      service.catalog.mockReturnValue(
+        of({
+          ...catalog,
+          entities: ['Alpha', 'Customer', 'Zulu'].map((name) => ({
+            ...catalog.entities[0],
+            conceptId: name.toLowerCase(),
+            name,
+          })),
+        }),
       );
       const fixture = await render();
       expect(names(fixture)).toEqual(['Alpha', 'Customer', 'Zulu']);
@@ -331,9 +729,7 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
       expect(names(fixture)).toEqual(['Customer']);
     });
     it('reports a failed entity-file read as a reason and keeps the meanings', async () => {
-      entityService.getAllEntities.mockReturnValue(
-        throwError(() => new Error('nope')),
-      );
+      service.entityFiles.mockReturnValue(throwError(() => new Error('nope')));
       const fixture = await render();
       expect(names(fixture)).toEqual(['Customer']);
       expect(
@@ -342,9 +738,9 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         ).innerHTML,
       ).toContain('entity files could not be loaded');
     });
-    it('keeps a real catalog failure as an error state with Reload, still listing entity files', async () => {
+    it('keeps a real catalog failure as an error state with Reload without exposing unverified entity files', async () => {
       service.catalog.mockReturnValue(throwError(() => new Error('down')));
-      entityService.getAllEntities.mockReturnValue(
+      service.entityFiles.mockReturnValue(
         of([file('Invoice', 'Invoice', ['Total'])]),
       );
       const fixture = await render();
@@ -352,7 +748,7 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         'sneat-datatug-error-state',
       );
       expect(error.textContent).toContain('Meanings could not be loaded');
-      expect(names(fixture)).toEqual(['Invoice']);
+      expect(names(fixture)).toEqual([]);
       service.catalog.mockReturnValue(of(catalog));
       fixture.componentInstance.retry();
       await fixture.whenStable();
@@ -380,7 +776,9 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
       service.catalog.mockReturnValue(of({ ...catalog, writable: false }));
       project.next({ ref: { storeId: 'localhost:8989', projectId: 'p1' } });
       const fixture = await render();
-      expect(fixture.componentInstance.newEntityHref()).toMatch(/\/project\/p1\/new-entity$/);
+      expect(fixture.componentInstance.newEntityHref()).toMatch(
+        /\/project\/p1\/new-entity$/,
+      );
     });
   });
   it('loads a cold field URL and returns to its entity; folder query links retain their ID', async () => {
@@ -504,7 +902,9 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     expect(page.fieldError('name')).toBeUndefined();
     page.form.controls.name.setValue('x'.repeat(513));
     page.form.controls.name.markAsTouched();
-    expect(page.fieldError('name')).toBe('The name can be at most 512 characters.');
+    expect(page.fieldError('name')).toBe(
+      'The name can be at most 512 characters.',
+    );
     await page.save();
     expect(page.fieldError('description')).toBe('Enter a description.');
     expect(service.change).not.toHaveBeenCalled();
@@ -519,16 +919,24 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     const fixture = await render(),
       page = fixture.componentInstance;
     const create = () =>
-      fixture.nativeElement.querySelector('ion-button[type="submit"]') as HTMLElement & { disabled: boolean };
+      fixture.nativeElement.querySelector(
+        'ion-button[type="submit"]',
+      ) as HTMLElement & { disabled: boolean };
     expect(create().disabled).toBe(true);
-    page.form.setValue({ conceptId: 'customer', name: 'Customer', description: 'A buyer' });
+    page.form.setValue({
+      conceptId: 'customer',
+      name: 'Customer',
+      description: 'A buyer',
+    });
     fixture.detectChanges();
     expect(create().disabled).toBe(false);
-    expect(entityService.getAllEntities).toHaveBeenLastCalledWith(expect.anything(), false);
+    expect(service.entityFiles).toHaveBeenLastCalledWith(expect.anything());
+    const readsBeforeReload = service.entityFiles.mock.calls.length;
     page.retry();
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(entityService.getAllEntities).toHaveBeenLastCalledWith(expect.anything(), true);
+    expect(service.entityFiles).toHaveBeenCalledTimes(readsBeforeReload + 1);
+    expect(service.entityFiles).toHaveBeenLastCalledWith(expect.anything());
   });
   it('retains form on provider failure and prevents referenced child or incomplete deletion', async () => {
     data.next({ meaningMode: 'new-entity' });
@@ -603,15 +1011,29 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
   );
   it('cancels a stale catalog read when project changes and shows the current empty state', async () => {
     const old = new Subject<ProjectMeaningsCatalog>();
-    service.catalog
-      .mockReturnValueOnce(old)
-      .mockReturnValue(of({ ...catalog, entities: [] }));
+    service.catalog.mockImplementation((selected: IProjectRef) =>
+      selected.projectId === 'other'
+        ? of({
+            ...catalog,
+            scope: { ...catalog.scope, project: 'other' },
+            entities: [],
+          })
+        : old,
+    );
     const fixture = await render();
     project.next({ ref: { ...ref, projectId: 'other' } });
     await fixture.whenStable();
+    expect(old.observed).toBe(false);
     old.next(catalog);
     await fixture.whenStable();
-    expect(fixture.nativeElement.textContent).toContain('No meanings');
+    expect(fixture.componentInstance.catalog()?.entities).toEqual([]);
+    expect(fixture.componentInstance.listLoading()).toBe(false);
+    expect(fixture.componentInstance.archiveVisibilityError()).toBe('');
+    const emptyLabel = fixture.nativeElement.querySelector(
+      '[data-testid="meanings-list-card"] ion-list ion-item ion-label',
+    );
+    expect(emptyLabel).not.toBeNull();
+    expect(emptyLabel.textContent).toContain('No meanings');
     expect(fixture.nativeElement.textContent).not.toContain('Buyer identifier');
   });
 });

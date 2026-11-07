@@ -7,9 +7,16 @@
     <sneat-datatug-page-title pageTitle="Servers" />
     @if (tab === 'db') {
       <ion-buttons slot="end">
-        <ion-button color="primary" fill="solid" (click)="addDbServer()">
+        <ion-button
+          color="primary"
+          fill="solid"
+          class="datatug-primary-action"
+          aria-label="Add DB server"
+          (click)="addDbServer()"
+        >
           <ion-icon name="add-outline" slot="start" aria-hidden="true" />
-          Add DB server
+          <span class="action-label">Add DB server</span
+          ><span class="action-label-short" aria-hidden="true">Server</span>
         </ion-button>
       </ion-buttons>
     }
@@ -66,7 +73,9 @@
       <ion-segment-button value="db">
         <ion-label
           >Database sources
-          <ion-badge color="light">{{ databaseCount() }}</ion-badge>
+          @if (!declaredServerHeaders().length) {
+            <ion-badge color="light">{{ databaseCount() }}</ion-badge>
+          }
         </ion-label>
       </ion-segment-button>
       <ion-segment-button value="web">Web servers</ion-segment-button>
@@ -77,7 +86,7 @@
         cardTitle="Database sources"
         filterNoun="database sources"
         testId="database-sources-card"
-        [count]="databaseCount()"
+        [count]="declaredServerHeaders().length ? undefined : databaseCount()"
         [matchCount]="databaseGroups().length"
         [hideSort]="databaseSourcesLoading() && !databaseGroups().length"
         [sortOptions]="sortOptions"
@@ -93,7 +102,11 @@
           </ion-item>
         }
         @if (dbServersError()) {
-          <ion-item color="danger" lines="none">
+          <ion-item
+            color="danger"
+            lines="none"
+            data-testid="server-discovery-error"
+          >
             <ion-label>{{ dbServersError() }}</ion-label>
             <ion-button slot="end" color="light" (click)="retryDbServers()"
               >Retry servers</ion-button
@@ -107,25 +120,61 @@
             >
           </ion-item>
         }
+        <ion-list listRows>
+          @for (
+            server of visibleDeclaredServerHeaders();
+            track server.lifecycleId
+          ) {
+            <ion-item lines="full" data-testid="declared-server-header">
+              <ion-label>
+                <strong>{{ server.lifecycleId }}</strong>
+                <p>
+                  Saved server identity · connection details are not available
+                  here yet.
+                </p>
+              </ion-label>
+            </ion-item>
+          } @empty {
+            @if (declaredServerFilterEmpty()) {
+              <ion-item
+                lines="none"
+                role="status"
+                data-testid="server-filter-empty"
+              >
+                <ion-label
+                  >No saved server identities match your filter.</ion-label
+                >
+              </ion-item>
+            }
+          }
+        </ion-list>
         <sneat-datatug-project-database-sources
           listRows
           [groups]="databaseGroups()"
           [loading]="databaseSourcesLoading()"
           [emptyMessage]="databaseSourcesEmptyMessage()"
           [hideEmpty]="
-            !!environmentsError() || !!catalogError() || !!dbServersError()
+            !!environmentsError() ||
+            !!catalogError() ||
+            !!dbServersError() ||
+            !!visibleDeclaredServerHeaders().length ||
+            declaredServerFilterEmpty()
           "
           (openTarget)="openDatabaseTarget($event)"
           (removeServer)="removeDatabaseServer($event.event, $event.target)"
         />
-        <ion-item listFooter lines="none">
-          <ion-label color="medium">
-            Total: {{ databaseCount() }}
-            {{ databaseCount() === 1 ? 'database' : 'databases' }} ·
-            {{ instanceCount() }}
-            {{ instanceCount() === 1 ? 'source instance' : 'source instances' }}
-          </ion-label>
-        </ion-item>
+        @if (!declaredServerHeaders().length) {
+          <ion-item listFooter lines="none">
+            <ion-label color="medium">
+              Total: {{ databaseCount() }}
+              {{ databaseCount() === 1 ? 'database' : 'databases' }} ·
+              {{ instanceCount() }}
+              {{
+                instanceCount() === 1 ? 'source instance' : 'source instances'
+              }}
+            </ion-label>
+          </ion-item>
+        }
       </sneat-datatug-list-card>
     } @else {
       <sneat-datatug-list-card

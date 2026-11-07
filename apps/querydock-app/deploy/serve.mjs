@@ -24,7 +24,7 @@ export function createHandler(scriptHashes = []) {
       document
         ? embed
           ? `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'`
-          : `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://improveit.now${analyticsScript} ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:${analyticsConnect}; frame-src 'self' https://auth.sneat.co https://improveit.now; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com${analyticsConnect}; worker-src 'self'; object-src 'none'; base-uri 'self'`
+          : `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://improveit.now${analyticsScript} ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:${analyticsConnect}; frame-src 'self' https://auth.sneat.co https://improveit.now https://codegrapher.dev; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com${analyticsConnect}; worker-src 'self'; object-src 'none'; base-uri 'self'`
         : "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self'",
     );
     headers.set('Referrer-Policy', 'no-referrer');
@@ -43,8 +43,38 @@ export function createHandler(scriptHashes = []) {
           headers: { Allow: 'GET, HEAD' },
         });
       const url = new URL(request.url);
+      if (
+        ['/ngsw-worker.js', '/safety-worker.js', '/ngsw.json'].includes(
+          url.pathname,
+        )
+      ) {
+        const asset = await env.ASSETS.fetch(request);
+        const headers = new Headers(asset.headers);
+        headers.set(
+          'Content-Type',
+          url.pathname.endsWith('.json')
+            ? 'application/json; charset=utf-8'
+            : 'text/javascript; charset=utf-8',
+        );
+        headers.set('Cache-Control', 'no-cache');
+        headers.set('X-Content-Type-Options', 'nosniff');
+        headers.set('Referrer-Policy', 'no-referrer');
+        // The official SW passes through already-authorized requests. Do not
+        // apply the database worker's connect-src to authentication/scripts.
+        // Document and engine policies still govern their initiating requests.
+        headers.set(
+          'Content-Security-Policy',
+          "script-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'",
+        );
+        return new Response(asset.body, {
+          status: asset.status,
+          statusText: asset.statusText,
+          headers,
+        });
+      }
       const localized =
-        url.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+        url.pathname === '/' ||
+        /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
           url.pathname,
         );
       const publicRoute =
@@ -61,7 +91,9 @@ export function createHandler(scriptHashes = []) {
         (!!publicRoute &&
           (!publicRoute[1] || Number.isSafeInteger(Number(publicRoute[1]))));
       const website =
-        (url.pathname === '/' || /^\/(en|ru)\/(?:examples\/)?$/.test(url.pathname)) && !url.search;
+        (url.pathname === '/' ||
+          /^\/(en|ru)\/(?:examples\/)?$/.test(url.pathname)) &&
+        !url.search;
       if (localized || sql) {
         url.pathname = localized
           ? `${url.pathname}index.html`

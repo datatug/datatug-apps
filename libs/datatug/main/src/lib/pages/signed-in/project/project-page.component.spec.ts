@@ -1,7 +1,8 @@
+import { ImproveItFeedbackTrigger } from '@datatug/product-profiles';
 import { By } from '@angular/platform-browser';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { HttpClient } from '@angular/common/http';
-import { CUSTOM_ELEMENTS_SCHEMA, Provider } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, Provider, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
   ActivatedRoute,
@@ -14,7 +15,8 @@ import { NavController } from '@ionic/angular';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
 import { Firestore } from 'firebase/firestore';
-import { Observable, of, Subject, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError, map } from 'rxjs';
+import { Window as BrowserWindow } from 'happy-dom';
 
 import { QueriesService } from '../../../queries/queries.service';
 import { ProjectPageComponent } from './project-page.component';
@@ -22,6 +24,7 @@ import { DatatugBoardService } from '../../../board/core/datatug-board.service';
 import { IProjectSummary } from '../../../models/definition/project';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
+import type { ProjectSummaryStatus } from '../../../services/project/shared-project-summary.service';
 import { ProjectService } from '../../../services/project/project.service';
 import { SchemaService } from '../../../services/unsorted/schema.service';
 import { EnvironmentService } from '../../../services/unsorted/environment.service';
@@ -29,9 +32,13 @@ import { EntityService } from '../../../services/unsorted/entity.service';
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { QualifiedLocalReadVersionError } from '../../../services/project/project-query-api.service';
 
+type SummaryWatch = ProjectService['watchProjectSummary'];
+type SummaryWatchMock = ReturnType<typeof vi.fn<SummaryWatch>>;
+
 interface TestDoubles {
   readonly logError: ReturnType<typeof vi.fn>;
-  readonly watchProjectSummary: ReturnType<typeof vi.fn>;
+  readonly watchProjectSummary: SummaryWatchMock;
+  readonly watchProjectSummaryStatus?: ProjectService['watchProjectSummaryStatus'];
 }
 
 function baseProviders(
@@ -104,6 +111,18 @@ function baseProviders(
       provide: ProjectService,
       useValue: {
         watchProjectSummary: doubles.watchProjectSummary,
+        watchProjectSummaryStatus:
+          doubles.watchProjectSummaryStatus ??
+          ((ref: Parameters<SummaryWatch>[0]) =>
+            doubles
+              .watchProjectSummary(ref)
+              .pipe(
+                map((summary: IProjectSummary | undefined) =>
+                  summary
+                    ? { status: 'ready', summary }
+                    : { status: 'pending' },
+                ),
+              )),
         getFull: vi.fn(() => of({ environments: [] })),
       },
     },
@@ -147,7 +166,7 @@ describe('ProjectPage', () => {
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: baseProviders({
         logError: vi.fn(),
-        watchProjectSummary: vi.fn(() => of()),
+        watchProjectSummary: vi.fn<SummaryWatch>(() => of()),
       }),
     })
       .overrideComponent(ProjectPageComponent, {
@@ -212,17 +231,29 @@ describe('ProjectPage', () => {
 
   it('never asks Delete to confirm a Space project by its id while the title is unknown', () => {
     const page = component as unknown as {
-      project: { set(project: { ref: Record<string, string>; brief?: { title?: string } }): void };
+      project: {
+        set(project: {
+          ref: Record<string, string>;
+          brief?: { title?: string };
+        }): void;
+      };
       actionsProjectTitle(): string;
       projectTitle(): string;
     };
-    page.project.set({ ref: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' } });
+    page.project.set({
+      ref: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' },
+    });
     expect(page.projectTitle()).toBe('proj-1');
     expect(page.actionsProjectTitle()).toBe('');
-    page.project.set({ ref: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, brief: { title: 'Sales' } });
+    page.project.set({
+      ref: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' },
+      brief: { title: 'Sales' },
+    });
     expect(page.actionsProjectTitle()).toBe('Sales');
     // Personal projects keep the existing fallback.
-    page.project.set({ ref: { storeId: 'firestore', projectId: 'personal-1' } });
+    page.project.set({
+      ref: { storeId: 'firestore', projectId: 'personal-1' },
+    });
     expect(page.actionsProjectTitle()).toBe('personal-1');
   });
 
@@ -334,12 +365,17 @@ describe('ProjectPage qualified summary errors', () => {
   it('renders trusted CLI guidance and clears it when the project ref changes', async () => {
     const lateFirstSummary$ = new Subject<IProjectSummary>();
     let repeatedRefCalls = 0;
-    const watchProjectSummary = vi.fn((ref: { projectId: string }) => {
+    const watchProjectSummary = vi.fn<SummaryWatch>((ref) => {
       if (ref.projectId === 'old')
         return throwError(() => new QualifiedLocalReadVersionError());
       if (ref.projectId === 'repeat' && repeatedRefCalls++ === 0)
         return lateFirstSummary$.asObservable();
-      return of({ id: ref.projectId, title: 'Current project' });
+      const current: IProjectSummary = {
+        id: ref.projectId,
+        title: 'Current project',
+        access: 'private',
+      };
+      return of(current);
     });
     await TestBed.configureTestingModule({
       imports: [ProjectPageComponent],
@@ -451,8 +487,54 @@ describe('ProjectPage rendering a local-agent store project', () => {
   beforeEach(() => {
     doubles = {
       logError: vi.fn(),
-      watchProjectSummary: vi.fn(() => of(summary)),
+      watchProjectSummary: vi.fn<SummaryWatch>(() => of(summary)),
     };
+  });
+
+  it('renders contextual local metadata without fabricated title/access and clears it on pending replacement', async () => {
+    const statuses = new Subject<ProjectSummaryStatus>();
+    doubles = {
+      ...doubles,
+      watchProjectSummaryStatus: () => statuses.asObservable(),
+    };
+    const fixture = await createPage('http-localhost:18989', 'bound-project');
+    fixture.detectChanges();
+    statuses.next({
+      status: 'contextual',
+      projectId: 'bound-project',
+      view: {
+        contextualReadOnly: true,
+        reason: 'Read-only context',
+        items: [{ id: 'local', title: 'Local' }],
+      },
+    });
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('h1.project-title').textContent,
+    ).toContain('bound-project');
+    expect(
+      fixture.nativeElement.querySelector('.project-contextual-readonly')
+        .textContent,
+    ).toContain('Read-only local project view');
+    expect(
+      fixture.nativeElement.querySelector('.project-access-badge'),
+    ).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.project-metadata-unavailable'),
+    ).toBeNull();
+    const page = fixture.componentInstance as unknown as {
+      environments(): unknown;
+      project(): { summary?: unknown; brief?: unknown };
+    };
+    expect(page.project().summary).toBeUndefined();
+    expect(page.project().brief).toBeUndefined();
+    statuses.next({ status: 'pending' });
+    await fixture.whenStable();
+    expect(page.environments()).toBeUndefined();
+    expect(
+      fixture.nativeElement.querySelector('.project-contextual-readonly'),
+    ).toBeNull();
+    fixture.destroy();
   });
 
   it.each(['localhost:8989', '127.0.0.1:8989', 'http-localhost:8989'])(
@@ -469,6 +551,62 @@ describe('ProjectPage rendering a local-agent store project', () => {
       expect(doubles.logError).not.toHaveBeenCalled();
     },
   );
+
+  it('always shows the feedback card, whose button follows the shared owner without collecting page context', async () => {
+    // The shared setup stubs observers; Ionic needs real mutation delivery.
+    const observerWindow = new BrowserWindow();
+    onTestFinished(async () => {
+      try {
+        TestBed.resetTestingModule();
+      } finally {
+        vi.unstubAllGlobals();
+        await observerWindow.happyDOM.close();
+      }
+    });
+    vi.stubGlobal('MutationObserver', observerWindow.MutationObserver);
+    const fixture = await createPage('localhost:8989');
+    fixture.detectChanges();
+    // The card is always there; with no widget the button says so and does nothing.
+    const unavailable: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback"]',
+    );
+    expect(unavailable.textContent).toContain('Feedback is unavailable here');
+    expect(unavailable.getAttribute('aria-disabled')).toBe('true');
+    const port = {
+      available: signal(true),
+      loading: signal(false),
+      failed: signal(false),
+      label: signal('Suggest an improvement'),
+      open: vi.fn(),
+      retry: vi.fn(),
+    };
+    const disconnect = TestBed.inject(ImproveItFeedbackTrigger).connect(port);
+    await fixture.whenStable();
+    const button: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback"]',
+    );
+    expect(button.textContent).toContain('Suggest an improvement');
+    // Ionic forwards ARIA attributes to its accessible native shadow button.
+    const nativeButton = button.shadowRoot?.querySelector('button');
+    expect(nativeButton).not.toBeNull();
+    expect(nativeButton?.getAttribute('aria-haspopup')).toBe('dialog');
+    button.click();
+    expect(port.open).toHaveBeenCalledTimes(1);
+    expect(port.open.mock.calls[0][0].target).toBe(button);
+    port.loading.set(true);
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(nativeButton?.getAttribute('aria-busy')).toBe('true'),
+    );
+    button.click();
+    expect(port.open).toHaveBeenCalledTimes(1);
+    disconnect();
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="project-feedback"]')
+        .textContent,
+    ).toContain('Feedback is unavailable here');
+  });
 
   it('puts the instant Quick Search box on the overview, bound to the project', async () => {
     const fixture = await createPage('localhost:8989');
@@ -555,6 +693,54 @@ describe('ProjectPage rendering a local-agent store project', () => {
     expect(el.querySelector('.public-data-link')).not.toBeNull();
   });
 
+  it('has one project header menu and no Share or graph launch buttons in the page', async () => {
+    const fixture = await createPage('localhost:8989');
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(
+      el.querySelectorAll('ion-header sneat-datatug-project-header-menu'),
+    ).toHaveLength(1);
+    expect(el.querySelector('[data-testid="overview-share"]')).toBeNull();
+    expect(el.querySelector('.overview-graph ion-button')).toBeNull();
+  });
+
+  it('credits ImproveIt on the feedback card', async () => {
+    const fixture = await createPage('localhost:8989');
+    TestBed.inject(ImproveItFeedbackTrigger).connect({
+      available: signal(true),
+      loading: signal(false),
+      failed: signal(false),
+      label: signal('Suggest an improvement'),
+      open: vi.fn(),
+      retry: vi.fn(),
+    });
+    await fixture.whenStable();
+    const credit = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback-credit"]',
+    ) as HTMLAnchorElement;
+    expect(credit.getAttribute('href')).toBe('https://improveit.now');
+    // Only the name is the link; "by" is plain text beside it.
+    expect(credit.textContent).toContain('ImproveIt.now');
+    expect(credit.textContent).not.toContain('by');
+    // The external-link arrow ends the link, hidden from assistive technology.
+    const arrow = credit.querySelector('.external-arrow');
+    expect(arrow?.textContent?.trim()).toBe('↗');
+    expect(arrow?.getAttribute('aria-hidden')).toBe('true');
+    expect(credit.parentElement?.textContent).toMatch(
+      /^\s*by\s+ImproveIt\.now/,
+    );
+    // Next to the button, not in the card header.
+    expect(credit.closest('ion-item-divider')).toBeNull();
+    const button: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="project-feedback"]',
+    );
+    expect(button.classList.contains('improveit-button')).toBe(true);
+    expect(credit.closest('.improveit-row')).toBe(button.parentElement);
+    // ImproveIt's ↗ mark sits in the button, hidden from assistive technology.
+    const mark = button.querySelector('[data-testid="project-feedback-mark"]');
+    expect(mark?.getAttribute('aria-hidden')).toBe('true');
+  });
+
   it('puts the GitHub banner and the sandbox offer in one row container', async () => {
     const fixture = await createPage(
       'github.com',
@@ -566,6 +752,17 @@ describe('ProjectPage rendering a local-agent store project', () => {
       row?.querySelector('sneat-datatug-github-reauthorization-banner'),
     ).not.toBeNull();
     expect(row?.querySelector('sneat-datatug-notice-card')).not.toBeNull();
+  });
+
+  it('ends the page body with the Open in terminal card', async () => {
+    const fixture = await createPage('localhost:8989');
+    fixture.detectChanges();
+    const body = fixture.nativeElement.querySelector(
+      'ion-content > sneat-datatug-page-content',
+    ) as HTMLElement;
+    expect(body.lastElementChild?.tagName.toLowerCase()).toBe(
+      'sneat-datatug-open-in-terminal',
+    );
   });
 
   it('wraps the page body in the standard content wrapper', async () => {
@@ -871,7 +1068,7 @@ describe('ProjectPage commits the title once it arrives asynchronously (zoneless
     const summary$ = new Subject<IProjectSummary>();
     const doubles: TestDoubles = {
       logError: vi.fn(),
-      watchProjectSummary: vi.fn(() => summary$.asObservable()),
+      watchProjectSummary: vi.fn<SummaryWatch>(() => summary$.asObservable()),
     };
 
     await TestBed.configureTestingModule({
@@ -920,7 +1117,7 @@ describe('ProjectPage commits the title once it arrives asynchronously (zoneless
     const historyRef = { storeId: 'github.com', projectId: 'cached-project' };
     const routeRef = { storeId: 'github.com', projectId: 'current-project' };
     const summary$ = new Subject<IProjectSummary>();
-    const watchProjectSummary = vi.fn((ref: { projectId: string }) =>
+    const watchProjectSummary = vi.fn<SummaryWatch>((ref) =>
       ref.projectId === 'current-project'
         ? summary$.asObservable()
         : of(undefined),
@@ -988,7 +1185,10 @@ describe('ProjectPage commits the title once it arrives asynchronously (zoneless
         schemas: [CUSTOM_ELEMENTS_SCHEMA],
         providers: [
           ...baseProviders(
-            { logError: vi.fn(), watchProjectSummary: vi.fn(source) },
+            {
+              logError: vi.fn(),
+              watchProjectSummary: vi.fn<SummaryWatch>(source),
+            },
             ref,
           ),
           { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
@@ -1031,7 +1231,10 @@ describe('ProjectPage overview lists', () => {
       imports: [ProjectPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        ...baseProviders({ logError, watchProjectSummary: vi.fn(() => of()) }),
+        ...baseProviders({
+          logError,
+          watchProjectSummary: vi.fn<SummaryWatch>(() => of()),
+        }),
         {
           provide: ProjectAssetsReadService,
           useValue: {
@@ -1090,7 +1293,7 @@ describe('ProjectPage overview lists', () => {
         providers: [
           ...baseProviders({
             logError,
-            watchProjectSummary: vi.fn(() => of()),
+            watchProjectSummary: vi.fn<SummaryWatch>(() => of()),
           }),
           {
             provide: ProjectAssetsReadService,
@@ -1152,7 +1355,7 @@ describe('ProjectPage overview lists', () => {
       providers: [
         ...baseProviders({
           logError: vi.fn(),
-          watchProjectSummary: vi.fn(() => of()),
+          watchProjectSummary: vi.fn<SummaryWatch>(() => of()),
         }),
         {
           provide: ProjectAssetsReadService,
@@ -1206,30 +1409,71 @@ describe('ProjectPage overview lists', () => {
 });
 
 describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-project-journey)', () => {
-  const summary: IProjectSummary = { id: 'proj-1', title: 'My first project', access: 'private', dedicatedSpace: true };
+  const summary: IProjectSummary = {
+    id: 'proj-1',
+    title: 'My first project',
+    access: 'private',
+    dedicatedSpace: true,
+  };
 
   const createSpacePage = async (
-    boards = vi.fn((...args: unknown[]): Observable<{ id: string; title: string }[]> => { void args; return of([]); }),
+    boards = vi.fn(
+      (...args: unknown[]): Observable<{ id: string; title: string }[]> => {
+        void args;
+        return of([]);
+      },
+    ),
     spaceSummary: IProjectSummary = summary,
     boardsChanged = new Subject<void>(),
   ) => {
-    const doubles: TestDoubles = { logError: vi.fn(), watchProjectSummary: vi.fn(() => of(spaceSummary)) };
-    const getQueriesFolder = vi.fn(() => of({ id: '~', items: [], folders: [] }));
+    const doubles: TestDoubles = {
+      logError: vi.fn(),
+      watchProjectSummary: vi.fn<SummaryWatch>(() => of(spaceSummary)),
+    };
+    const getQueriesFolder = vi.fn(() =>
+      of({ id: '~', items: [], folders: [] }),
+    );
     await TestBed.configureTestingModule({
       imports: [ProjectPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        ...baseProviders(doubles, { spaceId: 'space-1', storeId: 'firestore', projectId: 'proj-1' }),
+        ...baseProviders(doubles, {
+          spaceId: 'space-1',
+          storeId: 'firestore',
+          projectId: 'proj-1',
+        }),
         { provide: QueriesService, useValue: { getQueriesFolder } },
-        { provide: ProjectAssetsReadService, useValue: { boards, boardsChanged: vi.fn(() => boardsChanged), environments: vi.fn(() => of([])), entities: vi.fn(() => of([])) } },
-        { provide: SneatUserService, useValue: { userState: of({ status: 'authenticated', record: { spaces: { 'space-1': { title: 'My first project Space' } } } }) } },
+        {
+          provide: ProjectAssetsReadService,
+          useValue: {
+            boards,
+            boardsChanged: vi.fn(() => boardsChanged),
+            environments: vi.fn(() => of([])),
+            entities: vi.fn(() => of([])),
+          },
+        },
+        {
+          provide: SneatUserService,
+          useValue: {
+            userState: of({
+              status: 'authenticated',
+              record: {
+                spaces: { 'space-1': { title: 'My first project Space' } },
+              },
+            }),
+          },
+        },
         { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
         { provide: Firestore, useValue: {} },
         { provide: DatatugBoardService, useValue: {} },
       ],
     })
       .overrideComponent(ProjectPageComponent, {
-        set: { imports: [RouterLink], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+        set: {
+          imports: [RouterLink],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          providers: [],
+        },
       })
       .compileComponents();
     const fixture = TestBed.createComponent(ProjectPageComponent);
@@ -1241,30 +1485,53 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
   it('shows the tab strip, opens on an empty Databases tab and no longer shows the single Shared project card', async () => {
     const { fixture, doubles } = await createSpacePage();
     const html = fixture.nativeElement.innerHTML as string;
-    expect(fixture.nativeElement.querySelector('ion-segment.overview-tabs')).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('ion-segment.overview-tabs'),
+    ).not.toBeNull();
     expect(html).not.toContain('Shared project');
-    const databases = fixture.nativeElement.querySelector('sneat-datatug-space-project-databases');
+    const databases = fixture.nativeElement.querySelector(
+      'sneat-datatug-space-project-databases',
+    );
     expect(databases).not.toBeNull();
     // Environments stay a personal/GitHub section; a Space project has no environment strip.
-    expect(fixture.nativeElement.querySelector('.overview-environments')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.overview-environments'),
+    ).toBeNull();
     expect(doubles.logError).not.toHaveBeenCalled();
   });
 
-  it('hands the Databases tab\'s first database to the intro panel, for this project only', async () => {
+  it('has no page-level Data access link: it is Manage access on each database row', async () => {
+    const { fixture } = await createSpacePage();
+    expect(fixture.nativeElement.querySelector('.data-access-link')).toBeNull();
+  });
+
+  it("hands the Databases tab's first database to the intro panel, for this project only", async () => {
     const { fixture } = await createSpacePage();
     const panel = () =>
-      fixture.nativeElement.querySelector('sneat-datatug-project-intro-panel') as { firstConnectionId?: string };
-    const databases = fixture.debugElement.query(By.css('sneat-datatug-space-project-databases'));
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-project-intro-panel',
+      ) as { firstConnectionId?: string };
+    const databases = fixture.debugElement.query(
+      By.css('sneat-datatug-space-project-databases'),
+    );
     expect(panel().firstConnectionId).toBeUndefined();
     databases.triggerEventHandler('firstConnection', {
-      projectRef: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' },
+      projectRef: {
+        storeId: 'firestore',
+        projectId: 'proj-1',
+        spaceID: 'space-1',
+      },
       connectionId: 'chinook-sqlite',
     });
     await fixture.whenStable();
     expect(panel().firstConnectionId).toBe('chinook-sqlite');
     // A late read of another project never leaks into this one's panel.
     databases.triggerEventHandler('firstConnection', {
-      projectRef: { storeId: 'firestore', projectId: 'other', spaceID: 'space-1' },
+      projectRef: {
+        storeId: 'firestore',
+        projectId: 'other',
+        spaceID: 'space-1',
+      },
       connectionId: 'northwind-sqlite',
     });
     await fixture.whenStable();
@@ -1273,21 +1540,36 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
 
   it('reads Boards from the dev environment and Queries from the shared tree', async () => {
     const { boards, getQueriesFolder } = await createSpacePage();
-    expect(boards).toHaveBeenCalledWith({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, 'dev');
-    expect(getQueriesFolder).toHaveBeenCalledWith({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, '~', 'shared');
+    expect(boards).toHaveBeenCalledWith(
+      { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' },
+      'dev',
+    );
+    expect(getQueriesFolder).toHaveBeenCalledWith(
+      { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' },
+      '~',
+      'shared',
+    );
   });
 
   it('reads the boards again when one is saved, so the Overview count and list follow with no reload', async () => {
     const saved = { id: 'sales', title: 'Sales dashboard' };
     const changed = new Subject<void>();
     let stored: { id: string; title: string }[] = [];
-    const boards = vi.fn((...args: unknown[]) => { void args; return of([...stored]); });
+    const boards = vi.fn((...args: unknown[]) => {
+      void args;
+      return of([...stored]);
+    });
     const { fixture } = await createSpacePage(boards, summary, changed);
-    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boards(): unknown[] | undefined };
+    const page = fixture.componentInstance as unknown as {
+      selectTab(tab: string): void;
+      boards(): unknown[] | undefined;
+    };
     page.selectTab('boards');
     await fixture.whenStable();
     expect(page.boards()).toEqual([]);
-    expect(fixture.nativeElement.innerHTML).toContain('No boards have been created yet.');
+    expect(fixture.nativeElement.innerHTML).toContain(
+      'No boards have been created yet.',
+    );
     // "Add to dashboard" saves a board: the list is read again.
     stored = [saved];
     changed.next();
@@ -1295,19 +1577,27 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     expect(boards).toHaveBeenCalledTimes(2);
     expect(page.boards()).toEqual([saved]);
     expect(fixture.nativeElement.innerHTML).toContain('Sales dashboard');
-    expect(fixture.nativeElement.innerHTML).not.toContain('No boards have been created yet.');
+    expect(fixture.nativeElement.innerHTML).not.toContain(
+      'No boards have been created yet.',
+    );
   });
 
   it('keeps the boards that loaded on screen when a later re-read fails, and shows the error beside them', async () => {
     const saved = { id: 'sales', title: 'Sales dashboard' };
     const changed = new Subject<void>();
     let fail = false;
-    const boards = vi.fn((...args: unknown[]): Observable<{ id: string; title: string }[]> => {
-      void args;
-      return fail ? throwError(() => ({ status: 503 })) : of([saved]);
-    });
+    const boards = vi.fn(
+      (...args: unknown[]): Observable<{ id: string; title: string }[]> => {
+        void args;
+        return fail ? throwError(() => ({ status: 503 })) : of([saved]);
+      },
+    );
     const { fixture } = await createSpacePage(boards, summary, changed);
-    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boards(): unknown[] | undefined; boardError(): boolean };
+    const page = fixture.componentInstance as unknown as {
+      selectTab(tab: string): void;
+      boards(): unknown[] | undefined;
+      boardError(): boolean;
+    };
     page.selectTab('boards');
     await fixture.whenStable();
     expect(page.boards()).toEqual([saved]);
@@ -1317,38 +1607,55 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     expect(page.boardError()).toBe(true);
     expect(page.boards()).toEqual([saved]);
     expect(fixture.nativeElement.innerHTML).toContain('Sales dashboard');
-    expect(fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]')).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="overview-boards-stale"]',
+      ),
+    ).not.toBeNull();
     // The next successful read clears the error.
     fail = false;
     changed.next();
     await fixture.whenStable();
     expect(page.boardError()).toBe(false);
-    expect(fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="overview-boards-stale"]',
+      ),
+    ).toBeNull();
   });
 
   it('offers Retry on the stale-boards error, above the list, and the retry reads the boards again', async () => {
     const saved = { id: 'sales', title: 'Sales dashboard' };
     const changed = new Subject<void>();
     let fail = false;
-    const boards = vi.fn((...args: unknown[]): Observable<{ id: string; title: string }[]> => {
-      void args;
-      return fail ? throwError(() => ({ status: 503 })) : of([saved]);
-    });
+    const boards = vi.fn(
+      (...args: unknown[]): Observable<{ id: string; title: string }[]> => {
+        void args;
+        return fail ? throwError(() => ({ status: 503 })) : of([saved]);
+      },
+    );
     const { fixture } = await createSpacePage(boards, summary, changed);
-    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boardError(): boolean };
+    const page = fixture.componentInstance as unknown as {
+      selectTab(tab: string): void;
+      boardError(): boolean;
+    };
     page.selectTab('boards');
     await fixture.whenStable();
     fail = true;
     changed.next();
     await fixture.whenStable();
-    const stale: HTMLElement = fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]');
+    const stale: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="overview-boards-stale"]',
+    );
     expect(stale.tagName.toLowerCase()).toBe('sneat-datatug-error-state');
     expect(stale.hasAttribute('compact')).toBe(true);
     // One error pattern, in the Boards list card before the rows that stay listed, never a card inside it.
     const panel = stale.parentElement as HTMLElement;
     expect(panel.tagName.toLowerCase()).toBe('sneat-datatug-list-card');
     const rows = panel.querySelector('ion-list[listRows]') as HTMLElement;
-    expect(stale.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      stale.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(panel.querySelector('ion-card')).toBeNull();
     expect(rows.textContent).toContain('Sales dashboard');
     const calls = boards.mock.calls.length;
@@ -1358,36 +1665,67 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     await fixture.whenStable();
     expect(boards.mock.calls.length).toBe(calls + 1);
     expect(page.boardError()).toBe(false);
-    expect(fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="overview-boards-stale"]',
+      ),
+    ).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Sales dashboard');
   });
 
-  it('names the Space and the project access in the header', async () => {
+  it('shows the project access beside the title and no Space badge', async () => {
     const { fixture } = await createSpacePage();
-    const page = fixture.componentInstance as unknown as { projectMetadata(): readonly { label: string; value: string }[] };
-    expect(page.projectMetadata()).toEqual(expect.arrayContaining([
-      { label: 'Space', value: 'My first project Space' },
-      { label: 'Access', value: 'private' },
-    ]));
+    const page = fixture.componentInstance as unknown as {
+      projectMetadata(): readonly { label: string; value: string }[];
+    };
+    expect(page.projectMetadata().map((item) => item.label)).not.toContain(
+      'Space',
+    );
+    expect(page.projectMetadata().map((item) => item.label)).not.toContain(
+      'Access',
+    );
+    expect(
+      fixture.nativeElement.querySelector('ion-title .project-access-badge')
+        ?.textContent,
+    ).toContain('private');
   });
 
   it('keeps a legacy Space project (no dedicatedSpace mark) on its previous default and reads', async () => {
-    const legacy: IProjectSummary = { id: 'proj-1', title: 'Detective demo', access: 'protected' };
+    const legacy: IProjectSummary = {
+      id: 'proj-1',
+      title: 'Detective demo',
+      access: 'protected',
+    };
     const { fixture, boards } = await createSpacePage(undefined, legacy);
-    const page = fixture.componentInstance as unknown as { activeTab(): string; cloudProject(): boolean; addItem(kind: string): void };
+    const page = fixture.componentInstance as unknown as {
+      activeTab(): string;
+      cloudProject(): boolean;
+      addItem(kind: string): void;
+    };
     expect(page.cloudProject()).toBe(false);
     expect(page.activeTab()).toBe('boards');
     expect(boards).not.toHaveBeenCalled();
     expect(fixture.nativeElement.innerHTML).toContain('Boards are unavailable');
-    expect(fixture.nativeElement.querySelector('sneat-datatug-space-project-databases')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-space-project-databases',
+      ),
+    ).toBeNull();
   });
 
   it('shows a boards read failure on the Boards tab instead of the old unavailable note', async () => {
-    const { fixture } = await createSpacePage(vi.fn(() => throwError(() => ({ status: 503 }))));
-    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boardError(): boolean };
+    const { fixture } = await createSpacePage(
+      vi.fn(() => throwError(() => ({ status: 503 }))),
+    );
+    const page = fixture.componentInstance as unknown as {
+      selectTab(tab: string): void;
+      boardError(): boolean;
+    };
     page.selectTab('boards');
     await fixture.whenStable();
     expect(page.boardError()).toBe(true);
-    expect(fixture.nativeElement.innerHTML).not.toContain('Boards are unavailable');
+    expect(fixture.nativeElement.innerHTML).not.toContain(
+      'Boards are unavailable',
+    );
   });
 });

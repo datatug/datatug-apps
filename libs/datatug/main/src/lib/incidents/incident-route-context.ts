@@ -1,6 +1,23 @@
 import type { ParamMap, Params } from '@angular/router';
 import type { IncidentRequestContext, IncidentScope } from './models';
 
+/** Exact request authority, independent of navigation presentation object identity. */
+export function sameIncidentRequestContext(
+  left: IncidentRequestContext | undefined,
+  right: IncidentRequestContext | undefined,
+): boolean {
+  return (
+    left === right ||
+    (!!left &&
+      !!right &&
+      left.agentStoreId === right.agentStoreId &&
+      left.scope.storeId === right.scope.storeId &&
+      left.scope.project === right.scope.project &&
+      left.scope.environment === right.scope.environment &&
+      left.scope.securityContextId === right.scope.securityContextId)
+  );
+}
+
 export const incidentAgentQueryParam = 'agent';
 export const incidentStoreQueryParam = 'storeId';
 export const incidentProjectQueryParam = 'project';

@@ -44,7 +44,7 @@ export default {
       headers.set('Cache-Control', 'no-store, private');
       headers.set(
         'Content-Security-Policy',
-        "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' https://querydock.run; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'",
+        "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' https://querydock.run; worker-src 'self'; frame-src https://improveit.now; object-src 'none'; base-uri 'self'; form-action 'none'",
       );
     }
     return new Response(response.body, {

@@ -38,6 +38,8 @@ export interface ProjectMeaningsCatalog {
   readonly writable: boolean;
   /** Informational read state only; mutation must independently recompute. */
   readonly referencesComplete: boolean;
+  /** Complete retained usage, including history; absent on older providers means unavailable. */
+  readonly lifecycleComplete?: boolean;
   readonly entities: readonly MeaningEntity[];
   /** Read-only discovery notes, never mutation authority. */
   readonly notices?: readonly string[];
@@ -138,6 +140,7 @@ export function validateProjectMeaningsCatalog(
     !text(root['revision'], 512) ||
     typeof root['writable'] !== 'boolean' ||
     typeof root['referencesComplete'] !== 'boolean' ||
+    (root['lifecycleComplete'] !== undefined && typeof root['lifecycleComplete'] !== 'boolean') ||
     (root['discoveryComplete'] !== undefined &&
       typeof root['discoveryComplete'] !== 'boolean')
   )

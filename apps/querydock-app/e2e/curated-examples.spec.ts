@@ -34,6 +34,10 @@ test('curated: immutable article JOIN opens its pinned complete input and execut
   ).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(path);
   expect(workers).toBe(0);
+  await expect(page.locator('.lesson-guidance')).toContainText('412 rows');
+  await expect(page.locator('.lesson-guidance')).toContainText(
+    'Inspect every match',
+  );
   await page.getByRole('button', { name: /^Run/ }).click();
   await expect(page.locator('sneat-datatug-results-grid')).toContainText(
     'Luís',
@@ -88,6 +92,24 @@ test('curated: an edited parameterized copy survives reload and executes its com
   await expect(page.locator('sneat-datatug-results-grid')).toContainText(
     'Luís',
   );
+});
+
+test('curated: the exact pinned JOIN renders its Russian goal, explanation and suggested edit without running', async ({
+  page,
+}) => {
+  let workers = 0;
+  page.on('worker', () => workers++);
+  await page.goto(path);
+  await expect(page.locator('.title-field input')).toHaveValue(entry.title);
+  await page.locator('.workspace-controls ion-select').nth(2).click();
+  await page.getByRole('radio', { name: 'Русский', exact: true }).click();
+  const lesson = page.getByRole('region', { name: 'Разбор SQL', exact: true });
+  await expect(lesson).toContainText('Какие покупатели имеют счета');
+  await expect(lesson).toContainText('INNER JOIN');
+  await expect(lesson).toContainText('Добавьте WHERE c.CustomerId = 1');
+  await expect(lesson).toContainText('412 строк');
+  await expect(page.locator('.result-summary')).toHaveCount(0);
+  expect(workers).toBe(0);
 });
 
 test('curated: a missing asset has explicit retry and blank-query recovery without replacing local work', async ({

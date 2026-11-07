@@ -155,6 +155,16 @@ export interface IGithubDirEntry {
   readonly type: 'file' | 'dir';
 }
 
+export interface IGithubDbServerDefinitionFiles {
+  readonly driverCount: number;
+  readonly definitions: readonly {
+    readonly driver: string;
+    readonly id: string;
+    /** Project-relative owning file path. Bodies and identity validation stay with the caller. */
+    readonly path: string;
+  }[];
+}
+
 interface IGithubGitTreeEntry {
   readonly path: string;
   readonly type: 'blob' | 'tree' | 'commit';
@@ -315,12 +325,7 @@ export const GITHUB_TIMER = new InjectionToken<GithubSetTimer>('GITHUB_TIMER', {
  * - `moved`: GitHub answered with a redirect (a renamed or moved repository). Refused.
  */
 export type GithubCommitState =
-  | 'given'
-  | 'resolved'
-  | 'remembered'
-  | 'unresolved'
-  | 'missing'
-  | 'moved';
+  'given' | 'resolved' | 'remembered' | 'unresolved' | 'missing' | 'moved';
 
 export interface IGithubCommitResolution {
   readonly state: GithubCommitState;
@@ -511,7 +516,10 @@ export class GithubProjectReaderService {
   /** The identity of the last read: when it changes (sign-out, another account), what the old one read is dropped. */
   private lastIdentity = ANONYMOUS_GITHUB_IDENTITY;
   // Successful immutable bytes only; logical ref sessions and their failures stay separate.
-  private readonly immutableBytes = new Map<string, { text: string; bytes: number }>();
+  private readonly immutableBytes = new Map<
+    string,
+    { text: string; bytes: number }
+  >();
   private immutableByteCount = 0;
   private authorityGeneration = 0;
 
@@ -537,7 +545,10 @@ export class GithubProjectReaderService {
     this.immutableBytes.delete(key);
     this.immutableBytes.set(key, { text, bytes });
     this.immutableByteCount += bytes;
-    while (this.immutableBytes.size > 128 || this.immutableByteCount > 2 * 1024 * 1024) {
+    while (
+      this.immutableBytes.size > 128 ||
+      this.immutableByteCount > 2 * 1024 * 1024
+    ) {
       const oldest = this.immutableBytes.keys().next().value;
       if (oldest === undefined) break;
       const entry = this.immutableBytes.get(oldest);
@@ -574,7 +585,10 @@ export class GithubProjectReaderService {
   );
 
   private readonly sessions = new Map<string, IGithubSession>();
-  private readonly modificationCalls = new WeakMap<IGithubSession, Map<string, Promise<string | undefined>>>();
+  private readonly modificationCalls = new WeakMap<
+    IGithubSession,
+    Map<string, Promise<string | undefined>>
+  >();
   /**
    * The answer of asking again about each remembered commit that was doubted: whether the visit moved to another
    * commit or the commit stands. Asked once per commit, whoever doubts it and however often, once GitHub has answered:
@@ -1050,7 +1064,10 @@ export class GithubProjectReaderService {
         return;
       }
       const pinnedUrls = [...this.treeCalls.keys()];
-      while (this.treeCalls.size > MAX_PINNED_TREES_IN_MEMORY && pinnedUrls.length) {
+      while (
+        this.treeCalls.size > MAX_PINNED_TREES_IN_MEMORY &&
+        pinnedUrls.length
+      ) {
         const oldest = pinnedUrls.shift() as string;
         if (oldest !== key) this.treeCalls.delete(oldest);
       }
@@ -1109,6 +1126,47 @@ export class GithubProjectReaderService {
     );
   }
 
+  /** Metadata only: one pass over the complete selected-session tree, no per-directory probes. */
+  public listDbServerDefinitionFiles(
+    projectId: string,
+  ): Observable<IGithubDbServerDefinitionFiles> {
+    const { folder } = parseGithubProjectId(projectId);
+    const prefix = folder ? `${folder}/dbs/` : 'dbs/';
+    return this.getTree(projectId, true).pipe(
+      map((tree) => {
+        const drivers = new Set<string>();
+        const definitions: IGithubDbServerDefinitionFiles['definitions'][number][] =
+          [];
+        for (const entry of tree) {
+          if (entry.type === 'commit' || !entry.path.startsWith(prefix))
+            continue;
+          const relative = entry.path.slice(prefix.length);
+          if (!relative) continue;
+          const parts = relative.split('/');
+          if (parts.length > 1 || entry.type === 'tree') drivers.add(parts[0]);
+          if (entry.type !== 'blob') continue;
+          if (parts.length === 2 && parts[1].endsWith('.dbserver.json')) {
+            definitions.push({
+              driver: parts[0],
+              id: parts[1].slice(0, -'.dbserver.json'.length),
+              path: `dbs/${relative}`,
+            });
+          } else if (
+            parts.length === 3 &&
+            parts[2] === '.datatug-dbserver.json'
+          ) {
+            definitions.push({
+              driver: parts[0],
+              id: parts[1],
+              path: `dbs/${relative}`,
+            });
+          }
+        }
+        return { driverCount: drivers.size, definitions };
+      }),
+    );
+  }
+
   /** One file's text at the session's commit, from memory, the cache, the file host or the mirror. */
   private readText(
     session: IGithubSession,
@@ -1152,12 +1210,27 @@ export class GithubProjectReaderService {
     const { org, repo } = session;
     const currentIdentity = this.auth().identity;
     const generation = this.authorityGeneration;
-    const immutableKey = commit.sha && COMMIT_SHA.test(commit.sha) && currentIdentity === session.auth.identity
-      ? JSON.stringify([generation, currentIdentity, org.toLowerCase(), repo.toLowerCase(), commit.sha.toLowerCase(), path])
-      : undefined;
-    const current = () => this.auth().identity === session.auth.identity &&
-      this.authorityGeneration === generation && session.epoch === epoch;
-    const shared = () => immutableKey && current() ? this.rememberedBytes(immutableKey) : undefined;
+    const immutableKey =
+      commit.sha &&
+      COMMIT_SHA.test(commit.sha) &&
+      currentIdentity === session.auth.identity
+        ? JSON.stringify([
+            generation,
+            currentIdentity,
+            org.toLowerCase(),
+            repo.toLowerCase(),
+            commit.sha.toLowerCase(),
+            path,
+          ])
+        : undefined;
+    const current = () =>
+      this.auth().identity === session.auth.identity &&
+      this.authorityGeneration === generation &&
+      session.epoch === epoch;
+    const shared = () =>
+      immutableKey && current()
+        ? this.rememberedBytes(immutableKey)
+        : undefined;
     const remember = (text: string) => {
       if (immutableKey && current()) this.rememberBytes(immutableKey, text);
     };
@@ -1563,40 +1636,79 @@ export class GithubProjectReaderService {
     return this.getRawJson<IGithubBoardFile>(
       projectId,
       `boards/${boardId}/board.json`,
-    ).pipe(map((file) => {
-      if (options?.requireExisting && (!file || typeof file !== 'object' || Array.isArray(file))) throw new Error('Board metadata unavailable');
-      return { id: boardId, title: boardId, ...file };
-    }));
+    ).pipe(
+      map((file) => {
+        if (
+          options?.requireExisting &&
+          (!file || typeof file !== 'object' || Array.isArray(file))
+        )
+          throw new Error('Board metadata unavailable');
+        return { id: boardId, title: boardId, ...file };
+      }),
+    );
   }
 
   /** Last commit touching this exact file at the same immutable revision as its contents. */
-  public getFileModifiedAt(projectId: string, relativePath: string): Observable<string | undefined> {
+  public getFileModifiedAt(
+    projectId: string,
+    relativePath: string,
+  ): Observable<string | undefined> {
     return defer(() => {
       const id = readableId(projectId);
       const path = decodeURIComponent(projectFilePath(id.folder, relativePath));
       const session = this.session(id);
       let calls = this.modificationCalls.get(session);
-      if (!calls) { calls = new Map(); this.modificationCalls.set(session, calls); }
+      if (!calls) {
+        calls = new Map();
+        this.modificationCalls.set(session, calls);
+      }
       let pending = calls.get(path);
       if (!pending) {
         pending = (async () => {
           const commit = await session.commit;
-          if (!('sha' in commit) || !commit.sha) throw new GithubReadError(path, [GITHUB_API_HOST]);
-          const params = new URLSearchParams({ path, sha: commit.sha, per_page: '1' });
-          const response = await githubGet(this.fetchFn, `https://${GITHUB_API_HOST}/repos/${id.org}/${id.repo}/commits?${params}`, {
-            maxBytes: 64 * 1024, detectMoved: true, token: session.auth.token,
-            memory: this.apiMemory, now: this.now,
+          if (!('sha' in commit) || !commit.sha)
+            throw new GithubReadError(path, [GITHUB_API_HOST]);
+          const params = new URLSearchParams({
+            path,
+            sha: commit.sha,
+            per_page: '1',
           });
-          if (this.auth().identity !== session.auth.identity || this.session(id) !== session) throw new GithubReadError(path, [GITHUB_API_HOST]);
-          if (response.kind === 'refused') throw new Error(GITHUB_RATE_LIMIT_MESSAGE);
-          if (response.kind !== 'ok') throw new GithubReadError(path, [GITHUB_API_HOST]);
+          const response = await githubGet(
+            this.fetchFn,
+            `https://${GITHUB_API_HOST}/repos/${id.org}/${id.repo}/commits?${params}`,
+            {
+              maxBytes: 64 * 1024,
+              detectMoved: true,
+              token: session.auth.token,
+              memory: this.apiMemory,
+              now: this.now,
+            },
+          );
+          if (
+            this.auth().identity !== session.auth.identity ||
+            this.session(id) !== session
+          )
+            throw new GithubReadError(path, [GITHUB_API_HOST]);
+          if (response.kind === 'refused')
+            throw new Error(GITHUB_RATE_LIMIT_MESSAGE);
+          if (response.kind !== 'ok')
+            throw new GithubReadError(path, [GITHUB_API_HOST]);
           const entries: unknown = JSON.parse(response.text);
-          if (!Array.isArray(entries)) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          if (!Array.isArray(entries))
+            throw new GithubReadError(path, [GITHUB_API_HOST]);
           if (!entries.length) return undefined;
           const date = entries[0]?.commit?.committer?.date;
-          if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(date) || !Number.isFinite(Date.parse(date))) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          if (
+            typeof date !== 'string' ||
+            !/^\d{4}-\d{2}-\d{2}T/.test(date) ||
+            !Number.isFinite(Date.parse(date))
+          )
+            throw new GithubReadError(path, [GITHUB_API_HOST]);
           return date;
-        })().catch(error => { calls?.delete(path); throw error; });
+        })().catch((error) => {
+          calls?.delete(path);
+          throw error;
+        });
         calls.set(path, pending);
       }
       return from(pending);
@@ -1754,7 +1866,9 @@ export class GithubProjectReaderService {
               ...(def?.semanticModel
                 ? { semanticModel: def.semanticModel }
                 : {}),
-              ...(def && Object.hasOwn(def, 'comparison') ? { comparison: def.comparison } : {}),
+              ...(def && Object.hasOwn(def, 'comparison')
+                ? { comparison: def.comparison }
+                : {}),
               targets: def?.targets,
               parameters: def?.parameters,
               relationshipBindings: def?.relationshipBindings,
@@ -1870,7 +1984,11 @@ export class GithubProjectReaderService {
             );
             let body: IQueryBodyFile;
             try {
-              body = GithubProjectReaderService.bodyFileFor(fileName, type, siblings);
+              body = GithubProjectReaderService.bodyFileFor(
+                fileName,
+                type,
+                siblings,
+              );
             } catch (err) {
               return throwError(() => err);
             }
@@ -1886,36 +2004,39 @@ export class GithubProjectReaderService {
               projectId,
               bodyDir,
               probeYaml
-                ? [body, { fileName: `${stem}.tugql.yaml`, representation: 'yaml' }]
+                ? [
+                    body,
+                    { fileName: `${stem}.tugql.yaml`, representation: 'yaml' },
+                  ]
                 : [body],
             ).pipe(
-              map(
-                (body): IGithubWireQueryItem => ({
-                  id: def?.id || bareId,
-                  title: def?.title,
-                  createdAt: def?.createdAt,
-                  type,
-                  text: body.text,
-                  ...(body.representation
-                    ? { representation: body.representation }
-                    : {}),
-                  ...(def?.connectionId
-                    ? { connectionId: def.connectionId }
-                    : {}),
-                  ...(def?.semanticModel
-                    ? { semanticModel: def.semanticModel }
-                    : {}),
-                  ...(def && Object.hasOwn(def, 'comparison') ? { comparison: def.comparison } : {}),
-                  targets: def?.targets,
-                  parameters: def?.parameters,
-                  relationshipBindings: def?.relationshipBindings,
-                  recordsets: def?.recordsets,
-                  federation: def?.federation,
-                  publicData: def?.publicData,
-                  dbModel: def?.dbModel,
-                  draft: def?.draft,
-                }),
-              ),
+              map((body): IGithubWireQueryItem => ({
+                id: def?.id || bareId,
+                title: def?.title,
+                createdAt: def?.createdAt,
+                type,
+                text: body.text,
+                ...(body.representation
+                  ? { representation: body.representation }
+                  : {}),
+                ...(def?.connectionId
+                  ? { connectionId: def.connectionId }
+                  : {}),
+                ...(def?.semanticModel
+                  ? { semanticModel: def.semanticModel }
+                  : {}),
+                ...(def && Object.hasOwn(def, 'comparison')
+                  ? { comparison: def.comparison }
+                  : {}),
+                targets: def?.targets,
+                parameters: def?.parameters,
+                relationshipBindings: def?.relationshipBindings,
+                recordsets: def?.recordsets,
+                federation: def?.federation,
+                publicData: def?.publicData,
+                dbModel: def?.dbModel,
+                draft: def?.draft,
+              })),
             );
           }),
         );
@@ -1929,7 +2050,10 @@ export class GithubProjectReaderService {
     projectId: string,
     bodyDir: string,
     candidates: readonly IQueryBodyFile[],
-  ): Observable<{ readonly text?: string; readonly representation?: TugqlBodyRepresentation }> {
+  ): Observable<{
+    readonly text?: string;
+    readonly representation?: TugqlBodyRepresentation;
+  }> {
     const [candidate, ...rest] = candidates;
     return this.getRawText(projectId, `${bodyDir}${candidate.fileName}`).pipe(
       switchMap((text) =>

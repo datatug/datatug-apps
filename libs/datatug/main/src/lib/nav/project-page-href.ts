@@ -33,6 +33,8 @@ export function projectPageInCurrentSession(
     current.spaceID !== ref.spaceID
   )
     return page;
+  // The router reserves this namespace for public examples, not a saved Session named examples.
+  if (current.rest.startsWith('/sessions/examples/')) return page;
   const session = /^\/sessions\/([A-Za-z0-9_-]{1,128})(?:\/|$)/.exec(
     current.rest,
   )?.[1];
@@ -118,9 +120,16 @@ export function projectRouterCommands(href: string): ProjectRouterCommand[] {
   const queryAt = bare.indexOf('?');
   const path = queryAt < 0 ? bare : bare.slice(0, queryAt);
   const ref =
-    queryAt < 0 ? null : new URLSearchParams(bare.slice(queryAt + 1)).get('ref');
+    queryAt < 0
+      ? null
+      : new URLSearchParams(bare.slice(queryAt + 1)).get('ref');
   const parts = path.split('/');
-  if (ref === null || parts[1] !== 'project' || parts[2] !== 'github.com' || parts.length < 5) {
+  if (
+    ref === null ||
+    parts[1] !== 'project' ||
+    parts[2] !== 'github.com' ||
+    parts.length < 5
+  ) {
     return [path];
   }
   const head = parts.slice(0, 5).join('/');

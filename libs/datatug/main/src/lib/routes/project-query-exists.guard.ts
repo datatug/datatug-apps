@@ -3,7 +3,10 @@ import { CanMatchFn, Router } from '@angular/router';
 import { catchError, firstValueFrom, of } from 'rxjs';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { isDevicePersonalQuery } from '../queries/device-personal-queries';
-import { readShortGithubAddress } from './github-project-address-check';
+import {
+  githubRefOfSegments,
+  readShortGithubAddress,
+} from './github-project-address-check';
 
 /** Query-string flags of an editor that holds a query the project does not (yet) have saved. */
 const DRAFT_PARAMS = ['result', 'demoDraft', 'draft', 'projectApi', 'runtime'];
@@ -20,8 +23,25 @@ export const savedQueryIsMissing: CanMatchFn = async (_route, segments) => {
   const typed = navigation?.extractedUrl;
   if (!typed || navigation?.extras.state) return false;
   if (DRAFT_PARAMS.some((name) => name in typed.queryParams)) return false;
-  const all = typed.root.children['primary']?.segments.map((s) => s.path) ?? [];
-  const address = readShortGithubAddress(all);
+  const projectSegments = typed.root.children['primary']?.segments ?? [];
+  // The app's serializer has already moved a verified GitHub ref to the
+  // repository segment. A remaining query ref or another matrix qualifier is
+  // ambiguous: never probe the default branch to declare that query missing.
+  if (
+    Object.prototype.hasOwnProperty.call(typed.queryParams, 'ref') ||
+    projectSegments.some((segment, index) =>
+      Object.keys(segment.parameters).some(
+        (name) => index !== 3 || name !== 'ref',
+      ),
+    )
+  )
+    return false;
+  const ref = githubRefOfSegments(projectSegments);
+  if (ref === '') return false;
+  const address = readShortGithubAddress(
+    projectSegments.map((segment) => segment.path),
+    ref,
+  );
   if (address.kind !== 'project' || !address.parts.github) return false;
   const fromPath = segments
     .slice(1)

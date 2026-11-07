@@ -19,7 +19,11 @@ import {
 import type { IProjectRef } from '../core/project-context';
 import type { IBoardContext } from '../models/definition/board/board';
 import { cardQueryIds } from './card-model';
-import { cardBoardContext, isBlankValue, missingRequired } from './card-parameters';
+import {
+  cardBoardContext,
+  isBlankValue,
+  missingRequired,
+} from './card-parameters';
 import {
   ParameterLookupButtonComponent,
   type ParameterLookupPick,
@@ -40,7 +44,15 @@ export { cardQueryIds };
 @Component({
   selector: 'sneat-datatug-project-card-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, IonButton, IonInput, IonItem, IonToggle, BoardCardComponent, ParameterLookupButtonComponent],
+  imports: [
+    FormsModule,
+    IonButton,
+    IonInput,
+    IonItem,
+    IonToggle,
+    BoardCardComponent,
+    ParameterLookupButtonComponent,
+  ],
   template: `
     @if (showHeader()) {
       <header class="card-header">
@@ -51,46 +63,56 @@ export { cardQueryIds };
       </header>
     }
     @if (missing().length) {
-      <form class="card-inputs" (ngSubmit)="submit()" aria-label="Card inputs">
-        @for (param of missing(); track param.id) {
-          @if (param.type === 'record' || param.type === 'recordset') {
-            <p role="status">
-              {{ param.title || param.id }} needs a selected record.
-            </p>
-          } @else if (param.type === 'boolean' || param.type === 'bit') {
-            <ion-item>
-              <ion-toggle
-                [checked]="draft()[param.id] === true"
-                (ionChange)="setDraft(param.id, $any($event).detail.checked)"
-                >{{ param.title || param.id }}</ion-toggle
-              >
-            </ion-item>
-          } @else {
-            <ion-item>
-              <ion-input
-                [label]="param.title || param.id"
-                labelPlacement="stacked"
-                [type]="numeric(param.type) ? 'number' : 'text'"
-                [attr.data-parameter]="param.id"
-                [value]="draft()[param.id] ?? ''"
-                [helperText]="lookupPicked()[param.id] ? 'from lookup' : undefined"
-                (ionInput)="setDraft(param.id, $any($event).detail.value)"
-              />
-              <sneat-datatug-parameter-lookup-button
-                slot="end"
-                [parameter]="asParameterDef(param)"
-                [context]="lookupContext()"
-                [currentValue]="draftText(param.id)"
-                (picked)="onLookupPicked(param.id, $event)"
-              />
-            </ion-item>
+      @if (showInputs()) {
+        <form
+          class="card-inputs"
+          (ngSubmit)="submit()"
+          aria-label="Card inputs"
+        >
+          @for (param of missing(); track param.id) {
+            @if (param.type === 'record' || param.type === 'recordset') {
+              <p role="status">
+                {{ param.title || param.id }} needs a selected record.
+              </p>
+            } @else if (param.type === 'boolean' || param.type === 'bit') {
+              <ion-item>
+                <ion-toggle
+                  [checked]="draft()[param.id] === true"
+                  (ionChange)="setDraft(param.id, $any($event).detail.checked)"
+                  >{{ param.title || param.id }}</ion-toggle
+                >
+              </ion-item>
+            } @else {
+              <ion-item>
+                <ion-input
+                  [label]="param.title || param.id"
+                  labelPlacement="stacked"
+                  [type]="numeric(param.type) ? 'number' : 'text'"
+                  [attr.data-parameter]="param.id"
+                  [value]="draft()[param.id] ?? ''"
+                  [helperText]="
+                    lookupPicked()[param.id] ? 'from lookup' : undefined
+                  "
+                  (ionInput)="setDraft(param.id, $any($event).detail.value)"
+                />
+                <sneat-datatug-parameter-lookup-button
+                  slot="end"
+                  [parameter]="asParameterDef(param)"
+                  [context]="lookupContext()"
+                  [currentValue]="draftText(param.id)"
+                  (picked)="onLookupPicked(param.id, $event)"
+                />
+              </ion-item>
+            }
           }
-        }
-        @if (formError(); as error) {
-          <p role="alert">{{ error }}</p>
-        }
-        <ion-button type="submit" size="small">Show</ion-button>
-      </form>
+          @if (formError(); as error) {
+            <p role="alert">{{ error }}</p>
+          }
+          <ion-button type="submit" size="small">Show</ion-button>
+        </form>
+      } @else {
+        <p role="status">Enter required inputs above to preview this card.</p>
+      }
     } @else {
       @for (generation of [generation()]; track generation) {
         <sneat-datatug-board-card
@@ -138,6 +160,8 @@ export class ProjectCardViewComponent {
   /** The result cache to share; omitted, the widgets run uncached. */
   readonly cache = input<BoardQueryResults>();
   readonly showHeader = input(true);
+  /** The preview page owns its inputs; standalone views keep the inline form. */
+  readonly showInputs = input(true);
 
   /** All values after the user filled the form: supplied values plus entered ones. */
   readonly parameterValuesChange = output<Record<string, unknown>>();
@@ -151,7 +175,10 @@ export class ProjectCardViewComponent {
   /** Where the input pickers look up values (parameter-lookup REQ:runtime-execution); cards have no host source. */
   readonly lookupContext = computed<ParameterLookupHost>(() => {
     const environment = this.environment() ?? this.boardContext()?.environment;
-    return { projectRef: this.projectRef(), ...(environment ? { environment } : {}) };
+    return {
+      projectRef: this.projectRef(),
+      ...(environment ? { environment } : {}),
+    };
   });
 
   /** The supplied values compared by content, so an equal object does not look like new input. */
@@ -162,7 +189,9 @@ export class ProjectCardViewComponent {
     ...this.parameterValues(),
     ...this.entered(),
   }));
-  readonly missing = computed(() => missingRequired(this.card(), this.values()));
+  readonly missing = computed(() =>
+    missingRequired(this.card(), this.values()),
+  );
   readonly context = computed<IBoardContext>(() => {
     const base = this.boardContext();
     const environment = this.environment() ?? base?.environment;

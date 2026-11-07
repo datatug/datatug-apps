@@ -10,7 +10,7 @@
 //   - delete a record: `delete`;
 //   - Reset Database: `reset`.
 // Never the engine name.
-import { OpenVaultDbHttpError } from '@dalgo/ovdb/client';
+import { OpenVaultDbHttpError } from '@openvaultdb/client';
 
 /** The `capabilities` map of `GET /v1/databases/{db}` (openvaultdb-go docs/api.md). */
 export interface OvdbCapabilities {

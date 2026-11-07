@@ -8,18 +8,23 @@ import {
 } from '../../core/project-context';
 import type { QueryConnectionDescriptor } from '../../queries/query-dispatch';
 import { DatatugApiService } from '../base/datatug-api.service';
+import type { GithubProjectCopySource } from '../../project/new-project/github-project-copy-source';
+import { readProjectCloneSource, type ProjectCloneSource } from '../../models/definition/project';
 
 /** `POST datatug/projects/create_cloud_project` (backend `first-cloud-project-endpoints` REQ create-cloud-project). */
 export interface CreateCloudProjectRequest {
   /** Client-minted when the form opens and resent on every retry, so a retry never creates a second Space. */
   readonly commandID: string;
   readonly title: string;
+  /** Immutable source intent. The server verifies its bytes and derives the version itself. */
+  readonly source?: GithubProjectCopySource;
 }
 
 export interface CreateCloudProjectResponse {
   readonly spaceID: string;
   readonly projectID: string;
   readonly environmentID: string;
+  readonly cloneSource?: ProjectCloneSource;
 }
 
 /** The two DemoDB.dev samples whose pinned entries carry a `browserFixture` (journey REQ add-demodb-database). */
@@ -106,6 +111,7 @@ export class CloudProjectApiService {
         {
           commandID: request.commandID,
           title: request.title,
+          ...(request.source ? { source: request.source } : {}),
         },
       ),
     ).pipe(
@@ -117,6 +123,12 @@ export class CloudProjectApiService {
           throw new Error(
             'The project was created, but the server answered without its address.',
           );
+        if (request.source) {
+          const provenance = readProjectCloneSource(response.cloneSource);
+          const keys = ['repositoryID', 'owner', 'name', 'folder', 'branch', 'commit', 'tree'] as const;
+          if (!provenance || keys.some(key => provenance[key] !== request.source?.[key]))
+            throw new Error('The server did not confirm the copied source revision. Check My projects, then retry the same request.');
+        }
         return response;
       }),
     );

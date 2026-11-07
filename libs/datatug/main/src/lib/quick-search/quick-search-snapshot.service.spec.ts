@@ -1,6 +1,7 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import { QuickSearchApiService } from './quick-search-api.service';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, throwError, BehaviorSubject } from 'rxjs';
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
 import { ProjectService } from '../services/project/project.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
@@ -13,6 +14,7 @@ import {
 
 describe('Quick Search actual metadata snapshot', () => {
   it('reads current folder schema columns wrapper and uploads only projected names', async () => {
+    const visibility = new BehaviorSubject<ReadonlySet<string>>(new Set());
     const directory = vi.fn((project: string, path: string) =>
       of(
         (
@@ -34,6 +36,7 @@ describe('Quick Search actual metadata snapshot', () => {
     );
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => visibility}},
         { provide: QuickSearchApiService, useValue: {} },
         {
           provide: ProjectService,
@@ -77,6 +80,12 @@ describe('Quick Search actual metadata snapshot', () => {
       snapshot.documents.find((item) => item.kind === 'column')?.name,
     ).toBe('ID');
     expect(JSON.stringify(snapshot)).not.toContain('secret-type');
+    const sourceReads = raw.mock.calls.length;
+    visibility.next(new Set([JSON.stringify(['data-model', 'Chinook'])]));
+    const archivedSnapshot = await TestBed.inject(QuickSearchSnapshotService).preview({storeId: 'github.com', projectId: 'repo@owner@', branch: 'main'});
+    expect(archivedSnapshot.documents.some(item => ['table', 'column', 'view'].includes(item.kind))).toBe(false);
+    expect(raw).toHaveBeenCalledTimes(sourceReads);
+
     expect(
       directory.mock.calls.every((call) => call[0] === 'repo@owner@@main'),
     ).toBe(true);
@@ -119,7 +128,8 @@ describe('public object metadata authority',()=>{
       if(missingBoard && id==='second') throw new Error('missing');
       return of({id,title:'Actual '+id,tags:['customers'],sql:'private-sql',rows:['private-row']});
     });
-    TestBed.configureTestingModule({providers:[
+    TestBed.configureTestingModule({providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
       {provide:QuickSearchApiService,useValue:{}},
       {provide:ProjectAssetsReadService,useValue:{environments:()=> environmentUnavailable ? throwError(() => ({status:403})) : of([{id:'dev',title:'Verified inventory'}])}},
       {provide:ProjectService,useValue:{watchProjectSummary:()=>of({id:'p',boards:[{id:'first',title:'Brief'},{id:'second'}],entities:[{id:'customer',title:'Brief entity'}]})}},

@@ -264,6 +264,8 @@ export function workError(error: unknown): string {
     return 'Access is no longer available. Sign in or ask your project owner to review your membership.';
   if (status === 409)
     return 'This work changed elsewhere. Reload and review the latest version before submitting again.';
+  if (status === 501)
+    return 'Work is not supported for this Cloud project yet.';
   if (status === 404)
     return 'This work is unavailable or the server does not support Work yet.';
   if (status === 400 || status === 422)

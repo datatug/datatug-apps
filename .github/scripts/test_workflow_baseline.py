@@ -274,14 +274,14 @@ class WorkflowCancellationTest(unittest.TestCase):
         jobs, source = self.jobs()
         ordinary = " && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'"
         expected = {name: ordinary for name in (
-            "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-query-mobile",
+            "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-fiddle-feedback", "e2e-query-mobile",
             "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "deploy-gate", "journey", "e2e-browser-providers",
         )}
         expected.update({"build": "", "test": "", "test-main": "", "test-main-isolated": "",
             "e2e-cloud-logs": " && needs.preflight.outputs.e2e != 'false'",
             "e2e-first-cloud-project": " && needs.preflight.outputs.e2e != 'false'",
             "agent-links": " && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false'"})
-        self.assertEqual(len(expected), 18)
+        self.assertEqual(len(expected), 19)
         for name, suffix in expected.items():
             with self.subTest(job=name):
                 self.assertEqual(re.findall(r"^    if: (.+)$", jobs[name], re.MULTILINE),
@@ -293,7 +293,7 @@ class WorkflowCancellationTest(unittest.TestCase):
     def test_lane_outside_the_gate_stops_no_deploy_and_moves_no_baseline(self):
         # Deploy jobs need only deploy-gate, so staying out of it is what keeps a failure from stopping a deploy.
         # continue-on-error keeps a failure from reddening the run: workflow-baseline.py and nx-set-shas take the last
-        # successful run on main as their base, and pr-verdict.py reuses only a successful run. Verdict reuse must not
+        # successful run on main as their base, and pr-verdict.py needs a verified parent. Verdict reuse must not
         # require the lane either. Move the lane into the gate and drop this together.
         jobs, _ = self.jobs()
         for deploy in ("deploy-app", "deploy-querydock"):
@@ -308,13 +308,101 @@ class WorkflowCancellationTest(unittest.TestCase):
         gate = jobs["deploy-gate"]
         needs = gate.split("    needs:\n", 1)[1].split("    steps:\n", 1)[0]
         self.assertEqual(set(re.findall(r"^      - ([a-z0-9-]+)$", needs, re.MULTILINE)), {
-            "preflight", "build", "test", "test-main", "test-main-isolated", "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock",
+            "preflight", "build", "test", "test-main", "test-main-isolated", "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-fiddle-feedback",
             "e2e-query-mobile", "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "journey",
-            "agent-links", "e2e-cloud-logs", "e2e-browser-providers",
+            "agent-links", "e2e-cloud-logs", "e2e-browser-providers", "e2e-access",
         })
         self.assertIn('if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then', gate)
         self.assertIn('bad=1', gate)
         self.assertIn('exit "$bad"', gate)
+
+
+class QueryDockBaselineTest(unittest.TestCase):
+    """The QueryDock receipt: its own artifact, workflows and job names, the same rules as the datatug.app receipt."""
+
+    SHA = "c" * 40
+
+    def api(self, *, artifact_file="querydock-deployed-sha.json", jobs=None, later_jobs=None, artifacts=None):
+        marker = {"name": "querydock-deployed-sha", "id": 7, "expired": False, "created_at": "2026-11-05T12:00:00Z",
+                  "workflow_run": {"id": 91, "head_branch": "main", "head_sha": self.SHA}}
+        run = {"id": 91, "run_attempt": 1, "workflow_id": 358505432, "event": "push", "head_branch": "main",
+               "head_repository": {"full_name": "datatug/datatug-apps"}, "head_sha": self.SHA, "conclusion": "success"}
+        # A merge-time CI run: the app's jobs are there too and must not count as QueryDock's.
+        run_jobs = jobs if jobs is not None else [
+            {"name": "deploy-querydock / gate", "conclusion": "success", "completed_at": "2026-11-05T11:58:00Z"},
+            {"name": "deploy-querydock / deploy", "conclusion": "success", "completed_at": "2026-11-05T11:59:50Z"},
+            {"name": "deploy-querydock / deploy-receipt", "conclusion": "success", "completed_at": "2026-11-05T12:00:05Z"},
+            {"name": "deploy-app / deploy / build · deploy", "conclusion": "success", "completed_at": "2026-11-05T11:59:00Z"},
+            {"name": "deploy-app / deploy-receipt", "conclusion": "success", "completed_at": "2026-11-05T11:59:30Z"},
+        ]
+        zipped_bytes = io.BytesIO()
+        with zipfile.ZipFile(zipped_bytes, "w") as zipped:
+            zipped.writestr(artifact_file, json.dumps({"schema_version": 1, "head_sha": self.SHA, "run_id": 91, "run_attempt": 1}))
+
+        def api(path, accept=None):
+            if path.startswith("/actions/artifacts?name=querydock-deployed-sha"):
+                return json.dumps({"artifacts": artifacts if artifacts is not None else [marker]}).encode()
+            if path == "/actions/workflows/deploy-querydock.yml":
+                return json.dumps({"id": 358505434, "path": ".github/workflows/deploy-querydock.yml"}).encode()
+            if path == "/actions/workflows/ci.yml":
+                return json.dumps({"id": 358505432, "path": ".github/workflows/ci.yml"}).encode()
+            if path == "/actions/runs/91":
+                return json.dumps(run).encode()
+            if "/actions/runs/91/jobs?" in path:
+                return json.dumps({"jobs": run_jobs}).encode()
+            if path == "/actions/artifacts/7/zip":
+                return zipped_bytes.getvalue()
+            if path.startswith("/actions/workflows/deploy-querydock.yml/runs?"):
+                return json.dumps({"workflow_runs": []}).encode()
+            if path.startswith("/actions/workflows/ci.yml/runs?"):
+                runs = [{"id": 91, "run_attempt": 1, "updated_at": "2026-11-05T12:00:06Z"}]
+                if later_jobs is not None:
+                    runs.append({"id": 96, "run_attempt": 1, "updated_at": "2026-11-05T13:00:00Z"})
+                return json.dumps({"workflow_runs": runs}).encode()
+            if "/actions/runs/96/jobs?" in path:
+                return json.dumps({"jobs": later_jobs}).encode()
+            raise AssertionError(path)
+        return api
+
+    def baseline(self, api):
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "100", "GITHUB_REPOSITORY": "datatug/datatug-apps"}), patch.object(baseline, "api", api):
+            return baseline.latest("deploy-querydock")
+
+    def test_ci_receipt_is_found(self):
+        self.assertEqual(self.baseline(self.api()), self.SHA)
+
+    def test_no_receipt_means_no_baseline(self):
+        self.assertIsNone(self.baseline(self.api(artifacts=[])))
+
+    def test_old_text_receipt_is_not_accepted(self):
+        # Before this change the deploy job uploaded querydock-deployed-sha.txt holding only the SHA.
+        self.assertIsNone(self.baseline(self.api(artifact_file="querydock-deployed-sha.txt")))
+
+    def test_receipt_without_its_receipt_job_is_not_accepted(self):
+        jobs = [{"name": "deploy-querydock / deploy", "conclusion": "success", "completed_at": "2026-11-05T11:59:50Z"},
+                {"name": "deploy-app / deploy-receipt", "conclusion": "success", "completed_at": "2026-11-05T12:00:05Z"}]
+        self.assertIsNone(self.baseline(self.api(jobs=jobs)))
+
+    def test_later_skipped_querydock_deploy_keeps_the_receipt(self):
+        later = [{"name": "deploy-querydock / gate", "conclusion": "success"},
+                 {"name": "deploy-querydock / deploy", "conclusion": "skipped"},
+                 {"name": "deploy-app / deploy / build · deploy", "conclusion": "success"}]
+        self.assertEqual(self.baseline(self.api(later_jobs=later)), self.SHA)
+
+    def test_later_published_querydock_deploy_without_receipt_forces_a_deploy(self):
+        later = [{"name": "deploy-querydock / deploy", "conclusion": "success"}]
+        self.assertIsNone(self.baseline(self.api(later_jobs=later)))
+
+    def test_later_run_without_a_querydock_deploy_job_forces_a_deploy(self):
+        self.assertIsNone(self.baseline(self.api(later_jobs=[{"name": "deploy-querydock / gate", "conclusion": "success"}])))
+
+    def test_app_publish_pattern_does_not_match_querydock_jobs(self):
+        app = baseline.DEPLOY_TARGETS["deploy"]["publish"]
+        querydock = baseline.DEPLOY_TARGETS["deploy-querydock"]["publish"]
+        for name in ("deploy-querydock", "deploy-querydock / deploy", "deploy-querydock / gate", "deploy-querydock / deploy-receipt"):
+            self.assertIsNone(app.fullmatch(name), name)
+        for name in ("deploy-app / deploy / build · deploy", "deploy-app", "deploy-gate", "deploy-incidentius", "deploy-querydock / gate", "deploy-receipt"):
+            self.assertIsNone(querydock.fullmatch(name), name)
 
 
 if __name__ == "__main__":

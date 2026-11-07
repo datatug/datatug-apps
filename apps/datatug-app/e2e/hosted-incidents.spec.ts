@@ -103,7 +103,9 @@ test('signed-in Incident first: canonical Work create/comment/delegate with reta
     .fill(password);
   await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(
-    page.getByText(`Signed in as ${email}`, { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible({ timeout: 20_000 });
 
   let savedIncident: Record<string, unknown> | undefined;

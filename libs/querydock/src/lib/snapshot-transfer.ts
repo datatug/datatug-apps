@@ -16,7 +16,7 @@ const messages: Record<TransferFailure, string> = {
   fragment:
     'Invalid snapshot fragment. Use only #s= followed by unpadded base64url gzip data.',
   'encoded-limit':
-    'Snapshot link exceeds the 128 KiB encoded limit. Download fiddle JSON in QueryDock and import it here.',
+    'Snapshot link exceeds the 128 KiB encoded limit. Download snippet JSON in QueryDock and import it here.',
   'compressed-limit': 'Compressed snapshot exceeds the snapshot link limit.',
   'decoded-limit':
     'Snapshot exceeds the 512 KiB UTF-8 limit. The link was not imported.',

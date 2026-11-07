@@ -50,6 +50,48 @@ test('unsigned public Checks browse inspect run pass and intentional fail', asyn
     path: testInfo.outputPath('public-checks-pass-desktop.png'),
     fullPage: true,
   });
+  const checkURL = page.url();
+  const queryID = 'demodb/chinook-customer-inventory';
+  const queryLink = view.getByRole('link', { name: queryID, exact: true });
+  const href = await queryLink.getAttribute('href');
+  if (!href) throw new Error('The saved Check query reference has no target.');
+  const queryURL = new URL(href, page.url());
+  expect(queryURL.pathname).toBe(
+    `${project}/-/query/${encodeURIComponent(queryID)}`,
+  );
+  expect(queryURL.searchParams.get('id')).toBe(queryID);
+  expect(queryURL.pathname).not.toContain('%252F');
+  await queryLink.click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === queryURL.pathname &&
+      url.searchParams.get('id') === queryID,
+  );
+  await expect(
+    activePage(page).getByRole('heading', {
+      name: 'Chinook Customer Inventory',
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === queryURL.pathname &&
+      url.searchParams.get('id') === queryID,
+  );
+  await expect(
+    activePage(page).getByRole('heading', {
+      name: 'Chinook Customer Inventory',
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.goto(checkURL);
+  await expect(
+    view.getByRole('heading', {
+      name: 'Chinook customer coverage',
+      exact: true,
+    }),
+  ).toBeVisible();
   await view.getByRole('link', { name: 'All Checks', exact: true }).click();
   view = activePage(page)
     .locator('sneat-public-demo-checks')

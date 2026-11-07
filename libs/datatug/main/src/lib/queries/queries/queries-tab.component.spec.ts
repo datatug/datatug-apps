@@ -1,7 +1,7 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { of, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 
 import { QueriesTabComponent } from './queries-tab.component';
 import { IProjectContext } from '../../nav/nav-models';
@@ -13,14 +13,36 @@ import {
   GITHUB_READ_ONLY_QUERIES_MESSAGE,
   QueriesService,
 } from '../queries.service';
-import { QueryType } from '../../models/definition/query-def';
+import { IQueryFolder, QueryType } from '../../models/definition/query-def';
+import { ProjectMutationService } from '../../services/project/project-mutation.service';
+import { isReadOnlyDemoProject } from '../../services/project/project-mutation-policy';
+import { DEMO_PROJECT_REF } from '@datatug/project-address';
+import { ProjectLifecycleService } from '../../project/lifecycle/project-lifecycle.service';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { AgentContextService } from '@sneat/datatug-semantic';
 import { mockErrorLogger, provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
+
+interface FolderForm {
+  newFolderOpen(): boolean;
+  readonly newFolderName: { set(value: string): void };
+  newFolderValid(): boolean;
+  newFolderBusy(): boolean;
+  newFolderError(): string | undefined;
+  createFolder(): Promise<void>;
+  cancelNewFolder(): void;
+}
 
 describe('QueriesTabComponent', () => {
   let component: QueriesTabComponent;
   let fixture: ComponentFixture<QueriesTabComponent>;
+  let lifecycle: {manage: ReturnType<typeof vi.fn>};
+  let account: BehaviorSubject<{status: string; user: {uid: string}}>;
+  let security: ReturnType<typeof signal<string>>;
 
   beforeEach(async () => {
+    lifecycle = {manage: vi.fn(async () => undefined)};
+    account = new BehaviorSubject({status: 'authenticated', user: {uid: 'alice'}});
+    security = signal('session-1');
     await TestBed.configureTestingModule({
       imports: [QueriesTabComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -41,7 +63,11 @@ describe('QueriesTabComponent', () => {
             events: of(),
           },
         },
-        { provide: QueriesService, useValue: { getQueriesFolder: vi.fn() } },
+        { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(), deleteQueryFolder: vi.fn(() => of(undefined)), createQueryFolder: vi.fn() } },
+        { provide: ProjectLifecycleService, useValue: lifecycle },
+        { provide: ProjectMutationService, useValue: {isDemo: isReadOnlyDemoProject, allow: vi.fn(async () => false)} },
+        { provide: SneatAuthStateService, useValue: {authState: account} },
+        { provide: AgentContextService, useValue: {contextFor: () => ({securityContextId: security})} },
         {
           provide: DatatugNavContextService,
           useValue: {
@@ -72,6 +98,200 @@ describe('QueriesTabComponent', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  function startFolderLoad() {
+    const response = new Subject<IQueryFolder>();
+    vi.mocked(TestBed.inject(QueriesService).getQueriesFolder).mockReturnValue(response);
+    component.currentFolder = {path: '~/reports', id: 'reports'};
+    component.project.set({ref: {storeId: 'local', projectId: 'p'}} as IProjectContext);
+    fixture.detectChanges();
+    return response;
+  }
+  function root(folder: IQueryFolder): IQueryFolder { return {id: '~', items: [], folders: [folder]}; }
+  it.each([false, true])('binds shared Query Manage to the exact loaded row and full nested path (filtered=%s)', async filtered => {
+    const response = startFolderLoad();
+    const query = {id: 'q', title: 'Nested query', request: {queryType: QueryType.SQL}};
+    response.next(root({id: 'reports', items: filtered ? [] : [query], folders: [{id: 'nested', items: [query]}]}));
+    await fixture.whenStable();
+    const folders = filtered ? ['~', 'reports', 'nested'] : undefined;
+    expect(component.canManageQuery({...query}, folders)).toBe(false);
+    await component.manageQuery({...query}, folders); expect(lifecycle.manage).not.toHaveBeenCalled();
+    await component.manageQuery(query, folders);
+    expect(lifecycle.manage).toHaveBeenCalledWith({storeId: 'local', projectId: 'p'}, {kind: 'query', id: filtered ? 'reports/nested/q' : 'reports/q'}, 'Nested query', {scopeCurrent: expect.any(Function)});
+    expect(lifecycle.manage.mock.calls[0][3].scopeCurrent()).toBe(true);
+  });
+  it.each(['account', 'status', 'agent', 'read', 'folder', 'project', 'destroy'] as const)('discards Query Manage completion after %s changes', async change => {
+    const response = startFolderLoad(), query = {id: 'q', request: {queryType: QueryType.SQL}};
+    response.next(root({id: 'reports', items: [query], folders: []})); await fixture.whenStable();
+    let resolve!: (value: {refresh: boolean}) => void;
+    lifecycle.manage.mockImplementationOnce(() => new Promise(answer => {resolve = answer;}));
+    const pending = component.manageQuery(query), current = lifecycle.manage.mock.calls[0][3].scopeCurrent;
+    const retry = vi.spyOn(component, 'retryLoad');
+    if (change === 'account' || change === 'status') account.next({status: change === 'status' ? 'pending' : 'authenticated', user: {uid: change === 'account' ? 'bob' : 'alice'}});
+    if (change === 'agent') security.set('session-2');
+    if (change === 'read') component.retryLoad();
+    if (change === 'folder') component.currentFolder = {...component.currentFolder};
+    if (change === 'project') component.project.set({ref: {storeId: 'local', projectId: 'other'}} as IProjectContext);
+    if (change === 'destroy') fixture.destroy();
+    expect(current()).toBe(false); retry.mockClear(); resolve({refresh: true}); await pending;
+    expect(retry).not.toHaveBeenCalled();
+  });
+  it('never sends a personal Query identity to the shared lifecycle provider', async () => {
+    fixture.componentRef.setInput('rootFolder', 'personal');
+    const response = startFolderLoad(), query = {id: 'q', request: {queryType: QueryType.SQL}};
+    response.next(root({id: 'reports', items: [query]})); await fixture.whenStable();
+    expect(component.sharedQueryRows()).toBe(false); expect(component.canManageQuery(query)).toBe(false);
+    await component.manageQuery(query); expect(lifecycle.manage).not.toHaveBeenCalled();
+  });
+  it('routes explicit shared demo Edit through Fork while keeping ordinary row navigation and personal editing separate', () => {
+    const query = {id: 'q', request: {queryType: QueryType.SQL}};
+    component.project.set({ref: DEMO_PROJECT_REF} as IProjectContext);
+    const mutation = TestBed.inject(ProjectMutationService), navigation = TestBed.inject(DatatugNavService);
+    component.goQuery(query, 'edit'); expect(mutation.allow).toHaveBeenCalledWith(DEMO_PROJECT_REF, 'Edit query');
+    expect(navigation.goQuery).not.toHaveBeenCalled();
+    component.goQuery(query); expect(navigation.goQuery).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('rootFolder', 'personal'); component.goQuery(query, 'edit');
+    expect(navigation.goQuery).toHaveBeenCalledTimes(2); expect(mutation.allow).toHaveBeenCalledOnce();
+  });
+  it('keeps the loaded folder and open review valid across unrelated transport and title updates', async () => {
+    const status = signal('ready');
+    const service = TestBed.inject(QueriesService);
+    vi.mocked(service.getQueriesFolder).mockImplementation(() => {
+      status();
+      return of(root({id: 'reports', items: [], folders: []}));
+    });
+    component.currentFolder = {path: '~/reports', id: 'reports'};
+    component.project.set({ref: {storeId: 'local', projectId: 'p'}} as IProjectContext);
+    fixture.detectChanges();
+    let finish: (value: undefined) => void = () => {throw new Error('Review not opened');};
+    lifecycle.manage.mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}));
+    const pending = component.manageFolder();
+    const current = lifecycle.manage.mock.calls[0][3].scopeCurrent;
+    const before = vi.mocked(service.getQueriesFolder).mock.calls.length;
+    status.set('usage-response');
+    component.project.set({ref: {storeId: 'local', projectId: 'p'}, title: 'Updated title'} as unknown as IProjectContext);
+    fixture.detectChanges();
+    expect(service.getQueriesFolder).toHaveBeenCalledTimes(before);
+    expect(current()).toBe(true);
+    finish(undefined);
+    await pending;
+  });
+  it.each(['account', 'agent'])('refuses folder creation when %s changes while its inline form is open', async change => {
+    const response = startFolderLoad();
+    response.next(root({id: 'reports', items: [], folders: []}));
+    await fixture.whenStable();
+    const form = component as unknown as FolderForm;
+    component.newFolder();
+    expect(form.newFolderOpen()).toBe(true);
+    form.newFolderName.set('new-folder');
+    if (change === 'account') account.next({status: 'authenticated', user: {uid: 'bob'}});
+    else security.set('session-2');
+    await form.createFolder();
+    expect(TestBed.inject(QueriesService).createQueryFolder).not.toHaveBeenCalled();
+  });
+  it('does not navigate or update an old tree after project replacement during folder creation', async () => {
+    const response = startFolderLoad();
+    const parent: IQueryFolder = {id: 'reports', items: [], folders: []};
+    response.next(root(parent));
+    await fixture.whenStable();
+    const created = new Subject<IQueryFolder>();
+    const service = TestBed.inject(QueriesService);
+    vi.mocked(service.createQueryFolder).mockReturnValueOnce(created);
+    const form = component as unknown as FolderForm;
+    component.newFolder();
+    form.newFolderName.set('new-folder');
+    const pending = form.createFolder();
+    expect(service.createQueryFolder).toHaveBeenCalledExactlyOnceWith({storeId: 'local', projectId: 'p'}, '~/reports', 'new-folder');
+    component.project.set({ref: {storeId: 'local', projectId: 'replacement'}} as IProjectContext);
+    const navigate = vi.mocked(TestBed.inject(Router).navigate);
+    navigate.mockClear();
+    const oldProjectReads = () => vi.mocked(service.getQueriesFolder).mock.calls.filter(([selected]) => selected.projectId === 'p').length;
+    const readCount = oldProjectReads();
+    created.next({id: 'new-folder', folders: [], items: []});
+    created.complete();
+    await pending;
+    expect(navigate).not.toHaveBeenCalled();
+    expect(oldProjectReads()).toBe(readCount);
+    expect(parent.folders).toEqual([]);
+    expect(component.creatingFolder()).toBe(false);
+  });
+  it('reloads a created nested folder and keeps canonical breadcrumb navigation', async () => {
+    const response = startFolderLoad();
+    const parent: IQueryFolder = {id: 'reports', items: [], folders: []};
+    response.next(root(parent));
+    await fixture.whenStable();
+    const service = TestBed.inject(QueriesService);
+    vi.mocked(service.createQueryFolder).mockReturnValueOnce(of({id: 'monthly'}));
+    const refreshed = new Subject<IQueryFolder>();
+    vi.mocked(service.getQueriesFolder).mockReturnValueOnce(refreshed);
+    const form = component as unknown as FolderForm;
+    component.newFolder();
+    expect(form.newFolderOpen()).toBe(true);
+    form.newFolderName.set('monthly');
+    await form.createFolder();
+    expect(service.createQueryFolder).toHaveBeenCalledWith({storeId: 'local', projectId: 'p'}, '~/reports', 'monthly');
+    expect(parent.folders).toEqual([]);
+    expect(component.currentFolder.path).toBe('~/reports/monthly');
+    expect(form.newFolderOpen()).toBe(false);
+    expect(component.canManageFolder()).toBe(false);
+    expect(service.getQueriesFolder).toHaveBeenLastCalledWith({storeId: 'local', projectId: 'p'}, '~/reports/monthly', undefined);
+    refreshed.next(root({id: 'reports', items: [], folders: [{id: 'monthly', items: [], folders: []}]}));
+    expect(component.canManageFolder()).toBe(true);
+    component.cd('..');
+    expect(component.currentFolder.path).toBe('~/reports');
+    component.cd('~/reports/monthly');
+    expect(component.currentFolder.path).toBe('~/reports/monthly');
+    component.cd('~');
+    expect(component.currentFolder.path).toBe('~');
+    component.cd('reports/monthly');
+    expect(component.currentFolder.path).toBe('~/reports/monthly');
+    expect(component.parentFolders.map(folder => folder.path)).toEqual(['~', '~/reports']);
+    component.cd('missing');
+    expect(component.currentFolder.path).toBe('~/reports/monthly');
+  });
+  it('requires a successful current read before opening folder usage', async () => {
+    const response = startFolderLoad();
+    expect(component.canManageFolder()).toBe(false);
+    await component.manageFolder();
+    response.error(new Error('Folder unavailable'));
+    await fixture.whenStable();
+    expect(component.canManageFolder()).toBe(false);
+    await component.manageFolder();
+    expect(lifecycle.manage).not.toHaveBeenCalled();
+    expect(TestBed.inject(QueriesService).deleteQueryFolder).not.toHaveBeenCalled();
+  });
+  it.each(['queries', 'subfolders', 'empty'])('opens usage review for a loaded folder with %s without dispatching deletion', async (contents) => {
+    const response = startFolderLoad();
+    response.next(root({id: 'reports',
+      items: contents === 'queries' ? [{id: 'q', title: 'Query', request: {queryType: QueryType.SQL}}] : [],
+      folders: contents === 'subfolders' ? [{id: 'nested'}] : [],
+    }));
+    await fixture.whenStable();
+    expect(component.canManageFolder()).toBe(true);
+    await component.manageFolder();
+    expect(lifecycle.manage).toHaveBeenCalledWith({storeId: 'local', projectId: 'p'}, {kind: 'query-folder', id: '~/reports'}, 'reports', {scopeCurrent: expect.any(Function), unavailableReason: undefined});
+    expect(TestBed.inject(QueriesService).deleteQueryFolder).not.toHaveBeenCalled();
+  });
+  it.each(['project', 'read', 'account', 'agent'])('invalidates folder management synchronously when %s changes', async (change) => {
+    const response = startFolderLoad();
+    response.next(root({id: 'reports', items: [], folders: []}));
+    await fixture.whenStable();
+    let answer: (value: {refresh: boolean; action: string}) => void = () => {throw new Error('not opened');};
+    lifecycle.manage.mockImplementationOnce(() => new Promise(resolve => {answer = resolve;}));
+    const cd = vi.spyOn(component, 'cd');
+    const pending = component.manageFolder();
+    const current = lifecycle.manage.mock.calls[0][3].scopeCurrent;
+    if (change === 'project') component.project.set({ref: {storeId: 'local', projectId: 'other'}} as IProjectContext);
+    else if (change === 'read') component.retryLoad();
+    else if (change === 'account') account.next({status: 'authenticated', user: {uid: 'bob'}});
+    else security.set('session-2');
+    expect(current()).toBe(false);
+    answer({refresh: true, action: 'delete'}); await pending;
+    expect(cd).not.toHaveBeenCalled();
+    expect(component.managingFolder()).toBe(false);
+    expect(TestBed.inject(QueriesService).deleteQueryFolder).not.toHaveBeenCalled();
+  });
+
 });
 
 /**
@@ -144,7 +364,7 @@ describe('QueriesTabComponent — GitHub-store "Personal" tab empty state (S163)
       ],
     })
       .overrideComponent(QueriesTabComponent, {
-        add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+        add: {schemas: [CUSTOM_ELEMENTS_SCHEMA]},
       })
       .compileComponents();
 
@@ -192,7 +412,7 @@ describe('QueriesTabComponent — GitHub-store "Personal" tab empty state (S163)
     expect(el.querySelector('sneat-datatug-sql')).toBeNull();
   });
 
-  it('keeps New query while hiding unsupported hosted GitHub folder actions', () => {
+  it('leaves primary query creation to the page header and hides unsupported hosted GitHub folder creation', () => {
     fixture.componentRef.setInput('rootFolder', 'shared');
     fixture.detectChanges();
     fixture.componentInstance.project.set({
@@ -214,7 +434,7 @@ describe('QueriesTabComponent — GitHub-store "Personal" tab empty state (S163)
     fixture.detectChanges();
 
     const page = fixture.nativeElement as HTMLElement;
-    expect(page.querySelector('ion-button[title="New query"]')).not.toBeNull();
+    expect(page.querySelector('ion-button[title="New query"]')).toBeNull();
     expect(page.querySelector('ion-button[title="New folder"]')).toBeNull();
     expect(page.querySelector('ion-button[title="Delete folder"]')).toBeNull();
     expect(fixture.componentInstance.supportsFolderMutations()).toBe(false);
@@ -323,7 +543,7 @@ describe('QueriesTabComponent — agent-backed "Personal" tab (S174)', () => {
       ],
     })
       .overrideComponent(QueriesTabComponent, {
-        add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+        add: {schemas: [CUSTOM_ELEMENTS_SCHEMA]},
       })
       .compileComponents();
   }
@@ -510,6 +730,17 @@ describe('QueriesTabComponent — query type chips', () => {
       (c: Element) => c.textContent?.trim() === label,
     ) as HTMLElement;
 
+  it.each([false, true])('keeps Query Manage outside the row navigation in both folder views (filtered=%s)', async filtered => {
+    const tab = fixture.componentInstance, manage = vi.spyOn(tab, 'manageQuery').mockResolvedValue(undefined);
+    if (filtered) { fixture.nativeElement.querySelector('.folder-filter ion-input').dispatchEvent(new CustomEvent('ionInput', {detail: {value: 'Sql one'}, bubbles: true})); await fixture.whenStable(); }
+    const button = fixture.nativeElement.querySelector('ion-button[title="Manage query"]') as HTMLElement & {disabled: boolean};
+    expect(button).toBeTruthy(); expect(button.disabled).toBe(false);
+    expect(button.closest('.query-row-main')).toBeNull();
+    expect(button.style.minHeight).toBe('44px'); expect(button.style.minWidth).toBe('44px');
+    button.click();
+    expect(manage).toHaveBeenCalledWith(filtered ? folder.items.find(query => query.id === 'sql-one') : tab.typedItems[0], ...(filtered ? [['~']] : []));
+    expect(TestBed.inject(DatatugNavService).goQuery).not.toHaveBeenCalled();
+  });
   it('lists every query until a type chip is switched on, then only the chosen types', async () => {
     expect(rows()).toBe(2);
     chip('HTTP').click();
@@ -558,24 +789,18 @@ describe('QueriesTabComponent — query type chips', () => {
   });
 
   describe('inline New folder form (no browser prompt)', () => {
-    type FolderForm = {
-      newFolderOpen: () => boolean;
-      newFolderName: { set(v: string): void };
-      newFolderValid: () => boolean;
-      newFolderBusy: () => boolean;
-      newFolderError: () => string | undefined;
-      createFolder(): void;
-      cancelNewFolder(): void;
-    };
     const form = () => fixture.componentInstance as unknown as FolderForm;
     let createQueryFolder: ReturnType<typeof vi.fn>;
-    beforeEach(() => {
+    beforeEach(async () => {
       createQueryFolder = vi.fn(() => of({ id: 'sales', path: '~/sales', folders: [], items: [] }));
       (TestBed.inject(QueriesService) as unknown as Record<string, unknown>)['createQueryFolder'] = createQueryFolder;
       fixture.componentInstance.project.set({
         ref: { storeId: 'localhost:8989', projectId: 'p1' },
       } as IProjectContext);
-      fixture.componentInstance.currentFolder = { path: '~', id: '', folders: [], items: [] };
+      // Let the owning read establish the exact project/tree authority.
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(fixture.componentInstance.canCreateFolder()).toBe(true);
     });
 
     it('opens the form instead of calling prompt(), and cannot submit an empty name', () => {
@@ -591,32 +816,33 @@ describe('QueriesTabComponent — query type chips', () => {
       expect(form().newFolderValid()).toBe(false);
     });
 
-    it('creates the trimmed folder name under the current folder and closes the form', () => {
+    it('creates the trimmed folder name under the current folder and closes the form', async () => {
       fixture.componentInstance.newFolder();
       form().newFolderName.set(' sales ');
       expect(form().newFolderValid()).toBe(true);
-      form().createFolder();
+      await form().createFolder();
       expect(createQueryFolder).toHaveBeenCalledWith(expect.anything(), '~', 'sales');
       expect(form().newFolderOpen()).toBe(false);
     });
 
-    it('guards against a second create while one is in flight, then shows a failure inline and allows a retry', () => {
+    it('guards against a second create while one is in flight, then shows a failure inline and allows a retry', async () => {
       const response = new Subject<unknown>();
       createQueryFolder.mockReturnValue(response);
       fixture.componentInstance.newFolder();
       form().newFolderName.set('sales');
-      form().createFolder();
-      form().createFolder();
+      const pending = form().createFolder();
+      await form().createFolder();
       expect(createQueryFolder).toHaveBeenCalledOnce();
       expect(form().newFolderBusy()).toBe(true);
       form().cancelNewFolder();
       expect(form().newFolderOpen()).toBe(true);
       response.error(new Error('offline'));
+      await pending;
       expect(form().newFolderBusy()).toBe(false);
       expect(form().newFolderError()).toContain('could not be created');
       expect(form().newFolderOpen()).toBe(true);
       createQueryFolder.mockReturnValue(of({ id: 'sales', path: '~/sales', folders: [], items: [] }));
-      form().createFolder();
+      await form().createFolder();
       expect(createQueryFolder).toHaveBeenCalledTimes(2);
       expect(form().newFolderOpen()).toBe(false);
       expect(form().newFolderError()).toBeUndefined();

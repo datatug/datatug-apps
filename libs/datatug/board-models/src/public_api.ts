@@ -53,6 +53,8 @@ export {
   BOARD_WIDGET_NAME_SQL,
 } from './lib/widget-sql';
 export { WidgetParameterBinding } from './lib/widget-sql';
+export { resolveRowLink } from './lib/widget-sql';
+export type { ResolvedRowLink, SQLRowLink, SQLRowLinkParameter } from './lib/widget-sql';
 export {
   HTTPWidgetDef,
   HTTPRequest,

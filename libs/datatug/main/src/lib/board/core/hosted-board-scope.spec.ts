@@ -5,7 +5,7 @@ import {
   convertToParamMap,
   provideRouter,
 } from '@angular/router';
-import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, of } from 'rxjs';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { DatatugNavContextService } from '../../services/nav/datatug-nav-context.service';
@@ -298,12 +298,8 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
   const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'p1' };
 
   async function setUp() {
-    const { SharedProjectSummaryService } = await import(
-      '../../services/project/shared-project-summary.service'
-    );
-    const { DatatugStoreFirestoreService } = await import(
-      '../../services/repo/datatug-store.service.firestore'
-    );
+    const { SharedProjectSummaryService } =
+      await import('../../services/project/shared-project-summary.service');
     const auth = new BehaviorSubject<unknown>({
       status: 'authenticated',
       user: { uid: 'owner' },
@@ -317,7 +313,7 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
     };
     // The first read answers at once; later reads (a token refresh, another user) stay open until the test answers.
     const reads: Subject<unknown>[] = [];
-    const firestore = vi.fn(() => {
+    const backend = vi.fn(() => {
       const read =
         reads.length === 0
           ? new BehaviorSubject<unknown>(summary)
@@ -331,7 +327,7 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
     };
     const queryApi = {
       capabilities: vi.fn(() => of({ queryRead: true, querySave: true })),
-      summary: vi.fn(() => throwError(() => ({ status: 500 }))),
+      summary: backend,
     };
     await TestBed.configureTestingModule({
       imports: [ScopeHost],
@@ -344,7 +340,9 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
             queryParamMap: new BehaviorSubject(
               convertToParamMap({ environment: 'dev' }),
             ),
-            snapshot: { queryParamMap: convertToParamMap({ environment: 'dev' }) },
+            snapshot: {
+              queryParamMap: convertToParamMap({ environment: 'dev' }),
+            },
           },
         },
         {
@@ -357,10 +355,6 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
         { provide: SneatAuthStateService, useValue: { authState: auth } },
         { provide: AgentContextService, useValue: {} },
         { provide: DetectiveClientService, useValue: { state: vi.fn() } },
-        {
-          provide: DatatugStoreFirestoreService,
-          useValue: { getSharedProjectSummary: firestore },
-        },
         { provide: ProjectEnvironmentStateService, useValue: environmentState },
         { provide: ProjectQueryApiService, useValue: queryApi },
       ],
@@ -421,17 +415,20 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
 describe('hostedBoardAccessError', () => {
   it('keeps the Detective words for a Detective project and names DataTug Cloud for a Cloud project', () => {
     const refused = new HttpErrorResponse({ status: 503 });
-    expect(hostedBoardAccessError(new HttpErrorResponse({ status: 403 }), false)).toBe(
-      'This account cannot access the Detective project in its Space.',
-    );
+    expect(
+      hostedBoardAccessError(new HttpErrorResponse({ status: 403 }), false),
+    ).toBe('This account cannot access the Detective project in its Space.');
     expect(hostedBoardAccessError(refused, true)).toBe(
       "DataTug Cloud refused access to this project's boards (HTTP 503).",
     );
-    expect(hostedBoardAccessError(new HttpErrorResponse({ status: 0 }), true)).toBe(
-      'Could not reach DataTug Cloud. Check your connection and retry.',
-    );
     expect(
-      hostedBoardAccessError(new Error('Environment order could not be verified.'), true),
+      hostedBoardAccessError(new HttpErrorResponse({ status: 0 }), true),
+    ).toBe('Could not reach DataTug Cloud. Check your connection and retry.');
+    expect(
+      hostedBoardAccessError(
+        new Error('Environment order could not be verified.'),
+        true,
+      ),
     ).toBe("Could not open this project's boards on DataTug Cloud. Retry.");
   });
 });

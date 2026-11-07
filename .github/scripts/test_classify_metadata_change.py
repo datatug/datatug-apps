@@ -85,6 +85,55 @@ class ClassificationTest(unittest.TestCase):
         self.commit()
         self.assertEqual(self.changed("docs/a.md"), "path is outside documentation")
 
+    def landing(self, *paths):
+        for path in paths:
+            self.write(path, "changed\n")
+        return classifier.classify(self.base, self.commit(), allow_landing=True)
+
+    def test_incidentius_landing_only_is_landing_only(self):
+        self.assertEqual(self.landing("landings/incidentius/src/pages/index.astro"), classifier.LANDING_ONLY)
+
+    def test_incidentius_landing_with_documentation_is_landing_only(self):
+        self.assertEqual(self.landing("landings/incidentius/src/a.ts", "docs/a.md"), classifier.LANDING_ONLY)
+
+    def test_documentation_only_stays_documentation_with_landing_allowed(self):
+        self.assertIsNone(self.landing("docs/a.md"))
+
+    def test_incidentius_landing_with_app_source_is_full(self):
+        self.assertEqual(
+            self.landing("landings/incidentius/src/a.ts", "apps/datatug-app/src/main.ts"),
+            "path is outside documentation and the Incidentius landing",
+        )
+
+    def test_incidentius_landing_with_shared_input_is_full(self):
+        for shared in ("pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", "nx.json", "eslint.config.mjs"):
+            with self.subTest(shared=shared):
+                self.assertEqual(
+                    self.landing("landings/incidentius/src/a.ts", shared),
+                    "path is outside documentation and the Incidentius landing",
+                )
+
+    def test_lookalike_landing_directory_is_full(self):
+        self.assertEqual(
+            self.landing("landings/incidentius-old/a.ts"), "path is outside documentation and the Incidentius landing"
+        )
+
+    def test_landing_is_full_without_allow_landing(self):
+        self.assertEqual(self.changed("landings/incidentius/src/a.ts"), "path is outside documentation")
+
+    def test_landing_mode_change_is_full(self):
+        self.write("landings/incidentius/scripts/x.sh", "x")
+        self.base = self.commit()
+        os.chmod(self.root / "landings/incidentius/scripts/x.sh", 0o755)
+        self.assertEqual(classifier.classify(self.base, self.commit(), allow_landing=True), "non-regular file or mode change")
+
+    def test_cli_prints_landing_only(self):
+        self.write("landings/incidentius/src/a.ts", "changed\n")
+        head = self.commit()
+        script = Path(__file__).with_name("classify-metadata-change.py")
+        out = subprocess.check_output(["python3", str(script), self.base, head]).decode().strip()
+        self.assertEqual(out, "incidentius-only")
+
     def test_empty_and_missing_ranges_are_full(self):
         self.assertEqual(classifier.classify(self.base, self.base), "invalid or empty revision range")
         self.assertEqual(classifier.classify("0" * 40, self.base), "Git revision inspection failed")

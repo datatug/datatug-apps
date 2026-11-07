@@ -28,7 +28,7 @@
             } @else if (sourceHref(instance.source); as source) {
               <ion-button size="small" fill="clear" class="instance-action" [href]="source" target="_blank" rel="noopener noreferrer"
                 [attr.aria-label]="'Open source for ' + instance.title + ' (opens in a new tab)'">
-                {{ instance.title }}<ion-icon name="open-outline" slot="end" aria-hidden="true" />
+                {{ instance.title }}<ion-icon [icon]="openIcon" slot="end" aria-hidden="true" />
               </ion-button>
             } @else {
               <strong>{{ instance.title }}</strong>
@@ -58,7 +58,7 @@
             @if (instance.target?.kind === 'server') {
               <ion-buttons class="instance-actions">
                 <ion-button
-                  aria-label="Remove database server"
+                  aria-label="Manage database server"
                   [disabled]="instance.deleting"
                   (click)="
                     $event.stopPropagation();
@@ -68,7 +68,7 @@
                     })
                   "
                 >
-                  <ion-icon name="trash-outline" />
+                  <ion-icon slot="icon-only" [icon]="manageIcon" />
                 </ion-button>
               </ion-buttons>
             }

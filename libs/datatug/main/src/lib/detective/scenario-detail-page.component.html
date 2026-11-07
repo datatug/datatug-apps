@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button [defaultHref]="casesHref()" />
@@ -12,12 +12,18 @@
   <sneat-datatug-page-content class="detective-page">
     @if (scope.unsupported()) {
       <ion-card>
+        <ion-item-divider color="light"
+          ><ion-label>Scenario unavailable</ion-label></ion-item-divider
+        >
         <ion-card-content role="status">
           Detective is unavailable for this project reference.
         </ion-card-content>
       </ion-card>
     } @else if (!scope.context()) {
       <ion-card>
+        <ion-item-divider color="light"
+          ><ion-label>Connecting</ion-label></ion-item-divider
+        >
         <ion-card-content role="status"
           >Connecting to the project store…</ion-card-content
         >
@@ -29,7 +35,10 @@
         </div>
       }
       @if (error()) {
-        <p class="feedback error" role="alert">{{ error() }}</p>
+        <div class="feedback error" role="alert">
+          {{ error() }}
+          <ion-button fill="clear" (click)="retry()">Retry</ion-button>
+        </div>
       }
       @if (scenario(); as item) {
         <ion-card>
@@ -38,8 +47,36 @@
               <h1>{{ item.title }}</h1>
               <p>{{ item.id }} · v{{ item.version }}</p>
             </ion-label>
+            <ion-button
+              slot="end"
+              fill="clear"
+              [disabled]="!canEdit()"
+              [routerLink]="editUrl()"
+              >Edit Scenario</ion-button
+            >
+            <ion-button
+              slot="end"
+              fill="clear"
+              color="medium"
+              class="check-detail-manage-action"
+              aria-label="Manage Scenario"
+              title="Manage Scenario"
+              [disabled]="!canManage() || managing()"
+              (click)="manageScenario()"
+            >
+              <ion-icon
+                slot="icon-only"
+                [icon]="manageIcon"
+                aria-hidden="true"
+              />
+            </ion-button>
           </ion-item-divider>
           <ion-card-content>
+            @if (item.archived) {
+              <p role="status">
+                Archived. Existing links and references remain available.
+              </p>
+            }
             @if (item.description) {
               <p>{{ item.description }}</p>
             }
@@ -93,6 +130,9 @@
         </ion-card>
       } @else if (state() && !loading()) {
         <ion-card>
+          <ion-item-divider color="light"
+            ><ion-label>Scenario not found</ion-label></ion-item-divider
+          >
           <ion-card-content role="alert">
             Scenario {{ scenarioId() }} was not found.
             <a [routerLink]="casesUrl()">Back to Detective</a>

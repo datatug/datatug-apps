@@ -1,9 +1,12 @@
+import { IDBFactory } from 'fake-indexeddb';
+import { EditorRepository } from './offline/editor-state';
 import { gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
+import { QueryGraphPanelComponent } from '@datatug/query-graph-ui';
 import { By } from '@angular/platform-browser';
 import { DOCUMENT } from '@angular/common';
 import { Window as FeedbackBrowserWindow } from 'happy-dom';
@@ -54,7 +57,9 @@ function fileEvent(source: string): Event {
 async function mounted(
   login: () => Promise<PublicationSession | null> = async () => null,
   feedbackDocument?: Document,
+  beforeStable?: (component: App, dispose: () => void) => Promise<void>,
 ) {
+  vi.stubGlobal('indexedDB', new IDBFactory());
   let stored: QueryDockDraftWorkspace | null = null;
   const repository = {
     load: async () => stored,
@@ -118,7 +123,17 @@ async function mounted(
     .compileComponents();
   const fixture = TestBed.createComponent(App);
   fixture.detectChanges();
+  await beforeStable?.(fixture.componentInstance, () => fixture.destroy());
+  if (fixture.componentRef.hostView.destroyed)
+    return {
+      fixture,
+      component: fixture.componentInstance,
+      controller,
+      repository,
+      run,
+    };
   await controller.initialize();
+  await fixture.componentInstance.initialization;
   await controller.drafts.flush();
   await fixture.whenStable();
   fixture.detectChanges();
@@ -195,6 +210,326 @@ function feedbackSdkHarness() {
     },
   };
 }
+
+describe('public revision comparison without draft replacement', () => {
+  it('keeps one desktop Cancel with visible Results progress and fences its cancelled completion', async () => {
+    const { controller, fixture, run } = await mounted();
+    const view = fixture.debugElement.query(
+      By.directive(LocalWorkspaceComponent),
+    ).componentInstance as LocalWorkspaceComponent;
+    const held = deferred<QueryDockRunResult>();
+    run.mockImplementationOnce(() => held.promise);
+    view.mobile.set(false);
+    const sql = controller.query().sql;
+    const execution = view.quickRun();
+    await fixture.whenStable();
+    expect(controller.phase()).toBe('initializing');
+    expect(
+      fixture.nativeElement.querySelector('.engine-progress'),
+    ).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('[data-action="cancel-results"]'),
+    ).toBeNull();
+    const cancels = Array.from(
+      fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
+    ).filter((button) => button.textContent?.trim() === 'Cancel');
+    expect(cancels).toHaveLength(1);
+    const generation = controller.executionGeneration;
+    cancels[0].click();
+    await fixture.whenStable();
+    expect(controller.running()).toBeNull();
+    expect(controller.executionGeneration).toBeGreaterThan(generation);
+    expect(controller.query().sql).toBe(sql);
+    held.resolve({
+      engine: 'postgres',
+      engineVersion: '18.6',
+      columns: [],
+      rows: [],
+      durationMs: 1,
+      changes: 0,
+      truncated: false,
+    });
+    await execution;
+    expect(controller.result()).toBeNull();
+    expect(fixture.nativeElement.querySelector('.engine-progress')).toBeNull();
+  });
+  it('keeps Cancel reachable in mobile Results during initialization and fences cancelled completion before the next run', async () => {
+    const { component, controller, fixture, run } = await mounted();
+    const view = fixture.debugElement.query(
+      By.directive(LocalWorkspaceComponent),
+    ).componentInstance as LocalWorkspaceComponent;
+    const held = deferred<QueryDockRunResult>();
+    run.mockImplementationOnce(() => held.promise);
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 88 AS preserved_on_cancel;',
+    }));
+    await fixture.whenStable();
+    view.mobile.set(true);
+    const execution = view.quickRun();
+    await fixture.whenStable();
+    expect(controller.phase()).toBe('initializing');
+    expect(view.workspacePane()).toBe('results');
+    expect(
+      (fixture.nativeElement.querySelector('.workbench') as HTMLElement).style
+        .display,
+    ).toBe('none');
+    const cancel = fixture.nativeElement.querySelector(
+      '[data-action="cancel-results"]',
+    ) as HTMLElement;
+    expect(cancel).not.toBeNull();
+    const generation = controller.executionGeneration;
+    cancel.click();
+    await fixture.whenStable();
+    expect(controller.running()).toBeNull();
+    expect(controller.executionGeneration).toBeGreaterThan(generation);
+    expect(controller.query().sql).toBe('SELECT 88 AS preserved_on_cancel;');
+    expect(view.workspacePane()).toBe('results');
+    held.resolve({
+      engine: 'postgres',
+      engineVersion: '18.6',
+      columns: [],
+      rows: [],
+      durationMs: 1,
+      changes: 0,
+      truncated: false,
+    });
+    await execution;
+    expect(controller.result()).toBeNull();
+    await view.quickRun();
+    await fixture.whenStable();
+    expect(controller.result()?.rows).toEqual([['Actual worker reply']]);
+    expect(controller.query().sql).toBe('SELECT 88 AS preserved_on_cancel;');
+    expect(component.workspace.failedPhase()).toBeNull();
+  });
+  it('opens guided examples locally without running and keeps the preceding draft on return', async () => {
+    const { component, controller, fixture, run } = await mounted();
+    const original = controller.drafts.workspace().activeFiddleId;
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 77 AS keep_my_draft;',
+    }));
+    await fixture.whenStable();
+    component.openExample('quiet-ports');
+    await fixture.whenStable();
+    expect(component.lesson()?.why).toContain('COUNT(v.port_id)');
+    expect(component.lesson()?.expected).toContain('Dover: 0');
+    expect(fixture.nativeElement.textContent).toContain('Example walkthrough');
+    expect(run).not.toHaveBeenCalled();
+    component.selectFiddle(original);
+    await fixture.whenStable();
+    expect(controller.query().sql).toBe('SELECT 77 AS keep_my_draft;');
+    expect(component.lesson()).toBeUndefined();
+  });
+  it('compares two selected saved revisions, shows clone ancestry and preserves a different edited local draft', async () => {
+    const { component, controller, fixture } = await mounted();
+    const id = 'publication_abcdefghijklmnop';
+    const digest = await snapshotDigest(SAMPLE_SNAPSHOT);
+    const source = {
+      id,
+      revision: 2,
+      digest,
+      canonicalUrl: `https://querydock.run/sql/${id}/2`,
+    };
+    const localId = controller.drafts.workspace().activeFiddleId;
+    component.publication.metadata.set({
+      [localId]: {
+        source,
+        forkedFrom: { id, revision: 2 },
+        receipts: {},
+        attempts: [],
+        deletions: [],
+      },
+    });
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 22 AS local_only;',
+    }));
+    await fixture.whenStable();
+    const before = exportSnapshot(controller.snapshot());
+    const target = {
+      ...SAMPLE_SNAPSHOT,
+      queries: [
+        {
+          id: 'published_new',
+          name: 'Published addition',
+          sql: 'SELECT 55 AS published_only;',
+          parameters: {},
+        },
+      ],
+      activeQueryId: 'published_new',
+    };
+    const targetDigest = await snapshotDigest(target);
+    const fetcher = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.method).toBe('GET');
+        const isBase = String(input).endsWith('/revisions/1');
+        return Response.json({
+          id,
+          revision: isBase ? 1 : 3,
+          digest: isBase ? digest : targetDigest,
+          snapshot: isBase ? SAMPLE_SNAPSHOT : target,
+        });
+      },
+    );
+    vi.stubGlobal('fetch', fetcher);
+    await component.revisionHistory();
+    expect(component.revisionNumbers()).toEqual([1, 2, 3]);
+    component.selectComparisonRevision('1', 'before');
+    component.selectComparisonRevision('3', 'after');
+    await component.revisionHistory(true);
+    await fixture.whenStable();
+    expect(
+      component
+        .comparison()
+        ?.changes.some(
+          (change) =>
+            change.after.includes('published_only') && change.kind === 'added',
+        ),
+    ).toBe(true);
+    expect(
+      component
+        .comparison()
+        ?.changes.some((change) => change.kind === 'removed'),
+    ).toBe(true);
+    expect(JSON.stringify(component.comparison())).not.toContain('local_only');
+    expect(component.comparison()).toMatchObject({
+      beforeRevision: 1,
+      afterRevision: 3,
+      publicationId: id,
+    });
+    expect(exportSnapshot(controller.snapshot())).toBe(before);
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
+      `/api/querydock/fiddles/${id}`,
+      `/api/querydock/fiddles/${id}/revisions/1`,
+      `/api/querydock/fiddles/${id}/revisions/3`,
+    ]);
+    for (const [, init] of fetcher.mock.calls) {
+      expect(init).toMatchObject({ method: 'GET', credentials: 'omit' });
+      expect(init?.body).toBeUndefined();
+    }
+    const anchor = fixture.nativeElement.querySelector(
+      '[data-testid="clone-source"] a',
+    ) as HTMLAnchorElement;
+    expect(anchor.getAttribute('href')).toBe(`/sql/${id}/2`);
+    expect(fixture.nativeElement.textContent).toContain('Revision 1');
+    expect(fixture.nativeElement.textContent).toContain('Revision 3');
+    component.selectComparisonRevision('1', 'after');
+    await component.revisionHistory(true);
+    await fixture.whenStable();
+    expect(component.comparison()?.changedFields).toBe(0);
+    expect(fixture.nativeElement.textContent).toContain(
+      'The saved snapshots are unchanged.',
+    );
+    expect(exportSnapshot(controller.snapshot())).toBe(before);
+  });
+  it('fences a delayed read after an edit and makes missing revisions retryable without data loss', async () => {
+    const { component, controller, fixture } = await mounted();
+    const id = 'publication_abcdefghijklmnop',
+      digest = await snapshotDigest(SAMPLE_SNAPSHOT);
+    const localId = controller.drafts.workspace().activeFiddleId;
+    component.publication.metadata.set({
+      [localId]: {
+        source: {
+          id,
+          revision: 1,
+          digest,
+          canonicalUrl: `https://querydock.run/sql/${id}/1`,
+        },
+        receipts: {},
+        attempts: [],
+        deletions: [],
+      },
+    });
+    await fixture.whenStable();
+    const pending = deferred<Response>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => pending.promise),
+    );
+    const read = component.revisionHistory();
+    controller.updateQuery((query) => ({
+      ...query,
+      sql: 'SELECT 44 AS changed_during_read;',
+    }));
+    await fixture.whenStable();
+    pending.resolve(
+      Response.json({ id, revision: 1, digest, snapshot: SAMPLE_SNAPSHOT }),
+    );
+    await read;
+    expect(component.historyOpen()).toBe(false);
+    expect(component.comparison()).toBeNull();
+    expect(controller.query().sql).toContain('changed_during_read');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 404 })),
+    );
+    await component.revisionHistory();
+    expect(component.historyBusy()).toBe(false);
+    expect(component.historyError()).toContain('Revision unavailable');
+    expect(controller.query().sql).toContain('changed_during_read');
+  });
+  it('discards a late target payload after selector or publication context changes', async () => {
+    const { component, controller, fixture } = await mounted();
+    const id = 'publication_abcdefghijklmnop',
+      digest = await snapshotDigest(SAMPLE_SNAPSHOT);
+    const localId = controller.drafts.workspace().activeFiddleId;
+    const metadata = {
+      source: {
+        id,
+        revision: 1,
+        digest,
+        canonicalUrl: `https://querydock.run/sql/${id}/1`,
+      },
+      receipts: {},
+      attempts: [],
+      deletions: [],
+    };
+    component.publication.metadata.set({ [localId]: metadata });
+    await fixture.whenStable();
+    const envelope = (revision: number) =>
+      Response.json({ id, revision, digest, snapshot: SAMPLE_SNAPSHOT });
+    for (const action of ['selection', 'publication']) {
+      const target = deferred<Response>(),
+        requested = deferred<void>();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (path: RequestInfo | URL) => {
+          if (String(path).endsWith('/revisions/3')) {
+            requested.resolve();
+            return target.promise;
+          }
+          return envelope(String(path).endsWith('/revisions/1') ? 1 : 3);
+        }),
+      );
+      await component.revisionHistory();
+      component.selectComparisonRevision('1', 'before');
+      component.selectComparisonRevision('3', 'after');
+      const comparison = component.revisionHistory(true);
+      await requested.promise;
+      if (action === 'selection')
+        component.selectComparisonRevision('2', 'after');
+      else
+        component.publication.metadata.set({
+          [localId]: {
+            ...metadata,
+            source: {
+              ...metadata.source,
+              revision: 2,
+              canonicalUrl: `https://querydock.run/sql/${id}/2`,
+            },
+          },
+        });
+      target.resolve(envelope(3));
+      await comparison;
+      expect(component.comparison()).toBeNull();
+      expect(component.historyBusy()).toBe(false);
+      if (action === 'publication') expect(component.historyOpen()).toBe(false);
+    }
+  });
+});
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
   it('uses root English home with a retained internal alias and locale-safe navigation', async () => {
     history.replaceState(null, '', '/en/');
@@ -204,17 +539,29 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     component.navigateLocal(false, 'ru');
     expect(location.pathname).toBe('/ru/');
     expect(component.locale()).toBe('ru');
-    expect(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href')).toBe('https://querydock.run/');
+    expect(
+      document
+        .querySelector('link[hreflang="x-default"]')
+        ?.getAttribute('href'),
+    ).toBe('https://querydock.run/');
     component.navigateLocal(false, 'en');
     expect(location.pathname).toBe('/');
     expect(component.locale()).toBe('en');
     expect(component.homepage()).toBe(true);
     expect(document.title).toBe('Free SQL playground — QueryDock');
-    expect(document.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe('https://querydock.run/');
-    expect(document.querySelector('link[hreflang="ru"]')?.getAttribute('href')).toBe('https://querydock.run/ru/');
+    expect(
+      document.querySelector('link[rel="canonical"]')?.getAttribute('href'),
+    ).toBe('https://querydock.run/');
+    expect(
+      document.querySelector('link[hreflang="ru"]')?.getAttribute('href'),
+    ).toBe('https://querydock.run/ru/');
     component.navigateLocal(true);
     expect(location.pathname).toBe('/en/examples/');
-    expect(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href')).toBe('https://querydock.run/en/examples/');
+    expect(
+      document
+        .querySelector('link[hreflang="x-default"]')
+        ?.getAttribute('href'),
+    ).toBe('https://querydock.run/en/examples/');
     fixture.destroy();
   });
   it('deletes a captured inactive row without selecting it or losing invalid active buffers', async () => {
@@ -237,7 +584,9 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     expect(component.parameterBuffers()).toEqual({ minimum: 'not a number' });
     expect(component.mappingBuffer()).toBe('{broken');
     expect(location.hash).toBe('#keep=context&q=vessels');
-    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Online copies are unchanged'));
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining('Online copies are unchanged'),
+    );
     fixture.destroy();
   });
   it('locks duplicate deletion and atomically replaces the last confirmed draft', async () => {
@@ -245,7 +594,12 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     const { component, controller, fixture } = await mounted();
     const original = controller.drafts.activeDraft().id;
     let answer!: (value: boolean) => void;
-    const confirm = vi.spyOn(component, 'confirm').mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const confirm = vi.spyOn(component, 'confirm').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
     const pending = component.deleteFiddle(original);
     await component.deleteFiddle(original);
     expect(confirm).toHaveBeenCalledTimes(1);
@@ -263,7 +617,9 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     history.replaceState(null, '', '/');
     const { component, controller, fixture } = await mounted();
     const before = controller.drafts.workspace();
-    vi.spyOn(component, 'confirm').mockRejectedValue(new Error('Confirmation unavailable'));
+    vi.spyOn(component, 'confirm').mockRejectedValue(
+      new Error('Confirmation unavailable'),
+    );
     await component.deleteFiddle();
     expect(controller.drafts.workspace()).toBe(before);
     expect(component.deletingFiddle()).toBeNull();
@@ -361,21 +717,89 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
       sdk.close();
     }
   });
-  it.each([
-    'complete',
-    'cancel',
-    'replace',
-    'edit',
-    'wheel',
-    'destroy',
-  ] as const)(
-    'reconciles completed Results growth only for the owned footer action (%s)',
+  for (const initiallyVisible of [false, true]) {
+    it.each([
+      'complete',
+      'cancel',
+      'replace',
+      'edit',
+      'query',
+      'editors',
+      'wheel',
+      'destroy',
+    ] as const)(
+      `reconciles completed Results growth only for the owned footer action (initiallyVisible=${initiallyVisible}, %s)`,
+      async (action) => {
+        const { fixture, controller, run } = await mounted();
+        const pending = deferred<QueryDockRunResult>();
+        const reply = await run();
+        run.mockClear();
+        run.mockReturnValueOnce(pending.promise);
+        const content = fixture.nativeElement.querySelector(
+          'ion-content',
+        ) as HTMLElement;
+        const results = fixture.nativeElement.querySelector(
+          '.results-card',
+        ) as HTMLElement;
+        vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(0, 56, 600, 544),
+        );
+        let bounds = new DOMRect(0, initiallyVisible ? 350 : 900, 600, 180);
+        vi.spyOn(results, 'getBoundingClientRect').mockImplementation(
+          () => bounds,
+        );
+        const reveal = vi.fn(() => {
+          bounds = new DOMRect(0, 350, 600, 180);
+        });
+        Object.defineProperty(results, 'scrollIntoView', { value: reveal });
+        const view = fixture.debugElement.query(
+          By.directive(LocalWorkspaceComponent),
+        ).componentInstance as LocalWorkspaceComponent;
+        const actionDone = view.quickRun();
+        await fixture.whenStable();
+        const initialReveals = initiallyVisible ? 0 : 1;
+        expect(reveal).toHaveBeenCalledTimes(initialReveals);
+        bounds = new DOMRect(0, 350, 600, 500);
+        if (action === 'cancel') controller.cancel();
+        else if (action === 'replace') {
+          controller.cancel();
+          await controller.run();
+        } else if (action === 'edit')
+          controller.update((value) => ({
+            ...value,
+            title: 'Another snapshot',
+          }));
+        else if (action === 'query')
+          controller.mutate((drafts) => drafts.selectQuery('count'));
+        else if (action === 'editors') view.selectWorkspacePane('editors');
+        else if (action === 'wheel')
+          content.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+        else if (action === 'destroy') fixture.destroy();
+        pending.resolve(reply);
+        await actionDone;
+        if (action === 'destroy') {
+          await Promise.resolve();
+          await Promise.resolve();
+        } else await fixture.whenStable();
+        expect(reveal).toHaveBeenCalledTimes(
+          initialReveals + (action === 'complete' ? 1 : 0),
+        );
+        expect(run).toHaveBeenCalledTimes(action === 'replace' ? 2 : 1);
+        if (action !== 'destroy') fixture.destroy();
+      },
+    );
+  }
+  it.each(['reveal', 'editors', 'wheel', 'edit', 'query', 'destroy'] as const)(
+    'manual mobile Results reveal preserves the retained result and respects later intent (%s)',
     async (action) => {
-      const { fixture, controller, run } = await mounted();
-      const pending = deferred<QueryDockRunResult>();
-      const reply = await run();
-      run.mockClear();
-      run.mockReturnValueOnce(pending.promise);
+      const { fixture, controller } = await mounted();
+      await controller.run();
+      await fixture.whenStable();
+      const result = controller.result();
+      const view = fixture.debugElement.query(
+        By.directive(LocalWorkspaceComponent),
+      ).componentInstance as LocalWorkspaceComponent;
+      view.mobile.set(true);
       const content = fixture.nativeElement.querySelector(
         'ion-content',
       ) as HTMLElement;
@@ -383,40 +807,26 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
         '.results-card',
       ) as HTMLElement;
       vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(
-        new DOMRect(0, 56, 600, 544),
+        new DOMRect(0, 56, 390, 470),
       );
-      let bounds = new DOMRect(0, 900, 600, 180);
-      vi.spyOn(results, 'getBoundingClientRect').mockImplementation(
-        () => bounds,
+      vi.spyOn(results, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 340, 390, 600),
       );
-      const reveal = vi.fn(() => {
-        bounds = new DOMRect(0, 350, 600, 180);
-      });
+      const reveal = vi.fn();
       Object.defineProperty(results, 'scrollIntoView', { value: reveal });
-      const view = fixture.debugElement.query(
-        By.directive(LocalWorkspaceComponent),
-      ).componentInstance as LocalWorkspaceComponent;
-      const actionDone = view.quickRun();
-      await fixture.whenStable();
-      expect(reveal).toHaveBeenCalledOnce();
-      bounds = new DOMRect(0, 350, 600, 500);
-      if (action === 'cancel') controller.cancel();
-      else if (action === 'replace') {
-        controller.cancel();
-        await controller.run();
-      } else if (action === 'edit')
-        controller.update((value) => ({ ...value, title: 'Another snapshot' }));
+      view.selectWorkspacePane('results');
+      if (action === 'editors') view.selectWorkspacePane('editors');
       else if (action === 'wheel')
         content.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      else if (action === 'edit')
+        controller.update((snapshot) => ({ ...snapshot, title: 'Later edit' }));
+      else if (action === 'query')
+        controller.mutate((drafts) => drafts.selectQuery('count'));
       else if (action === 'destroy') fixture.destroy();
-      pending.resolve(reply);
-      await actionDone;
-      if (action === 'destroy') {
-        await Promise.resolve();
-        await Promise.resolve();
-      } else await fixture.whenStable();
-      expect(reveal).toHaveBeenCalledTimes(action === 'complete' ? 2 : 1);
-      expect(run).toHaveBeenCalledTimes(action === 'replace' ? 2 : 1);
+      if (action === 'destroy') await Promise.resolve();
+      else await fixture.whenStable();
+      expect(reveal).toHaveBeenCalledTimes(action === 'reveal' ? 1 : 0);
+      if (action === 'reveal') expect(controller.result()).toBe(result);
       if (action !== 'destroy') fixture.destroy();
     },
   );
@@ -985,6 +1395,20 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
 
   it('keeps an unchanged curated pin, then moves a durable edited copy to the local reload route', async () => {
     const { fixture, component, controller, repository, run } = await curated();
+    // Assert projected DOM, not just the lesson metadata signal.
+    const guidance = fixture.nativeElement.querySelector(
+      '.lesson-guidance',
+    ) as HTMLElement;
+    expect(guidance).not.toBeNull();
+    expect(guidance.textContent).toContain('Inspect every match');
+    expect(guidance.textContent).toContain('412 rows');
+    component.setLocale('ru');
+    await fixture.whenStable();
+    expect(guidance.textContent).toContain('Какие покупатели имеют счета');
+    expect(guidance.textContent).toContain('INNER JOIN');
+    expect(guidance.textContent).toContain('Добавьте WHERE c.CustomerId = 1');
+    component.setLocale('en');
+    await fixture.whenStable();
     component.setQuery('SELECT :customerId AS kept');
     component.setParameterType('customerId', 'number');
     component.setParameterValue('customerId', '1');
@@ -1159,7 +1583,8 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     const { fixture, component, controller } = await mounted();
     expect(controller.snapshot().engine).toBe('postgres');
     expect(
-      fixture.nativeElement.querySelector('.run-card').textContent,
+      fixture.nativeElement.querySelector('.query-card .query-card-footer')
+        .textContent,
     ).toContain('Run');
     expect(fixture.debugElement.children.length).toBeGreaterThan(0);
     expect(
@@ -1575,5 +2000,245 @@ it('imports a readable embed fragment as a new local draft without running it', 
   );
   expect(controller.drafts.workspace().drafts.length).toBe(after.length);
   history.replaceState(null, '', '/sql/');
+  fixture.destroy();
+});
+
+it('observes a fresh successful SQLite Explain after startup failure while retaining an older query result', async () => {
+  const { component, controller, fixture, run } = await mounted();
+  controller.changeEngine('sqlite');
+  const result: QueryDockRunResult = {
+    engine: 'sqlite',
+    engineVersion: '3.54.1',
+    columns: [{ name: 'n', type: 'number' }],
+    rows: [[7]],
+    durationMs: 1,
+    changes: 0,
+    truncated: false,
+  };
+  const success = vi
+    .spyOn(component.offline, 'executionSucceeded')
+    .mockResolvedValue(undefined);
+  run.mockResolvedValueOnce(result);
+  await controller.run();
+  await fixture.whenStable();
+  expect(controller.result()).toBe(result);
+  expect(success).toHaveBeenCalledWith('sqlite');
+  success.mockClear();
+  run.mockRejectedValueOnce(new Error('Engine initialization failed'));
+  await controller.run('explain');
+  await fixture.whenStable();
+  expect(controller.failedPhase()).toBe('initializing');
+  expect(controller.result()).toBe(result);
+  expect(controller.plan()).toBeNull();
+  expect(success).not.toHaveBeenCalled();
+  const plan = {
+    ...result,
+    columns: [{ name: 'detail', type: 'text' }],
+    rows: [['SCAN CONSTANT ROW']],
+  };
+  run.mockResolvedValueOnce(plan);
+  await controller.run('explain');
+  await fixture.whenStable();
+  expect(controller.result()).toBe(result);
+  expect(controller.plan()).toBe(plan);
+  expect(success).toHaveBeenCalledExactlyOnceWith('sqlite');
+  fixture.destroy();
+});
+
+it('queues a captured file until native recovery finishes, then durably saves the imported complete editor', async () => {
+  const started = deferred<void>(),
+    release = deferred<void>();
+  const transaction = EditorRepository.prototype.transaction;
+  vi.spyOn(EditorRepository.prototype, 'transaction').mockImplementation(
+    async function (this: EditorRepository, write) {
+      const stored = await transaction.call(this, write);
+      if (!write) {
+        started.resolve();
+        await release.promise;
+      }
+      return stored;
+    },
+  );
+  const imported = { ...SAMPLE_SNAPSHOT, title: 'Captured local import' };
+  const { component, fixture, controller, run } = await mounted(
+    undefined,
+    undefined,
+    async (app) => {
+      await started.promise;
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      document.body.append(picker);
+      const generation = app.offlineEditor.generation();
+      for (const type of ['input', 'change']) {
+        const event = new Event(type);
+        picker.dispatchEvent(event);
+        app.offlineInputChanged(event);
+      }
+      expect(app.offlineEditor.generation()).toBe(generation);
+      const event = fileEvent(exportSnapshot(imported));
+      const pending = app.importFile(event, 'snapshot');
+      // A mutable FileList/event target is not the queued operation's payload.
+      (event.target as HTMLInputElement).files = null;
+      expect(app.snapshot().title).toBe(SAMPLE_SNAPSHOT.title);
+      release.resolve();
+      await pending;
+      picker.remove();
+    },
+  );
+  await fixture.whenStable();
+  expect(component.snapshot().title).toBe(imported.title);
+  expect(await component.offlineEditor.flush()).toBe(true);
+  expect(component.offlineEditor.status()).toBe('saved');
+  const persisted = await new EditorRepository().transaction();
+  expect(persisted?.state.snapshot).toEqual(controller.snapshot());
+  expect(persisted?.state.snapshot.title).toBe(imported.title);
+  expect(run).not.toHaveBeenCalled();
+  fixture.destroy();
+});
+
+it('admits only the newest import queued during recovery', async () => {
+  const started = deferred<void>(),
+    release = deferred<void>();
+  const transaction = EditorRepository.prototype.transaction;
+  vi.spyOn(EditorRepository.prototype, 'transaction').mockImplementation(
+    async function (this: EditorRepository, write) {
+      const stored = await transaction.call(this, write);
+      if (!write) {
+        started.resolve();
+        await release.promise;
+      }
+      return stored;
+    },
+  );
+  const { component, fixture } = await mounted(
+    undefined,
+    undefined,
+    async (app) => {
+      await started.promise;
+      const first = app.importFile(
+        fileEvent(
+          exportSnapshot({ ...SAMPLE_SNAPSHOT, title: 'Superseded import' }),
+        ),
+        'snapshot',
+      );
+      const second = app.importFile(
+        fileEvent(
+          exportSnapshot({ ...SAMPLE_SNAPSHOT, title: 'Newest import' }),
+        ),
+        'snapshot',
+      );
+      release.resolve();
+      await Promise.all([first, second]);
+    },
+  );
+  expect(component.snapshot().title).toBe('Newest import');
+  expect(
+    component.workspace.drafts
+      .workspace()
+      .drafts.some((draft) => draft.snapshot.title === 'Superseded import'),
+  ).toBe(false);
+  expect(await component.offlineEditor.flush()).toBe(true);
+  fixture.destroy();
+});
+
+it.each(['raw edit', 'disposal', 'storage failure'] as const)(
+  'cancels a queued import after %s while recovery is held',
+  async (cause) => {
+    const started = deferred<void>(),
+      release = deferred<void>();
+    const transaction = EditorRepository.prototype.transaction;
+    vi.spyOn(EditorRepository.prototype, 'transaction').mockImplementation(
+      async function (this: EditorRepository, write) {
+        const stored = await transaction.call(this, write);
+        if (!write) {
+          started.resolve();
+          await release.promise;
+          if (cause === 'storage failure')
+            throw new Error('Unavailable storage');
+        }
+        return stored;
+      },
+    );
+    const { component, fixture, run } = await mounted(
+      undefined,
+      undefined,
+      async (app, dispose) => {
+        await started.promise;
+        const pending = app.importFile(
+          fileEvent(
+            exportSnapshot({ ...SAMPLE_SNAPSHOT, title: 'Must not import' }),
+          ),
+          'snapshot',
+        );
+        if (cause === 'raw edit') {
+          app.setParameterValue('minimum', 'raw invalid number');
+          app.offlineInputChanged(new Event('input'));
+        } else if (cause === 'disposal') dispose();
+        release.resolve();
+        await pending;
+      },
+    );
+    expect(component.snapshot().title).not.toBe('Must not import');
+    expect(run).not.toHaveBeenCalled();
+    if (cause === 'raw edit')
+      expect(component.parameterBuffers()['minimum']).toBe(
+        'raw invalid number',
+      );
+    fixture.destroy();
+  },
+);
+
+it('binds Graph to retained SQL despite invalid parameter buffers and omits unpinned execution schema', async () => {
+  const { controller, fixture, run } = await mounted();
+  controller.updateQuery((query) => ({
+    ...query,
+    sql: 'SELECT :minimum FROM current_draft',
+  }));
+  const app = fixture.componentInstance;
+  app.parameterBuffers.set({ minimum: 'invalid numeric buffer' });
+  app.parameterErrors.set({ minimum: 'Invalid number' });
+  controller.result.set({
+    engine: 'postgres',
+    engineVersion: '18.6',
+    columns: [],
+    rows: [],
+    durationMs: 0,
+    changes: 0,
+    truncated: false,
+    schema: [
+      {
+        schema: 'stale',
+        name: 'old_execution_table',
+        kind: 'table',
+        columns: [],
+      },
+    ],
+  });
+  await fixture.whenStable();
+  const workspace = fixture.debugElement.query(
+    By.directive(LocalWorkspaceComponent),
+  ).componentInstance as LocalWorkspaceComponent;
+  const panel = fixture.debugElement.query(
+    By.directive(QueryGraphPanelComponent),
+  ).componentInstance as QueryGraphPanelComponent;
+  expect(panel.analysisInput()).toEqual(workspace.graphInput());
+  expect(panel.analysisInput()?.source).toBe(
+    'SELECT :minimum FROM current_draft',
+  );
+  expect(panel.analysisInput()).not.toHaveProperty('schemaContext');
+  expect(panel.analysisInput()).not.toHaveProperty('parameters');
+  const previous = panel.analysisInput();
+  controller.updateQuery((query) => ({
+    ...query,
+    sql: 'invalid SQL remains editable',
+  }));
+  await fixture.whenStable();
+  expect(panel.analysisInput()?.source).toBe('invalid SQL remains editable');
+  expect(panel.analysisInput()).not.toBe(previous);
+  expect(run).not.toHaveBeenCalled();
+  const element = fixture.debugElement.query(
+    By.directive(QueryGraphPanelComponent),
+  ).nativeElement as HTMLElement;
+  expect(element.closest('ion-card')).toBeNull();
   fixture.destroy();
 });

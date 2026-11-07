@@ -1,21 +1,39 @@
-import { ProjectItemCreationService, NewProjectItem } from '../../../services/project/project-item-creation.service';
+import { OpenInTerminalComponent } from '../../../components/open-in-terminal/open-in-terminal.component';
+import { GraphActionsComponent } from '../../../codegrapher/graph-actions.component';
+import { ProjectForkButtonComponent } from '../../../project/new-project/project-fork-button.component';
+import { ProjectCloneSourceComponent } from '../../../project/project-clone-source.component';
+import { LocalProjectActionsComponent } from '../../../project/local-project-actions.component';
+import { ImproveItFeedbackTrigger } from '@datatug/product-profiles';
+import {
+  ProjectItemCreationService,
+  NewProjectItem,
+} from '../../../services/project/project-item-creation.service';
 import { ProjectChallengesComponent } from '../../../challenges/project-challenges.component';
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
-import { Component, Injector, OnDestroy, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  OnDestroy,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { merge, race, Subject, of, Observable } from 'rxjs';
 import { catchError, shareReplay, switchMap, takeUntil } from 'rxjs/operators';
-import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IRecord } from '@sneat/data';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   IonBackButton,
+  IonBadge,
   IonButton,
   IonButtons,
   IonCard,
+  IonCardContent,
   IonChip,
   IonContent,
   IonHeader,
@@ -75,8 +93,10 @@ import {
   SpaceProjectDatabasesComponent,
 } from './space-project-databases.component';
 import { ProjectIntroPanelComponent } from './intro-panel/project-intro-panel.component';
-import { ProjectShareActionComponent } from '../../../sharing/project-share-action.component';
-import { QueriesService, isGithubReadOnlyProject } from '../../../queries/queries.service';
+import {
+  QueriesService,
+  isGithubReadOnlyProject,
+} from '../../../queries/queries.service';
 import type { IQueryFolder } from '../../../models/definition/query-def';
 import { ProjectQueriesPreviewComponent } from './project-queries-preview.component';
 import { ProjectDatabaseServersPreviewComponent } from './project-database-servers-preview.component';
@@ -96,6 +116,7 @@ import { ListCardComponent } from '../../../components/list-card/list-card.compo
 import { matchesListFilter } from '../../../components/list-card/list-filter';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { CloudProjectActionsComponent } from '../../../project/cloud-project-actions.component';
+import { ProjectHeaderMenuComponent } from '../../../project/project-header-menu.component';
 import { ProjectQuickSearchBoxComponent } from '../../../quick-search/project-quick-search-box.component';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { GitHubReauthorizationBannerComponent } from '../../../project/new-project/github-reauthorization-banner.component';
@@ -128,7 +149,13 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   templateUrl: './project-page.component.html',
   styleUrls: ['./project-page.component.scss'],
   imports: [
+    OpenInTerminalComponent,
+    ProjectForkButtonComponent,
+    ProjectCloneSourceComponent,
+    LocalProjectActionsComponent,
+    GraphActionsComponent,
     CloudProjectActionsComponent,
+    ProjectHeaderMenuComponent,
     SharedEvidenceLinkComponent,
     SourceEntriesComponent,
     ProjectChallengesComponent,
@@ -143,7 +170,6 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     DemoDbConnectionsComponent,
     SpaceProjectDatabasesComponent,
     ProjectIntroPanelComponent,
-    ProjectShareActionComponent,
     ProjectQueriesPreviewComponent,
     ProjectDatabaseServersPreviewComponent,
     NoticeCardComponent,
@@ -160,6 +186,8 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     IonTitle,
     IonContent,
     IonCard,
+    IonCardContent,
+    IonBadge,
     IonChip,
     IonSegment,
     IonSegmentButton,
@@ -175,9 +203,16 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
 export class ProjectPageComponent
   implements OnDestroy, ViewWillEnter, ViewDidLeave
 {
+  protected readonly feedback = inject(ImproveItFeedbackTrigger);
   private readonly creation = inject(ProjectItemCreationService);
-  addItem(kind: NewProjectItem): void { void this.creation.open(this.project()?.ref, kind, { cloudProject: this.cloudProject() }); }
-  private readonly githubAuthorization = inject(GithubAuthorizationStateService);
+  addItem(kind: NewProjectItem): void {
+    void this.creation.open(this.project()?.ref, kind, {
+      cloudProject: this.cloudProject(),
+    });
+  }
+  private readonly githubAuthorization = inject(
+    GithubAuthorizationStateService,
+  );
   protected readonly githubRequestFloor = signal(0);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
@@ -191,9 +226,6 @@ export class ProjectPageComponent
     Observable<IQueryFolder | null | undefined> | undefined
   >(undefined);
   private readonly navController = inject(NavController);
-  private readonly injector = inject(Injector);
-  /** The title of a Space project's Space, from the signed-in user's `spaces` map; shown in the header. */
-  protected readonly spaceTitle = signal<string | undefined>(undefined);
   /**
    * A DataTug Cloud project in its Space (not a branch or project API view): its Overview has the tab strip, each tab
    * reading through the Space-scoped backend reads (journey REQ space-project-routes-and-overview).
@@ -221,6 +253,13 @@ export class ProjectPageComponent
       ? read.connectionId
       : undefined;
   });
+  /** The Databases tab has answered for this project, with or without a database. */
+  protected readonly firstConnectionKnown = computed(() =>
+    equalProjectRef(
+      this.firstConnectionRead()?.projectRef,
+      this.project()?.ref,
+    ),
+  );
   private spaceBoardsRequested = false;
   private spaceCancel?: Observable<unknown>;
 
@@ -261,7 +300,9 @@ export class ProjectPageComponent
    */
   protected readonly actionsProjectTitle = computed(() => {
     const project = this.project();
-    return project?.ref?.spaceID ? (project.brief?.title ?? '') : this.projectTitle();
+    return project?.ref?.spaceID
+      ? (project.brief?.title ?? '')
+      : this.projectTitle();
   });
   protected readonly projectMetadata = computed((): readonly MetaBadge[] => {
     const project = this.project();
@@ -272,14 +313,14 @@ export class ProjectPageComponent
         ? { label: 'Store', value: this.storeDisplayLabel(ref.storeId) }
         : undefined,
       ref.branch ? { label: 'Branch', value: ref.branch } : undefined,
-      ref.spaceID
-        ? { label: 'Space', value: this.spaceTitle() || ref.spaceID }
-        : undefined,
-      project.brief?.access
-        ? { label: 'Access', value: project.brief.access }
-        : undefined,
     ].filter((value): value is MetaBadge => !!value);
   });
+  /** The project's access level, as a badge beside its title in the header. */
+  protected readonly projectAccess = computed(
+    () => this.project()?.brief?.access,
+  );
+  /** The ⋯ menu's Open graph item opens it here, where its follow-up content (download, publish) shows. */
+  protected readonly graphActions = viewChild(GraphActionsComponent);
   /** The overview Quick Search text; cleared when the project changes. */
   readonly quickSearchQuery = signal('');
 
@@ -309,7 +350,7 @@ export class ProjectPageComponent
   protected readonly storeDisplayLabel = storeIdToDisplayLabel;
 
   protected readonly metadataState = signal<
-    'loading' | 'available' | 'unavailable'
+    'loading' | 'available' | 'unavailable' | 'contextual'
   >('loading');
   protected readonly metadataReadError = signal<string | undefined>(undefined);
   /** The failure behind `metadataReadError`, so the error state can word a rate limit or an outage plainly. */
@@ -337,6 +378,7 @@ export class ProjectPageComponent
   /** All the overview reads failed together (a rate limit, an outage): the page shows one state, not one per section. */
   protected readonly everythingFailed = computed(
     () =>
+      this.metadataState() !== 'contextual' &&
       !this.project()?.ref?.spaceID &&
       this.environmentError() &&
       this.boardError() &&
@@ -394,6 +436,7 @@ export class ProjectPageComponent
       boards: ref ? projectPageHref(ref, 'boards') : undefined,
       entities: ref ? projectPageHref(ref, 'meanings') : undefined,
       servers: ref ? projectPageHref(ref, 'servers') : undefined,
+      access: ref?.spaceID ? projectPageHref(ref, 'access') : undefined,
     };
   });
   protected readonly sandboxHref = computed(() => {
@@ -457,7 +500,6 @@ export class ProjectPageComponent
       this.boardError.set(false);
       this.boardErrorMessage.set(undefined);
       this.boardFailure.set(undefined);
-      this.spaceTitle.set(undefined);
       // These fixed-asset reads use the complete project ref so branch and
       // connection selectors stay aligned. Shared Space asset shortcuts remain
       // excluded because that API does not expose these asset collections.
@@ -546,10 +588,37 @@ export class ProjectPageComponent
         this.loadSpaceOverview(ref, cancel$);
       }
       this.projectService
-        .watchProjectSummary(ref)
+        .watchProjectSummaryStatus(ref)
         .pipe(takeUntil(cancel$))
         .subscribe({
-          next: (summary) => this.onProjectSummaryChanged(ref, summary),
+          next: (status) => {
+            if (!equalProjectRef(this.project()?.ref, ref)) return;
+            if (status.status === 'contextual') {
+              // No summary/title/access/owner fields are fabricated from a bound projection.
+              this.onProjectSummaryChanged(ref, undefined);
+              this.metadataState.set('contextual');
+              this.metadataFailure.set(undefined);
+              this.metadataReadError.set(undefined);
+              this.metadataGuidance.set(undefined);
+              this.environments.set([...status.view.items]);
+              this.environmentError.set(false);
+              this.environmentFailure.set(undefined);
+              this.environmentErrorMessage.set(status.view.reason);
+              return;
+            }
+            if (
+              status.status === 'pending' &&
+              this.metadataState() === 'contextual'
+            ) {
+              this.environments.set(undefined);
+              this.metadataState.set('loading');
+              return;
+            }
+            this.onProjectSummaryChanged(
+              ref,
+              status.status === 'ready' ? status.summary : undefined,
+            );
+          },
           complete: () => {
             if (
               equalProjectRef(this.project()?.ref, ref) &&
@@ -585,7 +654,10 @@ export class ProjectPageComponent
   };
 
   /** Queries from `all_queries` and boards from `all_boards` in the project's `dev` environment. */
-  private loadSpaceOverview(ref: IProjectRef, cancel$: Observable<unknown>): void {
+  private loadSpaceOverview(
+    ref: IProjectRef,
+    cancel$: Observable<unknown>,
+  ): void {
     this.querySource.set(
       this.queriesService
         .getQueriesFolder(ref, '~', 'shared')
@@ -593,20 +665,6 @@ export class ProjectPageComponent
     );
     this.spaceCancel = cancel$;
     this.spaceBoardsRequested = false;
-    const spaceID = ref.spaceID;
-    if (!spaceID) return;
-    try {
-      this.injector
-        .get(SneatUserService)
-        .userState.pipe(takeUntil(cancel$))
-        .subscribe((state) =>
-          this.spaceTitle.set(
-            state?.record?.spaces?.[spaceID]?.title?.trim() || undefined,
-          ),
-        );
-    } catch {
-      // The Space name is a header nicety; the Space id stays in its place.
-    }
   }
 
   /**
@@ -652,7 +710,8 @@ export class ProjectPageComponent
   }
 
   ionViewWillEnter(): void {
-    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
+    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER)
+      this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
     this.isActiveView = true;
   }
 

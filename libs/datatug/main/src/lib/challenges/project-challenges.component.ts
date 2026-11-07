@@ -9,7 +9,6 @@ import {
 } from '@angular/core';
 import {
   IonCard,
-  IonCardContent,
   IonItem,
   IonItemDivider,
   IonLabel,
@@ -26,9 +25,9 @@ import {
 
 @Component({
   selector: 'sneat-datatug-project-challenges',
+  styles: `h2 { margin: 0; font-size: 1rem; font-weight: 600; }`,
   imports: [
     IonCard,
-    IonCardContent,
     IonItem,
     IonItemDivider,
     IonLabel,
@@ -37,80 +36,78 @@ import {
   ],
   template: `<ion-card data-testid="project-challenges">
     <ion-item-divider color="light">
-      <ion-label>Challenges</ion-label>
+      <ion-label><h2>Challenges</h2></ion-label>
     </ion-item-divider>
-    <ion-card-content>
-      @if (recordedInvestigations().length) {
-        <ion-list lines="none" data-testid="recorded-investigations">
-          <ion-item lines="none">
+    @if (recordedInvestigations().length) {
+      <ion-list lines="none" data-testid="recorded-investigations">
+        <ion-item lines="none">
+          <ion-label class="ion-text-wrap">
+            <h2>Recorded investigations</h2>
+          </ion-label>
+        </ion-item>
+        @for (
+          investigation of recordedInvestigations();
+          track investigation.storyId + '@' + investigation.revision
+        ) {
+          <ion-item>
             <ion-label class="ion-text-wrap">
-              <h2>Recorded investigations</h2>
+              <a
+                data-testid="recorded-investigation-link"
+                [href]="investigation.href"
+                >{{ investigation.label }} · revision
+                {{ investigation.revision }}</a
+              >
+              <p data-testid="recorded-investigation-kind">
+                Recorded investigation · pinned to commit
+                {{ investigation.commit.slice(0, 10) }}
+              </p>
             </ion-label>
           </ion-item>
-          @for (
-            investigation of recordedInvestigations();
-            track investigation.storyId + '@' + investigation.revision
-          ) {
-            <ion-item>
-              <ion-label class="ion-text-wrap">
-                <a
-                  data-testid="recorded-investigation-link"
-                  [href]="investigation.href"
-                  >{{ investigation.label }} · revision
-                  {{ investigation.revision }}</a
-                >
-                <p data-testid="recorded-investigation-kind">
-                  Recorded investigation · pinned to commit
-                  {{ investigation.commit.slice(0, 10) }}
-                </p>
-              </ion-label>
-            </ion-item>
-          }
-        </ion-list>
-      }
-      @if (challengesLoading()) {
-        <ion-item lines="none">
-          <ion-spinner name="dots" slot="start" />
-          <ion-label role="status"
-            >Finding published challenge revisions…</ion-label
-          >
-        </ion-item>
-      } @else if (challengesError(); as error) {
-        <ion-item
-          lines="none"
-          color="warning"
-          data-testid="standalone-challenges-error"
+        }
+      </ion-list>
+    }
+    @if (challengesLoading()) {
+      <ion-item lines="none">
+        <ion-spinner name="dots" slot="start" />
+        <ion-label role="status"
+          >Finding published challenge revisions…</ion-label
         >
-          <ion-label class="ion-text-wrap"
-            ><p role="alert">{{ error }}</p></ion-label
-          >
-        </ion-item>
-      } @else if (!challenges().length) {
-        <ion-item lines="none" data-testid="standalone-challenges-empty">
-          <ion-label class="ion-text-wrap"
-            >No published challenge revision was found in this project's
-            <code>challenges/</code> folder at its pinned commit.</ion-label
-          >
-        </ion-item>
-      } @else {
-        <ion-list lines="none">
-          @for (
-            challenge of challenges();
-            track challenge.challengeId + '@' + challenge.revision
-          ) {
-            <ion-item>
-              <ion-label class="ion-text-wrap">
-                <a [href]="challenge.href"
-                  >{{ challenge.challengeId }} · revision
-                  {{ challenge.revision }}</a
-                >
-                <p>Pinned to commit {{ challenge.commit.slice(0, 10) }}</p>
-              </ion-label>
-            </ion-item>
-          }
-        </ion-list>
-      }
-    </ion-card-content>
+      </ion-item>
+    } @else if (challengesError(); as error) {
+      <ion-item
+        lines="none"
+        color="warning"
+        data-testid="standalone-challenges-error"
+      >
+        <ion-label class="ion-text-wrap"
+          ><p role="alert">{{ error }}</p></ion-label
+        >
+      </ion-item>
+    } @else if (!challenges().length) {
+      <ion-item lines="none" data-testid="standalone-challenges-empty">
+        <ion-label class="ion-text-wrap"
+          >No published challenge revision was found in this project's
+          <code>challenges/</code> folder at its pinned commit.</ion-label
+        >
+      </ion-item>
+    } @else {
+      <ion-list lines="none">
+        @for (
+          challenge of challenges();
+          track challenge.challengeId + '@' + challenge.revision
+        ) {
+          <ion-item>
+            <ion-label class="ion-text-wrap">
+              <a [href]="challenge.href"
+                >{{ challenge.challengeId }} · revision
+                {{ challenge.revision }}</a
+              >
+              <p>Pinned to commit {{ challenge.commit.slice(0, 10) }}</p>
+            </ion-label>
+          </ion-item>
+        }
+      </ion-list>
+    }
   </ion-card>`,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

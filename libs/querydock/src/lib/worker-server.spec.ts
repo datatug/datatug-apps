@@ -94,6 +94,31 @@ function setup(overrides: Partial<QueryDockDatabase> = {}) {
   return { scope, db, adapter, factory, steps, disposed, initialize, run };
 }
 describe('worker server phase/stream boundary (fake adapters)', () => {
+  it('reports executing only after schema and seed preparation really finish', async () => {
+    const held = deferred(),
+      entered = deferred();
+    const h = setup({
+      applySeed: async () => {
+        entered.resolve();
+        await held.promise;
+      },
+    });
+    await h.initialize();
+    h.run();
+    await entered.promise;
+    expect(h.scope.messages.some((message) => message.op === 'executing')).toBe(
+      false,
+    );
+    held.resolve();
+    await h.scope.until('complete');
+    const operations = h.scope.messages.map((message) => message.op);
+    expect(operations.indexOf('executing')).toBeGreaterThan(
+      operations.indexOf('initialized'),
+    );
+    expect(operations.indexOf('executing')).toBeLessThan(
+      operations.indexOf('columns'),
+    );
+  });
   it('passes runtime-only explain mode and rejects unknown modes before applying schema or executing queries', async () => {
     const h = setup();
     await h.initialize();

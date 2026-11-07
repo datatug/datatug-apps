@@ -22,7 +22,8 @@
 #    the main-tip check.
 #
 # Inputs (env): EVENT_NAME REPO REF SHA GH_TOKEN, optional RUN_ATTEMPT; for
-# push: DEPLOY_GATE_RESULT, optional SKIP_DEPLOY_RECEIPT; for
+# push: DEPLOY_GATE_RESULT, optional DEPLOY_RECEIPT (deploy for datatug.app, the default, or deploy-querydock: whose
+# deploy receipt workflow-baseline.py reads) and SKIP_DEPLOY_RECEIPT (true: never skip for a docs-only gap); for
 # workflow_dispatch: OVERRIDE (true|false) REASON ACTOR.
 # Output: `deploy=true|false` to $GITHUB_OUTPUT.
 set -euo pipefail
@@ -63,17 +64,21 @@ gate_green() {
   [ -n "$conclusions" ] && [ "$(printf '%s\n' "$conclusions" | sort -u)" = "success" ]
 }
 
-# A green documentation-only CI run does not prove that earlier application code reached
+# A green documentation-only (or Incidentius-landing-only) CI run does not prove that earlier application code reached
 # production. Only a receipt uploaded after a successful deploy can anchor a
 # metadata-only gap. An unknown receipt or classifier error takes the normal
 # deployment path.
 skip_if_already_deployed() {
   local deployed result
-  deployed="$(python3 .github/scripts/workflow-baseline.py deploy)" || return 0
+  deployed="$(python3 .github/scripts/workflow-baseline.py "$RECEIPT")" || return 0
   [ -n "$deployed" ] || return 0
   result="$(python3 .github/scripts/classify-metadata-change.py "$deployed" "$SHA")" || return 0
   if [ "$result" = metadata-only ]; then
     skip "Only documentation changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
+  fi
+  # The Incidentius landing is its own worker (deploy-incidentius); the app bundle reads none of its files.
+  if [ "$result" = incidentius-only ]; then
+    skip "Only the Incidentius landing (and maybe documentation) changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
   fi
 }
 
@@ -84,6 +89,12 @@ fetch_tip() {
   TIP="$(gh api "repos/$REPO/commits/main" --jq .sha)" || refuse "Could not read main's current tip; refusing to deploy."
   [[ "$TIP" =~ ^[0-9a-f]{3,64}$ ]] || refuse "Could not read main's current tip (unexpected API answer); refusing to deploy."
 }
+
+RECEIPT="${DEPLOY_RECEIPT:-deploy}"
+case "$RECEIPT" in
+deploy | deploy-querydock) ;;
+*) refuse "Unknown DEPLOY_RECEIPT '$(clean "$RECEIPT")'." ;;
+esac
 
 ATTEMPT="${RUN_ATTEMPT:-1}"
 if [[ "$ATTEMPT" =~ ^[0-9]+$ ]] && [ "$ATTEMPT" -gt 1 ]; then

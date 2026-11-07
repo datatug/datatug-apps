@@ -84,8 +84,13 @@ export class ProjectFavoritesService {
       this.update(k, { status: 'ready', items: response.items });
       return true;
     } catch (error) {
-      const limit = (error as { error?: { code?: string } })?.error?.code === 'favorites_limit';
-      if (generation === this.generation) this.update(k, { ...old, saving: false, error: limit ? 'This project has 500 favorites. Remove a favorite before adding another.' : 'Could not save your favorite. Try again.' });
+      const code = (error as { error?: { code?: string } })?.error?.code;
+      const message = code === 'favorites_limit'
+        ? 'This project has 500 favorites. Remove a favorite before adding another.'
+        : code === 'favorite_target_unavailable'
+          ? 'This item could not be verified. Reopen it and try saving your favorite again.'
+          : 'Could not save your favorite. Try again.';
+      if (generation === this.generation) this.update(k, { ...old, saving: false, error: message });
       return false;
     }
   }

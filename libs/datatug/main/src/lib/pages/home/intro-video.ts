@@ -7,7 +7,7 @@ import type { ProjectIntroVideo } from '@sneat/datatug-semantic';
 export type IntroVideo = ProjectIntroVideo;
 
 export const INTRO_VIDEO_EN: IntroVideo = {
-  id: 'tjOzdzB_PGA',
+  id: '8-KHMVIe1S0',
   lang: 'en',
   duration: '1:01',
   poster: 'assets/home/intro-video-poster-1280.webp',
@@ -20,7 +20,7 @@ export const INTRO_VIDEO_EN: IntroVideo = {
 };
 
 export const INTRO_VIDEO_RU: IntroVideo = {
-  id: 'vZ269hlOMBs',
+  id: 'rMjZr91x6SI',
   lang: 'ru',
   duration: '1:09',
   poster: 'assets/home/intro-video-ru-poster-1280.webp',

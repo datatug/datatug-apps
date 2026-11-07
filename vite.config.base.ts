@@ -119,6 +119,11 @@ export function createBaseViteConfig(
     test: {
       name,
       watch: false,
+      // Angular transforms use the compiler's program and external templates.
+      // Vitest 5's persistent import mappings can retain an older component
+      // constructor across runs even when its .ts source changed. Keep each
+      // test process on fresh transforms; ordinary dependency/build caches stay.
+      fsModuleCache: false,
       globals: true,
       // Every project runs in forks with a fresh module graph per spec file. Vitest 4 forces `isolate: false` for the
       // vm pools (`vmThreads`, `vmForks`), and there a module one file loaded, with that file's `vi.mock` factories

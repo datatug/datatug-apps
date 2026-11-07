@@ -5,6 +5,14 @@
   "sourceRoot": "apps/datatug-app/src",
   "prefix": "sneat",
   "targets": {
+    "e2e-access": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-access"],
+      "options": {
+        "command": "tsc --noEmit --project apps/datatug-app/tsconfig.access-e2e.json && playwright test -c apps/datatug-app/playwright.access.config.ts --forbid-only"
+      }
+    },
     "e2e-meanings": {
       "executor": "nx:run-commands",
       "cache": false,
@@ -191,6 +199,44 @@
             "hidden": true
           }
         },
+        "distribution": {
+          "statsJson": true,
+          "budgets": [
+            {
+              "type": "initial",
+              "maximumWarning": "2.5mb",
+              "maximumError": "3mb"
+            },
+            {
+              "type": "anyComponentStyle",
+              "maximumWarning": "4kb",
+              "maximumError": "6.5kb"
+            }
+          ],
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.prod.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/ag-grid/src/lib/ag-grid-enterprise-loader.ts",
+              "with": "libs/datatug/ag-grid/src/lib/ag-grid-enterprise-loader.distribution.ts"
+            }
+          ],
+          "outputHashing": "all",
+          "sourceMap": {
+            "scripts": true,
+            "hidden": true
+          }
+        },
         "e2e-optimized": {
           "statsJson": true,
           "optimization": {
@@ -330,6 +376,51 @@
             }
           ]
         },
+        "controlled-access-e2e": {
+          "outputPath": "dist/fixtures/datatug-controlled-access-e2e",
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "namedChunks": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.controlled-access-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
+        "access-e2e": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "namedChunks": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.access-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/fixture-routes.ts",
+              "with": "apps/datatug-app/src/fixture-routes.access-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
         "watch-native-e2e": {
           "optimization": false,
           "extractLicenses": false,
@@ -393,6 +484,11 @@
         },
         "sso-e2e": {
           "buildTarget": "datatug-app:build:sso-e2e"
+        },
+        "access-e2e": {
+          "buildTarget": "datatug-app:build:access-e2e",
+          "host": "127.0.0.1",
+          "port": 19000
         },
         "first-cloud-project-e2e": {
           "buildTarget": "datatug-app:build:first-cloud-project-e2e"
@@ -563,7 +659,9 @@
     "e2e-browser-providers": {
       "executor": "nx:run-commands",
       "cache": false,
-      "outputs": ["{workspaceRoot}/coverage/apps/datatug-browser-providers-e2e"],
+      "outputs": [
+        "{workspaceRoot}/coverage/apps/datatug-browser-providers-e2e"
+      ],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.browser-providers.config.ts --forbid-only"
       }
@@ -632,6 +730,22 @@
       "cache": false,
       "options": {
         "command": "node tools/watch-cloud-native-browser.mjs"
+      }
+    },
+    "e2e-space-access-real": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-space-access-real"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.space-access-real.config.ts --forbid-only"
+      }
+    },
+    "e2e-teams": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-teams"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.teams.config.ts --forbid-only"
       }
     },
     "e2e-watch-cloud": {

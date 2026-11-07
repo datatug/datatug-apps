@@ -1,3 +1,4 @@
+import { localRuntime } from '../local-runtime';
 import {
   FetchBackend,
   HttpClient,
@@ -72,7 +73,7 @@ export class AgentAccessService {
     if (this.memory.get(origin) === token) this.memory.delete(origin);
     try {
       const key = TOKEN_KEY_PREFIX + origin;
-      if (localStorage.getItem(key) === token) localStorage.removeItem(key);
+      if (tokenStorage().getItem(key) === token) tokenStorage().removeItem(key);
     } catch {
       // memory and persistent storage are guarded independently
     }
@@ -128,7 +129,7 @@ export class AgentAccessService {
     const inMemory = this.memory.get(origin);
     if (inMemory && !fromStorage) return inMemory;
     try {
-      return localStorage.getItem(TOKEN_KEY_PREFIX + origin) || inMemory;
+      return tokenStorage().getItem(TOKEN_KEY_PREFIX + origin) || inMemory;
     } catch {
       return inMemory;
     }
@@ -137,7 +138,7 @@ export class AgentAccessService {
   private write(origin: string, token: string): void {
     this.memory.set(origin, token);
     try {
-      localStorage.setItem(TOKEN_KEY_PREFIX + origin, token);
+      tokenStorage().setItem(TOKEN_KEY_PREFIX + origin, token);
     } catch {
       /* memory is the page fallback */
     }
@@ -154,7 +155,12 @@ export class AgentAccessService {
 export function exchangeFailureStatus(err: unknown, status: number): number {
   if (status === 0) return 0;
   if (status >= 500) return 0;
-  if (status === 401 && err instanceof HttpErrorResponse && saysLinkExpired(err.error)) return 401;
+  if (
+    status === 401 &&
+    err instanceof HttpErrorResponse &&
+    saysLinkExpired(err.error)
+  )
+    return 401;
   return 500;
 }
 
@@ -166,5 +172,18 @@ function saysLinkExpired(body: unknown): boolean {
       return false;
     }
   }
-  return !!body && typeof body === 'object' && (body as { error?: unknown }).error === 'link-expired';
+  return (
+    !!body &&
+    typeof body === 'object' &&
+    (body as { error?: unknown }).error === 'link-expired'
+  );
+}
+
+/**
+ * Where session tokens are kept: localStorage on datatug.app (another tab opened from a second link reuses them);
+ * sessionStorage in local mode (`datatug serve --web-ui`), where a restart of the agent invalidates the token anyway
+ * and a token must not outlive its tab (spec local-frontend-distribution REQ:local-mode-network-silence).
+ */
+function tokenStorage(): Storage {
+  return localRuntime() ? sessionStorage : localStorage;
 }

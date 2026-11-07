@@ -1,3 +1,34 @@
+<!-- The app's own menu; a project's side panel shows the project menu instead. -->
+@if (!currentProject()) {
+  <ion-card>
+    <ion-item-divider color="light"
+      ><ion-label>Main menu</ion-label></ion-item-divider
+    >
+    <ion-menu-toggle autoHide="false">
+      <ion-item
+        button
+        routerLink="/teams"
+        routerDirection="root"
+        data-testid="teams-main-menu-item"
+        aria-label="Teams"
+      >
+        <ion-label>Teams</ion-label>
+      </ion-item>
+    </ion-menu-toggle>
+    <ion-menu-toggle autoHide="false">
+      <ion-item
+        button
+        routerLink="/settings"
+        routerDirection="root"
+        data-testid="settings-main-menu-item"
+        lines="none"
+      >
+        <ion-label>Settings</ion-label>
+      </ion-item>
+    </ion-menu-toggle>
+  </ion-card>
+}
+
 <!--
   Home page keeps the panel mostly empty on purpose (UX brief §2): the Store
   selector, Incidents card and build-info card are project/footer chrome —
@@ -39,20 +70,24 @@
   </ion-card>
 }
 
+@if (feedback.available()) {
+  <ion-button
+    class="feedback-entry"
+    data-testid="menu-feedback"
+    type="button"
+    fill="clear"
+    color="medium"
+    expand="block"
+    aria-haspopup="dialog"
+    [attr.aria-disabled]="feedback.loading() || null"
+    [attr.aria-busy]="feedback.loading()"
+    (click)="feedback.open($event)"
+    >{{ feedback.label() }}</ion-button
+  >
+}
+
 @if (!isHomePage()) {
   <ion-card>
     <sneat-app-version />
   </ion-card>
-  @if (profile.showPoweredByDalgo) {
-    <p class="powered-by">
-      <a
-        href="https://dalgo.io"
-        target="_blank"
-        rel="noopener"
-        aria-label="Powered by DALgo, the database abstraction layer for Go"
-        data-testid="powered-by-dalgo"
-        >Powered by DALgo ↗</a
-      >
-    </p>
-  }
 }

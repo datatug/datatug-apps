@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-back-button [defaultHref]="ctx.href('cards')" />
       <ion-menu-button />
@@ -8,39 +8,38 @@
       [pageTitle]="isNew ? 'New card' : card().title || 'Card'"
     />
     <ion-buttons slot="end">
-      @if (!isNew && ctx.canDelete()) {
+      @if (!isNew && ctx.ref()) {
         <ion-button
-          color="danger"
           fill="clear"
-          data-action="delete"
-          [disabled]="saving() || loading()"
-          (click)="confirmDelete()"
+          data-action="manage"
+          aria-label="Manage card"
+          title="Manage card"
+          [disabled]="saving() || loading() || dirty()"
+          (click)="manageCard()"
         >
-          <ion-icon slot="start" name="trash-outline" />
-          Delete
+          <ion-icon slot="icon-only" name="ellipsis-vertical" />
         </ion-button>
       }
     </ion-buttons>
   </ion-toolbar>
-
 </ion-header>
 
 <ion-content>
-    <ion-segment
-      [value]="tab()"
-      aria-label="Card editor view"
-      (ionChange)="tab.set($any($event).detail.value)"
-    >
-      <ion-segment-button value="build" data-tab="build">
-        <ion-label>Build</ion-label>
-      </ion-segment-button>
-      <ion-segment-button value="preview" data-tab="preview" class="seg-preview">
-        <ion-label>Preview</ion-label>
-      </ion-segment-button>
-      <ion-segment-button value="json" data-tab="json">
-        <ion-label>JSON</ion-label>
-      </ion-segment-button>
-    </ion-segment>
+  <ion-segment
+    [value]="tab()"
+    aria-label="Card editor view"
+    (ionChange)="tab.set($any($event).detail.value)"
+  >
+    <ion-segment-button value="build" data-tab="build">
+      <ion-label>Build</ion-label>
+    </ion-segment-button>
+    <ion-segment-button value="preview" data-tab="preview" class="seg-preview">
+      <ion-label>Preview</ion-label>
+    </ion-segment-button>
+    <ion-segment-button value="json" data-tab="json">
+      <ion-label>JSON</ion-label>
+    </ion-segment-button>
+  </ion-segment>
 
   @if (ctx.needsEnvironment()) {
     <div class="state" role="status">
@@ -77,26 +76,45 @@
           </p>
         }
         @if (saveError(); as message) {
-          <p class="notice error" role="alert" data-test="save-error">{{ message }}</p>
+          <p class="notice error" role="alert" data-test="save-error">
+            {{ message }}
+          </p>
         }
         @if (savedNotice() && !dirty()) {
           <p class="notice ok" role="status">Saved.</p>
         }
-        @if (!isNew && tab() === 'build' && (relatedEntities().length || relatedQueries().length)) {
+        @if (
+          !isNew &&
+          tab() === 'build' &&
+          (relatedEntities().length || relatedQueries().length)
+        ) {
           <!-- Related: where this card's data comes from and what it shows. -->
-          <section class="block related" aria-labelledby="related-h" data-test="card-related">
+          <section
+            class="block related"
+            aria-labelledby="related-h"
+            data-test="card-related"
+          >
             <h3 id="related-h">Related</h3>
             <ul class="related-list">
               @for (entity of relatedEntities(); track entity) {
                 <li>
                   <span class="related-kind">Entity</span>
-                  <a [routerLink]="ctx.url(['entity', entity])" data-test="related-entity">{{ entity }}</a>
+                  <a
+                    [routerLink]="ctx.url(['entity', entity])"
+                    data-test="related-entity"
+                    >{{ entity }}</a
+                  >
                 </li>
               }
               @for (queryId of relatedQueries(); track queryId) {
                 <li>
                   <span class="related-kind">Query</span>
-                  <a [routerLink]="queryUrl(queryId)" data-test="related-query" [title]="queryId">{{ queryTitle(queryId) }}</a>
+                  <a
+                    [routerLink]="queryUrl(queryId)"
+                    data-test="related-query"
+                    [title]="queryId"
+                    >{{ queryTitle(queryId) }}</a
+                  >
                 </li>
               }
             </ul>
@@ -121,7 +139,12 @@
               [value]="jsonText()"
               (input)="onJson($any($event.target).value)"
             ></textarea>
-            <p id="json-error" class="notice error" role="alert" [hidden]="!jsonError()">
+            <p
+              id="json-error"
+              class="notice error"
+              role="alert"
+              [hidden]="!jsonError()"
+            >
               {{ jsonError() }}
             </p>
           </section>
@@ -155,7 +178,11 @@
               labelPlacement="stacked"
               fill="outline"
               data-field="id"
-              [helperText]="isNew ? 'Used in the card address and in dashboards. Letters, digits, - and _.' : 'The id of a saved card does not change.'"
+              [helperText]="
+                isNew
+                  ? 'Used in the card address and in dashboards. Letters, digits, - and _.'
+                  : 'The id of a saved card does not change.'
+              "
               [value]="card().id"
               [disabled]="!ctx.canWrite() || !isNew"
               (ionInput)="setId(val($event))"
@@ -227,14 +254,40 @@
                       [disabled]="!ctx.canWrite()"
                       (ionInput)="setTabTitle(ti, val($event))"
                     />
-                    <div class="tools" role="group" [attr.aria-label]="'Tab ' + t.title + ' actions'">
-                      <ion-button fill="clear" size="small" aria-label="Move tab earlier" [disabled]="!ctx.canWrite() || ti === 0" (click)="moveTab(ti, -1)">
+                    <div
+                      class="tools"
+                      role="group"
+                      [attr.aria-label]="'Tab ' + t.title + ' actions'"
+                    >
+                      <ion-button
+                        fill="clear"
+                        size="small"
+                        aria-label="Move tab earlier"
+                        [disabled]="!ctx.canWrite() || ti === 0"
+                        (click)="moveTab(ti, -1)"
+                      >
                         <ion-icon slot="icon-only" name="arrow-up-outline" />
                       </ion-button>
-                      <ion-button fill="clear" size="small" aria-label="Move tab later" [disabled]="!ctx.canWrite() || ti === tabList.length - 1" (click)="moveTab(ti, 1)">
+                      <ion-button
+                        fill="clear"
+                        size="small"
+                        aria-label="Move tab later"
+                        [disabled]="
+                          !ctx.canWrite() || ti === tabList.length - 1
+                        "
+                        (click)="moveTab(ti, 1)"
+                      >
                         <ion-icon slot="icon-only" name="arrow-down-outline" />
                       </ion-button>
-                      <ion-button fill="clear" size="small" color="danger" aria-label="Remove tab" data-action="remove-tab" [disabled]="!ctx.canWrite() || tabList.length === 1" (click)="removeTab(ti)">
+                      <ion-button
+                        fill="clear"
+                        size="small"
+                        color="danger"
+                        aria-label="Remove tab"
+                        data-action="remove-tab"
+                        [disabled]="!ctx.canWrite() || tabList.length === 1"
+                        (click)="removeTab(ti)"
+                      >
                         <ion-icon slot="icon-only" name="trash-outline" />
                       </ion-button>
                     </div>
@@ -243,14 +296,46 @@
                     <div class="widget-row" [attr.data-widget-row]="wi">
                       <div class="widget-head">
                         <strong>{{ kindLabel(w) }}</strong>
-                        <span class="tools" role="group" [attr.aria-label]="kindLabel(w) + ' actions'">
-                          <ion-button fill="clear" size="small" aria-label="Move up" [disabled]="!ctx.canWrite() || wi === 0" (click)="moveWidget(ti, wi, -1)">
-                            <ion-icon slot="icon-only" name="arrow-up-outline" />
+                        <span
+                          class="tools"
+                          role="group"
+                          [attr.aria-label]="kindLabel(w) + ' actions'"
+                        >
+                          <ion-button
+                            fill="clear"
+                            size="small"
+                            aria-label="Move up"
+                            [disabled]="!ctx.canWrite() || wi === 0"
+                            (click)="moveWidget(ti, wi, -1)"
+                          >
+                            <ion-icon
+                              slot="icon-only"
+                              name="arrow-up-outline"
+                            />
                           </ion-button>
-                          <ion-button fill="clear" size="small" aria-label="Move down" [disabled]="!ctx.canWrite() || wi === t.widgets.length - 1" (click)="moveWidget(ti, wi, 1)">
-                            <ion-icon slot="icon-only" name="arrow-down-outline" />
+                          <ion-button
+                            fill="clear"
+                            size="small"
+                            aria-label="Move down"
+                            [disabled]="
+                              !ctx.canWrite() || wi === t.widgets.length - 1
+                            "
+                            (click)="moveWidget(ti, wi, 1)"
+                          >
+                            <ion-icon
+                              slot="icon-only"
+                              name="arrow-down-outline"
+                            />
                           </ion-button>
-                          <ion-button fill="clear" size="small" color="danger" aria-label="Remove widget" data-action="remove-widget" [disabled]="!ctx.canWrite()" (click)="removeWidget(ti, wi)">
+                          <ion-button
+                            fill="clear"
+                            size="small"
+                            color="danger"
+                            aria-label="Remove widget"
+                            data-action="remove-widget"
+                            [disabled]="!ctx.canWrite()"
+                            (click)="removeWidget(ti, wi)"
+                          >
                             <ion-icon slot="icon-only" name="trash-outline" />
                           </ion-button>
                         </span>
@@ -269,9 +354,18 @@
                     <p class="hint">This tab is empty. Add a widget below.</p>
                   }
                   @if (ctx.canWrite()) {
-                    <div class="add-row" role="group" aria-label="Add a widget to this tab">
+                    <div
+                      class="add-row"
+                      role="group"
+                      aria-label="Add a widget to this tab"
+                    >
                       @for (kind of addable; track kind) {
-                        <ion-button fill="outline" size="small" [attr.data-action]="'add-' + kind" (click)="addWidget(ti, kind)">
+                        <ion-button
+                          fill="outline"
+                          size="small"
+                          [attr.data-action]="'add-' + kind"
+                          (click)="addWidget(ti, kind)"
+                        >
                           <ion-icon slot="start" name="add-outline" />
                           {{ kindLabels[kind] }}
                         </ion-button>
@@ -281,7 +375,12 @@
                 </div>
               }
               @if (ctx.canWrite()) {
-                <ion-button fill="outline" size="small" data-action="add-tab" (click)="addTab()">
+                <ion-button
+                  fill="outline"
+                  size="small"
+                  data-action="add-tab"
+                  (click)="addTab()"
+                >
                   <ion-icon slot="start" name="add-outline" />
                   Add tab
                 </ion-button>
@@ -296,7 +395,12 @@
                 parts here, or edit the JSON tab.
               </p>
               @if (ctx.canWrite()) {
-                <ion-button fill="outline" size="small" data-action="convert" (click)="convertToTabs()">
+                <ion-button
+                  fill="outline"
+                  size="small"
+                  data-action="convert"
+                  (click)="convertToTabs()"
+                >
                   Convert to tabs
                 </ion-button>
               }
@@ -330,18 +434,62 @@
         }
       </div>
 
-      <aside class="preview" [class.active]="tab() === 'preview'" aria-labelledby="preview-h">
+      <aside
+        class="preview"
+        [class.active]="tab() === 'preview'"
+        aria-labelledby="preview-h"
+      >
         <div class="preview-head">
           <h3 id="preview-h">Preview</h3>
-          <ion-button fill="clear" size="small" aria-label="Refresh preview" data-action="refresh" (click)="refreshPreview()">
+          <ion-button
+            fill="clear"
+            size="small"
+            aria-label="Refresh preview"
+            data-action="refresh"
+            (click)="refreshPreview()"
+          >
             <ion-icon slot="icon-only" name="refresh-outline" />
           </ion-button>
         </div>
         @if (previewCard(); as shown) {
           @if (previewInputs().length) {
-            <div class="preview-inputs" role="group" aria-label="Try the card with a value">
+            <div
+              class="preview-inputs"
+              role="group"
+              aria-label="Try the card with a value"
+            >
               @for (p of previewInputs(); track p.id) {
-                @if (p.multiline) {
+                @if (p.boolean) {
+                  @for (owner of previewBooleanOwners(); track owner) {
+                    <ion-select
+                      [label]="p.title || p.id"
+                      labelPlacement="stacked"
+                      fill="outline"
+                      [attr.data-preview]="p.id"
+                      [value]="previewText()[p.id] ?? ''"
+                      [errorText]="previewInputError()[p.id]"
+                      [class.ion-invalid]="!!previewInputError()[p.id]"
+                      [class.ion-touched]="true"
+                      (pointerdown)="
+                        beginPreviewBooleanSelection(p.id, true, $event)
+                      "
+                      (keydown)="
+                        beginPreviewBooleanSelection(p.id, true, $event)
+                      "
+                      (click)="
+                        beginPreviewBooleanSelection(p.id, false, $event)
+                      "
+                      (ionCancel)="cancelPreviewBooleanSelection(p.id)"
+                      (ionChange)="onPreviewBooleanChange(p.id, $event)"
+                    >
+                      <ion-select-option value="">{{
+                        p.emptyChoiceLabel
+                      }}</ion-select-option>
+                      <ion-select-option value="true">Yes</ion-select-option>
+                      <ion-select-option value="false">No</ion-select-option>
+                    </ion-select>
+                  }
+                } @else if (p.multiline) {
                   <ion-textarea
                     [label]="(p.title || p.id) + ' (JSON)'"
                     labelPlacement="stacked"
@@ -363,7 +511,9 @@
                     fill="outline"
                     [attr.data-preview]="p.id"
                     [value]="previewText()[p.id]"
-                    [helperText]="previewPicked()[p.id] ? 'from lookup' : undefined"
+                    [helperText]="
+                      previewPicked()[p.id] ? 'from lookup' : undefined
+                    "
                     (ionInput)="setPreviewText(p.id, val($event), false)"
                     (ionChange)="onPreviewCommit(p.id, val($event))"
                   >
@@ -388,6 +538,7 @@
               [boardContext]="ctx.runContext()"
               [cache]="cache"
               [showHeader]="true"
+              [showInputs]="false"
               (parameterValuesChange)="previewValuesEntered($event)"
             />
           </div>

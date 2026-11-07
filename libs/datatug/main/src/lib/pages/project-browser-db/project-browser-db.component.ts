@@ -1,10 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { OpenInTerminalComponent } from '../../components/open-in-terminal/open-in-terminal.component';
+import { GraphNavigationService } from '../../codegrapher/graph-navigation.service';
+import { GraphActionsComponent } from '../../codegrapher/graph-actions.component';
+import { descriptorTables, StorageGraphInput } from '../../codegrapher/graph-projection';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injector, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { SneatUserService } from '@sneat/auth-core';
 import { IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonTitle, IonToolbar } from '@ionic/angular';
 import { addIcons } from 'ionicons';
-import { arrowBackOutline } from 'ionicons/icons';
+import { arrowBackOutline, ellipsisVertical } from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 import type { StructuredQuery } from '@dalgo/core';
 import { LocalDemoDbService, type LocalDemoDbSession } from '../../demo-sqlite/local-demodb.service';
@@ -19,6 +23,8 @@ import { equalProjectRef, isSharedProjectRef, type IProjectRef } from '../../cor
 import type { QueryConnectionDescriptor } from '../../queries/query-dispatch';
 import { QueryRuntimeRegistry } from '../../queries/query-runtime-registry.service';
 import { DemoTableDraftService } from '../../queries/demo-table-draft.service';
+import { ProjectLifecycleService } from '../../project/lifecycle/project-lifecycle.service';
+import { projectItemScope } from '../../project/lifecycle/project-item-scope';
 import { findDemoSqliteDataset } from '../../queries/demo-sqlite-catalog';
 import { chatJoinCandidateLabel, discoverChatJoinCandidates, type ChatForeignKeyManifest } from '../../chat/chat-joins';
 import type { RelatedLogEvidenceLink } from '../demo-logs/log-source-declarations';
@@ -60,10 +66,11 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
 @Component({
   selector: 'sneat-datatug-project-browser-db',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonTitle, IonToolbar, RouterLink, OvdbDatabaseBrowserComponent],
+  imports: [OpenInTerminalComponent, GraphActionsComponent, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonTitle, IonToolbar, RouterLink, OvdbDatabaseBrowserComponent],
+  styles: ['ion-button { min-width: 44px; min-height: 44px; } .connection-notice { padding: 0 16px; }'],
   template: `
     <ion-header>
-      <ion-toolbar>
+      <ion-toolbar color="light">
         @if (table()) {
           <ion-buttons slot="start">
             <ion-button class="page-back-link" data-testid="back-to-tables" aria-label="All tables" [routerLink]="basePath()" [queryParams]="navigationQuery()" routerDirection="back">
@@ -80,14 +87,16 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
           </ion-buttons>
         }
         <ion-title>{{ catalogMode() ? databaseTitle() : 'My browser database' }}</ion-title>
+        <ion-buttons slot="end">
+          @if (table()) { <ion-button data-testid="project-browser-query" [disabled]="!canManage() || managing()" (click)="queryTable()">New query</ion-button> }
+          <ion-button fill="clear" color="medium" aria-label="Manage connection" title="Manage connection" [disabled]="!canManage() || managing()" (click)="manageConnection()"><ion-icon slot="icon-only" [icon]="manageIcon" aria-hidden="true" /></ion-button>
+        </ion-buttons>
       </ion-toolbar>
     </ion-header>
-    <ion-content>
-      @if (catalogMode()) {
-        <p data-testid="project-browser-ownership">DemoDB.dev sample in this project, read in this browser</p>
-      } @else {
-        <p data-testid="project-browser-ownership">Project files in GitHub; database and edits in this browser</p>
-      }
+    <ion-content color="light">
+      <div class="connection-notice">
+      @if (catalogMode()) { <p data-testid="project-browser-ownership">DemoDB.dev sample in this project, read in this browser</p> } @else { <p data-testid="project-browser-ownership">Project files in GitHub; database and edits in this browser</p> }
+      @if (managementError()) { <p role="alert">{{ managementError() }}</p> }
       @if (loading()) { <p role="status">Checking this project's database connection…</p> }
       @if (error() || (!loading() && !connection())) {
         <p role="alert" data-testid="project-browser-recovery">{{ error() || (catalogMode() ? 'This database could not be opened in this browser. Retry, or return to the project Overview.' : 'The edited browser database is no longer active. Return to the demo and explicitly reopen your local copy; a new memory-only copy cannot recover lost edits.') }}</p>
@@ -98,8 +107,9 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
           <ion-button [routerLink]="['/demo', 'sqlite', dataset()]">Return to demo</ion-button>
         }
       }
+      </div>
+      @if (graphStorage(); as storage) { <sneat-datatug-graph-actions [projectRef]="projectRef()" [storage]="storage" /> }
       @if (connection(); as connection) {
-        @if (table()) { <ion-button data-testid="project-browser-query" (click)="queryTable()">Query this table</ion-button> }
         @if (rowFilter(); as filter) {
           <p data-testid="project-browser-filter">
             Showing {{ table() }} rows where {{ filter.field }} = {{ filter.value }} ·
@@ -116,10 +126,12 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
           [statusText]="statusText()"
         />
       }
+      <sneat-datatug-open-in-terminal />
     </ion-content>
   `,
 })
 export class ProjectBrowserDbComponent {
+  private readonly graphNavigation = inject(GraphNavigationService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly db = inject(LocalDemoDbService);
@@ -127,14 +139,55 @@ export class ProjectBrowserDbComponent {
   private readonly api = inject(ProjectQueryApiService);
   private readonly runtimes = inject(QueryRuntimeRegistry);
   private readonly drafts = inject(DemoTableDraftService);
+  private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly project = toSignal(inject(DatatugNavContextService).currentProject);
   private readonly user = toSignal(inject(SneatUserService).userState);
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
   private readonly session = signal<LocalDemoDbSession | undefined>(undefined);
   private readonly declaration = signal<QueryConnectionDescriptor | undefined>(undefined);
+  private readonly scope = projectItemScope(() => this.project()?.ref, () => [this.params().get('connectionId'), this.table(), this.query().get('demoContinuation'), this.user()?.status, this.user()?.user?.uid]);
+  private readonly loadedScope = signal<string | undefined>(undefined);
+  private readonly catalogReadScope = projectItemScope(() => this.project()?.ref, () => [this.params().get('connectionId'), this.user()?.status, this.user()?.user?.uid]);
+  private readonly loadedCatalogScope = signal<string | undefined>(undefined);
+  readonly manageIcon = ellipsisVertical;
+  readonly managing = signal(false);
+  readonly managementError = signal('');
+  readonly canManage = computed(() => !!this.declaration()?.id && !!this.connection() && this.loadedScope() === this.scope());
   private generation = 0;
   readonly loading = signal(false);
+  readonly projectRef = computed(() => this.project()?.ref);
+  readonly graphStorage = computed<StorageGraphInput | undefined>(() => {
+    const ref = this.projectRef(),
+      connection = this.connection(),
+      declaration = this.declaration();
+    if (!ref || !connection || !declaration?.id) return undefined;
+    return {
+      metadataToken: connection.descriptor,
+      source: declaration.id,
+      environment:
+        declaration.environment ?? declaration.environments?.[0] ?? '',
+      catalog: connection.databaseId,
+      name: connection.title,
+      tables: descriptorTables(connection.descriptor),
+      tableHref: (_schema, name) => {
+        const href = new URL(
+          projectPageHref(ref, [
+            'browser-db',
+            declaration.id as string,
+            'table',
+            name,
+          ]),
+          'https://datatug.app',
+        );
+        const token = this.query().get('demoContinuation');
+        if (token) href.searchParams.set('demoContinuation', token);
+        return this.graphNavigation.returnHref(href.href);
+      },
+    };
+  });
+
   readonly error = signal<string | undefined>(undefined);
   readonly dataset = signal('');
   readonly table = computed(() => this.params().get('table') ?? undefined);
@@ -190,16 +243,20 @@ export class ProjectBrowserDbComponent {
     }));
   });
   constructor() {
-    effect(() => { this.project(); this.user(); this.query(); this.params(); untracked(() => void this.load()); });
+    effect(() => { this.scope(); this.project(); this.user(); this.query(); this.params(); untracked(() => void this.load()); });
+    this.destroyRef.onDestroy(() => { this.generation++; });
   }
   async load(): Promise<void> {
     const generation = ++this.generation;
+    const identity = this.scope();
+    const current = () => !this.destroyRef.destroyed && generation === this.generation && identity === this.scope();
     const ref = this.project()?.ref;
     const actor = this.user()?.user?.uid;
     const token = this.query().get('demoContinuation') ?? undefined;
     if (!token && isCatalogProject(ref)) return this.loadCatalog(generation, ref, actor);
+    this.loadedCatalogScope.set(undefined);
     const intent = this.continuation.read(token);
-    this.session.set(undefined); this.declaration.set(undefined); this.error.set(undefined);
+    this.session.set(undefined); this.declaration.set(undefined); this.loadedScope.set(undefined); this.managementError.set(''); this.error.set(undefined);
     if (!ref || !actor) { this.loading.set(false); return; }
     this.dataset.set(intent?.dataset ?? '');
     this.loading.set(true);
@@ -215,16 +272,32 @@ export class ProjectBrowserDbComponent {
       if (connection?.descriptor.canonical?.sha256 !== intent.canonicalSha256) throw new Error('The browser database version changed. Your copied project cannot use a different version silently. Return to the demo to inspect it.');
       const table = this.table() ?? intent.table;
       if (table && !ovdbCollections(connection.descriptor).includes(table)) throw new Error('The selected table is absent from this edited database. Return to the demo to select another table.');
-      if (generation !== this.generation) return;
-      this.session.set(session); this.declaration.set(declaration);
+      if (!current()) return;
+      this.session.set(session); this.declaration.set(declaration); this.loadedScope.set(identity);
       if (requested === 'demo') {
         const path = projectPageHref(ref, ['browser-db', declaration.id as string, ...(table ? ['table', table] : [])]);
         const tree = this.router.parseUrl(path); tree.queryParams = { projectApi: ref.projectApi, branch: ref.branch, demoContinuation: token };
         void this.router.navigateByUrl(tree, { replaceUrl: true });
       }
     } catch (error) {
-      if (generation === this.generation) this.error.set(error instanceof Error ? error.message : 'The copied project connection could not be checked. Retry when access is available.');
-    } finally { if (generation === this.generation) this.loading.set(false); }
+      if (current()) this.error.set(error instanceof Error ? error.message : 'The copied project connection could not be checked. Retry when access is available.');
+    } finally { if (current()) this.loading.set(false); }
+  }
+  async manageConnection(): Promise<void> {
+    const project = this.project(), declaration = this.declaration(), identity = this.loadedScope();
+    if (!project || !declaration?.id || !identity || !this.canManage() || this.managing()) return;
+    const current = () => !this.destroyRef.destroyed && identity === this.scope() && declaration === this.declaration() && !!this.connection();
+    this.managing.set(true); this.managementError.set('');
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(project.ref, {kind: 'connection', id: declaration.id}, declaration.id, {scopeCurrent: current});
+      if (!current() || !result?.refresh) return;
+      if (result.action === 'archive' || result.action === 'delete') {
+        const tree = this.router.parseUrl(projectPageHref(project.ref, 'servers'));
+        tree.queryParams = {projectApi: project.ref.projectApi, branch: project.ref.branch};
+        await this.router.navigateByUrl(tree, {replaceUrl: true});
+      } else await this.load();
+    } catch { if (current()) this.managementError.set('Project usage could not be opened. Try again.'); }
+    finally { this.managing.set(false); }
   }
   /**
    * Opens the project's own catalog entry through the same OVDB reader the demo uses (the local DemoDB SQLite
@@ -232,13 +305,16 @@ export class ProjectBrowserDbComponent {
    */
   private async loadCatalog(generation: number, ref: IProjectRef, actor: string | undefined): Promise<void> {
     const requested = this.params().get('connectionId');
+    const identity = this.scope(), catalogIdentity = this.catalogReadScope();
+    const admitted = () => !this.destroyRef.destroyed && generation === this.generation && identity === this.scope() && catalogIdentity === this.catalogReadScope();
     const current = this.declaration();
     // Moving between tables of the same entry keeps the open session: no re-read, no flash.
-    if (current?.id === requested && this.session()?.state().kind === 'ready' && !this.error()) {
+    if (actor && this.loadedCatalogScope() === catalogIdentity && current?.id === requested && this.session()?.state().kind === 'ready' && !this.error()) {
       this.checkCatalogTable();
+      this.loadedScope.set(identity);
       return;
     }
-    this.session.set(undefined); this.declaration.set(undefined); this.error.set(undefined);
+    this.session.set(undefined); this.declaration.set(undefined); this.loadedScope.set(undefined); this.loadedCatalogScope.set(undefined); this.managementError.set(''); this.error.set(undefined);
     if (!actor) { this.loading.set(false); return; }
     this.loading.set(true);
     try {
@@ -254,16 +330,16 @@ export class ProjectBrowserDbComponent {
       const session = this.db.open(entry.dataset);
       if (!session) throw new Error('This version of the database is not available in this browser.');
       await session.start();
-      if (generation !== this.generation) return;
+      if (!admitted()) return;
       const state = session.state();
       if (state.kind !== 'ready') throw new Error('message' in state ? state.message : 'The database could not be opened in this browser.');
       if (session.connection()?.descriptor.canonical?.sha256 !== declaration.fixtureSha256)
         throw new Error('The browser database version differs from this project\'s pinned version.');
-      this.session.set(session); this.declaration.set(declaration);
+      this.session.set(session); this.declaration.set(declaration); this.loadedScope.set(identity); this.loadedCatalogScope.set(catalogIdentity);
       this.checkCatalogTable();
     } catch (error) {
-      if (generation === this.generation) this.error.set(error instanceof Error ? error.message : 'The project database could not be opened. Retry when access is available.');
-    } finally { if (generation === this.generation) this.loading.set(false); }
+      if (admitted()) this.error.set(error instanceof Error ? error.message : 'The project database could not be opened. Retry when access is available.');
+    } finally { if (admitted()) this.loading.set(false); }
   }
   private checkCatalogTable(): void {
     const table = this.table(), descriptor = this.session()?.connection()?.descriptor;
@@ -271,7 +347,7 @@ export class ProjectBrowserDbComponent {
   }
   queryTable(): void {
     const ref = this.project()?.ref, declaration = this.declaration(), connection = this.connection(), table = this.table();
-    if (!ref || !declaration || !connection || !table) return;
+    if (!ref || !declaration || !connection || !table || !this.canManage() || this.managing()) return;
     const environments = declaration.environment ? [declaration.environment] : declaration.environments ?? [];
     if (this.catalogMode()) {
       // A TugQL draft bound to the catalog entry's connection id, with no working copy (journey REQ first-query-save).

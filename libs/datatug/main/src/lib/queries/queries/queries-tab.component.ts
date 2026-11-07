@@ -1,3 +1,7 @@
+import { ProjectLifecycleService } from '../../project/lifecycle/project-lifecycle.service';
+import { equalProjectRef } from '../../core/project-context';
+import { DemoMutationActionsComponent } from '../../project/new-project/demo-mutation-actions.component';
+import { ProjectMutationService } from '../../services/project/project-mutation.service';
 import { QueriesUiService } from '../queries-ui.service';
 import { ErrorStateComponent } from '../../components/error-state/error-state.component';
 import { TitleCasePipe } from '@angular/common';
@@ -5,14 +9,20 @@ import {
   ChangeDetectorRef,
   Component,
   computed,
+  DestroyRef,
   effect,
   inject,
   Injector,
   input,
   model,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { agentBaseUrl } from '../../services/repo/agent-url';
 import {
   IonBadge,
   IonButton,
@@ -26,8 +36,8 @@ import {
   IonText,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
-import { lockClosedOutline } from 'ionicons/icons';
-import { Observable, Subscription } from 'rxjs';
+import { ellipsisVertical, lockClosedOutline } from 'ionicons/icons';
+import { firstValueFrom, Observable, of, Subscription } from 'rxjs';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { QueryListItemComponent } from '../../components/query-list-item/query-list-item.component';
@@ -67,7 +77,7 @@ interface IParentFolder extends IQueryFolder {
   path: string;
 }
 
-addIcons({ lockClosedOutline });
+addIcons({ lockClosedOutline, ellipsisVertical });
 
 @Component({
   selector: 'sneat-datatug-queries-tab',
@@ -77,6 +87,11 @@ addIcons({ lockClosedOutline });
       .folder-filter ion-input { flex: 1 1 12rem; min-width: 0; }
       .folder-filter .query-type-chips { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
       .folder-filter .query-type-chips ::ng-deep .chips { flex-wrap: nowrap; }
+      .folder-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px 8px 4px 0; }
+      .folder-path { flex: 1 1 16rem; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+      .folder-actions { flex: 0 0 auto; margin-inline-start: auto; }
+      .folder-path ion-button { min-height: 44px; margin: 0; font-size: 0.8125rem; text-transform: none; white-space: normal; }
+      .folder-path [aria-current] { display: inline-block; padding: 8px; font-weight: 600; }
       .queries-read-only {
         display: inline-flex;
         align-items: center;
@@ -87,7 +102,7 @@ addIcons({ lockClosedOutline });
       }
     `,
   ],
-  imports: [
+  imports: [DemoMutationActionsComponent,
     ErrorStateComponent,
     QueryListItemComponent,
     SelectableChipsComponent,
@@ -106,6 +121,15 @@ addIcons({ lockClosedOutline });
 })
 export class QueriesTabComponent {
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly agent = inject(AgentContextService, {optional: true});
+  private readonly account = toSignal(inject(SneatAuthStateService, {optional: true})?.authState ?? of(undefined));
+  private readonly folderAuthority = computed(() => {
+    const ref = this.project()?.ref;
+    const security = ref && !['github', 'github.com', 'firestore'].includes(ref.storeId)
+      ? this.agent?.contextFor(agentBaseUrl(ref.storeId)).securityContextId() : undefined;
+    return JSON.stringify([ref, this.rootFolder(), this.account()?.status, this.account()?.user?.uid, security]);
+  });
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -136,7 +160,9 @@ export class QueriesTabComponent {
   //  Your application code writes to the input. This prevents migration.
   readonly project = model<IProjectContext>();
 
-  public isDeletingFolders: string[] = [];
+  readonly managingFolder = signal(false);
+  readonly managingQuery = signal('');
+  readonly creatingFolder = signal(false);
   /** Query types switched on in the chips; none selected means every type. */
   public selectedTypes: ReadonlySet<string> = new Set();
   public readonly typeChips: readonly SelectableChip[] = [
@@ -161,6 +187,12 @@ export class QueriesTabComponent {
   public filteredItems?: FilteredItem[];
 
   private queriesSub?: Subscription;
+  private readonly loadedFolderTree = signal<{
+    ref: IProjectRef;
+    root: 'shared' | 'personal' | 'bookmarked' | undefined;
+    tree: IQueryFolder;
+    authority: string;
+  } | undefined>(undefined);
 
   // Set instead of populating `currentFolder`/`allQueries` when the
   // "Personal" tab of a GitHub-store project has no live agent to read a
@@ -216,11 +248,9 @@ export class QueriesTabComponent {
   // makes the id-empty path a no-op instead of a race: `(id && ...) || '~'`
   // already resolves to the same `path: '~'` the field default already had.
   constructor() {
-    // Focus the folder name as soon as the inline form renders.
-    effect(() => {
-      void this.newFolderInput()?.setFocus();
-    });
-    this.route.queryParamMap.subscribe({
+    this.destroyRef.onDestroy(() => this.queriesSub?.unsubscribe());
+    effect(() => { void this.newFolderInput()?.setFocus(); });
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe({
       next: (queryParams) => {
         const id = queryParams.get('folder') || '';
         // `cd()` below already computes the FULL `currentFolder` (real
@@ -338,23 +368,27 @@ export class QueriesTabComponent {
     // primed instance) resets the browsing position — gated on
     // `rootFolderPrimed` already being `true` before this run.
     effect(() => {
+      this.folderAuthority();
       const rootFolder = this.rootFolder();
-      const project = this.project();
-      if (!project) {
-        return;
-      }
-      if (this.rootFolderPrimed && rootFolder !== this.lastFetchedRootFolder) {
-        this.currentFolder = { path: '~', id: '' };
-        this.parentFolders = [];
-      }
-      this.rootFolderPrimed = true;
-      this.lastFetchedRootFolder = rootFolder;
-      this.fetchFolder(project.ref, this.currentFolder.path, rootFolder);
+      // Only authority changes trigger a fresh read. Project-title refreshes
+      // and incidental signals read by transport must not invalidate an open
+      // usage review or repeatedly replace the tree it was opened from.
+      untracked(() => {
+        const project = this.project();
+        if (!project) return;
+        if (this.rootFolderPrimed && rootFolder !== this.lastFetchedRootFolder) {
+          this.currentFolder = { path: '~', id: '' };
+          this.parentFolders = [];
+        }
+        this.rootFolderPrimed = true;
+        this.lastFetchedRootFolder = rootFolder;
+        this.fetchFolder(project.ref, this.currentFolder.path, rootFolder);
+      });
     });
   }
 
   private trackCurrentProject(): void {
-    this.dataTugNavContextService.currentProject.subscribe({
+    this.dataTugNavContextService.currentProject.pipe(takeUntilDestroyed()).subscribe({
       next: (currentProject) => this.project.set(currentProject),
       error: this.errorLogger.logErrorHandler('failed to get current project'),
     });
@@ -428,6 +462,11 @@ export class QueriesTabComponent {
   // this.currentFolder.path (always populated, the same "~"-prefixed path
   // the folder-tree walk already tracks) when the caller supplies nothing.
   goQuery(q: IQueryDef, action?: 'execute' | 'edit', folders?: string[]): void {
+    const ref = this.project()?.ref;
+    if (action === 'edit' && ref && this.rootFolder() !== 'personal' && this.rootFolder() !== 'bookmarked' && this.injector.get(ProjectMutationService).isDemo(ref)) {
+      void this.injector.get(ProjectMutationService).allow(ref, 'Edit query');
+      return;
+    }
     const segments = folders ?? this.currentFolder.path.split('/');
     const folderId = segments.filter((s) => s && s !== '~').join('/');
     q = { ...q, id: folderId ? `${folderId}/${q.id}` : q.id };
@@ -466,30 +505,24 @@ export class QueriesTabComponent {
   }
 
   cd(path: string): void {
-    if (path === '~') {
-      this.currentFolder = {
-        ...this.parentFolders[0],
-        path: '~',
-      };
-      this.parentFolders = [];
-    } else if (path === '..') {
-      const p = this.currentFolder.path.split('/');
-      p.pop();
-      const parentFolder: IParentFolder | undefined = this.parentFolders.pop();
-      if (parentFolder) {
-        this.currentFolder = {
-          ...parentFolder,
-          path: p.join('/'),
-        };
-      }
-    } else if (path) {
-      this.currentFolder = {
-        ...this.getFolderAndUpdateParents(path, this.currentFolder),
-        path: this.currentFolder.path + '/' + path,
-      };
-    } else if (!path) {
+    if (!path) {
       throw new Error('can not change directory to a folder with empty name');
     }
+    if (!this.loadedCurrentFolder()) return;
+    const tree = this.loadedFolderTree()?.tree;
+    if (!tree) return;
+    const segments = path.startsWith('~') ? [] : this.currentFolder.path.split('/').slice(1);
+    for (const segment of path.split('/')) {
+      if (!segment || segment === '~' || segment === '.') continue;
+      if (segment === '..') segments.pop();
+      else segments.push(segment);
+    }
+    let folder: IQueryFolder | undefined = tree;
+    for (const id of segments) folder = folder?.folders?.find(child => child.id === id);
+    if (!folder) return;
+    const target = ['~', ...segments].join('/');
+    this.parentFolders = [];
+    this.currentFolder = {...this.getFolderAndUpdateParents(target, tree), path: target};
     this.updateUrlWithCurrentFolder();
     this.displayCurrentFolder();
   }
@@ -535,6 +568,8 @@ export class QueriesTabComponent {
     path: string,
     rootFolder: 'shared' | 'personal' | 'bookmarked' | undefined,
   ): void {
+    const authority = this.folderAuthority();
+    this.loadedFolderTree.set(undefined);
     if (this.queriesSub) {
       this.queriesSub.unsubscribe();
     }
@@ -544,9 +579,14 @@ export class QueriesTabComponent {
       .getQueriesFolder(projRef, path, rootFolder)
       .subscribe({
         next: (folder: IQueryFolder | null | undefined) => {
+          if (authority !== this.folderAuthority() || !equalProjectRef(projRef, this.project()?.ref) || rootFolder !== this.rootFolder()) return;
           this.onFolderRetrieved(path, folder);
+          if (folder && path === this.currentFolder.path) {
+            this.loadedFolderTree.set({ref: {...projRef}, root: rootFolder, tree: folder, authority});
+          }
         },
         error: (err: unknown) => {
+          if (authority !== this.folderAuthority()) return;
           if (isGithubPersonalQueriesError(err)) {
             this.allQueries = [];
             this.currentFolder = { path: '~', id: '~', folders: [], items: [] };
@@ -601,6 +641,7 @@ export class QueriesTabComponent {
     }
     this.allQueries = folder?.items || [];
     if (folder) {
+      this.parentFolders = [];
       this.currentFolder = {
         ...this.getFolderAndUpdateParents(path, folder),
         path,
@@ -692,6 +733,7 @@ export class QueriesTabComponent {
 
   public supportsFolderMutations(): boolean {
     const ref = this.project()?.ref;
+    if (this.rootFolder() && this.rootFolder() !== 'shared') return false;
     if (isGithubReadOnlyProject(ref)) return false;
     return !(
       (ref?.spaceID !== undefined) ||
@@ -701,122 +743,118 @@ export class QueriesTabComponent {
     );
   }
 
-  /** The inline "New folder" form (replaces a blocking browser prompt). */
+  protected readonly folderError = signal('');
+  private loadedCurrentFolder(): IQueryFolder | undefined {
+    const loaded = this.loadedFolderTree();
+    if (!loaded || loaded.authority !== this.folderAuthority() || !equalProjectRef(loaded.ref, this.project()?.ref) || loaded.root !== this.rootFolder() || this.loadError() !== undefined) return undefined;
+    let folder: IQueryFolder | undefined = loaded.tree;
+    for (const id of this.currentFolder.path.split('/').filter(id => id && id !== '~')) {
+      folder = folder?.folders?.find(child => child.id === id);
+    }
+    if (folder?.id !== this.currentFolder.id || folder?.items !== this.currentFolder.items || folder?.folders !== this.currentFolder.folders) return undefined;
+    return folder;
+  }
+  private loadedQueryId(query: IQueryDef, folders?: readonly string[]): string | undefined {
+    if (this.destroyRef.destroyed || (this.rootFolder() && this.rootFolder() !== 'shared') || !this.loadedCurrentFolder()) return undefined;
+    const segments = (folders ?? this.currentFolder.path.split('/')).filter(id => id !== '~');
+    if (segments.some(id => !id || id === '.' || id === '..' || id.includes('/')) || !query.id || ['.', '..'].includes(query.id) || query.id.includes('/')) return undefined;
+    let folder: IQueryFolder | undefined = this.loadedFolderTree()?.tree;
+    for (const id of segments) folder = folder?.folders?.find(child => child.id === id);
+    return folder?.items?.includes(query) ? [...segments, query.id].join('/') : undefined;
+  }
+  public canManageQuery(query: IQueryDef, folders?: readonly string[]): boolean {
+    return !!this.loadedQueryId(query, folders) && !this.managingQuery() && !this.managingFolder() && !this.creatingFolder();
+  }
+  public sharedQueryRows(): boolean { return !this.rootFolder() || this.rootFolder() === 'shared'; }
+  public async manageQuery(query: IQueryDef, folders?: readonly string[]): Promise<void> {
+    const project = this.project(), loaded = this.loadedFolderTree(), folder = this.currentFolder;
+    const id = this.loadedQueryId(query, folders), authority = this.folderAuthority();
+    if (!project || !id || !this.canManageQuery(query, folders)) return;
+    const current = () => !this.destroyRef.destroyed && authority === this.folderAuthority() &&
+      loaded === this.loadedFolderTree() && folder === this.currentFolder && this.loadedQueryId(query, folders) === id;
+    this.managingQuery.set(id); this.folderError.set('');
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(project.ref, {kind: 'query', id}, query.title || query.id, {scopeCurrent: current});
+      if (current() && result?.refresh) this.retryLoad();
+    } catch {
+      if (current()) this.folderError.set('Query usage could not be opened. Try again.');
+    } finally { if (!this.destroyRef.destroyed && this.managingQuery() === id) this.managingQuery.set(''); }
+  }
+  public canManageFolder(): boolean {
+    return this.currentFolder.path !== '~' && !!this.loadedCurrentFolder() && !this.managingFolder() && !this.creatingFolder() && !this.managingQuery();
+  }
+  public canCreateFolder(): boolean {
+    return this.supportsFolderMutations() && !!this.loadedCurrentFolder() && !this.creatingFolder() && !this.managingFolder() && !this.managingQuery();
+  }
+  /** The inline form preserves the loaded authority until the create response is accepted. */
   protected readonly newFolderOpen = signal(false);
   protected readonly newFolderName = signal('');
-  protected readonly newFolderBusy = signal(false);
+  protected readonly newFolderBusy = this.creatingFolder;
   protected readonly newFolderError = signal<string | undefined>(undefined);
-  protected readonly newFolderValid = computed(
-    () => this.newFolderName().trim() !== '',
-  );
+  protected readonly newFolderValid = computed(() => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(this.newFolderName().trim()));
   private readonly newFolderInput = viewChild<IonInput>('newFolderInput');
-
   newFolder(): void {
-    if (!this.supportsFolderMutations()) return;
+    if (!this.canCreateFolder()) return;
     this.newFolderName.set('');
     this.newFolderError.set(undefined);
     this.newFolderOpen.set(true);
   }
-
   protected cancelNewFolder(): void {
-    if (this.newFolderBusy()) return;
-    this.closeNewFolder();
+    if (!this.creatingFolder()) this.newFolderOpen.set(false);
   }
-
-  private closeNewFolder(): void {
-    this.newFolderOpen.set(false);
-    this.newFolderName.set('');
-    this.newFolderBusy.set(false);
-    this.newFolderError.set(undefined);
-  }
-
-  protected createFolder(): void {
-    if (!this.supportsFolderMutations() || this.newFolderBusy()) return;
+  protected async createFolder(): Promise<void> {
+    if (!this.canCreateFolder() || !this.newFolderValid()) return;
+    const project = this.project(), parentFolder = this.currentFolder, loaded = this.loadedFolderTree(), authority = this.folderAuthority();
     const name = this.newFolderName().trim();
-    if (!name) {
-      return;
+    if (!project || !parentFolder || !this.loadedCurrentFolder()) return;
+    if (parentFolder.folders?.some(folder => folder.id === name)) {
+      this.newFolderError.set('A folder with this name already exists.'); return;
     }
-    const parentFolder = this.currentFolder;
-    const project = this.project();
-    if (parentFolder && project) {
-      this.newFolderBusy.set(true);
-      this.newFolderError.set(undefined);
-      this.queriesService
-        .createQueryFolder(project.ref, parentFolder.path, name)
-        .subscribe({
-          next: (folder) => {
-            const existing = parentFolder.folders?.find((f) => f.id === name);
-            if (existing) {
-              existing.folders = folder.folders;
-              existing.items = folder.items;
-            } else {
-              if (parentFolder.folders) {
-                // This smells, should use readonly props?
-                parentFolder.folders.push(folder);
-              } else {
-                parentFolder.folders = [folder];
-              }
-            }
-            this.closeNewFolder();
-            this.cd(`${parentFolder.path}/${name}`);
-            // Zoneless (this class's own `changeDetectorRef` doc comment):
-            // this whole callback runs from an RxJS subscribe, not a
-            // tracked DOM event.
-            this.changeDetectorRef.markForCheck();
-          },
-          error: (error) => {
-            this.newFolderBusy.set(false);
-            this.newFolderError.set(
-              'The folder could not be created. Check the name and the connection, then try again.',
-            );
-            this.errorLogger.logErrorHandler('Failed to create new folder')(
-              error,
-            );
-          },
-        });
-    }
+    const current = () => !this.destroyRef.destroyed && authority === this.folderAuthority() &&
+      loaded === this.loadedFolderTree() && parentFolder === this.currentFolder && !!this.loadedCurrentFolder();
+    this.creatingFolder.set(true);
+    this.newFolderError.set(undefined);
+    try {
+      const folder = await firstValueFrom(this.queriesService.createQueryFolder(project.ref, parentFolder.path, name)
+        .pipe(takeUntilDestroyed(this.destroyRef)));
+      if (!current()) return;
+      if (!folder || folder.id !== name) throw new Error('The created folder identity was not confirmed.');
+      const path = `${parentFolder.path}/${folder.id}`;
+      this.newFolderOpen.set(false);
+      this.currentFolder = {id: folder.id, path};
+      this.parentFolders = [];
+      this.updateUrlWithCurrentFolder();
+      this.fetchFolder(project.ref, path, this.rootFolder());
+      this.changeDetectorRef.markForCheck();
+    } catch {
+      if (current()) this.newFolderError.set('The folder could not be created. Check your connection and try again.');
+    } finally { this.creatingFolder.set(false); }
   }
 
-  public deleteFolder(): void {
-    if (!this.supportsFolderMutations()) return;
-    const m =
-      this.currentFolder.path === '~'
-        ? 'Are you sure you want to delete all queries and sub-folder?'
-        : `Are you sure you want to delete this folder?\n\n  /${this.currentFolder.path}`;
-    if (!confirm(m)) {
-      return;
-    }
-    const folder = this.currentFolder;
-    const folderPath = folder.path;
-    const parent = this.parentFolders[this.parentFolders.length - 1];
-    this.isDeletingFolders.push(folderPath);
-    const project = this.project();
-    if (project) {
-      this.queriesService.deleteQueryFolder(project.ref, folderPath).subscribe({
-        next: () => {
-          this.isDeletingFolders = this.isDeletingFolders.filter(
-            (f) => f !== folderPath,
-          );
-          parent.folders = parent.folders?.filter((f) => f.id !== folder.id);
-          if (
-            this.currentFolder.path === folderPath &&
-            this.currentFolder.id === folder.id
-          ) {
-            this.cd('..');
-          }
-          // Zoneless (this class's own `changeDetectorRef` doc comment).
-          this.changeDetectorRef.markForCheck();
-        },
-        error: (err) => {
-          this.isDeletingFolders = this.isDeletingFolders.filter(
-            (f) => f !== folderPath,
-          );
-          this.errorLogger.logError(err, 'Failed to delete queries folder');
-          this.changeDetectorRef.markForCheck();
-        },
-      });
-    }
+  public async manageFolder(): Promise<void> {
+    const project = this.project(), folder = this.currentFolder, loaded = this.loadedFolderTree();
+    if (!project || !this.canManageFolder()) return;
+    const root = this.rootFolder();
+    const current = () => !this.destroyRef.destroyed && equalProjectRef(project.ref, this.project()?.ref) &&
+      root === this.rootFolder() && loaded === this.loadedFolderTree() && folder === this.currentFolder && !!this.loadedCurrentFolder();
+    this.managingFolder.set(true);
+    this.folderError.set('');
+    try {
+      // Personal/bookmarked folders use a separate ownership contract. Never
+      // reinterpret their path as a shared project-folder identity.
+      const unavailableReason = root && root !== 'shared'
+        ? 'These folders use personal storage. Project lifecycle actions are unavailable here.' : undefined;
+      const result = await this.injector.get(ProjectLifecycleService).manage(project.ref,
+        {kind: 'query-folder', id: folder.path}, folder.id || folder.path,
+        {scopeCurrent: current, unavailableReason});
+      if (!current() || !result?.refresh) return;
+      if (result.action === 'archive' || result.action === 'delete') this.cd('..');
+      this.retryLoad();
+    } catch {
+      if (current()) this.folderError.set('Folder usage could not be opened. Try again.');
+    } finally { this.managingFolder.set(false); }
   }
+
 }
 
 /**

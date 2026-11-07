@@ -41,3 +41,29 @@ export const loadNotFoundPage = () =>
   import('../lib/routes/project-not-found-page.component').then(
     (module) => module.ProjectNotFoundPageComponent,
   );
+
+// The full-App owner may supply a reviewed private cohort; default bootstrap supplies none.
+export const loadControlledDataAccessProviders = (config: unknown) =>
+  import('../lib/data-access/controlled/controlled-access.providers').then(
+    (module) => module.provideControlledDataAccess(config),
+  );
+export type { ControlledAccessConfig } from '../lib/data-access/controlled/controlled-access-config';
+export const loadProductAuthCallback = () =>
+  import('../lib/data-access/controlled/product-auth-callback.component').then(
+    (module) => module.ProductAuthCallbackComponent,
+  );
+
+export const loadControlledDataAccessSessionBindings = async () => {
+  const [config, session] = await Promise.all([
+    import('../lib/data-access/controlled/controlled-access-config'),
+    import('../lib/data-access/controlled/controlled-product-session.service'),
+  ]);
+  return {
+    CONTROLLED_ACCESS_CONFIG: config.CONTROLLED_ACCESS_CONFIG,
+    CONTROLLED_NATIVE_AUTH_INITIALIZER:
+      config.CONTROLLED_NATIVE_AUTH_INITIALIZER,
+    ControlledProductSessionService: session.ControlledProductSessionService,
+  };
+};
+
+export type { ControlledNativeAuthInitializer } from '../lib/data-access/controlled/controlled-access-config';

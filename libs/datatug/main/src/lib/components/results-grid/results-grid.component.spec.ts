@@ -18,7 +18,6 @@ import {
 } from 'ag-grid-community';
 import { RowGroupingModule } from 'ag-grid-enterprise';
 
-
 /** A column as the grid's api hands it out. */
 const col = (
   colId: string,
@@ -173,6 +172,31 @@ describe('ResultsGridComponent', () => {
         throw new Error('the enterprise modules must not load without a key');
       },
     };
+
+    const enhancedHint = (el: HTMLElement) =>
+      el.querySelector('[data-testid="results-grid-enhanced-hint"]');
+
+    it('shows no DataTug.app hint on datatug.app itself', async () => {
+      await ensureAgGrid(community);
+      const { el } = await mount();
+      expect(enhancedHint(el)).toBeNull();
+    });
+
+    it('points to DataTug.app for the full grid in local mode (datatug serve --web-ui)', async () => {
+      await ensureAgGrid(community);
+      const meta = document.createElement('meta');
+      meta.name = 'datatug-runtime';
+      meta.content = '{"mode":"local","agentPath":"/datatug","localApi":"1.0"}';
+      document.head.appendChild(meta);
+      try {
+        const { el } = await mount();
+        const link = enhancedHint(el)?.querySelector('a');
+        expect(link?.getAttribute('href')).toBe('https://datatug.app');
+        expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+      } finally {
+        meta.remove();
+      }
+    });
 
     it('passes the community features and none of the enterprise options', async () => {
       await ensureAgGrid(community);
@@ -804,9 +828,30 @@ describe('ResultsGridComponent layout, selection and chooser', () => {
       return { grid, host };
     };
     const savedThree = [
-      { colId: 'c0', hide: false, width: 120, pinned: null, sort: null, sortIndex: null },
-      { colId: 'c2', hide: false, width: 120, pinned: null, sort: null, sortIndex: null },
-      { colId: 'c1', hide: true, width: 120, pinned: null, sort: null, sortIndex: null },
+      {
+        colId: 'c0',
+        hide: false,
+        width: 120,
+        pinned: null,
+        sort: null,
+        sortIndex: null,
+      },
+      {
+        colId: 'c2',
+        hide: false,
+        width: 120,
+        pinned: null,
+        sort: null,
+        sortIndex: null,
+      },
+      {
+        colId: 'c1',
+        hide: true,
+        width: 120,
+        pinned: null,
+        sort: null,
+        sortIndex: null,
+      },
     ] as const;
     const seedThree = () => {
       const defs = Array.from({ length: 3 }, (_, i) =>

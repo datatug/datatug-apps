@@ -19,7 +19,7 @@
  }
  const host=document.createElement('div');host.dataset.improveitHost='';
  const root=host.attachShadow({mode:'closed'});
- const style=document.createElement('style');style.textContent=`:host{all:initial;--dialog-background:#fff;--dialog-border:#d9e1ce;--bar-background:#344538;--bar-foreground:#edf4e4;--close-foreground:#edf4e4;--bar-border:#dce5cf}button{font:600 13px system-ui;cursor:pointer}.launcher{position:fixed;bottom:var(--improveit-launcher-bottom,24px);${script.dataset.position==='left'?'left':'right'}:24px;z-index:2147483000;display:inline-flex;align-items:center;gap:10px;min-height:48px;box-sizing:border-box;background:${color||'var(--launcher-background,#eff7dc)'};color:${foreground||'var(--launcher-foreground,#202c2a)'};border:1px solid var(--launcher-border,#788d63);border-radius:50px;padding:8px 16px 8px 10px;box-shadow:0 4px 16px #17291820}.launcher[hidden]{display:none}.launcher svg{width:28px;height:28px;flex:none;color:var(--launcher-mark,#d4ef83)}.launcher:hover{filter:brightness(.96)}:host([data-improveit-theme='dark']){--launcher-background:#344538;--launcher-foreground:#e2edcf;--launcher-border:#82976c;--launcher-mark:#b4cb83;--dialog-background:#1c2923;--dialog-border:#465644;--bar-background:#142019;--bar-foreground:#edf4e4;--close-foreground:#edf4e4;--bar-border:#3e5041}.launcher:focus-visible{outline:3px solid ${foreground||'var(--launcher-foreground,#202c2a)'};outline-offset:-4px}.close:focus-visible,.brand-link:focus-visible{outline:3px solid var(--bar-foreground);outline-offset:-3px;border-radius:6px}dialog{padding:0;border:1px solid var(--dialog-border);border-radius:15px;position:fixed;inset:auto 20px 80px auto;margin:0;width:420px;height:min(680px,calc(100dvh - 110px));max-width:calc(100vw - 30px);max-height:calc(100dvh - 35px);overflow:hidden;box-shadow:0 25px 90px #18351c40;background:var(--dialog-background);color-scheme:light}dialog::backdrop{background:#15221b50}:host([data-improveit-theme='dark']) dialog{color-scheme:dark}.bar{height:48px;box-sizing:border-box;border-bottom:1px solid var(--bar-border);background:var(--bar-background);display:flex;justify-content:space-between;align-items:center;padding:0 7px 0 10px;font:600 13px system-ui;color:var(--bar-foreground)}.brand-link{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 6px;color:inherit;text-decoration:none}.brand-link svg{width:23px;height:23px;flex:none}.brand-link .outbound{font:12px system-ui;color:#c6d5b8}.close{font:24px system-ui;border:0;background:none;color:var(--close-foreground);padding:0;min-width:44px;min-height:44px}iframe{border:0;width:100%;height:calc(100% - 48px);display:block}@media(max-width:480px){dialog{inset:12px;max-width:none;width:auto;height:calc(100dvh - 24px);max-height:none}.launcher{bottom:var(--improveit-launcher-bottom,18px);${script.dataset.position==='left'?'left':'right'}:18px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}`;
+ const style=document.createElement('style');style.textContent=`:host{all:initial;--dialog-background:#fff;--dialog-border:#d9e1ce;--bar-background:#e2ebd2;--bar-foreground:#24332e;--close-foreground:#24332e;--bar-outbound:#536348;--bar-border:#dce5cf}button{font:600 13px system-ui;cursor:pointer}.launcher{position:fixed;bottom:var(--improveit-launcher-bottom,24px);${script.dataset.position==='left'?'left':'right'}:24px;z-index:2147483000;display:inline-flex;align-items:center;gap:10px;min-height:48px;box-sizing:border-box;background:${color||'var(--launcher-background,#eff7dc)'};color:${foreground||'var(--launcher-foreground,#202c2a)'};border:1px solid var(--launcher-border,#788d63);border-radius:50px;padding:8px 16px 8px 10px;box-shadow:0 4px 16px #17291820}.launcher[hidden]{display:none}.launcher svg{width:28px;height:28px;flex:none;color:var(--launcher-mark,#d4ef83)}.launcher:hover{filter:brightness(.96)}:host([data-improveit-theme='dark']){--launcher-background:#344538;--launcher-foreground:#e2edcf;--launcher-border:#82976c;--launcher-mark:#b4cb83;--dialog-background:#1c2923;--dialog-border:#465644;--bar-background:#142019;--bar-foreground:#edf4e4;--close-foreground:#edf4e4;--bar-outbound:#c6d5b8;--bar-border:#3e5041}.launcher:focus-visible{outline:3px solid ${foreground||'var(--launcher-foreground,#202c2a)'};outline-offset:-4px}.close:focus-visible,.brand-link:focus-visible{outline:3px solid var(--bar-foreground);outline-offset:-3px;border-radius:6px}dialog{padding:0;border:1px solid var(--dialog-border);border-radius:15px;position:fixed;inset:auto 20px 80px auto;margin:0;width:420px;height:min(680px,calc(100dvh - 110px));max-width:calc(100vw - 30px);max-height:calc(100dvh - 35px);overflow:hidden;box-shadow:0 25px 90px #18351c40;background:var(--dialog-background);color-scheme:light}dialog::backdrop{background:#15221b50}:host([data-improveit-theme='dark']) dialog{color-scheme:dark}.bar{height:48px;box-sizing:border-box;border-bottom:1px solid var(--bar-border);background:var(--bar-background);display:flex;justify-content:space-between;align-items:center;padding:0 7px 0 10px;font:600 13px system-ui;color:var(--bar-foreground)}.brand-link{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 6px;color:inherit;text-decoration:none}.brand-link svg{width:23px;height:23px;flex:none}.brand-link .outbound{font:12px system-ui;color:var(--bar-outbound)}.close{font:24px system-ui;border:0;background:none;color:var(--close-foreground);padding:0;min-width:44px;min-height:44px}iframe{border:0;width:100%;height:calc(100% - 48px);display:block}@media(max-width:480px){dialog{inset:12px;max-width:none;width:auto;height:calc(100dvh - 24px);max-height:none}.launcher{bottom:var(--improveit-launcher-bottom,18px);${script.dataset.position==='left'?'left':'right'}:18px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}`;
  const button=document.createElement('button');button.className='launcher';button.type='button';button.hidden=hiddenLauncher;button.innerHTML='<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="18" fill="currentColor"/><path d="M18 46 46 18M20 18h26v26" fill="none" stroke="#202c2a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>';const label=document.createElement('span');label.textContent=script.dataset.label||(ru?'Улучшить':'Improve it');button.append(label);button.setAttribute('aria-haspopup','dialog');
  const dialog=document.createElement('dialog');dialog.setAttribute('aria-label',ru?'Предложить улучшение':'Suggest an improvement');
  if(typeof dialog.showModal!=='function')return;
@@ -61,11 +61,49 @@
  const frame=document.createElement('iframe');frame.title=ru?'Обратная связь':'Product feedback';frame.referrerPolicy='no-referrer';frame.allow='';
  const url=new URL('/widget',endpoint);url.searchParams.set('app',app);url.searchParams.set('space',space);if(ru)url.searchParams.set('lang','ru');if(script.dataset.screen)url.searchParams.set('screen',script.dataset.screen.slice(0,80));
  const themeMessage=()=>({generation,theme:host.dataset.improveitTheme,themeRevision});
- const initializeFrame=()=>frame.contentWindow.postMessage({type:'improveit:init',...themeMessage()},endpoint);
+ let frameChallenge='',hostManaged=false,authConfig=null,authRevision=0,authStatus='pending',unsubscribeAuth=null;
+ const requests=new Set();
+ const authMessage=()=>hostManaged?{auth:{challenge:frameChallenge,revision:authRevision,status:authStatus}}:{};
+ const initializeFrame=()=>frame.contentWindow.postMessage({type:'improveit:init',...themeMessage(),...authMessage()},endpoint);
+ const publishAuth=()=>{if(frameReady&&frameChallenge&&hostManaged)frame.contentWindow.postMessage({type:'improveit:auth-state',generation,...authMessage()},endpoint);};
+ const changeAuth=status=>{
+  if(!['pending','signed-in','signed-out','error'].includes(status))status='error';
+  if(authRevision===Number.MAX_SAFE_INTEGER)return;
+  authStatus=status;authRevision++;requests.clear();publishAuth();
+ };
+ const configureSneatAuth=config=>{
+  if(hostManaged||frame.src)throw new Error('Configure website sign-in before opening the widget.');
+  let approved;
+  try{approved=new URL(config?.widgetOrigin);}catch{throw new Error('An approved widget origin is required.');}
+  if(approved.origin!==config.widgetOrigin||approved.origin!==endpoint||
+   (approved.protocol!=='https:'&&!(approved.protocol==='http:'&&['localhost','127.0.0.1'].includes(approved.hostname)))||
+   typeof config.getIdToken!=='function'||typeof config.subscribe!=='function')throw new Error('Invalid website sign-in configuration.');
+  hostManaged=true;url.searchParams.set('hostAuth','1');authConfig={getIdToken:config.getIdToken};authRevision=1;
+  let disconnected=false;
+  const disconnect=()=>{if(disconnected)return;disconnected=true;authConfig=null;changeAuth('signed-out');try{unsubscribeAuth?.();}catch{}unsubscribeAuth=null;};
+  try{const stop=config.subscribe(status=>{if(!disconnected)changeAuth(status);});if(typeof stop!=='function')throw new Error();unsubscribeAuth=stop;}catch{authConfig=null;changeAuth('error');}
+  return disconnect;
+ };
+ const provideToken=async data=>{
+  if(!hostManaged||!authConfig||authStatus!=='signed-in'||!frameChallenge||data.challenge!==frameChallenge||data.generation!==generation||data.revision!==authRevision||typeof data.requestID!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(data.requestID)||typeof data.forceRefresh!=='boolean'||requests.has(data.requestID)||requests.size>=4096)return;
+  requests.add(data.requestID);
+  const owner=authConfig,revision=authRevision,challenge=frameChallenge,requestGeneration=generation;
+  let timer,token,status='ok';
+  try{token=await Promise.race([Promise.resolve().then(()=>owner.getIdToken(data.forceRefresh)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error()),9000);})]);if(token!==null&&(typeof token!=='string'||!token||token.length>16384))status='error';}catch{status='error';}finally{clearTimeout(timer);}
+  if(owner!==authConfig||revision!==authRevision||challenge!==frameChallenge||requestGeneration!==generation||authStatus!=='signed-in')return;
+  // Callback errors are deliberately reduced to a fixed status, never forwarded.
+  frame.contentWindow.postMessage({type:'improveit:auth-token',challenge,generation,revision,requestID:data.requestID,status,...(status==='ok'?{token}:{})},endpoint);
+ };
  publishTheme=()=>{if(frameReady&&dialog.open)frame.contentWindow.postMessage({type:'improveit:theme',...themeMessage()},endpoint);};
  window.addEventListener('message',event=>{
   if(event.origin!==endpoint||!frame.contentWindow||event.source!==frame.contentWindow||!frame.src)return;
-  if(event.data?.type==='improveit:ready'){frameReady=true;if(dialog.open)initializeFrame();}
+  if(event.data?.type==='improveit:ready'){
+   const challenge=event.data.challenge;
+   if(hostManaged&&(typeof challenge!=='string'||!/^[-a-zA-Z0-9_]{16,100}$/.test(challenge)))return;
+   if(typeof challenge==='string'&&challenge!==frameChallenge){frameChallenge=challenge;requests.clear();}
+   frameReady=true;if(dialog.open)initializeFrame();
+  }
+  if(event.data?.type==='improveit:auth-request')void provideToken(event.data);
   if(event.data?.type==='improveit:close'&&dialog.open&&generation>0&&event.data.generation===generation)closeWidget();
  });
  dialog.append(bar);root.append(style,button,dialog);document.body.append(host);
@@ -83,5 +121,5 @@
  dialog.addEventListener('click',event=>{const dismiss=backdropGesture?.released&&event.isTrusted&&event.target===dialog&&outsideDialog(event);backdropGesture=null;if(dismiss){event.preventDefault();event.stopPropagation();closeWidget();}});
  button.addEventListener('click',open);close.addEventListener('click',closeWidget);
  dialog.addEventListener('close',()=>{backdropGesture=null;const target=returnFocus?.isConnected&&!returnFocus.hidden&&returnFocus!==document.body&&returnFocus!==document.documentElement?returnFocus:!button.hidden?button:null;target?.focus();});
- window.ImproveIt=Object.freeze({open,close:closeWidget,sourceScript:script,appID:app,spaceID:space});
+ window.ImproveIt=Object.freeze({open,close:closeWidget,configureSneatAuth,sourceScript:script,appID:app,spaceID:space});
 })();

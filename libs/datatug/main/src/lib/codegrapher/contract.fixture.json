@@ -1,0 +1,36 @@
+{
+  "format": "codegrapher-data-graph/v1",
+  "kind": "project",
+  "name": "Fixture project",
+  "generatedAt": "2026-10-29T10:00:00Z",
+  "project": {
+    "id": "fixture",
+    "provider": "GitHub",
+    "href": "https://datatug.app/project/github.com/acme/data/project?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "nodes": [
+    {
+      "id": "p",
+      "kind": "project",
+      "label": "Fixture project",
+      "href": "https://datatug.app/project/github.com/acme/data/project?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "q",
+      "kind": "query",
+      "label": "sales/orders",
+      "href": "https://datatug.app/project/github.com/acme/data/project/-/query/sales/orders?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&id=sales%2Forders"
+    }
+  ],
+  "edges": [
+    {
+      "id": "contains:q",
+      "source": "p",
+      "target": "q",
+      "kind": "contains",
+      "label": "contains"
+    }
+  ],
+  "diagnostics": []
+}

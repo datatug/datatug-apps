@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { Subject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -77,7 +77,41 @@ describe('Databases tab of a DataTug Cloud project', () => {
     expect(row.innerHTML).toContain('runs in this browser');
   });
 
-  it('reports its first database to the Overview, with no read of the Overview\'s own', async () => {
+  it('offers Manage access on a database row, for that connection and without opening its tables', async () => {
+    const h = await setup();
+    h.reads[0].next({ connections: [chinook], revision: '1' });
+    await h.fixture.whenStable();
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    const link = h.fixture.nativeElement.querySelector(
+      '[data-testid=manage-access-chinook-sqlite]',
+    ) as HTMLElement;
+    expect(link.textContent).toContain('Manage access');
+    link.click();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(String(navigate.mock.calls[0][0])).toBe(
+      '/space/space-1/store/firestore/project/proj-1/access?connectionId=chinook-sqlite',
+    );
+  });
+
+  it('hides archived connections from discovery while retaining the complete catalog for direct use', async () => {
+    const h = await setup();
+    const connection = { ...chinook, archived: true };
+    const catalog = { connections: [connection], revision: '2' };
+    h.reads[0].next(catalog);
+    await h.fixture.whenStable();
+    expect(
+      h.fixture.nativeElement.querySelector(
+        '[data-testid=database-chinook-sqlite]',
+      ),
+    ).toBeNull();
+    expect(catalog.connections).toEqual([connection]);
+    expect(
+      h.fixture.nativeElement.querySelector('[data-testid=databases-empty]'),
+    ).not.toBeNull();
+  });
+
+  it("reports its first database to the Overview, with no read of the Overview's own", async () => {
     const h = await setup();
     const seen: unknown[] = [];
     h.fixture.componentInstance.firstConnection.subscribe((value) =>

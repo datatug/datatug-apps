@@ -7,7 +7,7 @@ import { datatugProjectRoutes } from '../../routes/datatug-routing-proj';
 import { incidentProjectRouteScope } from '../../incidents/incident-navigation';
 import { resolveIncidentRouteScope } from '../../incidents/incident-route-context';
 import { ErrorLogger } from '@sneat/core';
-import { NEVER, Observable, Subject, map, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, map, of } from 'rxjs';
 import {
   emitAuthRestore,
   emitAuthTokenRefresh,
@@ -22,6 +22,155 @@ import { ProjectService } from '../project/project.service';
 import { EnvironmentService } from '../unsorted/environment.service';
 import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
 
+describe('configured project database tables keep their owning route context', () => {
+  const projectUrl = '/store/http-127.0.0.1:55023/project/datatug-demo-project';
+  const ref = {
+    storeId: 'http-127.0.0.1:55023',
+    projectId: 'datatug-demo-project',
+  };
+
+  function boot(page: string, projectAddress = projectUrl) {
+    sessionStorage.clear();
+    window.history.replaceState({}, '', projectAddress + page);
+    const events = new Subject<NavigationEnd>();
+    const full = new Subject<{ environments: { id: string }[] }>();
+    const getFull = vi.fn(() => full);
+    const getEnvSummary = vi.fn(() => NEVER);
+    const logError = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [
+        DatatugNavContextService,
+        {
+          provide: AppContextService,
+          useValue: { currentApp: of({ appCode: 'datatug' }) },
+        },
+        {
+          provide: ProjectContextService,
+          useValue: {
+            current: undefined,
+            current$: of(undefined),
+            setCurrent: vi.fn(),
+          },
+        },
+        { provide: Router, useValue: { events, navigate: vi.fn() } },
+        {
+          provide: ProjectService,
+          useValue: {
+            watchProjectSummary: vi.fn(() => NEVER),
+            watchProjectSummaryStatus: vi.fn(() => NEVER),
+            getFull,
+          },
+        },
+        { provide: EnvironmentService, useValue: { getEnvSummary } },
+        {
+          provide: ErrorLogger,
+          useValue: { logError, logErrorHandler: vi.fn(() => vi.fn()) },
+        },
+      ],
+    });
+    const service = TestBed.inject(DatatugNavContextService);
+    const seen: Record<string, unknown> = {};
+    service.currentProject.subscribe((p) => (seen['project'] = p));
+    service.currentEnv.subscribe((e) => (seen['env'] = e));
+    service.currentEnvDb.subscribe((db) => (seen['db'] = db));
+    service.currentEnvDbTable.subscribe((table) => (seen['table'] = table));
+    return {
+      seen,
+      getFull,
+      getEnvSummary,
+      logError,
+      full,
+      go(page: string) {
+        const url = projectAddress + page;
+        window.history.replaceState({}, '', url);
+        events.next(new NavigationEnd(1, url, url));
+      },
+    };
+  }
+
+  it.each(['artists%2Fartists_with_albums', 'artists/artists_with_albums'])(
+    'cold Cloud query %s retains its Space/project context',
+    (id) => {
+      const cloud = '/space/space1/store/firestore/project/copied-project';
+      const state = boot(
+        `/query/${id}?id=artists%2Fartists_with_albums&editor=text`,
+        cloud,
+      );
+      expect(state.seen['project']).toMatchObject({
+        ref: {
+          storeId: 'firestore',
+          projectId: 'copied-project',
+          spaceID: 'space1',
+        },
+      });
+      expect(state.seen['env']).toBeUndefined();
+      expect(state.getFull).not.toHaveBeenCalled();
+      expect(state.getEnvSummary).not.toHaveBeenCalled();
+      state.go(
+        '/query/artists/artists_with_albums?id=artists%2Fartists_with_albums&editor=text',
+      );
+      expect(state.seen['project']).toMatchObject({
+        ref: {
+          storeId: 'firestore',
+          projectId: 'copied-project',
+          spaceID: 'space1',
+        },
+      });
+      expect(state.logError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    '/database/chinook-postgresql/table/Album',
+    '/database/chinook-postgresql/table/My%20Orders?schema=sales&projectApi=local&branch=main',
+    '/browser-db/chinook-connection/table/Album',
+  ])('cold-loads %s without an environment-table lookup', (page) => {
+    const state = boot(page);
+    expect(state.seen['project']).toMatchObject({ ref });
+    expect(state.seen['env']).toBeUndefined();
+    expect(state.seen['db']).toEqual({ id: '' });
+    expect(state.seen['table']).toBeUndefined();
+    expect(state.getFull).not.toHaveBeenCalled();
+    expect(state.getEnvSummary).not.toHaveBeenCalled();
+    expect(state.logError).not.toHaveBeenCalled();
+    if (page.includes('projectApi='))
+      expect(state.seen['project']).toMatchObject({
+        ref: { ...ref, projectApi: 'local', branch: 'main' },
+      });
+  });
+
+  it('retains explicit environment/table validation and the exact project/database identity', () => {
+    const state = boot('/env/local/db/chinook/table/Album?schema=public');
+    expect(state.getFull).toHaveBeenCalledExactlyOnceWith(ref);
+    expect(state.getEnvSummary).toHaveBeenCalledExactlyOnceWith(ref, 'local');
+    expect(state.seen['env']).toMatchObject({ id: 'local' });
+    expect(state.seen['db']).toEqual({ id: 'chinook' });
+    expect(state.seen['table']).toEqual({ name: 'Album', schema: 'public' });
+    state.full.next({ environments: [{ id: 'local' }] });
+    expect(state.logError).not.toHaveBeenCalled();
+  });
+
+  it('still reports a genuinely unknown explicit environment', () => {
+    const state = boot('/env/missing/db/chinook/table/Album');
+    expect(state.getFull).toHaveBeenCalledExactlyOnceWith(ref);
+    state.full.next({ environments: [] });
+    expect(state.logError).toHaveBeenCalledExactlyOnceWith(
+      'unknown environment: missing',
+    );
+  });
+
+  it('clears legacy table context and ignores its late metadata on configured-table navigation', () => {
+    const state = boot('/env/local/db/old-database/table/Album');
+    expect(state.seen['table']).toMatchObject({ name: 'Album' });
+    state.go('/database/chinook-postgresql/table/Album');
+    expect(state.seen['project']).toMatchObject({ ref });
+    expect(state.seen['db']).toEqual({ id: '' });
+    expect(state.seen['table']).toBeUndefined();
+    expect(state.getFull).toHaveBeenCalledExactlyOnceWith(ref);
+    state.full.next({ environments: [] });
+    expect(state.logError).not.toHaveBeenCalled();
+  });
+});
 /**
  * A ProjectService stand-in for the summary watch: `watchProjectSummary` as given, and the status stream the
  * navigation context reads, derived from it (a summary is `ready`, an empty emission `pending`).
@@ -964,38 +1113,34 @@ describe('Space-scoped navigation metadata lifecycle', () => {
     });
     expect(env.getEnvSummary).not.toHaveBeenCalled();
   });
-
 });
 
 describe('Project summary status from the real SharedProjectSummaryService', () => {
   const ref = { storeId: 'firestore', spaceID: 'S1', projectId: 'p' };
 
-  async function setUp(backend: () => Observable<unknown>) {
+  async function setUp(initial?: () => Observable<unknown>) {
     const { BehaviorSubject } = await import('rxjs');
     const { SneatAuthStateService } = await import('@sneat/auth-core');
-    const { SharedProjectSummaryService } = await import(
-      '../project/shared-project-summary.service'
-    );
-    const { DatatugStoreFirestoreService } = await import(
-      '../repo/datatug-store.service.firestore'
-    );
-    const { ProjectQueryApiService } = await import(
-      '../project/project-query-api.service'
-    );
+    const { SharedProjectSummaryService } =
+      await import('../project/shared-project-summary.service');
+    const { ProjectQueryApiService } =
+      await import('../project/project-query-api.service');
     const auth = new BehaviorSubject<unknown>({
       status: 'authenticating',
       user: null,
     });
-    const firestore = new Subject<unknown>();
+    const reads: Subject<unknown>[] = [];
+    const backend = vi.fn(() => {
+      if (reads.length === 0 && initial) return initial();
+      const read = new Subject<unknown>();
+      reads.push(read);
+      return read;
+    });
     TestBed.configureTestingModule({
       providers: [
         DatatugNavContextService,
         SharedProjectSummaryService,
         { provide: SneatAuthStateService, useValue: { authState: auth } },
-        {
-          provide: DatatugStoreFirestoreService,
-          useValue: { getSharedProjectSummary: vi.fn(() => firestore) },
-        },
         { provide: ProjectQueryApiService, useValue: { summary: backend } },
         { provide: AppContextService, useValue: { currentApp: of(undefined) } },
         {
@@ -1022,17 +1167,17 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
     const values: { summaryFailed?: boolean; summary?: unknown }[] = [];
     service.currentProject.subscribe((v) => values.push(v as never));
     service.setCurrentProject({ ref });
-    return { auth, firestore, values };
+    return { auth, reads, values };
   }
 
   afterEach(() => vi.useRealTimers());
 
   it('never reports a failure while Firebase restores auth, and keeps the summary through real token refreshes', async () => {
-    const t = await setUp(() => throwError(() => ({ status: 403 })));
+    const t = await setUp();
     const u = { uid: 'u' };
     emitAuthRestore(t.auth, u);
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
-    t.firestore.next({ title: 'P', access: 'protected' });
+    t.reads.at(-1)?.next({ title: 'P', access: 'protected' });
     expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
     const afterSummary = t.values.length;
     emitAuthTokenRefresh(t.auth, u, 't2', 't1');
@@ -1043,43 +1188,46 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
   });
 
   it('drops the summary at once for another user or a sign-out', async () => {
-    const t = await setUp(() => throwError(() => ({ status: 403 })));
+    const t = await setUp();
     emitAuthRestore(t.auth, { uid: 'u' });
-    t.firestore.next({ title: 'P', access: 'protected' });
+    t.reads.at(-1)?.next({ title: 'P', access: 'protected' });
     expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
     emitAuthTokenRefresh(t.auth, { uid: 'other' }, 't1');
     expect(t.values.at(-1)?.summary).toBeUndefined();
     expect(t.values.at(-1)?.summaryFailed).toBeUndefined();
-    t.firestore.next({ title: 'Q', access: 'protected' });
+    t.reads[0]?.next({ title: 'Q', access: 'protected' });
+    expect(t.values.at(-1)?.summary).toBeUndefined();
     t.auth.next({ status: 'notAuthenticated', user: null });
     expect(t.values.at(-1)?.summary).toBeUndefined();
   });
 
   it('surfaces a failure for the same user after a refresh', async () => {
-    const t = await setUp(() => throwError(() => ({ status: 500 })));
+    const t = await setUp();
     const u = { uid: 'u' };
     emitAuthRestore(t.auth, u);
-    t.firestore.next({ title: 'P', access: 'protected' });
+    t.reads.at(-1)?.next({ title: 'P', access: 'protected' });
     emitAuthTokenRefresh(t.auth, u, 't2', 't1');
-    t.firestore.error({ code: 'permission-denied' });
+    t.reads.at(-1)?.error({ code: 'permission-denied' });
     expect(t.values.at(-1)?.summaryFailed).toBe(true);
   });
 
-  it('sets summaryFailed when the summary read really fails (Firestore refused and the backend failed)', async () => {
-    const t = await setUp(() => throwError(() => ({ status: 500 })));
+  it('sets summaryFailed when the summary read really fails', async () => {
+    const t = await setUp();
     emitAuthRestore(t.auth, { uid: 'u' });
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
-    t.firestore.error({ code: 'permission-denied' });
+    t.reads.at(-1)?.error({ code: 'permission-denied' });
     expect(t.values.at(-1)?.summaryFailed).toBe(true);
     expect(t.values.at(-1)?.summary).toBeUndefined();
   });
 
-  it('falls back to the backend summary for a private Cloud project and never marks it failed', async () => {
-    const t = await setUp(() =>
-      of({ title: 'Mine', access: 'private', dedicatedSpace: true }),
-    );
+  it('reads a private Cloud project summary from the backend without marking it failed', async () => {
+    const t = await setUp();
     emitAuthRestore(t.auth, { uid: 'u' });
-    t.firestore.error({ code: 'permission-denied' });
+    t.reads.at(-1)?.next({
+      title: 'Mine',
+      access: 'private',
+      dedicatedSpace: true,
+    });
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
     expect(t.values.at(-1)?.summary).toMatchObject({ dedicatedSpace: true });
   });

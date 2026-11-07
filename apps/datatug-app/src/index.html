@@ -9,7 +9,8 @@
       }
       if (location.pathname.replace(/\/$/, '') === '/postmortems/shared') {
         window.__datatugOptionalTrackingDisabled = true;
-        window.__datatugPostmortemToken = new URLSearchParams(location.hash.slice(1)).get('token') || '';
+        window.__datatugPostmortemToken =
+          new URLSearchParams(location.hash.slice(1)).get('token') || '';
         history.replaceState(null, '', location.pathname);
       }
     </script>
@@ -23,18 +24,26 @@
     <script id="datatug-theme-init">
       (function () {
         var root = document.documentElement;
-        var query = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+        var query =
+          window.matchMedia &&
+          window.matchMedia('(prefers-color-scheme: dark)');
         function apply() {
           // ThemeService records the live choice here, so a blocked localStorage does not turn Dark back into Auto.
           var mode = root.getAttribute('data-theme-mode') || 'auto';
-          if (!root.getAttribute('data-theme-mode')) try { var stored = localStorage.getItem('datatug.theme.v1'); if (stored === 'light' || stored === 'dark') mode = stored; } catch (e) {}
-          var dark = mode === 'dark' || (mode === 'auto' && !!query && query.matches);
+          if (!root.getAttribute('data-theme-mode'))
+            try {
+              var stored = localStorage.getItem('datatug.theme.v1');
+              if (stored === 'light' || stored === 'dark') mode = stored;
+            } catch (e) {}
+          var dark =
+            mode === 'dark' || (mode === 'auto' && !!query && query.matches);
           root.classList.toggle('ion-palette-dark', dark);
           root.style.colorScheme = dark ? 'dark' : 'light';
         }
         apply();
         // `auto` follows the OS on every page, before and without ThemeService (the app's lazy-loaded library).
-        if (query && query.addEventListener) query.addEventListener('change', apply);
+        if (query && query.addEventListener)
+          query.addEventListener('change', apply);
       })();
     </script>
     <meta
@@ -64,18 +73,78 @@
          whole query goes and is kept. Any other path is untouched, except that every other address under
          /project/github.com loses `msg` and `q` (the question is dropped, except q on the exact Quick Search page), the
          rest of its query and its fragment staying. -->
+    <!-- Consume product OAuth credentials before analytics. No legacy SSO/custom-token dispatch. -->
+    <script id="datatug-product-callback-scrub">
+      (function () {
+        var path = location.pathname,
+          group = /^\/\(([^()]*)\)/.exec(path);
+        var segments = (group ? group[1] : path).replace(/^\/+/, '').split('/');
+        function segment(value) {
+          value = (value || '').split(';')[0].split('(')[0];
+          try {
+            return decodeURIComponent(value);
+          } catch (e) {
+            return value;
+          }
+        }
+        if (
+          segment(segments[0]) !== 'auth' ||
+          segment(segments[1]) !== 'callback'
+        )
+          return;
+        var params = new URLSearchParams(location.search),
+          codes = params.getAll('code'),
+          states = params.getAll('state'),
+          errors = params.getAll('error');
+        var handoff =
+          segments.length === 2 &&
+          !location.hash &&
+          Array.from(params.keys()).every(function (key) {
+            return key === 'code' || key === 'state' || key === 'error';
+          }) &&
+          states.length === 1 &&
+          states[0] &&
+          ((codes.length === 1 && codes[0] && errors.length === 0) ||
+            (errors.length === 1 && errors[0] && codes.length === 0))
+            ? codes.length
+              ? { code: codes[0], state: states[0] }
+              : { error: errors[0], state: states[0] }
+            : undefined;
+        history.replaceState(
+          null,
+          '',
+          (path.slice(0, 2) === '//' ? location.origin : '') + path,
+        );
+        window.__datatugTakeProductAuthorization = function () {
+          delete window.__datatugTakeProductAuthorization;
+          var value = handoff;
+          handoff = undefined;
+          return value;
+        };
+      })();
+    </script>
+
     <!-- Scrub GitHub callback credentials before analytics and app bootstrap. -->
     <script id="datatug-github-callback-scrub">
       (function () {
         // Match the router's primary segments, including matrix/group spellings.
         // Over-scrubbing a refused callback spelling is safer than exposing credentials.
-        var path = location.pathname, group = /^\/\(([^()]*)\)/.exec(path);
+        var path = location.pathname,
+          group = /^\/\(([^()]*)\)/.exec(path);
         var segments = (group ? group[1] : path).replace(/^\/+/, '').split('/');
         function segment(value) {
           value = (value || '').split(';')[0].split('(')[0];
-          try { return decodeURIComponent(value); } catch (e) { return value; }
+          try {
+            return decodeURIComponent(value);
+          } catch (e) {
+            return value;
+          }
         }
-        if (segment(segments[0]) !== 'github' || segment(segments[1]) !== 'callback') return;
+        if (
+          segment(segments[0]) !== 'github' ||
+          segment(segments[1]) !== 'callback'
+        )
+          return;
         var params = new URLSearchParams(location.search);
         var codes = params.getAll('code'),
           states = params.getAll('state'),
@@ -83,11 +152,18 @@
         var handoff =
           codes.length === 1 && states.length === 1 && codes[0] && states[0]
             ? { code: codes[0], state: states[0] }
-            : errors.length === 1 && states.length === 1 && errors[0] && states[0]
+            : errors.length === 1 &&
+                states.length === 1 &&
+                errors[0] &&
+                states[0]
               ? { error: errors[0], state: states[0] }
-            : undefined;
+              : undefined;
         // No secrets in URL, history state, browser storage or analytics.
-        history.replaceState(null, '', (path.slice(0, 2) === '//' ? location.origin : '') + path);
+        history.replaceState(
+          null,
+          '',
+          (path.slice(0, 2) === '//' ? location.origin : '') + path,
+        );
         window.__datatugTakeGitHubAuthorization = function () {
           delete window.__datatugTakeGitHubAuthorization;
           var value = handoff;
@@ -125,14 +201,27 @@
     <script id="datatug-handoff-stash">
       (function () {
         // `u`: a path that starts with `//` is, to history.replaceState, an address on another host; it needs its origin.
-        var p = location.pathname, g = /^\/\(([^()]*)\)/.exec(p), i, kept, got, left, taken, n, asciiShort = true, u = p.slice(0, 2) === '//' ? location.origin : '',
-            s = (g ? g[1] : p.replace(/\/$/, '')).replace(/^\/+/, '').split('/'),
-            h = location.hash, q = location.search, page = 'start-chat';
+        var p = location.pathname,
+          g = /^\/\(([^()]*)\)/.exec(p),
+          i,
+          kept,
+          got,
+          left,
+          taken,
+          n,
+          asciiShort = true,
+          u = p.slice(0, 2) === '//' ? location.origin : '',
+          s = (g ? g[1] : p.replace(/\/$/, '')).replace(/^\/+/, '').split('/'),
+          h = location.hash,
+          q = location.search,
+          page = 'start-chat';
         if (!q && !h) return;
         // The key of a `name=value` pair as URLSearchParams reads it.
         function keyOf(pair) {
           var key = pair.split('=')[0].replace(/\+/g, ' ');
-          try { key = decodeURIComponent(key); } catch (e) {}
+          try {
+            key = decodeURIComponent(key);
+          } catch (e) {}
           return key;
         }
         function ours(pair) {
@@ -143,7 +232,9 @@
         if (i >= 0 && i < s.length - 1) s.length = i;
         for (i = 0; i < s.length; i++) {
           s[i] = s[i].split(';')[0];
-          try { s[i] = decodeURIComponent(s[i]); } catch (e) {}
+          try {
+            s[i] = decodeURIComponent(s[i]);
+          } catch (e) {}
           if (!/^[\x20-\x7e]+$/.test(s[i])) asciiShort = false;
           s[i] = s[i].toLowerCase();
         }
@@ -151,51 +242,153 @@
         // A page of this project: the root (`…/<repo>/<page>`), the legacy `…/<repo>/tree/<ref>[/<dir>…]/-/<page>`, or
         // `…/<repo>[/<dir>…]/-/<page>` (where `tree` and `blob` begin the legacy shapes). A `?ref=` is not the path's.
         function pageOf(name) {
-          return n === 5 ? s[4] === name :
-            n >= 8 && s[4] === 'tree' && s[5] && s[n - 2] === '-' && s[n - 1] === name && s.slice(6, n - 2).indexOf('-') < 0 ||
-            s[4] !== 'tree' && s[4] !== 'blob' && n >= 6 && s[n - 2] === '-' && s[n - 1] === name && s.slice(4, n - 2).indexOf('-') < 0;
+          return n === 5
+            ? s[4] === name
+            : (n >= 8 &&
+                s[4] === 'tree' &&
+                s[5] &&
+                s[n - 2] === '-' &&
+                s[n - 1] === name &&
+                s.slice(6, n - 2).indexOf('-') < 0) ||
+                (s[4] !== 'tree' &&
+                  s[4] !== 'blob' &&
+                  n >= 6 &&
+                  s[n - 2] === '-' &&
+                  s[n - 1] === name &&
+                  s.slice(4, n - 2).indexOf('-') < 0);
         }
-        if ((g ? g[1].indexOf('//') < 0 : p.indexOf('(') < 0) && s[0] === 'project' && s[1] === 'github.com' && s[2] && s[3] &&
-            (pageOf(page) ||
-              asciiShort && n === 6 && s[2] === 'datatug' && s[3] === 'datatug-demo-project' && s[4] === 'demo-project-1' && s[5] === page)) {
+        if (
+          (g ? g[1].indexOf('//') < 0 : p.indexOf('(') < 0) &&
+          s[0] === 'project' &&
+          s[1] === 'github.com' &&
+          s[2] &&
+          s[3] &&
+          (pageOf(page) ||
+            (asciiShort &&
+              n === 6 &&
+              s[2] === 'datatug' &&
+              s[3] === 'datatug-demo-project' &&
+              s[4] === 'demo-project-1' &&
+              s[5] === page))
+        ) {
           // The confirmation page: the question is after `#`, or (a form post with no script) in the query.
-          got = []; left = []; taken = 0;
-          h.slice(1).split('&').forEach(function (pair) { if (ours(pair)) got.push(pair); });
-          if (q) q.slice(1).split('&').forEach(function (pair) {
-            if (ours(pair)) { got.push(pair); taken++; } else left.push(pair);
-          });
+          got = [];
+          left = [];
+          taken = 0;
+          h.slice(1)
+            .split('&')
+            .forEach(function (pair) {
+              if (ours(pair)) got.push(pair);
+            });
+          if (q)
+            q.slice(1)
+              .split('&')
+              .forEach(function (pair) {
+                if (ours(pair)) {
+                  got.push(pair);
+                  taken++;
+                } else left.push(pair);
+              });
           if (got.length) {
             window.__datatugHandoffSearch = '?' + got.join('&');
             // So that a reload before the app has started does not lose the question.
-            try { sessionStorage.setItem('datatug.demo.handoff.v1', p.replace(/\/$/, '') + window.__datatugHandoffSearch); } catch (e) {}
+            try {
+              sessionStorage.setItem(
+                'datatug.demo.handoff.v1',
+                p.replace(/\/$/, '') + window.__datatugHandoffSearch,
+              );
+            } catch (e) {}
           }
           if (h || taken) {
-            try { history.replaceState(history.state, '', u + p + (left.length ? '?' + left.join('&') : '')); } catch (e) {}
+            try {
+              history.replaceState(
+                history.state,
+                '',
+                u + p + (left.length ? '?' + left.join('&') : ''),
+              );
+            } catch (e) {}
           }
         } else if (!q) {
           return;
-        } else if ((g ? g[1].indexOf('//') < 0 : p.indexOf('(') < 0) && (s[0] === 'demo' ? n === 1 || n === 2 && s[1] === 'start' : s[0] === 'project' && s[1] === 'github.com' && s[2] && s[3] &&
-            pageOf('chat'))) {
+        } else if (
+          (g ? g[1].indexOf('//') < 0 : p.indexOf('(') < 0) &&
+          (s[0] === 'demo'
+            ? n === 1 || (n === 2 && s[1] === 'start')
+            : s[0] === 'project' &&
+              s[1] === 'github.com' &&
+              s[2] &&
+              s[3] &&
+              pageOf('chat'))
+        ) {
           window.__datatugHandoffSearch = q;
           // So that a reload before the app has started does not lose the question.
-          try { sessionStorage.setItem('datatug.demo.handoff.v1', p.replace(/\/$/, '') + q); } catch (e) {}
+          try {
+            sessionStorage.setItem(
+              'datatug.demo.handoff.v1',
+              p.replace(/\/$/, '') + q,
+            );
+          } catch (e) {}
           // A browser that refuses must not stop the page: the app still reads the question from the stash.
           // `?ref=` is part of which project the address names (founder 2026-10-23): it stays, the rest goes.
-          kept = q.slice(1).split('&').filter(function (pair) { return keyOf(pair) === 'ref'; });
-          try { history.replaceState(history.state, '', u + p + (kept.length ? '?' + kept.join('&') : '') + h); } catch (e) {}
-        } else if (s[0] === 'project' && s[1] && s[1].split('(')[0] === 'github.com') {
-          kept = q.slice(1).split('&').filter(function (pair) {
-            var key = keyOf(pair);
-            // Exact Quick Search and query-editor pages own q; chat questions are still removed.
-            var quickSearch = !g && p.indexOf('(') < 0 && asciiShort &&
-              /^[a-z0-9][a-z0-9-]{0,38}$/.test(s[2] || '') && /^(?!\.{1,2}$)[a-z0-9._-]{1,100}$/.test((s[3] || '').replace(/\.git$/, '')) && !/\.git\.git$/.test(s[3] || '') &&
-              p.replace(/^\/+/, '').replace(/\/$/, '').split('/').every(function (part) { return !!part; }) &&
-              s.slice(s[4] === 'tree' ? 5 : 4, n - 2).every(function (part) { return part !== '.' && part !== '..' && part === part.trim() && !/[\\/%?#@]/.test(part); }) &&
-              (pageOf('quick-search') || pageOf('query'));
-            return key !== 'msg' && (key !== 'q' || quickSearch);
-          });
+          kept = q
+            .slice(1)
+            .split('&')
+            .filter(function (pair) {
+              return keyOf(pair) === 'ref';
+            });
+          try {
+            history.replaceState(
+              history.state,
+              '',
+              u + p + (kept.length ? '?' + kept.join('&') : '') + h,
+            );
+          } catch (e) {}
+        } else if (
+          s[0] === 'project' &&
+          s[1] &&
+          s[1].split('(')[0] === 'github.com'
+        ) {
+          kept = q
+            .slice(1)
+            .split('&')
+            .filter(function (pair) {
+              var key = keyOf(pair);
+              // Exact Quick Search and query-editor pages own q; chat questions are still removed.
+              var quickSearch =
+                !g &&
+                p.indexOf('(') < 0 &&
+                asciiShort &&
+                /^[a-z0-9][a-z0-9-]{0,38}$/.test(s[2] || '') &&
+                /^(?!\.{1,2}$)[a-z0-9._-]{1,100}$/.test(
+                  (s[3] || '').replace(/\.git$/, ''),
+                ) &&
+                !/\.git\.git$/.test(s[3] || '') &&
+                p
+                  .replace(/^\/+/, '')
+                  .replace(/\/$/, '')
+                  .split('/')
+                  .every(function (part) {
+                    return !!part;
+                  }) &&
+                s.slice(s[4] === 'tree' ? 5 : 4, n - 2).every(function (part) {
+                  return (
+                    part !== '.' &&
+                    part !== '..' &&
+                    part === part.trim() &&
+                    !/[\\/%?#@]/.test(part)
+                  );
+                }) &&
+                (pageOf('quick-search') || pageOf('query'));
+              return key !== 'msg' && (key !== 'q' || quickSearch);
+            });
           if (kept.length !== q.slice(1).split('&').length) {
-            try { history.replaceState(history.state, '', u + p + (kept.length ? '?' + kept.join('&') : '') + h); } catch (e) {}
+            try {
+              history.replaceState(
+                history.state,
+                '',
+                u + p + (kept.length ? '?' + kept.join('&') : '') + h,
+              );
+            } catch (e) {}
           }
         }
       })();
@@ -210,12 +403,29 @@
         // Match product-profile resolution before Angular is available. Only the
         // established local development hosts honor the profile query override.
         var host = location.hostname;
-        var local = host === 'localhost' || host === '127.0.0.1' || host === '' || host.endsWith('.local') || host.includes('.ngrok.');
-        var profile = local ? new URLSearchParams(location.search).get('profile') : null;
-        var incidentius = profile === 'incidentius' || (profile !== 'datatug' && host === 'app.incidentius.com');
-        if (!incidentius) {
+        var local =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '' ||
+          host.endsWith('.local') ||
+          host.includes('.ngrok.');
+        var profile = local
+          ? new URLSearchParams(location.search).get('profile')
+          : null;
+        var incidentius =
+          profile === 'incidentius' ||
+          (profile !== 'datatug' && host === 'app.incidentius.com');
+        // Local mode (datatug serve --web-ui): never any optional tracking.
+        var localMode = !!document.querySelector(
+          'meta[name="datatug-runtime"]',
+        );
+        if (!incidentius || localMode) {
           window.__datatugOptionalTrackingDisabled = true;
-          ['G-SNF2R7PDY7', 'G-TYBDTV738R', 'G-PROVIDE_IF_NEEDED'].forEach(function (id) { window['ga-disable-' + id] = true; });
+          ['G-SNF2R7PDY7', 'G-TYBDTV738R', 'G-PROVIDE_IF_NEEDED'].forEach(
+            function (id) {
+              window['ga-disable-' + id] = true;
+            },
+          );
         }
       })();
     </script>
@@ -224,32 +434,79 @@
     <script>
       (function () {
         try {
-          function normalize(address) { return address.split(/[?#]/)[0].split('/').filter(Boolean).map(function (part) {
-            return decodeURIComponent(part).split(';')[0].toLowerCase();
-          }).join('/'); }
-          var path = normalize(location.pathname);
-          var authPage = ['login', 'sso', 'sign-in-from-email-link'].indexOf(path) >= 0;
-          var returnTo = new URLSearchParams(location.search || '').get('returnTo');
-          var continuation = authPage && (location.hash || '').slice(0, 2) === '#/' ? normalize(location.hash.slice(1)) :
-            authPage && returnTo && returnTo.slice(0, 1) === '/' && returnTo.slice(0, 2) !== '//' ? normalize(returnTo) : '';
-          if ([path, continuation].some(function (value) { return value === 'checkout/sign-in' || value === 'subscriptions' || value.indexOf('subscriptions/') === 0 || value === 'subscribe' || value === 'pricing/return' || value === 'business/checkout' || value === 'business/checkout/return'; })) {
-            window.__datatugCheckoutPrivacy = true;
-            ['G-DESWRP39RY', 'G-SNF2R7PDY7', 'G-TYBDTV738R', 'G-PROVIDE_IF_NEEDED'].forEach(function (id) { window['ga-disable-' + id] = true; });
+          function normalize(address) {
+            return address
+              .split(/[?#]/)[0]
+              .split('/')
+              .filter(Boolean)
+              .map(function (part) {
+                return decodeURIComponent(part).split(';')[0].toLowerCase();
+              })
+              .join('/');
           }
-        } catch (_) { /* Invalid routes are not checkout. */ }
+          var path = normalize(location.pathname);
+          var authPage =
+            ['login', 'sso', 'sign-in-from-email-link'].indexOf(path) >= 0;
+          var returnTo = new URLSearchParams(location.search || '').get(
+            'returnTo',
+          );
+          var continuation =
+            authPage && (location.hash || '').slice(0, 2) === '#/'
+              ? normalize(location.hash.slice(1))
+              : authPage &&
+                  returnTo &&
+                  returnTo.slice(0, 1) === '/' &&
+                  returnTo.slice(0, 2) !== '//'
+                ? normalize(returnTo)
+                : '';
+          if (
+            [path, continuation].some(function (value) {
+              return (
+                value === 'checkout/sign-in' ||
+                value === 'subscriptions' ||
+                value.indexOf('subscriptions/') === 0 ||
+                value === 'subscribe' ||
+                value === 'pricing/return' ||
+                value === 'business/checkout' ||
+                value === 'business/checkout/return'
+              );
+            })
+          ) {
+            window.__datatugCheckoutPrivacy = true;
+            [
+              'G-DESWRP39RY',
+              'G-SNF2R7PDY7',
+              'G-TYBDTV738R',
+              'G-PROVIDE_IF_NEEDED',
+            ].forEach(function (id) {
+              window['ga-disable-' + id] = true;
+            });
+          }
+        } catch (_) {
+          /* Invalid routes are not checkout. */
+        }
       })();
     </script>
     <!-- Google Analytics (skipped on localhost and checkout) -->
     <script>
-      if (!window.__datatugCheckoutPrivacy && !window.__datatugOptionalTrackingDisabled && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+      if (
+        !window.__datatugCheckoutPrivacy &&
+        !window.__datatugOptionalTrackingDisabled &&
+        location.hostname !== 'localhost' &&
+        location.hostname !== '127.0.0.1'
+      ) {
         var s = document.createElement('script');
         s.async = true;
         s.src = 'https://www.googletagmanager.com/gtag/js?id=G-SNF2R7PDY7';
         document.head.appendChild(s);
         window.dataLayer = window.dataLayer || [];
-        function gtag(){dataLayer.push(arguments);}
+        function gtag() {
+          dataLayer.push(arguments);
+        }
         gtag('js', new Date());
-        gtag('config', 'G-SNF2R7PDY7', {page_location: location.origin + location.pathname});
+        gtag('config', 'G-SNF2R7PDY7', {
+          page_location: location.origin + location.pathname,
+        });
       }
     </script>
   </head>

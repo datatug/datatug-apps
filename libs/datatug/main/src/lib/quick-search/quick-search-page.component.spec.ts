@@ -1,3 +1,6 @@
+import { ProjectService } from '../services/project/project.service';
+import { QueriesService } from '../queries/queries.service';
+import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { TestBed } from '@angular/core/testing';
 import {
@@ -123,6 +126,61 @@ describe('Quick Search consent and async state', () => {
       ],
     });
   });
+  it.each(['first', 'second'])(
+    'removes prior-viewer rows in the real metadata composition and recovers %s',
+    async (uid) => {
+      const first = new Subject<{
+        id: string;
+        items: { id: string; title: string }[];
+      }>();
+      const next = new Subject<{
+        id: string;
+        items: { id: string; title: string }[];
+      }>();
+      const folders = vi
+        .fn()
+        .mockReturnValueOnce(first)
+        .mockReturnValueOnce(next);
+      TestBed.overrideProvider(ProjectMetadataSearchService, {
+        useFactory: () => new ProjectMetadataSearchService(),
+      });
+      TestBed.overrideProvider(ProjectService, {
+        useValue: {
+          watchProjectSummary: () =>
+            of({ id: 'p', title: 'p', access: 'private' }),
+        },
+      });
+      TestBed.overrideProvider(QueriesService, {
+        useValue: { getQueriesFolder: folders },
+      });
+      TestBed.overrideProvider(GithubProjectReaderService, { useValue: {} });
+      api.status.mockReturnValue(of({ ...ready, state: 'disabled' }));
+      const fixture = TestBed.createComponent(QuickSearchPageComponent),
+        page = fixture.componentInstance;
+      page.query.set('Viewer');
+      await fixture.whenStable();
+      first.next({ id: '~', items: [{ id: 'a', title: 'Viewer A' }] });
+      await fixture.whenStable();
+      expect(fixture.nativeElement.textContent).toContain('Viewer A');
+      auth.next({ status: 'authenticating', user: { uid: 'first' } });
+      await fixture.whenStable();
+      expect(fixture.nativeElement.textContent).not.toContain('Viewer A');
+      expect(page.resultMatches()).toEqual([]);
+      expect(fixture.nativeElement.textContent).toContain(
+        'Searching project metadata',
+      );
+      first.next({ id: '~', items: [{ id: 'late', title: 'Viewer A late' }] });
+      await fixture.whenStable();
+      expect(page.resultMatches()).toEqual([]);
+      auth.next({ status: 'authenticated', user: { uid } });
+      next.next({ id: '~', items: [{ id: 'fresh', title: 'Viewer Fresh' }] });
+      await fixture.whenStable();
+      expect(fixture.nativeElement.textContent).toContain('Viewer Fresh');
+      expect(folders).toHaveBeenCalledTimes(2);
+      fixture.destroy();
+    },
+  );
+
   it('uses all canonical categories and tag names only when the authenticated status advertises preview capability', async () => {
     api.status.mockReturnValue(of({ ...ready, supportsMetadataPreview: true }));
     const documents = (
@@ -277,7 +335,9 @@ describe('Quick Search consent and async state', () => {
     expect(page.resultMatches().map((m) => m.item.kind)).toEqual(['table']);
     page.clearFilters();
     expect(page.selectedKinds().size).toBe(0);
-    expect(kindsFromParam('table,nonsense, query')).toEqual(new Set(['table', 'query']));
+    expect(kindsFromParam('table,nonsense, query')).toEqual(
+      new Set(['table', 'query']),
+    );
     expect(kindsToParam(new Set(['table', 'query']))).toBe('query,table');
   });
   it('renders query results as the shared query row with the type badge, other kinds as plain items', async () => {

@@ -1,3 +1,8 @@
+import { LocalBoardCreateDialogComponent } from '../../project/new-project/local-board-create-dialog.component';
+import { isLocalProjectRef } from '../../core/project-context';
+import { ProjectContextService } from './project-context.service';
+import { equalProjectRef } from '../../core/project-context';
+import { ProjectMutationService } from './project-mutation.service';
 import { NewItemDestinationComponent } from '../../project/new-project/new-item-destination.component';
 import { inject, Injectable, Injector } from '@angular/core';
 import { Router } from '@angular/router';
@@ -13,9 +18,23 @@ export type NewProjectItem = 'board' | 'meaning' | 'database';
 export class ProjectItemCreationService {
   private get router(): Router { return this.injector.get(Router); }
   private readonly injector = inject(Injector);
-  /** `cloudProject`: the project `create_cloud_project` made (its summary's `dedicatedSpace`); only it adds DemoDB samples. */
   async open(ref: IProjectRef | undefined, kind: NewProjectItem, options?: { readonly cloudProject?: boolean }): Promise<void> {
-    if (!ref) return;
+    const origin = this.router.url;
+    ref = ref && {...ref};
+    if (!ref || !(await this.injector.get(ProjectMutationService).allow(ref, `New ${kind}`))) return;
+    if (kind === 'board' && isLocalProjectRef(ref) && (!ref.projectApi || (ref.projectApi === 'local' && !!ref.branch))) {
+      const context = this.injector.get(ProjectContextService);
+      if (this.router.url !== origin || !equalProjectRef(ref, context.current)) return;
+      const modalId = `local-board-create-${crypto.randomUUID()}`;
+      let pending = false;
+      const modal = await this.injector.get(ModalController).create({
+        id: modalId, component: LocalBoardCreateDialogComponent,
+        componentProps: { projectRef: ref, modalId, pendingChanged: (value: boolean) => { pending = value; } },
+        canDismiss: async (_data, role) => role === 'created' || !pending,
+      });
+      if (this.router.url !== origin || !equalProjectRef(ref, context.current)) { await modal.dismiss(); return; }
+      await modal.present(); return;
+    }
     if (kind === 'database' && options?.cloudProject === true && isSharedProjectRef(ref) && !ref.projectApi && !ref.branch) {
       // A DataTug Cloud project adds DemoDB.dev samples through save_connection (journey REQ add-demodb-database).
       const modal = await this.injector.get(ModalController).create({
@@ -34,7 +53,7 @@ export class ProjectItemCreationService {
       await this.router.navigateByUrl(projectPageHref(ref, kind === 'board' ? ['boards','new'] : ['meanings','new-entity']));
       return;
     }
-    const modal = await this.injector.get(ModalController).create({ component: NewItemDestinationComponent, componentProps: { kind } });
+    const modal = await this.injector.get(ModalController).create({ component: NewItemDestinationComponent, componentProps: { kind, projectRef: ref } });
     await modal.present();
   }
 }

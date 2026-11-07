@@ -1,3 +1,4 @@
+import { BoardQueryResults } from '../../../core/board-query-results.service';
 import retainedFixture from '../../../../evidence/testdata/backend-v044-retained.json';
 import { readRetainedQueryResponse } from '../../../../evidence/retained-evidence-contract';
 import { DatatugNavContextService } from '../../../../services/nav/datatug-nav-context.service';
@@ -1270,6 +1271,24 @@ describe('BoardWidgetComponent', () => {
     readsBrowserFirestore.mockReset();
   });
 
+  it('keeps a Firestore card in the board scope, so it never clears the other cards of a shared store', async () => {
+    configureShowcase();
+    getQuery.mockReturnValue(of({ id: publicQueryId, title: 'My user record', connectionId: 'datatug',
+      request: { queryType: QueryType.TugQL, text: 'from users' } }));
+    readsBrowserFirestore.mockResolvedValue(true);
+    run.mockResolvedValue(countryResult());
+    const store = new BoardQueryResults();
+    const read = vi.spyOn(store, 'readExecution');
+    fixture.componentRef.setInput('resultCache', store);
+    fixture.componentRef.setInput('cardMode', true);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(JSON.parse(read.mock.calls[0]?.[0] as string)).toMatchObject({ executionTarget: null });
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ target: { kind: 'browser-firestore' } });
+    readsBrowserFirestore.mockReset();
+  });
+
   it('still asks for a working copy when the connection is not Firestore, or the check fails', async () => {
     configureShowcase();
     getQuery.mockReturnValue(of({ id: publicQueryId, title: 'Other', connectionId: 'other',
@@ -1284,6 +1303,66 @@ describe('BoardWidgetComponent', () => {
     expect(fixture.componentInstance.runError()).toMatch(/open working copy/u);
     expect(run).not.toHaveBeenCalled();
     readsBrowserFirestore.mockReset();
+  });
+
+  // dashboards#ac:row-link-opens-another-project
+  it('links a row to a saved query of another project', () => {
+    configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink: {
+      queryId: '{query}', projectId: '{project}', storeId: 'github.com' } } } });
+    const href = String(fixture.componentInstance.rowHref(
+      [{ value: 'sales/top' }, { value: 'demo@datatug@folder' }], [{ name: 'query' }, { name: 'project' }],
+    ));
+    expect(href).toContain('/project/github.com/datatug/demo/folder/-/query/');
+    expect(href).toContain('id=sales%2Ftop');
+  });
+
+  describe('row link targets', () => {
+    const href = (rowLink: object, projectRef?: object) => {
+      configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink } } });
+      if (projectRef) fixture.componentRef.setInput('projectRef', projectRef);
+      fixture.componentRef.setInput('boardContext', { environment: 'dev' });
+      return String(fixture.componentInstance.rowHref([], []));
+    };
+
+    it('keeps the environment for a query of this project', () => {
+      const url = href({ queryId: 'q' });
+      expect(url).toContain('/query/q');
+      expect(url).toContain('id=q');
+      expect(url).toContain('env=dev');
+    });
+
+    it('drops the environment for a board of another project', () => {
+      const url = href({ boardId: 'b', projectId: 'demo@datatug', storeId: 'github.com' });
+      expect(url).toContain('/project/github.com/datatug/demo');
+      expect(url).toContain('/board/b');
+      expect(url).not.toContain('env=');
+    });
+
+    it('stays in this store and Space when the link names no store', () => {
+      const url = href({ queryId: 'q', projectId: 'p2' }, { storeId: 'firestore', projectId: 'p1', spaceID: 's1' });
+      expect(url).toContain('/space/s1/');
+      expect(url).toContain('/project/p2/query/q');
+    });
+
+    it('leaves the Space when the link goes to another store', () => {
+      const url = href({ queryId: 'q', projectId: 'demo@datatug', storeId: 'github.com' },
+        { storeId: 'firestore', projectId: 'p1', spaceID: 's1' });
+      expect(url).not.toContain('/space/');
+      expect(url).toContain('/project/github.com/datatug/demo');
+    });
+  });
+
+  // dashboards#ac:row-link-passes-parameters, dashboards#ac:row-link-board-from-column
+  it('builds a link for a result row from the row link', () => {
+    configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink: {
+      boardId: '{storage}-project', parameters: [{ id: 'projectId', column: '__key__' }] } } } });
+    const href = fixture.componentInstance.rowHref(
+      [{ value: 'p1' }, { value: 'firestore' }], [{ name: '__key__' }, { name: 'storage' }],
+    );
+    expect(String(href)).toMatch(/\/board\/firestore-project\?projectId=p1$/u);
+    // dashboards#ac:row-without-value-has-no-link
+    expect(fixture.componentInstance.rowHref([{ value: null }, { value: 'firestore' }],
+      [{ name: '__key__' }, { name: 'storage' }])).toBeUndefined();
   });
 
   it('runs a saved server TugQL definition by default without choosing a working copy', async () => {

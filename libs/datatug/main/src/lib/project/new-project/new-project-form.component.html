@@ -1,300 +1,469 @@
 <ion-header>
   <ion-toolbar color="light">
-    <ion-title>{{ setupStatus() === 'needs_review' ? 'Project setup needs review' : setupStatus() === 'pending_merge' ? 'Project setup awaiting merge' : copySource() ? 'Copy DataTug Project' : 'New DataTug Project' }}</ion-title>
+    <ion-title>{{
+      setupStatus() === 'needs_review'
+        ? 'Project setup needs review'
+        : setupStatus() === 'pending_merge'
+          ? 'Project setup awaiting merge'
+          : copySource()
+            ? 'Copy DataTug Project'
+            : 'New project'
+    }}</ion-title>
     <ion-buttons slot="end">
-      <ion-button color="medium" title="Cancel" (click)="cancel()">
+      <ion-button
+        color="medium"
+        title="Cancel"
+        aria-label="Cancel"
+        (click)="cancel()"
+      >
         <ion-icon name="close-outline" />
       </ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content>
-@if (copySource(); as source) {
-  <ion-item lines="full">
-    <ion-label class="ion-text-wrap" data-testid="project-copy-summary">
-      <h2>Copy project</h2>
-      <p>Source: {{ source.owner }}/{{ source.name }}/{{ source.folder }} at {{ source.commit.slice(0, 10) }}</p>
-      <p>Destination: {{ copyDestinationSummary() }}</p>
-      <p>Your editable SQLite database stays in this browser. Copying the project does not export it.</p>
-    </ion-label>
-  </ion-item>
-}
-@if (pendingGithubSetups().length || (store() === 'github' && (pendingGithubSetupsLoading() || pendingGithubSetupsError()))) {
-  <ion-item-divider>
-    Pending GitHub project setups
-  </ion-item-divider>
-  <ion-item lines="none">
-    <ion-button fill="clear" (click)="reloadPendingGithubSetups()" [disabled]="pendingGithubSetupsLoading()">
-      {{ pendingGithubSetupsLoading() ? 'Checking…' : 'Refresh list' }}
-    </ion-button>
-  </ion-item>
-  @if (store() === 'github' && pendingGithubSetupsError(); as error) {
-    <ion-item lines="none"><ion-label color="danger" class="ion-text-wrap">{{ error }}</ion-label></ion-item>
-  }
-  @for (setup of pendingGithubSetups(); track setup.operationID) {
+  @if (copySource(); as source) {
     <ion-item lines="full">
-      <ion-label class="ion-text-wrap">
-        <h2>{{ setup.title }}</h2>
-        <p>{{ setup.owner }}/{{ setup.name }} · {{ pendingSetupMessage(setup.status) }}</p>
-        @if (setup.setupPR; as pr) {
-          <a [href]="pr.url" target="_blank" rel="noopener noreferrer">Open setup pull request #{{ pr.number }}</a>
-        }
-        @if (pendingGithubSetupErrors()[setup.operationID]; as error) {
-          <p role="alert">{{ error }}</p>
-        }
+      <ion-label class="ion-text-wrap" data-testid="project-copy-summary">
+        <h2>Copy project</h2>
+        <p>
+          Source: {{ source.owner }}/{{ source.name }}/{{ source.folder }} at
+          {{ source.commit.slice(0, 10) }}
+        </p>
+        <p>Destination: {{ copyDestinationSummary() }}</p>
+        <p>
+          Your editable SQLite database stays in this browser. Copying the
+          project does not export it.
+        </p>
       </ion-label>
-      @if (setup.status !== 'closed_unmerged' && setup.status !== 'failed') {
-        <ion-button (click)="resumePendingSetup(setup)" [disabled]="isRefreshingPendingSetup(setup)">
-          {{ isRefreshingPendingSetup(setup) ? 'Checking…' : setup.status === 'initializing' ? 'Resume setup request' : 'Check setup status' }}
-        </ion-button>
-      }
-    </ion-item>
-    <sneat-datatug-github-reauthorization-banner [projectRef]="pendingSetupProjectRef(setup)" [requestFloor]="githubRequestFloor()" [setupOperationID]="setup.operationID" returnUrl="/new-project?store=github" />
-  }
-  @if (pendingGithubSetupsTruncated()) {
-    <ion-item lines="none"><ion-label class="ion-text-wrap">Some pending setups are not shown. Refresh after completing one to see the next.</ion-label></ion-item>
-  }
-}
-@if (!isSetupLocked()) {
-<ion-item>
-  <ion-input
-    label="Title"
-    labelPlacement="stacked"
-    data-testid="new-project-title"
-    [ngModel]="title()"
-    (ngModelChange)="title.set($event)"
-    (ionBlur)="titleTouched.set(true)"
-    [disabled]="isCreating() || isCreateRetryLocked()"
-    required="required"
-    minlength="2"
-    maxlength="30"
-  />
-</ion-item>
-@if (titleError(); as error) {
-  <ion-note color="danger" class="ion-padding-horizontal" role="alert" data-testid="new-project-title-error">{{ error }}</ion-note>
-}
-<ion-item>
-  <ion-label>Store</ion-label>
-  <ion-select
-    [ngModel]="store()"
-    [disabled]="!!copySource() || isCreating() || isCreateRetryLocked()"
-    (ngModelChange)="storeChanged($event)"
-    interface="popover"
-  >
-    <ion-select-option value="cloud">DataTug Cloud</ion-select-option>
-    <ion-select-option value="github">GitHub repo</ion-select-option>
-  </ion-select>
-</ion-item>
-@if (store() === 'cloud') {
-  <ion-item-divider>
-    <i>DataTug Cloud is free for personal use. The project gets its own Space, so you can share it later.</i>
-  </ion-item-divider>
-}
-@if (store() === 'github') {
-  <ion-item-divider>
-    @if (copySource()) {
-      <ion-label class="ion-text-wrap" data-testid="project-copy-source">Copy this selected demo project into a GitHub repository where you can write. Review the source and destination above.</ion-label>
-    } @else {
-      <i>Create from the demo template in a GitHub repository where you can write. DataTug keeps GitHub credentials on the server.</i>
-    }
-  </ion-item-divider>
-  <ion-item>
-    <ion-label>Project plan</ion-label>
-    <ion-select
-      aria-label="Project plan"
-      [ngModel]="billingIntent()"
-      (ngModelChange)="billingIntentChanged($event)"
-      [disabled]="isCreating() || isCreateRetryLocked()"
-      interface="popover"
-    >
-      <ion-select-option value="personal_pro">Personal Pro</ion-select-option>
-      <ion-select-option value="space_business">Space Business</ion-select-option>
-    </ion-select>
-  </ion-item>
-  <ion-item
-    ><ion-label>Space</ion-label
-    ><ion-select
-      [ngModel]="spaceID()"
-      (ngModelChange)="spaceID.set($event)"
-      [disabled]="isCreating() || isCreateRetryLocked()"
-    >
-      @for (space of spaces(); track space.id) {
-        <ion-select-option [value]="space.id">{{
-          space.title
-        }}</ion-select-option>
-      }
-    </ion-select></ion-item
-  >
-  @if (!spaces().length) {
-    <ion-item lines="none"
-      ><ion-label class="ion-text-wrap"
-        >Create a Space to hold this shared project, then select it.</ion-label
-      ></ion-item
-    >
-  }
-  <ion-item>
-    <ion-input
-      aria-label="New Space name"
-      label="New Space name"
-      [ngModel]="spaceTitle()"
-      (ngModelChange)="spaceTitle.set($event)"
-      [disabled]="isCreating() || isCreateRetryLocked() || isCreatingSpace()"
-    />
-    <ion-button
-      (click)="createSpace()"
-      [disabled]="isCreating() || isCreateRetryLocked() || isCreatingSpace() || !spaceTitle().trim()"
-      >Create Space</ion-button
-    >
-  </ion-item>
-  <ion-item
-    ><ion-button
-      (click)="loadGithubRepos()"
-      [disabled]="isLoadingRepos() || isCreating() || isCreateRetryLocked()"
-      fill="clear"
-      >Refresh connected repositories</ion-button
-    ></ion-item
-  >
-  <ion-item lines="none">
-    <ion-label class="ion-text-wrap">
-      If your repository is not listed, enter its GitHub URL below. At submit, GitHub may ask you to authorize account-level repository access and, when CI verification is enabled, workflow access. These permissions apply to your GitHub account, not only the selected repository.
-    </ion-label>
-  </ion-item>
-  <ion-item>
-    <ion-input
-      label="GitHub repository URL"
-      aria-label="GitHub repository URL"
-      placeholder="https://github.com/owner/repository"
-      [ngModel]="githubRepositoryURL()"
-      (ngModelChange)="repositoryURLChanged($event)"
-      [disabled]="isCreating() || isCreateRetryLocked()"
-    />
-  </ion-item>
-  @if (githubReposError(); as error) {
-    <ion-item lines="none">
-      <ion-label color="danger" class="ion-text-wrap">{{ error }}</ion-label>
     </ion-item>
   }
   @if (
-    isGithubSignedIn() &&
-    !isLoadingRepos() &&
-    !githubReposError() &&
-    !githubRepos().length
+    pendingGithubSetups().length ||
+    (store() === 'github' &&
+      (pendingGithubSetupsLoading() || pendingGithubSetupsError()))
   ) {
+    <ion-item-divider> Pending GitHub project setups </ion-item-divider>
     <ion-item lines="none">
-      <ion-label class="ion-text-wrap">No connected repositories are listed yet. Enter a repository URL and submit to connect the account that can write to it.</ion-label>
-    </ion-item>
-  }
-  @if (isGithubSignedIn()) {
-    <ion-item
-      ><ion-label>Repository</ion-label
-      ><ion-select
-        [ngModel]="selectedRepo()"
-        (ngModelChange)="repositoryChanged($event)"
-        [disabled]="isCreating() || isCreateRetryLocked()"
+      <ion-button
+        fill="clear"
+        (click)="reloadPendingGithubSetups()"
+        [disabled]="pendingGithubSetupsLoading()"
       >
-        @for (repo of githubRepos(); track repo.id) {
-          <ion-select-option [value]="repo.id"
-            >{{ repo.owner }}/{{ repo.name }}</ion-select-option
+        {{ pendingGithubSetupsLoading() ? 'Checking…' : 'Refresh list' }}
+      </ion-button>
+    </ion-item>
+    @if (store() === 'github' && pendingGithubSetupsError(); as error) {
+      <ion-item lines="none"
+        ><ion-label color="danger" class="ion-text-wrap">{{
+          error
+        }}</ion-label></ion-item
+      >
+    }
+    @for (setup of pendingGithubSetups(); track setup.operationID) {
+      <ion-item lines="full">
+        <ion-label class="ion-text-wrap">
+          <h2>{{ setup.title }}</h2>
+          <p>
+            {{ setup.owner }}/{{ setup.name }} ·
+            {{ pendingSetupMessage(setup.status) }}
+          </p>
+          @if (setup.setupPR; as pr) {
+            <a [href]="pr.url" target="_blank" rel="noopener noreferrer"
+              >Open setup pull request #{{ pr.number }}</a
+            >
+          }
+          @if (pendingGithubSetupErrors()[setup.operationID]; as error) {
+            <p role="alert">{{ error }}</p>
+          }
+        </ion-label>
+        @if (setup.status !== 'closed_unmerged' && setup.status !== 'failed') {
+          <ion-button
+            (click)="resumePendingSetup(setup)"
+            [disabled]="isRefreshingPendingSetup(setup)"
+          >
+            {{
+              isRefreshingPendingSetup(setup)
+                ? 'Checking…'
+                : setup.status === 'initializing'
+                  ? 'Resume setup request'
+                  : 'Check setup status'
+            }}
+          </ion-button>
+        }
+      </ion-item>
+      <sneat-datatug-github-reauthorization-banner
+        [projectRef]="pendingSetupProjectRef(setup)"
+        [requestFloor]="githubRequestFloor()"
+        [setupOperationID]="setup.operationID"
+        returnUrl="/new-project?store=github"
+      />
+    }
+    @if (pendingGithubSetupsTruncated()) {
+      <ion-item lines="none"
+        ><ion-label class="ion-text-wrap"
+          >Some pending setups are not shown. Refresh after completing one to
+          see the next.</ion-label
+        ></ion-item
+      >
+    }
+  }
+  @if (!isSetupLocked()) {
+    <ion-item>
+      <ion-input
+        label="Title"
+        labelPlacement="stacked"
+        data-testid="new-project-title"
+        [ngModel]="title()"
+        (ngModelChange)="title.set($event)"
+        (ionBlur)="titleTouched.set(true)"
+        [disabled]="isCreating() || isCreateRetryLocked()"
+        required="required"
+        minlength="2"
+        maxlength="30"
+      />
+    </ion-item>
+    @if (titleError(); as error) {
+      <ion-note
+        color="danger"
+        class="ion-padding-horizontal"
+        role="alert"
+        data-testid="new-project-title-error"
+        >{{ error }}</ion-note
+      >
+    }
+    <ion-item>
+      <ion-label>Store</ion-label>
+      <ion-select
+        [ngModel]="store()"
+        [disabled]="!!copySource() || isCreating() || isCreateRetryLocked()"
+        (ngModelChange)="storeChanged($event)"
+        interface="popover"
+      >
+        <ion-select-option value="cloud">DataTug Cloud</ion-select-option>
+        <ion-select-option value="github">GitHub repo</ion-select-option>
+        @if (!copySource()) {
+          <ion-select-option value="local">Local DataTug CLI</ion-select-option>
+        }
+      </ion-select>
+    </ion-item>
+    @if (store() === 'cloud') {
+      <ion-item-divider>
+        <i
+          >DataTug Cloud is free for personal use. The project gets its own
+          Space, so you can share it later.</i
+        >
+      </ion-item-divider>
+    }
+    @if (store() === 'local') {
+      <ion-item
+        ><ion-input
+          label="CLI agent address"
+          labelPlacement="stacked"
+          [ngModel]="localAgentAddress()"
+          (ngModelChange)="localAgentChanged($event)"
+          [disabled]="isCreating() || isCreateRetryLocked()"
+      /></ion-item>
+      <ion-item
+        ><ion-input
+          label="Project ID"
+          labelPlacement="stacked"
+          helperText="Start and end with a lowercase letter or digit. Use lowercase letters, digits, underscores or hyphens in between, up to 64 characters."
+          [ngModel]="localProjectId()"
+          (ngModelChange)="localProjectId.set($event)"
+          [disabled]="isCreating() || isCreateRetryLocked()"
+      /></ion-item>
+      <p class="ion-padding-horizontal">
+        The project is created in the folder configured when you start the CLI.
+        Project files stay on that computer.
+      </p>
+      <p class="ion-padding-horizontal">
+        <code
+          >datatug serve --projects-root ./datatug-projects --allow-writes</code
+        >
+      </p>
+      @if (localRegistryLoading()) {
+        <p class="ion-padding-horizontal" role="status">
+          Checking the local agent…
+        </p>
+      }
+      @if (localRegistryError()) {
+        <p class="ion-padding-horizontal" role="alert">
+          {{ localRegistryError() }}
+        </p>
+      }
+      @if (localRegistry() && !localRegistry()?.canCreate) {
+        <p class="ion-padding-horizontal" role="status">
+          This agent has not enabled local project creation. Restart it with a
+          projects root and write access.
+        </p>
+      }
+      <ion-button
+        fill="clear"
+        (click)="loadLocalRegistry()"
+        [disabled]="isCreating() || localRegistryLoading()"
+        >Retry agent connection</ion-button
+      >
+    }
+    @if (store() === 'github') {
+      <ion-item-divider>
+        @if (copySource()) {
+          <ion-label class="ion-text-wrap" data-testid="project-copy-source"
+            >Copy this selected demo project into a GitHub repository where you
+            can write. Review the source and destination above.</ion-label
+          >
+        } @else {
+          <i
+            >Create from the demo template in a GitHub repository where you can
+            write. DataTug keeps GitHub credentials on the server.</i
           >
         }
-      </ion-select></ion-item
-    >
-    <ion-item
-      ><ion-label position="stacked">Relative folder</ion-label
-      ><ion-input
-        [ngModel]="githubFolder()"
-        [disabled]="isCreating() || isCreateRetryLocked()"
-        (ngModelChange)="githubFolder.set($event)"
-        (ionChange)="loadBranches()"
-    /></ion-item>
-    <ion-item
-      ><ion-label>Branch</ion-label
-      ><ion-select
-        [ngModel]="branch()"
-        (ngModelChange)="branchChanged($event)"
-        [disabled]="isCreating() || isCreateRetryLocked()"
+      </ion-item-divider>
+      <ion-item>
+        <ion-label>Project plan</ion-label>
+        <ion-select
+          aria-label="Project plan"
+          [ngModel]="billingIntent()"
+          (ngModelChange)="billingIntentChanged($event)"
+          [disabled]="isCreating() || isCreateRetryLocked()"
+          interface="popover"
+        >
+          <ion-select-option value="personal_pro"
+            >Personal Pro</ion-select-option
+          >
+          <ion-select-option value="space_business"
+            >Space Business</ion-select-option
+          >
+        </ion-select>
+      </ion-item>
+      <ion-item
+        ><ion-label>Space</ion-label
+        ><ion-select
+          [ngModel]="spaceID()"
+          (ngModelChange)="spaceID.set($event)"
+          [disabled]="isCreating() || isCreateRetryLocked()"
+        >
+          @for (space of spaces(); track space.id) {
+            <ion-select-option [value]="space.id">{{
+              space.title
+            }}</ion-select-option>
+          }
+        </ion-select></ion-item
       >
-        @for (branch of branches(); track branch.name) {
-          <ion-select-option [value]="branch.name">{{
-            branch.name
-          }}</ion-select-option>
-        }</ion-select
-      ><ion-button
-        (click)="loadBranches()"
-        [disabled]="isCreating() || isCreateRetryLocked()"
-        fill="clear"
-        >Reload branches</ion-button
-      ></ion-item
-    >
-  }
-  <ion-item
-    ><a href="https://github.com/new" target="_blank" rel="noopener noreferrer"
-      >Create and initialize a repository on GitHub</a
-    ></ion-item
-  >
-}
-}
-@if (store() === 'github') {
-  @if (!isSetupLocked()) {
-  <ion-item>
-    <ion-checkbox
-      [ngModel]="ciEnabled()"
-      (ngModelChange)="ciEnabled.set($event)"
-      [disabled]="isCreating() || isCreateRetryLocked()"
-      >Enable CI verification workflow</ion-checkbox
-    >
-  </ion-item>
-  }
-  @if (setupStatus(); as status) {
-    <ion-item lines="none">
-      <ion-label class="ion-text-wrap">
-        {{ setupStatusMessage(status) }}
-      </ion-label>
-      <ion-button (click)="refreshSetupStatus()" [disabled]="isRefreshingSetup()">{{ isRefreshingSetup() ? 'Checking…' : 'Refresh status' }}</ion-button>
-      @if (status === 'closed_unmerged') { <ion-button (click)="retryClosedSetup()">Retry setup</ion-button> }
-    </ion-item>
-    @if (setupPR(); as pr) {
+      @if (!spaces().length) {
+        <ion-item lines="none"
+          ><ion-label class="ion-text-wrap"
+            >Create a Space to hold this shared project, then select
+            it.</ion-label
+          ></ion-item
+        >
+      }
+      <ion-item>
+        <ion-input
+          aria-label="New Space name"
+          label="New Space name"
+          [ngModel]="spaceTitle()"
+          (ngModelChange)="spaceTitle.set($event)"
+          [disabled]="
+            isCreating() || isCreateRetryLocked() || isCreatingSpace()
+          "
+        />
+        <ion-button
+          (click)="createSpace()"
+          [disabled]="
+            isCreating() ||
+            isCreateRetryLocked() ||
+            isCreatingSpace() ||
+            !spaceTitle().trim()
+          "
+          >Create Space</ion-button
+        >
+      </ion-item>
+      <ion-item
+        ><ion-button
+          (click)="loadGithubRepos()"
+          [disabled]="isLoadingRepos() || isCreating() || isCreateRetryLocked()"
+          fill="clear"
+          >Refresh connected repositories</ion-button
+        ></ion-item
+      >
       <ion-item lines="none">
-        <a [href]="pr.url" target="_blank" rel="noopener noreferrer">Open setup pull request #{{ pr.number }}</a>
+        <ion-label class="ion-text-wrap">
+          If your repository is not listed, enter its GitHub URL below. At
+          submit, GitHub may ask you to authorize account-level repository
+          access and, when CI verification is enabled, workflow access. These
+          permissions apply to your GitHub account, not only the selected
+          repository.
+        </ion-label>
+      </ion-item>
+      <ion-item>
+        <ion-input
+          label="GitHub repository URL"
+          aria-label="GitHub repository URL"
+          placeholder="https://github.com/owner/repository"
+          [ngModel]="githubRepositoryURL()"
+          (ngModelChange)="repositoryURLChanged($event)"
+          [disabled]="isCreating() || isCreateRetryLocked()"
+        />
+      </ion-item>
+      @if (githubReposError(); as error) {
+        <ion-item lines="none">
+          <ion-label color="danger" class="ion-text-wrap">{{
+            error
+          }}</ion-label>
+        </ion-item>
+      }
+      @if (
+        isGithubSignedIn() &&
+        !isLoadingRepos() &&
+        !githubReposError() &&
+        !githubRepos().length
+      ) {
+        <ion-item lines="none">
+          <ion-label class="ion-text-wrap"
+            >No connected repositories are listed yet. Enter a repository URL
+            and submit to connect the account that can write to it.</ion-label
+          >
+        </ion-item>
+      }
+      @if (isGithubSignedIn()) {
+        <ion-item
+          ><ion-label>Repository</ion-label
+          ><ion-select
+            [ngModel]="selectedRepo()"
+            (ngModelChange)="repositoryChanged($event)"
+            [disabled]="isCreating() || isCreateRetryLocked()"
+          >
+            @for (repo of githubRepos(); track repo.id) {
+              <ion-select-option [value]="repo.id"
+                >{{ repo.owner }}/{{ repo.name }}</ion-select-option
+              >
+            }
+          </ion-select></ion-item
+        >
+        <ion-item
+          ><ion-label position="stacked">Relative folder</ion-label
+          ><ion-input
+            [ngModel]="githubFolder()"
+            [disabled]="isCreating() || isCreateRetryLocked()"
+            (ngModelChange)="githubFolder.set($event)"
+            (ionChange)="loadBranches()"
+        /></ion-item>
+        <ion-item
+          ><ion-label>Branch</ion-label
+          ><ion-select
+            [ngModel]="branch()"
+            (ngModelChange)="branchChanged($event)"
+            [disabled]="isCreating() || isCreateRetryLocked()"
+          >
+            @for (branch of branches(); track branch.name) {
+              <ion-select-option [value]="branch.name">{{
+                branch.name
+              }}</ion-select-option>
+            }</ion-select
+          ><ion-button
+            (click)="loadBranches()"
+            [disabled]="isCreating() || isCreateRetryLocked()"
+            fill="clear"
+            >Reload branches</ion-button
+          ></ion-item
+        >
+      }
+      <ion-item
+        ><a
+          href="https://github.com/new"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Create and initialize a repository on GitHub</a
+        ></ion-item
+      >
+    }
+  }
+  @if (store() === 'github') {
+    @if (!isSetupLocked()) {
+      <ion-item>
+        <ion-checkbox
+          [ngModel]="ciEnabled()"
+          (ngModelChange)="ciEnabled.set($event)"
+          [disabled]="isCreating() || isCreateRetryLocked()"
+          >Enable CI verification workflow</ion-checkbox
+        >
       </ion-item>
     }
-  }
-}
-@if (!isSetupLocked()) {
-<!-- The primary submit is a solid full-width button right under the last field (UI bible forms.md § Submit), never in a footer toolbar. -->
-<div class="ion-padding">
-  <ion-button
-    expand="block"
-    color="primary"
-    data-testid="new-project-submit"
-    (click)="create()"
-    [disabled]="isCreating() || (!formValid() && !isCreateRetryLocked())"
-  >
-    @if (isCreating()) {
-      <ion-spinner slot="start" name="crescent" aria-hidden="true" />
-    } @else if (!isCreateRetryLocked() && !copySource()) {
-      <ion-icon name="add-outline" slot="start" aria-hidden="true" />
+    @if (setupStatus(); as status) {
+      <ion-item lines="none">
+        <ion-label class="ion-text-wrap">
+          {{ setupStatusMessage(status) }}
+        </ion-label>
+        <ion-button
+          (click)="refreshSetupStatus()"
+          [disabled]="isRefreshingSetup()"
+          >{{
+            isRefreshingSetup() ? 'Checking…' : 'Refresh status'
+          }}</ion-button
+        >
+        @if (status === 'closed_unmerged') {
+          <ion-button (click)="retryClosedSetup()">Retry setup</ion-button>
+        }
+      </ion-item>
+      @if (setupPR(); as pr) {
+        <ion-item lines="none">
+          <a [href]="pr.url" target="_blank" rel="noopener noreferrer"
+            >Open setup pull request #{{ pr.number }}</a
+          >
+        </ion-item>
+      }
     }
-    <ion-label>{{ isCreateRetryLocked() ? 'Retry same project operation' : copySource() ? 'Copy project' : 'Create new project' }}</ion-label>
-  </ion-button>
-</div>
-}
-@if (formError(); as error) {
-  <ion-item lines="none">
-    <ion-label color="danger" class="ion-text-wrap">{{ error }}</ion-label>
-  </ion-item>
-} @else if (isCreateRetryLocked() && !isSetupLocked() && !isCreating()) {
-  <p role="status" class="ion-padding-horizontal">Your saved project request has not been confirmed. Retry the same operation before changing the destination.</p>
-}
-@if (signInMessage(); as message) {
-  <ion-item lines="none">
-    <ion-label class="ion-text-wrap">{{ message }}</ion-label>
-    <ion-button
-      fill="outline"
-      (click)="signInToContinue()"
-      [disabled]="isSigningIn()"
-      >Sign in to continue</ion-button
-    >
-  </ion-item>
-}
+  }
+  @if (!isSetupLocked()) {
+    <!-- The primary submit is a solid full-width button right under the last field (UI bible forms.md § Submit), never in a footer toolbar. -->
+    <div class="ion-padding">
+      <ion-button
+        expand="block"
+        color="primary"
+        data-testid="new-project-submit"
+        (click)="create()"
+        [disabled]="
+          isCreating() ||
+          (store() === 'local'
+            ? !localCreateValid()
+            : !formValid() && !isCreateRetryLocked())
+        "
+      >
+        @if (isCreating()) {
+          <ion-spinner slot="start" name="crescent" aria-hidden="true" />
+        } @else if (!isCreateRetryLocked() && !copySource()) {
+          <ion-icon name="add-outline" slot="start" aria-hidden="true" />
+        }
+        <ion-label>{{
+          isCreateRetryLocked()
+            ? 'Retry same project operation'
+            : copySource()
+              ? 'Copy project'
+              : 'Create new project'
+        }}</ion-label>
+      </ion-button>
+    </div>
+  }
+  @if (formError(); as error) {
+    <ion-item lines="none">
+      <ion-label color="danger" class="ion-text-wrap">{{ error }}</ion-label>
+    </ion-item>
+  } @else if (isCreateRetryLocked() && !isSetupLocked() && !isCreating()) {
+    <p role="status" class="ion-padding-horizontal">
+      Your saved project request has not been confirmed. Retry the same
+      operation before changing the destination.
+    </p>
+  }
+  @if (signInMessage(); as message) {
+    <ion-item lines="none">
+      <ion-label class="ion-text-wrap">{{ message }}</ion-label>
+      <ion-button
+        fill="outline"
+        (click)="signInToContinue()"
+        [disabled]="isSigningIn()"
+        >Sign in to continue</ion-button
+      >
+    </ion-item>
+  }
 </ion-content>

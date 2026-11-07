@@ -7,6 +7,7 @@ import { TestBed } from '@angular/core/testing';
 import {
   PRODUCT_PROFILES,
   ImproveItFeedbackComponent,
+  ImproveItFeedbackTrigger,
 } from '@datatug/product-profiles';
 
 function datatugFeedback() {
@@ -45,7 +46,7 @@ beforeEach(() => {
   });
   const attach = browser.HTMLElement.prototype.attachShadow;
   vi.spyOn(browser.HTMLElement.prototype, 'attachShadow').mockImplementation(
-    function (options) {
+    function (this: InstanceType<typeof browser.HTMLElement>, options) {
       const root = attach.call(this, options);
       roots.push(root as unknown as ShadowRoot);
       return root;
@@ -90,6 +91,99 @@ function create() {
   fixture.componentRef.setInput('config', PRODUCT_PROFILES.datatug.feedback);
   return fixture;
 }
+
+it('opens the same persistent widget from embedded entries without rendering or downloading a floating launcher', async () => {
+  const fixture = create();
+  fixture.componentRef.setInput('launcher', false);
+  await fixture.whenStable();
+  const feedback = TestBed.inject(ImproveItFeedbackTrigger);
+  expect(feedback.available()).toBe(true);
+  expect(fixture.nativeElement.querySelector('button')).toBeNull();
+  expect(fixture.nativeElement.classList.contains('launcher-hidden')).toBe(
+    true,
+  );
+  expect(script()).toBeNull();
+  const entries = ['menu', 'home', 'project'].map((name) => {
+    const button = doc.createElement('button');
+    button.textContent = name;
+    button.addEventListener('click', (event) => feedback.open(event));
+    doc.body.append(button);
+    return button;
+  });
+  entries[0].click();
+  expect(feedback.loading()).toBe(true);
+  load();
+  await fixture.whenStable();
+  const dialog = roots[0].querySelector('dialog');
+  const frame = roots[0].querySelector('iframe');
+  expect(dialog?.open).toBe(true);
+  expect(frame).toBeTruthy();
+  for (const entry of entries.slice(1)) {
+    dialog?.close();
+    entry.click();
+    expect(dialog?.open).toBe(true);
+    // Keeping the frame is what preserves its draft across every entry.
+    expect(roots[0].querySelector('iframe')).toBe(frame);
+  }
+  expect(doc.querySelectorAll('script')).toHaveLength(1);
+  expect(roots).toHaveLength(1);
+  fixture.destroy();
+  expect(feedback.available()).toBe(false);
+});
+
+it.each([false, true])(
+  'focuses the Ionic native entry before the real SDK dialog opens (retry=%s)',
+  async (retry) => {
+    const fixture = create();
+    fixture.componentRef.setInput('launcher', false);
+    await fixture.whenStable();
+    const feedback = TestBed.inject(ImproveItFeedbackTrigger);
+    const elsewhere = doc.createElement('button');
+    const entry = doc.createElement('ion-button');
+    const shadow = entry.attachShadow({ mode: 'open' });
+    const native = doc.createElement('button');
+    shadow.append(native);
+    entry.addEventListener('click', (event) => feedback.open(event));
+    doc.body.append(elsewhere, entry);
+    const focus = vi.spyOn(native, 'focus');
+    const restoreEntry = vi.spyOn(entry, 'focus');
+    const showModal = browser.HTMLDialogElement.prototype.showModal;
+    vi.spyOn(
+      browser.HTMLDialogElement.prototype,
+      'showModal',
+    ).mockImplementation(function (
+      this: InstanceType<typeof browser.HTMLDialogElement>,
+    ) {
+      // Call through to the genuine fixture/dialog; do not synthesize focus.
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(shadow.activeElement).toBe(native);
+      showModal.call(this);
+    });
+    elsewhere.focus();
+    expect(doc.activeElement).toBe(elsewhere);
+    entry.click();
+    if (retry) {
+      script()?.dispatchEvent(new Event('error'));
+      await fixture.whenStable();
+      expect(feedback.label()).toBe('Retry feedback');
+      expect(focus).not.toHaveBeenCalled();
+      elsewhere.focus();
+      entry.click();
+    }
+    load();
+    await fixture.whenStable();
+    const dialog = roots
+      .map((root) => root.querySelector('dialog'))
+      .find((candidate) => candidate !== null);
+    expect(dialog?.open).toBe(true);
+    dialog?.close();
+    // The real SDK records document.activeElement, the Ionic entry host.
+    // Happy DOM lacks native dialog previous-focus restoration; deep native
+    // focus after close remains a browser acceptance check.
+    expect(restoreEntry).toHaveBeenCalledTimes(1);
+    expect(doc.activeElement).toBe(entry);
+  },
+);
 
 it('repaints after real script initialization, opens accessibly, and reuses the widget across routes and remounts', async () => {
   const fixture = create();
@@ -312,3 +406,20 @@ it.each(['disabled', 'config', 'parent-gate'] as const)(
     expect(doc.querySelector('[data-improveit-host]')).toBeNull();
   },
 );
+
+it('never creates a local frame from synthetic launcher activation or input/theme rendering', async () => {
+  const fixture = TestBed.createComponent(ImproveItFeedbackComponent);
+  fixture.componentRef.setInput('config', {
+    ...datatugFeedback(),
+    transport: 'local-frame',
+  });
+  fixture.componentRef.setInput('theme', 'dark');
+  await fixture.whenStable();
+  fixture.nativeElement.querySelector('button').click();
+  await fixture.whenStable();
+  expect(doc.querySelector('script,iframe,[data-improveit-host]')).toBeNull();
+  fixture.componentRef.setInput('disabled', true);
+  fixture.componentRef.setInput('disabled', false);
+  await fixture.whenStable();
+  expect(doc.querySelector('script,iframe,[data-improveit-host]')).toBeNull();
+});

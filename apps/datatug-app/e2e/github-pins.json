@@ -106,6 +106,13 @@
       "repo": "meaninggraph/registry",
       "sha": "ed1dd43027864889f8e887cdac3c505068792f93",
       "why": "The pinned MeaningGraph registry index the Meanings page reads to admit non-root meaning graphs."
+    },
+    {
+      "id": "demo-cloud-copy",
+      "repo": "datatug/datatug-demo-project",
+      "sha": "28cd85774c2b6823ba4ebaec101666903739bf38",
+      "refs": [],
+      "why": "Real demo-to-Cloud copy acceptance: declared content version 0.1.0 and complete project source; selected per test without changing legacy branch defaults."
     }
   ]
 }

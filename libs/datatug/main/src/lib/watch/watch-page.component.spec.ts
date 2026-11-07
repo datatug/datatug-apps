@@ -17,6 +17,7 @@ import { ProjectService } from '../services/project/project.service';
 import { DetectiveClientService } from '../detective/detective-client.service';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import type { WatchDefinition, WatchIdentity } from './watch.models';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 
 const user: WatchIdentity = {
   id: 'alice',
@@ -66,6 +67,7 @@ const check = {
 };
 
 describe('Self-hosted project Watch flow', () => {
+  const lifecycle = { manage: vi.fn() };
   let auth: BehaviorSubject<{ user: { uid: string } }>;
   const client = {
     bindPrincipal: vi.fn(),
@@ -151,6 +153,7 @@ describe('Self-hosted project Watch flow', () => {
           },
         },
         { provide: WatchClientService, useValue: client },
+        { provide: ProjectLifecycleService, useValue: lifecycle },
         {
           provide: WorkApiService,
           useValue: {
@@ -219,6 +222,20 @@ describe('Self-hosted project Watch flow', () => {
     await fixture.whenStable();
     return fixture;
   }
+  it('reviews the fully scoped Watch identity without calling direct deletion', async () => {
+    const f = await mount();
+    const page = f.componentInstance as unknown as { manageWatch(): Promise<void> };
+    lifecycle.manage.mockResolvedValue(undefined);
+    await page.manageWatch();
+    expect(lifecycle.manage).toHaveBeenCalledWith(
+      {storeId: 'http-localhost:8989', projectId: 'p'},
+      {kind: 'watch', id: 'northwind/demo/watch-one'}, watch.title,
+      expect.objectContaining({environment: 'demo', scopeCurrent: expect.any(Function), unavailableReason: expect.stringContaining('external Watch coordinators')}),
+    );
+    expect(client.delete).not.toHaveBeenCalled();
+    expect(f.nativeElement.querySelector('ion-button[title="Manage Watch"]')).not.toBeNull();
+    expect(f.nativeElement.textContent).not.toContain('Delete this Watch');
+  });
   it('cold loads the URL Watch ID, keeps unknown distinct, and locks SMS for a free account', async () => {
     const f = await mount();
     expect(client.definition).toHaveBeenCalledWith(watch.id);
