@@ -103,6 +103,7 @@
     },
     "unexpected": [
       {
+        "ordinal": 4,
         "present": [
           "factory-a-prod",
           "factory-b-prod",
@@ -130,8 +131,7 @@
             ],
             "deviating": ["factory-e-prod"]
           }
-        ],
-        "ordinal": 1
+        ]
       }
     ],
     "expected": [],

@@ -14,10 +14,11 @@
           "environment": "production",
           "family": "factory"
         },
-        "status": "consistent",
+        "status": "partial",
         "authoritative": true,
         "readAt": "2026-11-07T09:10:00Z",
         "rowCount": 3,
+        "driftColumns": ["population"],
         "missing": 0,
         "extra": 0,
         "conflicts": 0,
@@ -31,15 +32,15 @@
           "environment": "production",
           "family": "factory"
         },
-        "status": "consistent",
+        "status": "partial",
         "readAt": "2026-11-07T09:11:00Z",
         "rowCount": 2,
+        "driftColumns": ["currency", "population"],
         "missing": 0,
         "extra": 0,
         "conflicts": 0,
         "expected": 1,
-        "inconclusive": 0,
-        "driftColumns": ["currency"]
+        "inconclusive": 0
       },
       {
         "instance": {
@@ -53,6 +54,7 @@
         "rowCount": 4,
         "rowsFiltered": true,
         "hiddenColumns": ["currency"],
+        "driftColumns": ["population"],
         "missing": 0,
         "extra": 1,
         "conflicts": 0,
@@ -69,12 +71,12 @@
         "status": "discrepancies",
         "readAt": "2026-11-07T09:12:00Z",
         "rowCount": 3,
+        "driftColumns": ["population"],
         "missing": 0,
         "extra": 0,
         "conflicts": 1,
         "expected": 0,
-        "inconclusive": 0,
-        "driftColumns": ["population"]
+        "inconclusive": 0
       }
     ],
     "columns": [
@@ -112,6 +114,7 @@
     },
     "unexpected": [
       {
+        "ordinal": 3,
         "key": [
           {
             "type": "string",
@@ -152,10 +155,10 @@
             ],
             "deviating": ["factory-d-prod"]
           }
-        ],
-        "ordinal": 2
+        ]
       },
       {
+        "ordinal": 4,
         "key": [
           {
             "type": "string",
@@ -163,12 +166,12 @@
           }
         ],
         "present": ["factory-c-prod"],
-        "extra": ["factory-c-prod"],
-        "ordinal": 3
+        "extra": ["factory-c-prod"]
       }
     ],
     "expected": [
       {
+        "ordinal": 2,
         "key": [
           {
             "type": "string",
@@ -177,8 +180,7 @@
         ],
         "present": ["central-prod", "factory-c-prod", "factory-d-prod"],
         "missing": ["factory-b-prod"],
-        "missingExpected": true,
-        "ordinal": 1
+        "missingExpected": true
       }
     ],
     "inconclusive": [],

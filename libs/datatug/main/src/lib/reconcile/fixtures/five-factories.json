@@ -103,6 +103,7 @@
     },
     "unexpected": [
       {
+        "ordinal": 4,
         "key": [
           {
             "type": "string",
@@ -144,8 +145,7 @@
             ],
             "deviating": ["factory-e-prod"]
           }
-        ],
-        "ordinal": 1
+        ]
       }
     ],
     "expected": [],

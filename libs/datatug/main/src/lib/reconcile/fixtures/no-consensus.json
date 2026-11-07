@@ -87,6 +87,7 @@
     },
     "unexpected": [
       {
+        "ordinal": 3,
         "key": [
           {
             "type": "string",
@@ -108,22 +109,21 @@
               {
                 "value": {
                   "type": "string",
-                  "value": "Great Britain"
+                  "value": "United Kingdom"
                 },
-                "instances": ["factory-c-prod", "factory-d-prod"]
+                "instances": ["factory-a-prod", "factory-b-prod"]
               },
               {
                 "value": {
                   "type": "string",
-                  "value": "United Kingdom"
+                  "value": "Great Britain"
                 },
-                "instances": ["factory-a-prod", "factory-b-prod"]
+                "instances": ["factory-c-prod", "factory-d-prod"]
               }
             ],
             "noConsensus": true
           }
-        ],
-        "ordinal": 1
+        ]
       }
     ],
     "expected": [],

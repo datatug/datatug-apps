@@ -1,6 +1,6 @@
 /**
  * Recorded `POST /datatug/reconcile` responses. Each `fixtures/*.json` is the JSON the
- * datatug-core engine (`pkg/reconcile.Reconcile`, commit b01ddb4) produced for the named
+ * datatug-core engine (`pkg/reconcile.Reconcile`, commit eecb87c) produced for the named
  * scenario, wrapped in the agent's `{result, receipts}` envelope, so the UI is tested
  * against engine output rather than hand-typed shapes. Used by unit tests and by the
  * development-only preview (`reconcile-dev-harness.ts`); production builds never import it.
