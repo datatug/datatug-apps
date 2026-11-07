@@ -19,10 +19,10 @@ import { expect, Page, test } from '@playwright/test';
  * proof (see playwright.local-web-ui.config.ts).
  */
 const bin = process.env['DATATUG_BIN'];
-const archive = process.env['DATATUG_FRONTEND_ARCHIVE'];
+const archive = process.env['DATATUG_WEB_UI_ARCHIVE'];
 test.skip(
   !bin || !archive,
-  'DATATUG_BIN and DATATUG_FRONTEND_ARCHIVE are required',
+  'DATATUG_BIN and DATATUG_WEB_UI_ARCHIVE are required',
 );
 
 const LOOPBACK = new Set([

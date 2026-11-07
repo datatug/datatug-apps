@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Packages a production build of datatug-app as a portable frontend archive for `datatug serve --web-ui`
+// Packages a production build of datatug-app as a portable web UI archive for `datatug serve --web-ui`
 // (spec: datatug/backstage spec/features/local-frontend-distribution, REQ:archive-layout, REQ:manifest-schema,
 // REQ:packaging). The archive is public: it must never carry source, source maps, secrets or hosting config.
 //
-//   node tools/package-frontend/package-frontend.mjs --version 0.1.0 \
-//     [--input dist/apps/datatug-app/browser] [--out dist/frontend-release]
+//   node tools/package-web-ui/package-web-ui.mjs --version 0.1.0 \
+//     [--input dist/apps/datatug-app/browser] [--out dist/web-ui-release]
 //
-// Output: <out>/datatug-frontend-<version>.tar.gz, its .sha256 (sha256sum format) and manifest.json.
+// Output: <out>/datatug-web-ui-<version>.tar.gz, its .sha256 (sha256sum format) and manifest.json.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
@@ -31,13 +31,13 @@ function arg(name, fallback) {
 }
 
 function fail(message) {
-  console.error(`package-frontend: ${message}`);
+  console.error(`package-web-ui: ${message}`);
   process.exit(1);
 }
 
 const version = arg('version');
 const input = arg('input', join(repoRoot, 'dist/apps/datatug-app/browser'));
-const out = arg('out', join(repoRoot, 'dist/frontend-release'));
+const out = arg('out', join(repoRoot, 'dist/web-ui-release'));
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 if (!version || !SEMVER.test(version))
@@ -81,7 +81,7 @@ function walk(dir) {
 }
 
 let indexSeen = false;
-const staging = mkdtempSync(join(tmpdir(), 'datatug-frontend-'));
+const staging = mkdtempSync(join(tmpdir(), 'datatug-web-ui-'));
 const manifestFiles = [];
 let dropped = 0;
 try {
@@ -124,8 +124,8 @@ try {
     /* not a git checkout */
   }
   const manifest = {
-    schema: 'datatug-frontend/1',
-    name: 'datatug-frontend',
+    schema: 'datatug-web-ui/1',
+    name: 'datatug-web-ui',
     version,
     requires: { localApi: requires.localApi },
     build: {
@@ -139,7 +139,7 @@ try {
   writeFileSync(join(staging, 'manifest.json'), manifestJson);
 
   mkdirSync(out, { recursive: true });
-  const name = `datatug-frontend-${version}.tar.gz`;
+  const name = `datatug-web-ui-${version}.tar.gz`;
   const archive = join(out, name);
   const bsd = execFileSync('tar', ['--version']).toString().includes('bsdtar');
   const tarArgs = bsd
@@ -158,7 +158,7 @@ try {
   writeFileSync(`${archive}.sha256`, `${digest}  ${name}\n`);
   writeFileSync(join(out, 'manifest.json'), manifestJson);
   console.log(
-    `package-frontend: ${archive}\n  files: ${manifestFiles.length} (dropped ${dropped} build by-products)\n  sha256: ${digest}\n  requires.localApi: ${requires.localApi}`,
+    `package-web-ui: ${archive}\n  files: ${manifestFiles.length} (dropped ${dropped} build by-products)\n  sha256: ${digest}\n  requires.localApi: ${requires.localApi}`,
   );
 } finally {
   rmSync(staging, { recursive: true, force: true });

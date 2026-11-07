@@ -3,7 +3,7 @@
 ; (spec local-frontend-distribution AC:offline-install-and-serve). Everything run under it — the
 ; Playwright runner, the browser and the datatug CLI it spawns — can reach only loopback: no
 ; outbound connection to any other address and no DNS (mDNSResponder's socket is not loopback IP).
-;   sandbox-exec -f tools/package-frontend/offline.sb <command>
+;   sandbox-exec -f tools/package-web-ui/offline.sb <command>
 (allow default)
 (deny network-outbound)
 (allow network-outbound (remote ip "localhost:*"))
