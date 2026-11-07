@@ -446,7 +446,11 @@
             } @else if (source() === 'profile') {
               Run profile
             } @else {
-              Reconcile {{ selection().selected.length || '' }} databases
+              @if (selection().selected.length) {
+                Reconcile {{ selection().selected.length }} databases
+              } @else {
+                Reconcile
+              }
             }
           </ion-button>
           @if (runError()) {
@@ -478,6 +482,11 @@
       </ion-card>
 
       @if (response(); as current) {
+        @if (stale()) {
+          <p class="hint" role="status" data-testid="reconcile-stale">
+            From an earlier run — run again to refresh.
+          </p>
+        }
         <sneat-datatug-reconcile-result
           [result]="current.result"
           [receipts]="current.receipts"

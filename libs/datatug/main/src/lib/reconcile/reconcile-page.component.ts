@@ -275,6 +275,8 @@ export class ReconcilePageComponent {
   /** The query the shown result ran, for its "open the query" links. */
   protected readonly resultQueryId = signal<string | undefined>(undefined);
   protected readonly touched = signal(false);
+  /** What the shown result ran with; a change since then makes the result stale. */
+  private readonly ranWith = signal('');
   private run$?: Subscription;
 
   // Keep.
@@ -408,6 +410,19 @@ export class ReconcilePageComponent {
       this.source() === 'profile' ? this.profileId() : this.effectiveSaveId();
     return isValidProfileId(id) ? reconcileCheckStep(id) : '';
   });
+
+  private readonly runInputs = computed(() =>
+    JSON.stringify([
+      this.source(),
+      this.source() === 'profile' ? this.profileId() : this.queryId().trim(),
+      this.selector(),
+      this.rules(),
+    ]),
+  );
+  /** The selection or rule changed after the shown result was read. */
+  protected readonly stale = computed(
+    () => !!this.response() && this.ranWith() !== this.runInputs(),
+  );
 
   protected readonly baselineOptions = computed(() =>
     this.selection().selected.map((c) => c.environment),
@@ -587,6 +602,7 @@ export class ReconcilePageComponent {
       this.response.set(response);
       this.resultQueryId.set(queryId);
       if (profile) this.adoptProfileResult(response);
+      this.ranWith.set(this.runInputs());
     };
     const failed = (error: unknown) => {
       this.running.set(false);

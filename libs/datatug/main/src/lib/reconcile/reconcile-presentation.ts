@@ -126,7 +126,11 @@ export function valueGroupViews(
       return {
         group,
         role: 'deviating',
-        badge: field.expected ? 'Differs (allowed)' : 'Deviating',
+        badge: field.expected
+          ? 'Differs (allowed)'
+          : mode === 'baseline'
+            ? 'Deviating'
+            : 'Outlier',
       };
     return {
       group,

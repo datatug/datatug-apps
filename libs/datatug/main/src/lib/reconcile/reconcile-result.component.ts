@@ -164,8 +164,19 @@ export class ReconcileResultComponent {
       : 'Consensus: values are grouped by agreement. The largest group is not assumed to be correct.';
   });
 
+  /** Something was not read or not fully visible: an empty list is not proof of agreement. */
+  private readonly incomplete = computed(() => {
+    const result = this.result();
+    return (
+      result.status === 'inconclusive' ||
+      result.status === 'partial' ||
+      result.instances.some((instance) => !!instance.unavailable)
+    );
+  });
+
   protected readonly instances = computed((): readonly InstanceView[] => {
     const receipts = this.receipts();
+    const incomplete = this.incomplete();
     return this.result().instances.map((instance) => {
       const counts = (
         [
@@ -187,8 +198,12 @@ export class ReconcileResultComponent {
       ].filter(Boolean);
       return {
         instance,
-        tone: statusTone(instance.status),
-        label: statusLabel(instance.status),
+        ...(incomplete && instance.status === 'consistent'
+          ? { tone: 'medium', label: 'Consistent with the others read' }
+          : {
+              tone: statusTone(instance.status),
+              label: statusLabel(instance.status),
+            }),
         counts,
         ...(instance.unavailable
           ? { unavailable: unavailableText(instance.unavailable) }
@@ -211,6 +226,8 @@ export class ReconcileResultComponent {
 
   protected readonly sections = computed((): readonly RecordSection[] => {
     const result = this.result();
+    const neutral = 'None found among the databases that were read.';
+    const incomplete = this.incomplete();
     const view = (
       kind: RecordClass,
       records: readonly RecordDiscrepancy[],
@@ -230,7 +247,9 @@ export class ReconcileResultComponent {
       {
         kind: 'unexpected',
         title: 'Unexpected differences',
-        empty: 'No record differs in a way the rule does not allow.',
+        empty: incomplete
+          ? neutral
+          : 'No record differs in a way the rule does not allow.',
         total: result.summary.withUnexpected,
         records: view('unexpected', result.unexpected),
       },
@@ -244,7 +263,9 @@ export class ReconcileResultComponent {
       {
         kind: 'inconclusive',
         title: 'Could not be judged',
-        empty: 'Every record could be judged where it was read.',
+        empty: incomplete
+          ? neutral
+          : 'Every record could be judged where it was read.',
         total: result.summary.withInconclusive,
         records: view('inconclusive', result.inconclusive),
       },

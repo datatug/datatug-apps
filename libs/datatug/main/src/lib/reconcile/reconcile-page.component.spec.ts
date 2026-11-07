@@ -182,4 +182,37 @@ describe('ReconcilePageComponent', () => {
       profileId: 'reference-countries',
     });
   });
+
+  it('marks the result as from an earlier run once the rule changes', async () => {
+    const { fixture, el, responses } = await setup({
+      family: 'factory',
+      query: 'reference/countries',
+      key: 'code',
+    });
+    el.querySelector<HTMLElement>('[data-testid=reconcile-run]')?.click();
+    responses.next(RECONCILE_FIXTURES['denied-instance']);
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid=reconcile-stale]')).toBeNull();
+    (
+      fixture.componentInstance as unknown as {
+        keyText: { set(v: string): void };
+      }
+    ).keyText.set('code, name');
+    fixture.detectChanges();
+    expect(
+      el.querySelector('[data-testid=reconcile-stale]')?.textContent,
+    ).toContain('From an earlier run');
+  });
+
+  it('labels the run button without a count when no database is selected', async () => {
+    const none = await setup({ family: 'factory', tenant: 'nobody' });
+    expect(
+      none.el.querySelector('[data-testid=reconcile-run]')?.textContent?.trim(),
+    ).toBe('Reconcile');
+    TestBed.resetTestingModule();
+    const some = await setup({ family: 'factory' });
+    expect(
+      some.el.querySelector('[data-testid=reconcile-run]')?.textContent?.trim(),
+    ).toBe('Reconcile 3 databases');
+  });
 });

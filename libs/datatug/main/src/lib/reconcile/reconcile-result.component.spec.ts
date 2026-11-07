@@ -145,4 +145,47 @@ describe('ReconcileResultComponent', () => {
       text(el.querySelector('[data-testid=reconcile-unexpected]')),
     ).toContain('No record differs');
   });
+
+  it('words empty lists neutrally and never greens a consistent instance when something was not read', async () => {
+    const { el } = await render('denied-instance');
+    const html = text(el);
+    expect(html).not.toContain('Every record could be judged');
+    expect(html).not.toContain('No record differs in a way the rule');
+    expect(html).toContain('None found among the databases that were read.');
+    const ok = el.querySelector('[data-instance=factory-a-prod]');
+    expect(text(ok)).toContain('Consistent with the others read');
+    expect(ok?.querySelector('ion-chip')?.getAttribute('data-tone')).toBe(
+      'medium',
+    );
+  });
+
+  it('keeps the plain empty-state wording and green chips when everything was read', async () => {
+    const { el } = await render('consistent');
+    expect(text(el)).toContain(
+      'Every record could be judged where it was read.',
+    );
+    expect(
+      el.querySelector('ion-chip.status-chip')?.getAttribute('data-tone'),
+    ).toBe('success');
+  });
+
+  it('labels a partial run neutrally even with no unavailable instance', async () => {
+    const response = normalizeReconcileResponse(
+      RECONCILE_FIXTURES['consistent'],
+    );
+    const result = { ...response.result, status: 'partial' as const };
+    await TestBed.configureTestingModule({
+      imports: [ReconcileResultComponent],
+      providers: [provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ReconcileResultComponent);
+    fixture.componentRef.setInput('result', result);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(text(el)).toContain(
+      'None found among the databases that were read.',
+    );
+    expect(text(el)).toContain('Consistent with the others read');
+  });
 });

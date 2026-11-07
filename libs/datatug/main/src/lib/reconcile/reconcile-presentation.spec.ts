@@ -106,6 +106,7 @@ describe('recorded engine fixtures', () => {
     );
     expect(views.some((v) => v.role === 'authoritative')).toBe(false);
     expect(views[0].badge).toBe('Largest group');
+    expect(views[1].badge).toBe('Outlier');
     expect(instance('five-factories', 'factory-e-prod').status).toBe(
       'discrepancies',
     );
