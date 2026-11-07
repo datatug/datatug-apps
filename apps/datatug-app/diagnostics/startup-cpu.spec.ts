@@ -159,16 +159,19 @@ test('a refused profile records why, as a number', () => {
   expect(code(profile([1], [20000]))).toBe(PROFILE_REJECTION.samplesExceedDuration);
 });
 
-test('only a refused profile with a recorded reason, and the cases it skips, escape the status gate', () => {
+test('only a bad time delta, and the cases it skips, escape the status gate', () => {
+  const badDelta = PROFILE_REJECTION.badTimeDelta;
   const record = (status: number, profileRejection = 0) => ({ ...blankRecord(0), status, profileRejection });
   expect(failingStatuses([record(0), record(0), record(0)])).toEqual([]);
-  expect(failingStatuses([record(0), record(0), record(2, 4)])).toEqual([]);
-  expect(failingStatuses([record(0), record(2, 4), record(4)])).toEqual([]);
+  expect(failingStatuses([record(0), record(0), record(2, badDelta)])).toEqual([]);
+  expect(failingStatuses([record(0), record(2, badDelta), record(4)])).toEqual([]);
   // A status 2 without a reason is an invalid record, not a refused profile.
   expect(failingStatuses([record(0), record(0), record(2)])).toEqual([2]);
+  // Any other refusal has not been seen from a healthy page, so it stays a failure.
+  expect(failingStatuses([record(0), record(2, PROFILE_REJECTION.noSamples), record(4)])).toEqual([2, 4]);
   expect(failingStatuses([record(1), record(0), record(0)])).toEqual([1]);
-  expect(failingStatuses([record(1), record(2, 4), record(4)])).toEqual([1]);
-  expect(failingStatuses([record(0), record(2, 4), record(5)])).toEqual([5]);
+  expect(failingStatuses([record(1), record(2, badDelta), record(4)])).toEqual([1]);
+  expect(failingStatuses([record(0), record(2, badDelta), record(5)])).toEqual([5]);
   expect(failingStatuses([record(0), record(4), record(4)])).toEqual([4, 4]);
 });
 

@@ -4,8 +4,10 @@ import { IDatatugStoreService } from './datatug-store.service.interface';
 import { Observable, throwError } from 'rxjs';
 import { DocumentReference, doc, Firestore } from 'firebase/firestore';
 import { map } from 'rxjs/operators';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Injector, inject } from '@angular/core';
 import { docData, docSnapshots } from './firestore-observables';
+import { ProjectQueryApiService } from '../project/project-query-api.service';
+import { projectSummaryProjection } from '../project/project-summary-projection';
 
 /**
  * Collection the DataTug cloud backend writes projects to
@@ -20,6 +22,7 @@ export const FIRESTORE_PROJECTS_COLLECTION = 'ext/datatug/projects';
 @Injectable({ providedIn: 'root' })
 export class DatatugStoreFirestoreService implements IDatatugStoreService {
   private readonly db = inject(Firestore);
+  private readonly injector = inject(Injector);
 
   /**
    * Watches the project record the cloud backend writes. It carries the
@@ -47,48 +50,16 @@ export class DatatugStoreFirestoreService implements IDatatugStoreService {
     );
   }
 
-  /** Reads only the metadata DTO written by NewSharedProjectRecord. Rules decide access. */
+  /** All Space-backed metadata uses current backend authority; never fall back to raw document rules. */
   getSharedProjectSummary(
     ref: IProjectRef,
   ): Observable<IProjectSummary | undefined> {
     if (!isSharedProjectRef(ref))
       return throwError(() => new Error('Invalid shared project reference'));
-    const { spaceID, projectId } = ref;
-    const projectDoc = doc(
-      this.db,
-      `spaces/${spaceID}/ext/datatug/projects/${projectId}`,
-    ) as DocumentReference<IProjectSummary>;
-    return docData<IProjectSummary>(projectDoc).pipe(
-      map((project) => {
-        if (!project) return undefined;
-        if (typeof project.title !== 'string' || project.access !== 'protected')
-          throw new Error('Invalid shared project metadata');
-        // Preserve the manifest descriptor, never operational credentials or
-        // private ownership lists. Watch validates the endpoint before use.
-        const coordination = project.coordination;
-        if (
-          coordination &&
-          (typeof coordination.endpoint !== 'string' ||
-            typeof coordination.namespace !== 'string' ||
-            !coordination.namespace.trim())
-        )
-          throw new Error('Invalid project coordinator metadata');
-        return {
-          id: projectId,
-          title: project.title,
-          access: project.access,
-          ...(project.dedicatedSpace === true ? { dedicatedSpace: true } : {}),
-          ...(coordination
-            ? {
-                coordination: {
-                  endpoint: coordination.endpoint,
-                  namespace: coordination.namespace,
-                },
-              }
-            : {}),
-        };
-      }),
-    );
+    return this.injector
+      .get(ProjectQueryApiService)
+      .summary({ ...ref })
+      .pipe(map((project) => projectSummaryProjection(ref.projectId, project)));
   }
 
   watchProjectItem<T>(

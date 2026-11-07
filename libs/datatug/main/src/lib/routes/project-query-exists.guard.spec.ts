@@ -13,9 +13,18 @@ describe('savedQueryIsMissing', () => {
     state?: unknown;
     hasQuery?: Observable<boolean>;
     id?: string;
+    matrixRef?: string;
+    foreignMatrixRef?: string;
+    reader?: ReturnType<typeof vi.fn>;
   }): Promise<boolean> {
     const tree = new DefaultUrlSerializer().parse(options.url);
-    const hasQuery = vi.fn(() => options.hasQuery ?? of(false));
+    const hasQuery =
+      options.reader ?? vi.fn(() => options.hasQuery ?? of(false));
+    const projectSegments = tree.root.children['primary']?.segments;
+    if (options.matrixRef !== undefined && projectSegments?.[3])
+      projectSegments[3].parameters['ref'] = options.matrixRef;
+    if (options.foreignMatrixRef !== undefined && projectSegments?.[4])
+      projectSegments[4].parameters['ref'] = options.foreignMatrixRef;
     TestBed.configureTestingModule({
       providers: [
         {
@@ -37,7 +46,12 @@ describe('savedQueryIsMissing', () => {
         : [new UrlSegment('does', {}), new UrlSegment('not-exist', {})]),
     ];
     return TestBed.runInInjectionContext(
-      () => savedQueryIsMissing({} as never, segments, {} as never) as Promise<boolean>,
+      () =>
+        savedQueryIsMissing(
+          {} as never,
+          segments,
+          {} as never,
+        ) as Promise<boolean>,
     );
   }
 
@@ -77,4 +91,60 @@ describe('savedQueryIsMissing', () => {
       false,
     );
   });
+  it('checks a cold pinned source using the actual repository matrix ref and exact folder query ID', async () => {
+    const reader = vi.fn(() => of(true));
+    expect(
+      await run({
+        url: '/project/github.com/o/r/folder/-/query/demodb%2Fcustomers?id=demodb%2Fcustomers',
+        id: 'demodb/customers',
+        matrixRef: 'release-one',
+        reader,
+      }),
+    ).toBe(false);
+    expect(reader).toHaveBeenCalledExactlyOnceWith(
+      'r@o@folder@release-one',
+      'demodb/customers',
+    );
+  });
+
+  it('keeps a refused pinned-source read unproved without probing the default branch', async () => {
+    const reader = vi.fn(() =>
+      throwError(() => new Error('The selected source refused this read.')),
+    );
+    expect(
+      await run({
+        url: '/project/github.com/o/r/folder/-/query/demodb%2Fcustomers',
+        id: 'demodb/customers',
+        matrixRef: 'release-one',
+        reader,
+      }),
+    ).toBe(false);
+    expect(reader).toHaveBeenCalledExactlyOnceWith(
+      'r@o@folder@release-one',
+      'demodb/customers',
+    );
+  });
+
+  it.each([
+    { query: '?ref=unverified' },
+    { query: '?ref=one&ref=two' },
+    { query: '?ref=other', matrixRef: 'release-one' },
+    { query: '', matrixRef: '' },
+    { query: '', matrixRef: '../other' },
+    { query: '', foreignMatrixRef: 'other' },
+  ])(
+    'does not read a default or guessed source for an unknown/ambiguous ref %j',
+    async ({ query, matrixRef, foreignMatrixRef }) => {
+      const reader = vi.fn(() => of(false));
+      expect(
+        await run({
+          url: '/project/github.com/o/r/folder/-/query/x' + query,
+          matrixRef,
+          foreignMatrixRef,
+          reader,
+        }),
+      ).toBe(false);
+      expect(reader).not.toHaveBeenCalled();
+    },
+  );
 });

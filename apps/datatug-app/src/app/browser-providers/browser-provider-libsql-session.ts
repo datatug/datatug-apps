@@ -1,4 +1,4 @@
-import { NativeLibSQLDatabase } from '@dal-go/dalgo2libsql';
+import { NativeLibSQLDatabase } from '@dalgo/dalgo2libsql';
 import {
   DOCUMENT_ID,
   type QueryPage,

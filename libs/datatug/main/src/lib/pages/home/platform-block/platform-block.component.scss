@@ -382,7 +382,9 @@ ul {
 }
 
 .part-link {
-  width: fit-content;
+  flex: none;
+  margin-inline: 8px;
+  white-space: nowrap;
   color: var(--ion-color-primary);
   font-size: 0.85rem;
   font-weight: 600;
@@ -392,14 +394,6 @@ ul {
   &:focus-visible {
     text-decoration: underline;
   }
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
 }
 
 @media (max-width: 767.98px) {

@@ -1,4 +1,4 @@
-import { computed, inject } from '@angular/core';
+import { computed, inject, Injector, untracked } from '@angular/core';
 import { distinctUntilChanged, map, merge } from 'rxjs';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { AgentContextService } from '@sneat/datatug-semantic';
@@ -14,7 +14,7 @@ import { detectiveRoutesOpen, projectKindOf } from '../core/project-kind';
 /** Project identity is derived from the project route, including cold deep links. */
 export function useDetectivePageContext() {
   const navigation = inject(DatatugNavContextService);
-  const agent = inject(AgentContextService);
+  const injector = inject(Injector);
   const auth = inject(SneatAuthStateService);
   const authState = toSignal(auth.authState, { initialValue: undefined });
   const project = toSignal(navigation.currentProject, {
@@ -48,9 +48,11 @@ export function useDetectivePageContext() {
         principal: authState()?.user?.uid,
       };
     const agentStoreId = projectRef.storeId;
-    const securityContextId = agent
-      .contextFor(agentBaseUrl(agentStoreId))
-      .securityContextId();
+    // Public and shared-cloud pages must not initialize a local agent merely to display an action.
+    const handle = untracked(() =>
+      injector.get(AgentContextService).contextFor(agentBaseUrl(agentStoreId)),
+    );
+    const securityContextId = handle.securityContextId();
     return securityContextId
       ? {
           kind: 'agent',
@@ -66,7 +68,8 @@ export function useDetectivePageContext() {
   const projectKind = computed(() => projectKindOf(project()));
   /**
    * Detective, Shipping, Work and Watch may be called: false on a DataTug Cloud project (datatug-cloud refuses them)
-   * and while a Space project's summary has not said which kind it is. See {@link detectiveRoutesOpen}.
+   * and while a Space project's summary has not said which kind it is. Definition metadata reads/writes
+   * use context() plus the server-returned CanWrite separately. See {@link detectiveRoutesOpen}.
    */
   const routesOpen = computed(() => detectiveRoutesOpen(project()));
   /** Client-side fence only; the server remains the authority for access. */

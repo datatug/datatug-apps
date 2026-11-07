@@ -26,6 +26,7 @@ const en = {
   run: 'Run',
   cancel: 'Cancel',
   initializing: 'Loading engine…',
+  preparing: 'Preparing schema and seed data…',
   running: 'Running query…',
   schema: 'Schema',
   seed: 'Seed data',
@@ -37,7 +38,7 @@ const en = {
   rows: 'rows',
   invalidNumber: 'Enter a number for',
   nothingRun: 'Nothing runs until you press Run.',
-};
+} satisfies Record<QueryDockRunPhase, string> & Record<string, string>;
 const ru: typeof en = {
   loading: 'Читаем пример…',
   invalid: 'Не удалось открыть ссылку встраивания',
@@ -45,6 +46,7 @@ const ru: typeof en = {
   run: 'Выполнить',
   cancel: 'Отмена',
   initializing: 'Загрузка движка…',
+  preparing: 'Подготовка схемы и данных…',
   running: 'Выполнение запроса…',
   schema: 'Схема',
   seed: 'Данные',

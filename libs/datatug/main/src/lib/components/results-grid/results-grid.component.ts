@@ -1,3 +1,4 @@
+import { isLocalWebUi } from '../../core/serving-agent';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -272,6 +273,17 @@ const NO_ROWS = '<span class="ag-overlay-no-rows-center">No rows.</span>';
           data-testid="results-grid-status"
           >{{ status() }}</span
         >
+        @if (enhancedOnDatatugApp()) {
+          <span class="dt-rg-status" data-testid="results-grid-enhanced-hint"
+            >Grouping, pivot, charts and Excel export:
+            <a
+              href="https://datatug.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              >DataTug.app</a
+            ></span
+          >
+        }
         @if (enterprise()) {
           <span class="dt-rg-status" data-testid="results-grid-analytics-scope"
             >{{ analyticsScope() }} · Numeric aggregations and charts are
@@ -672,6 +684,10 @@ export class ResultsGridComponent {
   readonly quickFilter = signal('');
   /** True once the enterprise modules were registered with a license key. */
   readonly enterprise = agGridEnterpriseEnabled;
+  /** Local mode (`datatug serve --web-ui`) ships AG Grid Community only: point to DataTug.app for the full grid. */
+  protected readonly enhancedOnDatatugApp = computed(
+    () => !this.enterprise() && isLocalWebUi(),
+  );
 
   readonly density = signal<GridDensity>('comfortable');
   readonly chooserOpen = signal(false);

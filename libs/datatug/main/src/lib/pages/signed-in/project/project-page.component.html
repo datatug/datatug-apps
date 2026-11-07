@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light" class="project-toolbar">
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button
@@ -11,44 +11,101 @@
       />
     </ion-buttons>
     <ion-title
-      ><h1 class="project-title">{{ projectTitle() }}</h1>
+      ><div class="project-title-row">
+        <h1 class="project-title" [title]="projectTitle()">
+          {{ projectTitle() }}
+        </h1>
+        @if (projectAccess(); as access) {
+          <ion-badge
+            class="project-access-badge"
+            color="medium"
+            [attr.aria-label]="'Access: ' + access"
+            >{{ access }}</ion-badge
+          >
+        }
+      </div>
       <sneat-datatug-business-clock
     /></ion-title>
     <ion-buttons slot="end">
+      <sneat-datatug-project-fork-button
+        [projectRef]="project()?.ref"
+        [compactOnMobile]="true"
+        [cloudCopy]="!!sandboxHref()"
+      />
+      <!-- Only the Archived badge here: Archive, Restore and Delete are on the project's Settings page. -->
+      <sneat-datatug-local-project-actions
+        [projectRef]="project()?.ref"
+        [badgeOnly]="true"
+      />
       <sneat-datatug-cloud-project-actions
         [projectRef]="project()?.ref"
-        [projectTitle]="actionsProjectTitle()"
-        [environmentCount]="environments()?.length"
+        [badgeOnly]="true"
+      />
+      <sneat-datatug-project-header-menu
+        [projectRef]="project()?.ref"
+        (openGraph)="graphActions()?.open()"
       />
     </ion-buttons>
   </ion-toolbar>
+  <!-- Beside the toolbar, not in it: ion-toolbar clips its content, which would cut off the suggestions panel. -->
+  <sneat-datatug-project-quick-search-box
+    class="overview-quick-search"
+    compact
+    placeholder="Search tables, queries, boards…"
+    [projectRef]="project()?.ref"
+    [(query)]="quickSearchQuery"
+  />
 </ion-header>
 
 <ion-content color="light">
   <sneat-datatug-page-content>
-    <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
-    <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
-    <sneat-datatug-project-quick-search-box
-      class="overview-quick-search"
-      [projectRef]="project()?.ref"
-      [(query)]="quickSearchQuery"
+    @if (project()?.summary?.archiveDiscoveryStatus === 'pending') {
+      <p role="status" class="ion-padding-horizontal">
+        Checking active project items…
+      </p>
+    } @else if (project()?.summary?.archiveDiscoveryStatus === 'unavailable') {
+      <p role="alert" class="ion-padding-horizontal">
+        Active project items could not be verified. Saved item links remain
+        available.
+        <ion-button fill="clear" (click)="retryMetadata()"
+          >Retry active items</ion-button
+        >
+      </p>
+    }
+    <sneat-datatug-project-clone-source
+      [source]="project()?.summary?.cloneSource"
     />
-    @if (projectMetadata().length) {
-      <sneat-datatug-meta-badges
-        class="project-context-meta"
-        groupLabel="Project connection details"
-        [items]="projectMetadata()"
-      >
-        @if (publicDataHref(); as href) {
-          <ion-button
-            fill="clear"
-            size="small"
-            class="public-data-link"
-            [routerLink]="href"
-            >Public data lookup</ion-button
-          >
-        }
-      </sneat-datatug-meta-badges>
+    <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
+    <!-- One wrapping row, so no project action takes a whole line of the page. -->
+    <div class="overview-actions">
+      @if (projectMetadata().length) {
+        <sneat-datatug-meta-badges
+          class="project-context-meta"
+          groupLabel="Project connection details"
+          [items]="projectMetadata()"
+        />
+      }
+      @if (publicDataHref(); as href) {
+        <ion-button
+          fill="clear"
+          size="small"
+          class="public-data-link"
+          [routerLink]="href"
+          >Public data lookup</ion-button
+        >
+      }
+    </div>
+    <sneat-datatug-graph-actions
+      class="overview-graph"
+      [projectRef]="project()?.ref"
+      [launcher]="false"
+    />
+    @if (metadataState() === 'contextual') {
+      <p class="project-contextual-readonly" role="status">
+        Read-only local project view. The project identity is shown from its
+        address; project details and management permissions are unavailable in
+        this context.
+      </p>
     }
     @if (metadataState() === 'unavailable' && !metadataReadError()) {
       <p class="project-metadata-unavailable" role="status">
@@ -113,11 +170,11 @@
       }
     </div>
 
-    <!-- first-cloud-project-journey: Share and the "What you can do and where to start" panel (Space projects only). -->
-    <sneat-datatug-project-share-action [projectRef]="project()?.ref" />
+    <!-- first-cloud-project-journey: the "What you can do and where to start" panel (Space projects only). -->
     <sneat-datatug-project-intro-panel
       [projectRef]="project()?.ref"
       [firstConnectionId]="firstConnectionId()"
+      [databasesPending]="spaceOverview() && !firstConnectionKnown()"
     />
 
     @if (activeTab() !== 'databases') {
@@ -243,6 +300,9 @@
           >
         </ion-item-divider>
         @if (metadataState() === 'available') {
+          <ion-item button detail [routerLink]="sectionHref().access">
+            <ion-label>Data access</ion-label>
+          </ion-item>
           <ion-item button (click)="goProjFolder('query')"
             ><ion-label>Queries</ion-label></ion-item
           >
@@ -314,7 +374,9 @@
               data-testid="overview-boards-stale"
               what="the boards"
               [error]="boardFailure()"
-              [hint]="boardErrorMessage() || 'The boards could not be refreshed.'"
+              [hint]="
+                boardErrorMessage() || 'The boards could not be refreshed.'
+              "
               (retry)="retryBoards()"
             />
           }
@@ -496,5 +558,70 @@
     <!--						(itemClick)="goEntity($event)"-->
     <!--						(cardTitleClick)="goFolder(Variable)"-->
     <!--	></sneat-datatug-card-list>-->
+    <!-- Always shown: the button says when the ImproveIt widget is loading or unavailable. -->
+    <ion-card class="overview-feedback" data-testid="project-feedback-card">
+      <ion-item-divider color="light">
+        <ion-label
+          ><h2 class="card-header-title">
+            Help us improve this page
+          </h2></ion-label
+        >
+      </ion-item-divider>
+      <ion-card-content>
+        <p>
+          Something missing, or something in your way? Tell us what would make
+          this project easier to work with.
+        </p>
+        <div class="improveit-row">
+          <ion-button
+            class="feedback-entry improveit-button"
+            data-testid="project-feedback"
+            type="button"
+            fill="solid"
+            aria-haspopup="dialog"
+            [attr.aria-disabled]="
+              feedback.loading() || !feedback.available() || null
+            "
+            [attr.aria-busy]="feedback.loading()"
+            (click)="feedback.open($event)"
+            ><svg
+              slot="start"
+              class="improveit-mark"
+              data-testid="project-feedback-mark"
+              viewBox="0 0 64 64"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <rect width="64" height="64" rx="18" fill="#d4ef83" />
+              <path
+                d="M18 46 46 18M20 18h26v26"
+                fill="none"
+                stroke="#202c2a"
+                stroke-width="6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              /></svg
+            >{{
+              feedback.available() || feedback.loading()
+                ? feedback.label()
+                : 'Feedback is unavailable here'
+            }}</ion-button
+          >
+          <span class="improveit-credit"
+            >by
+            <a
+              href="https://improveit.now"
+              target="_blank"
+              rel="noopener"
+              data-testid="project-feedback-credit"
+              >ImproveIt.now<span class="external-arrow" aria-hidden="true">
+                ↗</span
+              ><span class="sr-only"> (opens in a new tab)</span></a
+            ></span
+          >
+        </div>
+      </ion-card-content>
+    </ion-card>
+    <sneat-datatug-open-in-terminal />
   </sneat-datatug-page-content>
 </ion-content>

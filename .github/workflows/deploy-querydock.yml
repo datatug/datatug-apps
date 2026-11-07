@@ -23,11 +23,14 @@ jobs:
     outputs:
       deploy: ${{ steps.gate.outputs.deploy }}
     steps:
+      # Full history: on a push the gate classifies the change since QueryDock's last receipted deploy.
       - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
-      # The strict gate for both triggers: current main plus a green deploy-gate for this exact commit.
-      # SKIP_DEPLOY_RECEIPT avoids the DataTug-specific deployed-sha receipt. No override input exists.
+          fetch-depth: 0
+      # The strict gate for both triggers: current main plus a green deploy-gate for this exact commit. On a push it also
+      # skips when only documentation or the Incidentius landing changed since QueryDock's own last successful deploy
+      # (the querydock-deployed-sha receipt below; workflow-baseline.py deploy-querydock). No override input exists.
       - id: gate
         run: bash .github/scripts/deploy-gate.sh
         env:
@@ -40,7 +43,7 @@ jobs:
           ACTOR: ${{ github.actor }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           DEPLOY_GATE_RESULT: ${{ inputs.deploy_gate_result }}
-          SKIP_DEPLOY_RECEIPT: 'true'
+          DEPLOY_RECEIPT: deploy-querydock
   deploy:
     needs: gate
     if: needs.gate.outputs.deploy == 'true'
@@ -57,7 +60,7 @@ jobs:
           version: 12.16.1
       - uses: actions/setup-node@v7
         with:
-          node-version: '24.22.1'
+          node-version: '24.22.2'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         env:
@@ -71,11 +74,27 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      - name: Record successful QueryDock deployment
+
+  # The receipt workflow-baseline.py deploy-querydock reads; same shape and rules as deploy.yml's deploy-receipt.
+  deploy-receipt:
+    needs: [gate, deploy]
+    if: needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record the commit after successful QueryDock deployment
         env:
-          SHA: ${{ github.sha }}
-        run: printf '%s\n' "$SHA" > querydock-deployed-sha.txt
+          DEPLOYED_SHA: ${{ github.sha }}
+          DEPLOY_RUN_ID: ${{ github.run_id }}
+          DEPLOY_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: >-
+          python3 -c 'import json, os;
+          print(json.dumps({"schema_version": 1, "head_sha": os.environ["DEPLOYED_SHA"],
+          "run_id": int(os.environ["DEPLOY_RUN_ID"]),
+          "run_attempt": int(os.environ["DEPLOY_RUN_ATTEMPT"])}))' > querydock-deployed-sha.json
       - uses: actions/upload-artifact@v7
         with:
           name: querydock-deployed-sha
-          path: querydock-deployed-sha.txt
+          path: querydock-deployed-sha.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90

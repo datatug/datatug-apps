@@ -1,3 +1,7 @@
+import { OpenInTerminalComponent } from '../../../../components/open-in-terminal/open-in-terminal.component';
+import { DemoMutationActionsComponent } from '../../../../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
+import { isReadOnlyDemoProject } from '../../../../services/project/project-mutation-policy';
 import { githubRefQuery } from '@datatug/project-address';
 import { ChartSourceEditorComponent } from '../../components/chart-source-editor/chart-source-editor.component';
 import type { ChartSourceEdit } from '@datatug/board-models';
@@ -17,7 +21,7 @@ import {
   ElementRef,
   Injector,
 } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
 import {
   IonBackButton,
   IonButton,
@@ -186,7 +190,9 @@ function boardParameterScalar(
   selector: 'sneat-datatug-board-page',
   templateUrl: './board-page.component.html',
   styleUrl: './board-page.component.scss',
-  imports: [ChartSourceEditorComponent,
+  imports: [
+    OpenInTerminalComponent,
+    DemoMutationActionsComponent,ChartSourceEditorComponent,
     ErrorStateComponent,
     // `DatatugNavContextService` (injected below) needs `AppContextService`
     // (`DatatugCoreModule`), `EnvironmentService`
@@ -414,6 +420,22 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     this.choices.read(this.projectRef(), this.boardId() || undefined),
   );
   private readonly reloadBoard = new BehaviorSubject(0);
+  readonly canManageBoard = computed(() => !!this.boardDef() && !this.loading() && !this.tutorialActive() && !isReadOnlyDemoProject(this.projectRef()));
+  async manageBoard(): Promise<void> {
+    const ref = this.projectRef(), board = this.boardDef();
+    if (!ref || !board || !this.canManageBoard()) return;
+    let current = true;
+    const subscription = this.destroyed$.subscribe(() => {current = false;});
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'board', id: board.id}, board.title || board.id,
+        {scopeCurrent: () => current && this.projectRef() === ref && this.boardDef() === board && !this.tutorialActive()});
+      if (!current || !result?.refresh || this.projectRef() !== ref || this.boardDef() !== board) return;
+      if (result.action === 'delete') await this.router?.navigateByUrl(this.boardsHref(), {replaceUrl: true});
+      else this.retryLoad();
+    } catch {
+      if (current && this.projectRef() === ref && this.boardDef() === board) this.loadError.set('Project usage could not be opened. Try again.');
+    } finally {subscription.unsubscribe();}
+  }
   retryLoad(): void {
     this.reloadBoard.next(this.reloadBoard.value + 1);
   }
@@ -605,6 +627,8 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     });
     this.route.queryParamMap.pipe(takeUntil(this.destroyed$)).subscribe({
       next: (queryParamMap) => {
+        this.urlParameters.set(queryParamMap);
+        this.applyUrlParameters();
         const envId = queryParamMap.get('env');
         if (envId) this.dataTugNavContext.setCurrentEnvironment(envId);
         const requested = ['tutorial', 'tutoril'].includes(
@@ -725,6 +749,8 @@ export class BoardPageComponent implements OnInit, OnDestroy {
           if (parameter && def.defaultValue !== undefined)
             this.setParameterValue(parameter, def.defaultValue);
         }
+        this.appliedUrlParameters.clear();
+        this.applyUrlParameters();
         this.loading.set(false);
         const project = activityProjectFromRef(this.projectRef());
         // Every successful adoption — including a replacement emission of the
@@ -1201,6 +1227,21 @@ export class BoardPageComponent implements OnInit, OnDestroy {
 
   parameterText(parameter: IParamWithDefAndValue): string {
     return parameter.val == null ? '' : String(parameter.val);
+  }
+
+  private readonly urlParameters = signal<ParamMap | undefined>(undefined);
+  /** The URL value last applied per parameter: a later URL change never resets what the user typed since. */
+  private readonly appliedUrlParameters = new Map<string, string>();
+
+  /** A URL query parameter sets the board parameter with its id; `env` and `mode` keep their own meaning. */
+  private applyUrlParameters(): void {
+    for (const parameter of this.parameters() ?? []) {
+      const { id } = parameter.def;
+      const raw = id === 'env' || id === 'mode' ? null : (this.urlParameters()?.get(id) ?? null);
+      if (raw === null || raw === this.appliedUrlParameters.get(id)) continue;
+      this.appliedUrlParameters.set(id, raw);
+      this.setParameterValue(parameter, raw);
+    }
   }
 
   setParameterValue(parameter: IParamWithDefAndValue, raw: unknown): void {

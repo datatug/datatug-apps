@@ -1,0 +1,109 @@
+name: Release web UI archive
+
+# Publishes the compiled DataTug web app as a portable archive on GitHub Releases of the PUBLIC
+# repository datatug/web-ui, for `datatug web-ui install` / `datatug serve --web-ui`
+# (spec: datatug/backstage spec/features/local-frontend-distribution, REQ:release-pipeline).
+# Only compiled output leaves this private repository: tools/package-web-ui refuses source maps,
+# source files, hosting config and secret-shaped strings.
+#
+# Manual only (workflow_dispatch from main). Publishes with DATATUG_WEB_UI_RELEASE_TOKEN when set (a token with
+# Contents: read & write on datatug/web-ui only), else the org's DATATUG_RELEASE_TOKEN, which already publishes CLI
+# releases to datatug/datatug; that token must include datatug/web-ui in its repository access.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Frontend version (SemVer, no leading v), e.g. 0.1.0
+        type: string
+        required: true
+      cli_ref:
+        description: datatug-cli ref whose `datatug web-ui install` verifies the archive
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-web-ui
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version }}
+      CLI_REF: ${{ inputs.cli_ref }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/pnpm
+
+      - name: Unit tests (app)
+        run: pnpm nx run datatug-app:test --coverage.enabled=false
+
+      - name: Build (distribution)
+        # The distribution build bundles AG Grid Community only (no Enterprise code), and no licence key is passed:
+        # the archive is public. The local UI points to DataTug.app for the full grid.
+        run: pnpm nx run datatug-app:build:distribution
+
+      - name: Package (signed)
+        # The Ed25519 release key reaches this step only; datatug-cli trusts its public key (pkg/webui/signing.go).
+        env:
+          DATATUG_WEB_UI_SIGNING_KEY: ${{ secrets.DATATUG_WEB_UI_SIGNING_KEY }}
+        run: node tools/package-web-ui/package-web-ui.mjs --version "$VERSION" --out dist/web-ui-release --require-signature
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Verify with the CLI (offline install into a scratch dir)
+        run: |
+          git clone --depth 1 --branch "$CLI_REF" https://github.com/datatug/datatug-cli.git /tmp/datatug-cli
+          (cd /tmp/datatug-cli && go build -o /tmp/datatug .)
+          export DATATUG_WEB_UI_DIR=$(mktemp -d)
+          # Network-isolated: the install must not need the network. No --allow-unsigned: the CLI must accept the
+          # signature.
+          sudo unshare --net -- sudo -u "$USER" env DATATUG_WEB_UI_DIR="$DATATUG_WEB_UI_DIR" \
+            /tmp/datatug web-ui install "dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
+          /tmp/datatug web-ui list
+
+      - name: Offline end-to-end journey (network namespace with loopback only)
+        # Browsers are fetched first, online. Then the Playwright runner, Chromium and the datatug CLI it spawns run in a
+        # fresh network namespace whose only interface is loopback: no route to anything else, no DNS.
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          sudo unshare --net -- sh -c 'set -eu; ip link set lo up; exec sudo -u "$0" env PATH="$1" HOME="$2" \
+            DATATUG_BIN=/tmp/datatug DATATUG_WEB_UI_ARCHIVE="$3" DATATUG_WEB_UI_EXPECT_SIGNED=1 \
+            pnpm exec playwright test -c apps/datatug-app/playwright.local-web-ui.config.ts' \
+            "$(id -un)" "$PATH" "$HOME" "$PWD/dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
+
+      - name: Publish to datatug/web-ui
+        env:
+          GH_TOKEN: ${{ secrets.DATATUG_WEB_UI_RELEASE_TOKEN || secrets.DATATUG_RELEASE_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "neither DATATUG_WEB_UI_RELEASE_TOKEN nor DATATUG_RELEASE_TOKEN is available"; exit 1; }
+          if gh release view "v$VERSION" -R datatug/web-ui >/dev/null 2>&1; then
+            echo "v$VERSION already exists on datatug/web-ui; releases are immutable"; exit 1
+          fi
+          gh release create "v$VERSION" -R datatug/web-ui \
+            --title "DataTug web UI $VERSION" \
+            --notes "Compiled DataTug web UI $VERSION (built from datatug-apps $GITHUB_SHA). Install: \`datatug web-ui install datatug-web-ui-$VERSION.tar.gz\`. Requires local API $(jq -r .requires.localApi dist/web-ui-release/manifest.json)." \
+            "dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz" \
+            "dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz.sha256" \
+            dist/web-ui-release/manifest.json \
+            dist/web-ui-release/manifest.json.sig
+
+      - name: Verify the published release
+        env:
+          GH_TOKEN: ${{ secrets.DATATUG_WEB_UI_RELEASE_TOKEN || secrets.DATATUG_RELEASE_TOKEN }}
+        run: |
+          dir=$(mktemp -d)
+          gh release download "v$VERSION" -R datatug/web-ui -D "$dir"
+          (cd "$dir" && sha256sum -c "datatug-web-ui-$VERSION.tar.gz.sha256")
+          cmp "$dir/datatug-web-ui-$VERSION.tar.gz" "dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
+          DATATUG_WEB_UI_DIR=$(mktemp -d) /tmp/datatug web-ui install "$dir/datatug-web-ui-$VERSION.tar.gz"

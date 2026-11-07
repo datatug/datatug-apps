@@ -1,3 +1,4 @@
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -14,7 +15,6 @@ import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import {
-  AlertController,
   IonBackButton,
   IonButton,
   IonButtons,
@@ -29,6 +29,8 @@ import {
   IonSkeletonText,
   IonSpinner,
   IonTextarea,
+  IonSelect,
+  IonSelectOption,
   IonToolbar,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -37,6 +39,7 @@ import {
   arrowDownOutline,
   arrowUpOutline,
   refreshOutline,
+  ellipsisVertical,
   trashOutline,
 } from 'ionicons/icons';
 import {
@@ -115,6 +118,7 @@ addIcons({
   arrowDownOutline,
   arrowUpOutline,
   refreshOutline,
+  ellipsisVertical,
   trashOutline,
 });
 
@@ -134,6 +138,18 @@ interface PreviewDraftStamp {
   readonly visit: number;
 }
 
+/** A visible preview edit is not evidence that a card has been saved. */
+interface PreviewInputOwnerStamp {
+  readonly identity: string;
+  readonly draft: ProjectCard;
+  readonly preview: ProjectCard;
+  readonly parameter: NonNullable<ProjectCard['parameters']>[number];
+  readonly routeCardId: string;
+  readonly loadGeneration: number;
+  readonly visit: number;
+  readonly node?: EventTarget | null;
+}
+
 const PREVIEW_DEBOUNCE_MS = 300;
 
 const errorText = (error: unknown, fallback: string): string =>
@@ -150,7 +166,7 @@ function move<T>(list: T[], index: number, delta: number): void {
  * Card page: create (`cards/new`) and edit (`card/:cardId`) a project card.
  *
  * Flow: Cards ──"New card"──▶ cards/new ──Save──▶ card/:id (replaceUrl)
- *       card/:id ──Delete (confirmed)──▶ Cards;  Back ──▶ Cards.
+ *       card/:id ──Manage → usage review → Archive/Delete──▶ Cards;  Back ──▶ Cards.
  * A cold deep-link to card/:id loads the card from the URL's id.
  */
 @Component({
@@ -182,6 +198,8 @@ function move<T>(list: T[], index: number, delta: number): void {
     IonSkeletonText,
     IonSpinner,
     IonTextarea,
+    IonSelect,
+    IonSelectOption,
     IonToolbar,
   ],
   templateUrl: './card-page.component.html',
@@ -192,7 +210,7 @@ export class CardPageComponent {
   private readonly queriesService = inject(QueriesService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly alerts = inject(AlertController);
+  private readonly lifecycle = inject(ProjectLifecycleService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly productActivity = inject(ProductActivityService);
   private readonly auth = inject(SneatAuthStateService, { optional: true });
@@ -215,6 +233,11 @@ export class CardPageComponent {
    * card switch, leave/re-enter or destroy between draft and commit is stale.
    */
   private readonly previewDraftStamps = new Map<string, PreviewDraftStamp>();
+  // At most one open select; its origin predates an asynchronous overlay change.
+  private readonly previewBooleanStarts = new Map<
+    string,
+    PreviewInputOwnerStamp
+  >();
   private cardAdmission = signal<
     | {
         readonly identity: string;
@@ -322,13 +345,35 @@ export class CardPageComponent {
     (this.previewCard()?.parameters ?? []).map((p) => ({
       ...p,
       multiline: p.type === 'record' || p.type === 'recordset',
+      boolean: p.type === 'boolean' || p.type === 'bit',
+      emptyChoiceLabel:
+        p.defaultValue == null
+          ? 'Not supplied'
+          : 'Use default: ' + JSON.stringify(p.defaultValue),
     })),
   );
+  /** Remount only typed selects when their owner changes, never for a picked value. */
+  protected readonly previewBooleanOwners = computed(() => [
+    {
+      draft: this.card(),
+      preview: this.previewCard(),
+      identity: this.publicationIdentity(),
+      credential: this.credentialGeneration(),
+      route: this.cardId(),
+      visit: this.publicationVisit(),
+      load: this.loadGeneration(),
+    },
+  ]);
   protected readonly previewValues = computed<Record<string, unknown>>(() => {
     const out: Record<string, unknown> = {};
     for (const p of this.previewCard()?.parameters ?? []) {
       const text = this.previewText()[p.id] ?? '';
       try {
+        if (
+          (p.type === 'boolean' || p.type === 'bit') &&
+          !['', 'true', 'false'].includes(text)
+        )
+          continue;
         const value = coercePreviewValue(p.type, text);
         if (value !== undefined) out[p.id] = value;
       } catch {
@@ -350,6 +395,7 @@ export class CardPageComponent {
   protected readonly scopeIdentity = computed(() =>
     JSON.stringify([this.ctx.ref(), this.ctx.environment()]),
   );
+  private readonly loadedScope = signal<(() => boolean) | undefined>(undefined);
   protected readonly addable: EditableWidgetKind[] = ['text', 'fields', 'SQL'];
 
   constructor() {
@@ -389,7 +435,9 @@ export class CardPageComponent {
       const environment = this.ctx.environment();
       const blocked = this.ctx.needsEnvironment();
       const id = this.cardId();
+      const readIdentity = this.ctx.readIdentity();
       this.reloads();
+      this.loadedScope.set(undefined);
       if (this.isNew || !ref || blocked || !id) return;
       const admissionIdentity = this.publicationIdentity();
       untracked(() => {
@@ -397,8 +445,19 @@ export class CardPageComponent {
         this.loadError.set(undefined);
         this.notFound.set(false);
       });
+      let active = true;
+      const current = () =>
+        active &&
+        !this.destroyRef.destroyed &&
+        this.ctx.readIdentity() === readIdentity &&
+        this.ctx.ref() === ref &&
+        this.ctx.environment() === environment &&
+        this.cardId() === id &&
+        !this.ctx.needsEnvironment();
       const subscription = this.cards.getCard(ref, id, environment).subscribe({
         next: (card) => {
+          if (!current() || card.id !== id) return;
+          this.loadedScope.set(current);
           this.adopt(card);
           this.loading.set(false);
           const project = activityProjectFromRef(this.ctx.ref());
@@ -417,12 +476,19 @@ export class CardPageComponent {
           }
         },
         error: (error: unknown) => {
+          if (!current()) return;
           this.loading.set(false);
           if (error instanceof CardNotFoundError) this.notFound.set(true);
-          else this.loadError.set(errorText(error, 'The card could not be loaded.'));
+          else
+            this.loadError.set(
+              errorText(error, 'The card could not be loaded.'),
+            );
         },
       });
-      onCleanup(() => subscription.unsubscribe());
+      onCleanup(() => {
+        active = false;
+        subscription.unsubscribe();
+      });
     });
     // A new card picks a free id from the cards that exist.
     effect((onCleanup) => {
@@ -463,7 +529,8 @@ export class CardPageComponent {
     // The preview follows the last valid card, after a short pause.
     effect((onCleanup) => {
       const card = this.finished();
-      const target = !this.problem() || this.isIdOnlyProblem() ? card : undefined;
+      const target =
+        !this.problem() || this.isIdOnlyProblem() ? card : undefined;
       // Tracked on purpose: whatever resets the preview, the effect brings it back to the card being edited.
       const shown = this.previewCard();
       if (shown === target) return;
@@ -612,7 +679,9 @@ export class CardPageComponent {
     });
   }
   protected setDisplay(display: string): void {
-    this.mutate((c) => (c.display = display === 'tooltip' ? 'tooltip' : 'panel'));
+    this.mutate(
+      (c) => (c.display = display === 'tooltip' ? 'tooltip' : 'panel'),
+    );
   }
   protected setParameters(parameters: CardParameterDef[]): void {
     this.mutate((c) => (c.parameters = parameters));
@@ -637,7 +706,11 @@ export class CardPageComponent {
         name: 'tabs',
         data: {
           tabs: [
-            { id: 'details', title: 'Details', widgets: widget ? [widget] : [] },
+            {
+              id: 'details',
+              title: 'Details',
+              widgets: widget ? [widget] : [],
+            },
           ],
         },
       };
@@ -675,7 +748,9 @@ export class CardPageComponent {
     this.mutate((c) => this.tabWidgets(this.tabsOf(c)[tab]).splice(index, 1));
   }
   protected moveWidget(tab: number, index: number, delta: number): void {
-    this.mutate((c) => move(this.tabWidgets(this.tabsOf(c)[tab]), index, delta));
+    this.mutate((c) =>
+      move(this.tabWidgets(this.tabsOf(c)[tab]), index, delta),
+    );
   }
   protected setWidget(tab: number, index: number, widget: BoardWidget): void {
     this.mutate((c) => (this.tabWidgets(this.tabsOf(c)[tab])[index] = widget));
@@ -704,10 +779,15 @@ export class CardPageComponent {
   // ---- preview -------------------------------------------------------------------
 
   /** Where preview input pickers look values up (parameter-lookup); a card has no host source. */
-  protected readonly previewLookupContext = computed<ParameterLookupHost>(() => {
-    const environment = this.ctx.environment();
-    return { projectRef: this.ctx.ref(), ...(environment ? { environment } : {}) };
-  });
+  protected readonly previewLookupContext = computed<ParameterLookupHost>(
+    () => {
+      const environment = this.ctx.environment();
+      return {
+        projectRef: this.ctx.ref(),
+        ...(environment ? { environment } : {}),
+      };
+    },
+  );
   /** Preview inputs whose value was picked in the lookup ("from lookup"). */
   protected readonly previewPicked = signal<Readonly<Record<string, true>>>({});
 
@@ -726,6 +806,109 @@ export class CardPageComponent {
     return param as IParameterDef;
   }
 
+  protected beginPreviewBooleanSelection(
+    id: string,
+    fresh = false,
+    event?: Event,
+  ): void {
+    // pointer/keyboard starts win; their following click must not restamp an old origin.
+    if (!fresh && this.previewBooleanStarts.has(id)) return;
+    this.previewBooleanStarts.clear();
+    const card = this.previewCard();
+    const parameter = card?.parameters?.find((p) => p.id === id);
+    if (parameter?.type !== 'boolean' && parameter?.type !== 'bit') return;
+    const identity = this.publicationIdentity();
+    const stamp =
+      card?.id && identity
+        ? this.previewInputOwnerStamp(
+            identity,
+            card,
+            parameter,
+            event?.currentTarget,
+          )
+        : undefined;
+    if (stamp) this.previewBooleanStarts.set(id, stamp);
+  }
+
+  private previewInputOwnerStamp(
+    identity: string,
+    preview: ProjectCard,
+    parameter: NonNullable<ProjectCard['parameters']>[number],
+    node?: EventTarget | null,
+  ): PreviewInputOwnerStamp | undefined {
+    if (!this.publicationVisible() || this.destroyRef.destroyed)
+      return undefined;
+    const draft = this.card(),
+      routeCardId = this.cardId();
+    // A debounced older preview cannot admit an edit for a replacement draft.
+    if (preview !== this.finished() || draft.id !== preview.id)
+      return undefined;
+    if (!this.isCurrentPreviewRead()) return undefined;
+    return {
+      identity,
+      draft,
+      preview,
+      parameter,
+      routeCardId,
+      loadGeneration: this.loadGeneration(),
+      visit: this.publicationVisit(),
+      node,
+    };
+  }
+
+  private isPreviewInputOwnerCurrent(
+    stamp: PreviewInputOwnerStamp,
+    event: unknown,
+  ): boolean {
+    if (
+      !this.publicationVisible() ||
+      this.destroyRef.destroyed ||
+      this.publicationIdentity() !== stamp.identity ||
+      this.publicationVisit() !== stamp.visit ||
+      this.loadGeneration() !== stamp.loadGeneration ||
+      this.cardId() !== stamp.routeCardId ||
+      this.card() !== stamp.draft ||
+      this.previewCard() !== stamp.preview ||
+      this.finished() !== stamp.preview ||
+      !stamp.preview.parameters?.includes(stamp.parameter)
+    )
+      return false;
+    if (
+      stamp.node &&
+      ((event as Event | null)?.target !== stamp.node ||
+        (stamp.node instanceof Node && !stamp.node.isConnected))
+    )
+      return false;
+    return this.isCurrentPreviewRead();
+  }
+
+  /** Local preview needs the current settled read, not saved-activity admission. */
+  private isCurrentPreviewRead(): boolean {
+    return this.isNew
+      ? this.cardId() === ''
+      : !!this.cardId() && this.loadedScope()?.() === true;
+  }
+
+  protected cancelPreviewBooleanSelection(id: string): void {
+    this.previewBooleanStarts.delete(id);
+  }
+
+  protected onPreviewBooleanChange(id: string, event: unknown): void {
+    const origin = this.previewBooleanStarts.get(id);
+    this.previewBooleanStarts.delete(id);
+    const text = (event as { detail?: { value?: unknown } } | null)?.detail
+      ?.value;
+    if (
+      !origin ||
+      typeof text !== 'string' ||
+      !['', 'true', 'false'].includes(text) ||
+      !this.isPreviewInputOwnerCurrent(origin, event)
+    )
+      return;
+    this.setPreviewText(id, text, false);
+    this.onPreviewCommit(id, text);
+  }
+
   protected setPreviewText(id: string, text: string, commit = true): void {
     if (this.previewPicked()[id])
       this.previewPicked.update((all) => {
@@ -736,7 +919,12 @@ export class CardPageComponent {
     this.previewText.update((all) => ({ ...all, [id]: text }));
     const type = this.previewCard()?.parameters?.find((p) => p.id === id)?.type;
     let message = '';
-    if (type)
+    if (
+      (type === 'boolean' || type === 'bit') &&
+      !['', 'true', 'false'].includes(text)
+    )
+      message = 'Choose Yes, No, or Not supplied.';
+    else if (type)
       try {
         coercePreviewValue(type, text);
       } catch {
@@ -800,6 +988,11 @@ export class CardPageComponent {
     const project = activityProjectFromRef(this.ctx.ref());
     const identity = this.publicationIdentity();
     if (!card?.id || !parameter || !project || !identity) return;
+    if (
+      (parameter.type === 'boolean' || parameter.type === 'bit') &&
+      !['', 'true', 'false'].includes(text)
+    )
+      return;
     const stamp = this.publicationStamp(identity, card.id);
     if (!stamp) return;
     let native: unknown;
@@ -853,12 +1046,14 @@ export class CardPageComponent {
   private publicationStamp(
     identity: string,
     cardId: string,
-  ): {
-    readonly identity: string;
-    readonly cardId: string;
-    readonly loadGeneration: number;
-    readonly visit: number;
-  } | undefined {
+  ):
+    | {
+        readonly identity: string;
+        readonly cardId: string;
+        readonly loadGeneration: number;
+        readonly visit: number;
+      }
+    | undefined {
     if (!this.publicationVisible() || this.destroyRef.destroyed)
       return undefined;
     if (this.cardId() !== cardId || this.card().id !== cardId) return undefined;
@@ -910,11 +1105,15 @@ export class CardPageComponent {
     // Snapshot the whole batch origin before the first synchronous publish: a
     // listener that navigates cannot cause the remainder to be relabelled.
     const text: Record<string, string> = {};
-    const commits: { readonly name: string; readonly scalar: WalkthroughActivityScalar }[] = [];
+    const commits: {
+      readonly name: string;
+      readonly scalar: WalkthroughActivityScalar;
+    }[] = [];
     for (const p of card?.parameters ?? []) {
       const value = values[p.id];
       if (value === undefined || value === null) continue;
-      text[p.id] = typeof value === 'object' ? JSON.stringify(value) : String(value);
+      text[p.id] =
+        typeof value === 'object' ? JSON.stringify(value) : String(value);
       const scalar = activityScalarFromTypedValue(value);
       if (scalar) commits.push({ name: p.id, scalar });
     }
@@ -947,7 +1146,11 @@ export class CardPageComponent {
     const environment = this.ctx.environment();
     this.saving.set(true);
     this.saveError.set(undefined);
-    this.cards[this.isNew ? 'createCard' : 'saveCard'](ref, card, environment).subscribe({
+    this.cards[this.isNew ? 'createCard' : 'saveCard'](
+      ref,
+      card,
+      environment,
+    ).subscribe({
       next: () => {
         this.saving.set(false);
         this.baseline.set(JSON.stringify(card));
@@ -965,37 +1168,41 @@ export class CardPageComponent {
     });
   }
 
-  protected async confirmDelete(): Promise<void> {
-    const ref = this.ctx.ref();
-    if (!ref || !this.ctx.canDelete() || this.isNew) return;
-    const alert = await this.alerts.create({
-      header: 'Delete this card?',
-      message: `"${this.card().title || this.card().id}" is removed from the project. Dashboards that reference it show "Card not found".`,
-      buttons: [
-        { text: 'Keep card', role: 'cancel' },
-        { text: 'Delete card', role: 'destructive', handler: () => this.remove() },
-      ],
-    });
-    await alert.present();
-  }
-
-  private remove(): void {
-    const ref = this.ctx.ref();
-    if (!ref) return;
-    this.saving.set(true);
-    this.cards
-      .deleteCard(ref, this.card().id)
-      .subscribe({
-        next: () => {
-          this.saving.set(false);
-          this.baseline.set(JSON.stringify(this.finished()));
-          const url = this.ctx.url(['cards']);
-          if (url) void this.router.navigateByUrl(url, { replaceUrl: true });
-        },
-        error: (error: unknown) => {
-          this.saving.set(false);
-          this.saveError.set(errorText(error, 'The card could not be deleted.'));
-        },
-      });
+  protected async manageCard(): Promise<void> {
+    const loaded = this.loadedScope();
+    const ref = this.ctx.ref(),
+      id = this.card().id,
+      environment = this.ctx.environment();
+    if (
+      !loaded?.() ||
+      !ref ||
+      id !== this.cardId() ||
+      this.isNew ||
+      this.loading() ||
+      this.saving() ||
+      this.dirty()
+    )
+      return;
+    const current = () =>
+      loaded === this.loadedScope() &&
+      loaded() &&
+      this.ctx.ref() === ref &&
+      this.ctx.environment() === environment &&
+      this.card().id === id &&
+      !this.dirty();
+    try {
+      const result = await this.lifecycle.manage(
+        ref,
+        { kind: 'card', id },
+        this.card().title || id,
+        { environment, scopeCurrent: current },
+      );
+      if (!result?.refresh || !current()) return;
+      const url = this.ctx.url(['cards']);
+      if (url) await this.router.navigateByUrl(url, { replaceUrl: true });
+    } catch {
+      if (current())
+        this.saveError.set('Project usage could not be opened. Try again.');
+    }
   }
 }

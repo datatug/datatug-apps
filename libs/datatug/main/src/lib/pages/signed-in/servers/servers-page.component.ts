@@ -1,3 +1,12 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalog';
+import type { IDeclaredDbServerHeader } from '../../../models/definition/apis/database';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import {
+  projectServerKey,
+  PROJECT_SERVER_LIFECYCLE_UNAVAILABLE,
+} from '../../../project/lifecycle/project-server-identity';
+import { ProjectMutationService } from '../../../services/project/project-mutation.service';
 import { ProjectDatabase } from '../../../models/definition/project';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -20,7 +29,14 @@ import {
   ModalController,
   NavController,
 } from '@ionic/angular';
-import { Observable, Subject, Subscription, forkJoin, of, throwError } from 'rxjs';
+import {
+  Observable,
+  Subject,
+  Subscription,
+  forkJoin,
+  of,
+  throwError,
+} from 'rxjs';
 import { catchError, map, switchMap, take, takeUntil } from 'rxjs/operators';
 import {
   ErrorLogger,
@@ -77,6 +93,7 @@ const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
 
 interface ProjectConnectionSource {
+  readonly archived?: boolean;
   readonly id?: string;
   readonly dataset?: string;
   readonly storage?: string;
@@ -149,6 +166,8 @@ interface ProjectConnectionCatalog {
   ],
 })
 export class ServersPageComponent implements OnDestroy {
+  private readonly mutations = inject(ProjectMutationService);
+  private readonly lifecycle = inject(ProjectLifecycleService);
   protected readonly getDbServerId = getDbServerId;
   private readonly projectContextService = inject(ProjectContextService);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
@@ -171,7 +190,29 @@ export class ServersPageComponent implements OnDestroy {
   protected readonly dbServers = signal<IProjDbServerSummary[] | undefined>(
     undefined,
   );
+  protected readonly declaredServerHeaders = signal<
+    readonly IDeclaredDbServerHeader[]
+  >([]);
+  protected readonly visibleDeclaredServerHeaders = computed(() => {
+    const filter = this.filterText().trim().toLowerCase();
+    return this.declaredServerHeaders()
+      .filter(
+        (row) => !filter || row.lifecycleId.toLowerCase().includes(filter),
+      )
+      .sort((a, b) =>
+        applyListDirection(
+          compareNames(a.lifecycleId, b.lifecycleId),
+          this.direction(),
+        ),
+      );
+  });
   protected readonly filterText = signal('');
+  protected readonly declaredServerFilterEmpty = computed(
+    () =>
+      this.declaredServerHeaders().length > 0 &&
+      this.visibleDeclaredServerHeaders().length === 0 &&
+      !!this.filterText().trim(),
+  );
   protected readonly sortOptions = [SORT_BY_NAME] as const;
   protected readonly direction = signal<ListSortDirection>('asc');
   protected readonly dbServersError = signal<string | undefined>(undefined);
@@ -233,7 +274,13 @@ export class ServersPageComponent implements OnDestroy {
     }
     for (const source of this.catalogSources() ?? []) {
       const dataset = source.dataset;
-      if (!dataset || this.projectDatabases().some(database => database.connectionId === source.id)) continue;
+      if (
+        !dataset ||
+        this.projectDatabases().some(
+          (database) => database.connectionId === source.id,
+        )
+      )
+        continue;
       if (
         environmentFilterAvailable &&
         source.environments?.length &&
@@ -261,37 +308,61 @@ export class ServersPageComponent implements OnDestroy {
       });
     }
     for (const database of this.projectDatabases()) {
-      const source = this.catalogSources()?.find(item => item.id === database.connectionId);
+      const source = this.catalogSources()?.find(
+        (item) => item.id === database.connectionId,
+      );
       const environments = source?.environments ?? [];
-      if (environmentFilterAvailable && environments.length && !environments.some(id => selected.has(id))) continue;
-      add(`database:${source?.dataset || database.id}`, source?.dataset || database.title || database.id, 'database', {
-        key: `project-database:${database.id}`,
-        title: database.id,
-        driver: source ? this.sourceFormat(source) : 'OpenVaultDB',
-        detail: '', environments,
-        availability: 'OpenVaultDB · browse tables and run queries',
-        source: source?.source,
-        target: { kind: 'database', databaseId: database.id },
-      });
+      if (
+        environmentFilterAvailable &&
+        environments.length &&
+        !environments.some((id) => selected.has(id))
+      )
+        continue;
+      add(
+        `database:${source?.dataset || database.id}`,
+        source?.dataset || database.title || database.id,
+        'database',
+        {
+          key: `project-database:${database.id}`,
+          title: database.id,
+          driver: source ? this.sourceFormat(source) : 'OpenVaultDB',
+          detail: '',
+          environments,
+          availability: 'OpenVaultDB · browse tables and run queries',
+          source: source?.source,
+          target: { kind: 'database', databaseId: database.id },
+        },
+      );
     }
     for (const summary of this.filteredDbServers() ?? []) {
       if (!summary.dbServer.host?.trim() && !summary.dbServer.path?.trim())
         continue;
       const location = serverLocation(summary.dbServer);
-      add(`server:${serverKey(summary.dbServer)}`, location, 'server', {
-        key: `server:${serverKey(summary.dbServer)}`,
-        title: 'Configured server',
-        driver: summary.dbServer.driver,
-        detail: location,
-        environments: summary.environments?.map((item) => item.envId) ?? [],
-        availability: summary.dbServer.path?.trim()
-          ? 'File source · server inventory'
-          : 'Server inventory',
-        deleting: this.isDeleting(summary.dbServer),
-        ...(this.canOpenDbServer(summary.dbServer)
-          ? { target: { kind: 'server' as const, server: summary.dbServer } }
-          : {}),
-      });
+      add(
+        `server:${summary.lifecycleId ?? serverKey(summary.dbServer)}`,
+        location,
+        'server',
+        {
+          key: `server:${summary.lifecycleId ?? serverKey(summary.dbServer)}`,
+          title: summary.lifecycleId ?? 'Configured server',
+          driver: summary.dbServer.driver,
+          detail: location,
+          environments: summary.environments?.map((item) => item.envId) ?? [],
+          availability: summary.dbServer.path?.trim()
+            ? 'File source · server inventory'
+            : 'Server inventory',
+          deleting: this.isDeleting(summary.dbServer),
+          ...(this.canOpenDbServer(summary.dbServer)
+            ? {
+                target: {
+                  kind: 'server' as const,
+                  server: summary.dbServer,
+                  declaredServerId: summary.lifecycleId,
+                },
+              }
+            : {}),
+        },
+      );
     }
     return [...groups.values()].map((group) => ({
       ...group,
@@ -541,7 +612,11 @@ export class ServersPageComponent implements OnDestroy {
 
   protected openDatabaseTarget(target: ProjectDatabaseTarget): void {
     if (target.kind === 'server' && target.server) {
-      this.goDbServer({ dbServer: target.server, databasesCount: 0 });
+      this.goDbServer({
+        dbServer: target.server,
+        databasesCount: 0,
+        lifecycleId: target.declaredServerId,
+      });
       return;
     }
     const project = this.target();
@@ -581,7 +656,9 @@ export class ServersPageComponent implements OnDestroy {
     const server = target.server;
     const summary = this.dbServers()?.find(
       (candidate) =>
-        server && serverKey(candidate.dbServer) === serverKey(server),
+        server &&
+        candidate.dbServer === server &&
+        candidate.lifecycleId === target.declaredServerId,
     );
     if (summary) this.deleteDbServer(event, summary);
   }
@@ -622,31 +699,58 @@ export class ServersPageComponent implements OnDestroy {
       );
       return;
     }
-    this.navCtrl
-      .navigateForward(url)
-      .catch((err) =>
-        this.errorLogger.logError(err, 'Failed to navigate to DB server page'),
-      );
+    const navigation =
+      dbServer.dbServer.path || dbServer.lifecycleId
+        ? this.navCtrl.navigateForward(url, {
+            queryParams: {
+              serverPath: dbServer.dbServer.path ?? null,
+              declaredServerId: dbServer.lifecycleId ?? null,
+            },
+            queryParamsHandling: 'merge',
+          })
+        : this.navCtrl.navigateForward(url);
+    navigation.catch((err) =>
+      this.errorLogger.logError(err, 'Failed to navigate to DB server page'),
+    );
   }
 
-  deleteDbServer(event: Event, dbServer: IProjDbServerSummary): void {
+  async deleteDbServer(
+    event: Event,
+    dbServer: IProjDbServerSummary,
+  ): Promise<void> {
     event.preventDefault();
     event.stopPropagation();
+    const target = this.target(),
+      epoch = this.loadEpoch;
+    if (!target || !this.dbServers()?.includes(dbServer)) return;
     const id = serverId(dbServer.dbServer);
+    const current = () =>
+      epoch === this.loadEpoch &&
+      this.target() === target &&
+      !!this.dbServers()?.includes(dbServer);
     this.setDeleting(id, true);
-    this.dbServerService.deleteDbServer(dbServer.dbServer).subscribe({
-      next: () => {
-        this.dbServers.set(this.dbServers()?.filter((s) => s !== dbServer));
-        this.setDeleting(id, false);
-      },
-      error: (err) => {
-        this.setDeleting(id, false);
+    try {
+      const result = await this.lifecycle.manage(
+        target,
+        { kind: 'server', id: dbServer.lifecycleId || id },
+        id,
+        {
+          scopeCurrent: current,
+          unavailableReason: dbServer.lifecycleId
+            ? undefined
+            : PROJECT_SERVER_LIFECYCLE_UNAVAILABLE,
+        },
+      );
+      if (current() && result?.refresh) this.loadDbServers(target, epoch);
+    } catch (error) {
+      if (epoch === this.loadEpoch)
         this.errorLogger.logError(
-          err,
-          'Failed to remove DB server from project',
+          error,
+          'Failed to open database server usage',
         );
-      },
-    });
+    } finally {
+      if (epoch === this.loadEpoch) this.setDeleting(id, false);
+    }
   }
 
   public isDeleting(dbServer: IDbServer): boolean {
@@ -670,10 +774,15 @@ export class ServersPageComponent implements OnDestroy {
     });
   }
 
-  addDbServer() {
+  async addDbServer() {
+    if (!(await this.mutations.allow(this.target(), 'New database server')))
+      return;
     const epoch = this.loadEpoch;
     this.modalCtrl
-      .create({ component: AddDbServerComponent, componentProps: { projectRef: this.target() } })
+      .create({
+        component: AddDbServerComponent,
+        componentProps: { projectRef: this.target() },
+      })
       .then((modal) => {
         modal.onDidDismiss().then((result) => {
           if (!result.data || epoch !== this.loadEpoch) return;
@@ -702,24 +811,75 @@ export class ServersPageComponent implements OnDestroy {
       );
   }
 
+  private serverDiscoveryError(error: unknown, fallback: string): string {
+    return error instanceof HttpErrorResponse &&
+      error.status === 501 &&
+      error.error?.error?.code === 'server_discovery_scope_unsupported'
+      ? 'Server discovery is not supported for this project with your current access.'
+      : fallback;
+  }
+
   private loadDbServers(target: IProjectRef, epoch: number): void {
     const request = ++this.dbServersRequest;
     this.dbServers.set(undefined);
     this.dbServersError.set(undefined);
-    this.dbServerService
-      .getDbServers(target)
+    this.declaredServerHeaders.set([]);
+    if (target.storeId === 'firestore') {
+      this.dbServerService
+        .listActiveDeclaredServerHeaders(target)
+        .pipe(takeUntil(this.destroyed))
+        .subscribe({
+          next: (headers) => {
+            if (epoch !== this.loadEpoch || request !== this.dbServersRequest)
+              return;
+            this.declaredServerHeaders.set(headers);
+            this.dbServers.set([]);
+          },
+          error: (err) => {
+            if (epoch !== this.loadEpoch || request !== this.dbServersRequest)
+              return;
+            this.dbServersError.set(
+              this.serverDiscoveryError(
+                err,
+                'Saved server identities could not be loaded. The provider may need an update.',
+              ),
+            );
+            this.errorLogger.logError(
+              err,
+              'Failed to load saved server identities',
+            );
+          },
+        });
+      return;
+    }
+    const inventory =
+      isGithubStoreId(target.storeId) && !isCanonicalPublicDemo(target);
+    (inventory
+      ? this.dbServerService.listActiveServerInventory(target)
+      : this.dbServerService
+          .listActiveDbServers(target)
+          .pipe(map((rows) => ({ rows, headers: [] })))
+    )
       .pipe(takeUntil(this.destroyed))
       .subscribe({
-        next: (dbServers) => {
+        next: ({ rows, headers }) => {
           if (epoch !== this.loadEpoch || request !== this.dbServersRequest)
             return;
-          this.dbServers.set(dbServers || []);
+          this.declaredServerHeaders.set(headers);
+          this.dbServers.set(rows);
         },
         error: (err) => {
           if (epoch !== this.loadEpoch || request !== this.dbServersRequest)
             return;
           this.dbServers.set(undefined);
-          this.dbServersError.set('Database servers could not be loaded.');
+          this.dbServersError.set(
+            inventory
+              ? this.serverDiscoveryError(
+                  err,
+                  'Database servers could not be loaded.',
+                )
+              : 'Database servers could not be loaded.',
+          );
           this.errorLogger.logError(err, 'Failed to load list of DB servers');
         },
       });
@@ -785,18 +945,30 @@ export class ServersPageComponent implements OnDestroy {
       return;
     }
     this.projectDatabases.set([]);
-    this.catalogSummary = this.projectService.watchProjectSummary(target)
-      .pipe(takeUntil(this.destroyed), catchError(() => of(undefined)))
-      .subscribe(summary => {
-        if (epoch === this.loadEpoch && request === this.catalogRequest) this.projectDatabases.set(Array.isArray(summary?.databases) ? summary.databases : []);
+    this.catalogSummary = this.projectService
+      .watchProjectSummary(target)
+      .pipe(
+        takeUntil(this.destroyed),
+        catchError(() => of(undefined)),
+      )
+      .subscribe((summary) => {
+        if (epoch === this.loadEpoch && request === this.catalogRequest)
+          this.projectDatabases.set(
+            Array.isArray(summary?.databases) ? summary.databases : [],
+          );
       });
-    this.connectionCatalog(target).pipe(take(1))
+    this.connectionCatalog(target)
+      .pipe(take(1))
       .pipe(takeUntil(this.destroyed))
       .subscribe({
         next: (catalog) => {
           if (epoch !== this.loadEpoch || request !== this.catalogRequest)
             return;
-          this.catalogSources.set(catalog?.connections ?? []);
+          this.catalogSources.set(
+            (catalog?.connections ?? []).filter(
+              (connection) => !connection.archived,
+            ),
+          );
         },
         error: () => {
           if (epoch !== this.loadEpoch || request !== this.catalogRequest)
@@ -935,6 +1107,7 @@ export class ServersPageComponent implements OnDestroy {
   }
 
   private clearLoadedState(): void {
+    this.declaredServerHeaders.set([]);
     this.dbServers.set(undefined);
     this.dbServersError.set(undefined);
     this.environments.set(undefined);
@@ -946,15 +1119,8 @@ export class ServersPageComponent implements OnDestroy {
   }
 }
 
-const serverId = (dbServer: IDbServer): string => serverKey(dbServer);
-
-const serverKey = (dbServer: IDbServer): string =>
-  [
-    dbServer.driver,
-    dbServer.host,
-    dbServer.port ?? '',
-    dbServer.path ?? '',
-  ].join('/');
+const serverId = projectServerKey;
+const serverKey = projectServerKey;
 
 const serverLocation = (server: IDbServer): string =>
   server.path?.trim() ||

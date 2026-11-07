@@ -1,3 +1,5 @@
+import { DEMO_PROJECT_REF } from '@datatug/project-address';
+import { ModalController } from '@ionic/angular';
 import { TestBed } from '@angular/core/testing';
 import { ActionSheetController } from '@ionic/angular';
 import { RandomIdService } from '@sneat/random';
@@ -122,4 +124,14 @@ describe('QueriesUiService', () => {
       'create',
     );
   });
+  it('requires a project clone instead of opening a draft in the public demo', async () => {
+    const create = vi.fn(async () => ({ present: vi.fn(), onDidDismiss: vi.fn(async () => ({role: 'cancel'})) }));
+    TestBed.overrideProvider(ModalController, {useValue: {create}});
+    await TestBed.inject(QueriesUiService).openNewQuery(DEMO_PROJECT_REF);
+    expect(create).toHaveBeenCalledOnce();
+    expect(createSheet).not.toHaveBeenCalled();
+    expect(newQuery).not.toHaveBeenCalled();
+    expect(goQuery).not.toHaveBeenCalled();
+  });
+
 });

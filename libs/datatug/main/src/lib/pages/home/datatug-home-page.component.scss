@@ -37,6 +37,12 @@
     }
   }
 
+  // Icons only: at 132px the switcher hides its labels (see its container query).
+  .home-header-theme {
+    flex: none;
+    width: 132px;
+  }
+
   .home-header-motto {
     margin-inline-start: 0.6rem;
     font-size: 0.85em;
@@ -62,19 +68,16 @@
 
 .home-theme-row {
   display: flex;
-  align-items: center;
   justify-content: flex-end;
-  gap: 12px;
   padding: 4px 16px 0;
 
-  .home-theme-label {
-    font-size: 0.8rem;
-    color: var(--dt-text-muted);
+  sneat-theme-switcher {
+    flex: none;
+    width: 132px;
   }
 
-  sneat-theme-switcher {
-    flex: 1;
-    max-width: 18rem;
+  @media (min-width: 992px) {
+    display: none;
   }
 }
 
@@ -190,19 +193,15 @@
   height: 100%;
 }
 
+// Same weight as the platform cards' headers.
+.home-cards-col ::ng-deep ion-item-divider h2,
+.incident-landing ion-item-divider h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
 @media (max-width: 575.98px) {
-  // The control is labelled by its own aria-label; the visible "Theme" word is
-  // dropped so Light / Dark / Auto fit the narrow width.
-  .home-theme-row {
-    .home-theme-label {
-      display: none;
-    }
-
-    sneat-theme-switcher {
-      max-width: none;
-    }
-  }
-
   .home-footer ::ng-deep sneat-app-version ion-item:first-child {
     --inner-padding-end: 116px;
   }
@@ -322,4 +321,8 @@
     width: 60%;
     max-height: 160px;
   }
+}
+.feedback-entry {
+  min-height: 44px;
+  white-space: normal;
 }

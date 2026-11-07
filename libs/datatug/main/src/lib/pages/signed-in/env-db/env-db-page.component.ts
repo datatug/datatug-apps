@@ -1,3 +1,12 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  classifyAgentError,
+  LinkProblem,
+} from '../../../agent-links/agent-link-api.service';
+import { LinkProblemComponent } from '../../../agent-links/link-problem/link-problem.component';
+import { GraphActionsComponent } from '../../../codegrapher/graph-actions.component';
+import { StorageGraphInput } from '../../../codegrapher/graph-projection';
+import { projectPageHref, withQuery } from '../../../nav/project-page-href';
 import {
   ChangeDetectorRef,
   Injector,
@@ -90,9 +99,8 @@ import {
   ICatalogTables,
   ITableFull,
 } from '../../../models/definition/apis/database';
-import { IEnvironmentFull } from '../../../models/definition/environments';
-import { IProjectFull } from '../../../models/definition/project';
 import {
+  isAgentStoreId,
   IProjectContext,
   newProjectContextFromRef,
 } from '../../../nav/nav-models';
@@ -119,6 +127,8 @@ interface IRecordsetInfo {
   selector: 'sneat-datatug-env-db',
   templateUrl: './env-db-page.component.html',
   imports: [
+    GraphActionsComponent,
+    LinkProblemComponent,
     // `ProjectService` (injected below) is now `providedIn: 'root'` too
     // (nav-context-root-singletons), same as `EnvironmentService` (Task 17
     // item A.2/B.1, S121 — getCatalogTables()) and `StoreApiService`.
@@ -166,13 +176,13 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
   private readonly environmentService = inject(EnvironmentService);
   private datatugNavService = inject(DatatugNavService);
   private readonly route = inject(ActivatedRoute);
-  // Zoneless (AGENTS.md): `project`/`env`/`envDb`/
-  // `projectFull` below are plain fields, mutated from RxJS `.subscribe()`
+  // Zoneless (AGENTS.md): `project`/`envDb` are plain fields, mutated from RxJS `.subscribe()`
   // callbacks.
   private readonly changeDetectorRef = inject(ChangeDetectorRef);
 
   @ViewChild('grid', { static: false }) gridElRef?: ElementRef;
 
+  readonly graphStorage = signal<StorageGraphInput | undefined>(undefined);
   readonly loading = signal(true);
   readonly loadError = signal<string | undefined>(undefined);
   private reads = new Subscription();
@@ -182,8 +192,8 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
   tab: 'tables' | 'views' = 'tables';
 
   project?: IProjectContext;
-  projectFull?: IProjectFull;
-  env?: IEnvironmentFull;
+  readonly selectedEnvironmentId = signal<string | undefined>(undefined);
+  readonly catalogProblem = signal<LinkProblem | undefined>(undefined);
   dbId?: string;
   // `id`/`tables`/`views` — Task 17 item A.2/B.1 (S121): fetched from
   // GET /datatug/catalog-tables (loadCatalogTables() below), replacing the
@@ -203,13 +213,19 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
   filteredRows: Record<string, IRecordsetInfo[]> = {};
 
   private tabulator?: Tabulator;
+  private tabulatorBuilt = false;
 
   private readonly destroyed = new Subject<void>();
 
   ngOnDestroy(): void {
     this.disposed = true;
     this.reads.unsubscribe();
-    this.tabulator?.destroy();
+    if (this.tabulatorBuilt) {
+      this.tabulator?.destroy();
+      this.tabulator = undefined;
+      this.tabulatorBuilt = false;
+    }
+    // A pending constructor owns its tableBuilt callback, which safely tears it down.
     this.destroyed.next();
     this.destroyed.complete();
   }
@@ -254,21 +270,41 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
     this.reads.unsubscribe();
     this.reads = new Subscription();
     this.envDb = undefined;
-    this.env = undefined;
-    this.projectFull = undefined;
+    this.graphStorage.set(undefined);
+    this.selectedEnvironmentId.set(envId);
+    this.catalogProblem.set(undefined);
     this.allRows = {};
     this.filteredRows = {};
+    this.setCurrentGridRows([]);
     this.loading.set(true);
     this.loadError.set(undefined);
     if (!envId || !dbId) {
       this.catalogFailed(new Error('Missing environment or catalog id'));
       return;
     }
-    if (isGithubStoreId(projectRef.storeId)) {
+    if (isAgentStoreId(projectRef.storeId)) {
+      // Match getFull's closed admission. This endpoint carries only legacy
+      // project/env/catalog IDs and must never silently discard qualifiers.
+      if (
+        projectRef.spaceID !== undefined ||
+        projectRef.projectApi !== undefined ||
+        projectRef.branch !== undefined
+      ) {
+        this.catalogFailed(
+          new Error('Qualified agent catalog reads are unsupported'),
+        );
+        this.loadError.set(
+          'Database catalog reads are unavailable for this connection or branch.',
+        );
+        return;
+      }
+      // Catalog discovery has its own authorized endpoint. It does not need
+      // the owning environment-management state used by ProjectService.getFull.
+      this.loadCatalogTables(projectRef, envId, dbId);
+    } else if (isGithubStoreId(projectRef.storeId)) {
       this.reads.add(
         this.environmentService.getEnvSummary(projectRef, envId).subscribe({
-          next: (env) => {
-            this.env = env;
+          next: () => {
             this.loadCatalogTables(projectRef, envId, dbId);
           },
           error: (error: unknown) => this.catalogFailed(error),
@@ -277,9 +313,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
     } else {
       this.reads.add(
         this.projService.getFull(projectRef).subscribe({
-          next: (project) => {
-            this.projectFull = project;
-            this.env = project.environments?.find((env) => env.id === envId);
+          next: () => {
             this.loadCatalogTables(projectRef, envId, dbId);
           },
           error: (error: unknown) => this.catalogFailed(error),
@@ -289,11 +323,40 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
   }
 
   private catalogFailed(error: unknown): void {
+    this.envDb = undefined;
+    this.graphStorage.set(undefined);
+    this.allRows = {};
+    this.filteredRows = {};
+    this.setCurrentGridRows([]);
     this.loading.set(false);
+    if (isAgentStoreId(this.project?.ref.storeId)) {
+      const problem = classifyAgentError(error);
+      if (
+        problem === 'access-denied' ||
+        problem === 'link-expired' ||
+        problem === 'agent-unreachable'
+      ) {
+        this.loadError.set(undefined);
+        this.catalogProblem.set(problem);
+        if (!(error instanceof HttpErrorResponse))
+          this.errorLogger.logError(
+            new Error(`Catalog read failed (${problem})`),
+            'Failed to load catalog tables',
+          );
+        return;
+      }
+    }
     this.loadError.set(
       'Database catalog unavailable. A registered database needs a scan before its tables can be browsed. If it was already scanned, check your connection and try again.',
     );
-    this.errorLogger.logError(error, 'Failed to load catalog tables');
+    if (
+      !isAgentStoreId(this.project?.ref.storeId) ||
+      !(error instanceof HttpErrorResponse)
+    )
+      this.errorLogger.logError(
+        new Error('Catalog read failed (read-failed)'),
+        'Failed to load catalog tables',
+      );
   }
 
   private loadCatalogTables(
@@ -312,6 +375,31 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
           next: (catalogTables) => {
             const loaded = { id: dbId, ...catalogTables };
             this.envDb = loaded;
+            this.graphStorage.set({
+              metadataToken: loaded,
+              storedCatalog: true,
+              source: dbId,
+              environment: envId,
+              catalog: dbId,
+              name: dbId,
+              tables: [...catalogTables.tables, ...catalogTables.views],
+              observedAt: new Date().toISOString(),
+              tableHref: (schema, name, kind) =>
+                new URL(
+                  withQuery(
+                    projectPageHref(projectRef, [
+                      'env',
+                      envId,
+                      'db',
+                      dbId,
+                      kind,
+                      name,
+                    ]),
+                    new URLSearchParams({ schema }).toString(),
+                  ),
+                  'https://datatug.app',
+                ).href,
+            });
             this.loading.set(false);
             this.changeDetectorRef.markForCheck();
             // Measure only after Angular unhides the retained grid element.
@@ -320,7 +408,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
                 if (this.disposed || this.envDb !== loaded) return;
                 const existing = this.tabulator;
                 this.onDataChanged();
-                existing?.redraw(true);
+                if (this.tabulatorBuilt) existing?.redraw(true);
               },
               { injector: this.injector },
             );
@@ -343,7 +431,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
       return row;
     };
     if (this.filteredRows[this.tab]) {
-      this.tabulator?.setData(this.filteredRows[this.tab]).catch(console.error);
+      this.setCurrentGridRows(this.filteredRows[this.tab]);
     } else if (!this.allRows[this.tab]) {
       switch (this.tab) {
         case 'tables':
@@ -365,10 +453,15 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
     }
     this.filteredRows[this.tab] = rows;
     if (this.tabulator) {
-      this.tabulator.setData(rows).catch(console.error);
+      this.setCurrentGridRows(rows);
     } else {
       this.createTabulator();
     }
+  }
+
+  private setCurrentGridRows(rows: IRecordsetInfo[]): void {
+    if (this.tabulatorBuilt && !this.disposed)
+      this.tabulator?.setData(rows).catch(console.error);
   }
 
   private createTabulator(): void {
@@ -430,16 +523,34 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
     ];
 
     const options = {
-      data: this.filteredRows[this.tab],
+      // Tabulator loads constructor data before tableBuilt. Start empty so that
+      // an earlier admitted scope can never render after a newer denial.
+      data: [],
       layout: 'fitColumns',
       groupBy: 'schema',
       columns: getTabulatorCols(columns),
     };
     if (this.gridElRef) {
-      this.tabulator = new Tabulator(
-        this.gridElRef?.nativeElement,
+      const table = new Tabulator(
+        this.gridElRef.nativeElement,
         options as unknown as Options,
       );
+      this.tabulator = table;
+      this.tabulatorBuilt = false;
+      const built = (): void => {
+        // Remove our one-shot listener after this dispatch, so other listeners still run.
+        queueMicrotask(() => table.off('tableBuilt', built));
+        if (this.disposed) {
+          table.destroy();
+          if (this.tabulator === table) this.tabulator = undefined;
+          return;
+        }
+        if (this.tabulator !== table) return;
+        this.tabulatorBuilt = true;
+        this.setCurrentGridRows(this.filteredRows[this.tab] ?? []);
+        table.redraw(true);
+      };
+      table.on('tableBuilt', built);
       // `rowClick` as a raw CONSTRUCTOR OPTION (the form this used before,
       // matching every other Tabulator callback option here) never actually
       // wires up a click listener in tabulator-tables 6.3.1 — Task 17 item
@@ -461,14 +572,14 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
       this.tabulator.on('rowClick', (e, row) => {
         const data = row.getData() as unknown as IRecordsetInfo;
         const project = this.project;
-        const env = this.env;
+        const envId = this.selectedEnvironmentId();
         const envDb = this.envDb;
-        if (!project || !env || !envDb) {
+        if (!project || !envId || !envDb) {
           return;
         }
         this.datatugNavService.goTable({
           project,
-          env: env.id,
+          env: envId,
           db: envDb.id,
           schema: data.t.schema,
           name: data.t.name,

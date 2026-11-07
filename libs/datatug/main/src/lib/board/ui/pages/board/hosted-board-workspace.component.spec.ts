@@ -38,6 +38,7 @@ const mappingFields = (data: ChartWidgetDef) => {
   throw new Error('fixture');
 };
 
+import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
 import { ProjectCardsService } from '../../../../cards/project-cards.service';
 import { HostedBoardWorkspaceComponent } from './hosted-board-workspace.component';
 import { HostedBoardScope } from '../../../core/hosted-board-scope';
@@ -93,6 +94,8 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
     deny: ReturnType<typeof vi.fn>;
   };
   const api = { board: vi.fn(), saveBoard: vi.fn() };
+  const manage = vi.fn<ProjectLifecycleService['manage']>();
+  let account: BehaviorSubject<{status: string; user: {uid: string}}>;
   const cardsApi = { listCards: vi.fn(), createCard: vi.fn() };
   let navigate: ReturnType<typeof vi.fn>;
   let isNew: boolean;
@@ -104,6 +107,8 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
     sessionStorage.clear();
     vi.clearAllMocks();
     isNew = true;
+    account = new BehaviorSubject({status: 'authenticated', user: {uid: 'sarah'}});
+    manage.mockResolvedValue(undefined);
     saved = JSON.parse(JSON.stringify(initial)) as Board;
     revision = 'rev1';
     writes = [];
@@ -133,6 +138,42 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
       return of({ board: saved, revision, receipt: write.operationId });
     });
   });
+  it('manages only a saved pristine Board through the owning shared-project child', async () => {
+    isNew = false; const fixture = await mount(), c = fixture.componentInstance;
+    expect(c.canManage()).toBe(true);
+    await c.manageBoard(); expect(manage).toHaveBeenCalledWith(ref, {kind: 'board', id: 'saved'}, 'Saved shipping', {environment: 'demo', scopeCurrent: expect.any(Function)});
+    const action = fixture.nativeElement.querySelector('ion-button[title="Manage board"]'); expect(action).toBeTruthy();
+    c.beginEdit(); expect(c.canManage()).toBe(false); await c.manageBoard(); expect(manage).toHaveBeenCalledOnce();
+  });
+  it('returns a currently archived Board to its exact hosted project list and environment', async () => {
+    isNew = false; const fixture = await mount(); manage.mockResolvedValue({refresh: true, action: 'archive'});
+    await fixture.componentInstance.manageBoard();
+    expect(navigate).toHaveBeenCalledWith('/space/space/store/firestore/project/training/boards?environment=demo', {replaceUrl: true});
+  });
+  it.each(['new', 'draft', 'saving', 'pending', 'error', 'loading'] as const)('never opens Board lifecycle with %s state', async state => {
+    isNew = state === 'new'; const fixture = await mount(), c = fixture.componentInstance;
+    const board = c.draft();
+    if (!board) throw new Error('Expected loaded Board fixture');
+    if (state === 'draft') c.draft.set({...board});
+    if (state === 'saving') c.saving.set(true);
+    if (state === 'pending') c.pending.set({scope: c.key(), write: {board, operationId: 'pending', ifMatch: 'rev1'}});
+    if (state === 'error') c.error.set('unverified');
+    if (state === 'loading') c.loading.set(true);
+    expect(c.canManage()).toBe(false); await c.manageBoard(); expect(manage).not.toHaveBeenCalled();
+  });
+  it.each(['account', 'status', 'scope', 'read', 'draft', 'destroy'] as const)('invalidates saved Board management after %s changes', async change => {
+    isNew = false; const fixture = await mount(), c = fixture.componentInstance;
+    let settle!: (value: {refresh: boolean; action: 'delete'}) => void;
+    manage.mockImplementation(() => new Promise(resolve => {settle = resolve;}));
+    const pending = c.manageBoard(), current = manage.mock.calls[0][3]?.scopeCurrent;
+    if (change === 'account' || change === 'status') account.next({status: change === 'status' ? 'pending' : 'authenticated', user: {uid: change === 'account' ? 'bob' : 'sarah'}});
+    if (change === 'scope') scope.identity.set('another-project');
+    if (change === 'read') c.reload();
+    if (change === 'draft') c.beginEdit();
+    if (change === 'destroy') fixture.destroy();
+    expect(current?.()).toBe(false); navigate.mockClear(); settle({refresh: true, action: 'delete'}); await pending;
+    expect(navigate).not.toHaveBeenCalled();
+  });
   afterEach(() => TestBed.resetTestingModule());
   async function mount(realRenderer = false) {
     const params = new BehaviorSubject(
@@ -145,6 +186,7 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
         {provide:DetectiveClientService,useValue:{projectIncidents:vi.fn(()=>of({incidents:[]}))}},
         {provide:AgentContextService,useValue:{}},
         { provide: ProjectCardsService, useValue: cardsApi },
+        { provide: ProjectLifecycleService, useValue: {manage} },
         { provide: ProjectAssetsApiService, useValue: api },
         {
           provide: ProjectQueryApiService,
@@ -233,7 +275,7 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
         {
           provide: SneatAuthStateService,
           useValue: {
-            authState: of({ status: 'authenticated', user: { uid: 'sarah' } }),
+            authState: account,
           },
         },
         provideRouter([]),

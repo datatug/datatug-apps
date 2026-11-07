@@ -31,6 +31,7 @@ import {
 } from '../../../../cards/project-cards.service';
 import {
   cardBoardContext,
+  missingRequired,
   refParameterValues,
 } from '../../../../cards/card-parameters';
 import type { BoardQueryResults } from '../../../core/board-query-results.service';
@@ -213,6 +214,14 @@ export class BoardCardComponent {
       card,
       refParameterValues(card, ref, board),
     );
+  });
+
+  /** Required parameters of the referenced card that have no value yet: it waits for them. */
+  readonly refMissing = computed(() => {
+    const card = this.refReady();
+    const ref = this.refDef();
+    if (!card || !ref) return [];
+    return missingRequired(card, refParameterValues(card, ref, this.boardContext()));
   });
 
   /** Only the environment of the context matters to loading the card, not every parameter change. */

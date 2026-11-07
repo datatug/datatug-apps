@@ -1,9 +1,9 @@
 // Record browsing and mutations over an OVDB connection, through the DALgo OVDB
-// client (`@dalgo/ovdb/client`): rows come from `POST /query`, an edit is one
+// client (`@openvaultdb/client`): rows come from `POST /query`, an edit is one
 // `runReadwriteTransaction` with `update` (`POST /batch`, op "update"), a delete is
 // one with `delete` (`POST /batch`, op "delete"). Keys are `<Table>/<pk>`.
 import { Key, NotFoundError, AlreadyExistsError, UnsupportedError } from '@dalgo/core';
-import { OpenVaultDbDatabase, OpenVaultDbHttpError } from '@dalgo/ovdb/client';
+import { OpenVaultDbDatabase, OpenVaultDbHttpError } from '@openvaultdb/client';
 import { ovdbCollectionSchema, ovdbCollectionTarget, ovdbDatabaseUrl, ovdbHttpError, type OvdbConnection, type OvdbDescriptor } from './ovdb-connection';
 
 export interface OvdbRow {

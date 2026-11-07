@@ -9,74 +9,38 @@
   </ion-toolbar>
 </ion-header>
 <ion-content>
-  @if (readonlyConnection()) {
-    <div class="ion-padding"><p>Database definitions for this project are managed in its configuration.</p>
-      @if (repositoryHref(); as href) {
-        <p>Add an entry to the project's databases collection with its connection ID and public OVDB address. GitHub checks your permission before saving.</p>
-        <ion-button [href]="href" target="_blank" rel="noopener noreferrer">Edit project databases on GitHub</ion-button>
-      } @else { <p>Choose a local project connected to a running DataTug agent to add a database server.</p> }
+  @if (isDemo()) {
+    <div class="ion-padding">
+      <p>
+        The demo project is read-only. Database server creation is not available
+        in this dialog, including for a copied project.
+      </p>
+      <ion-button (click)="cloneDemo()">Fork project</ion-button>
     </div>
   } @else {
-  <ion-list>
-    <ion-item>
-      <ion-select
-        label="Driver"
-        labelPlacement="stacked"
-        interface="popover"
-        [(ngModel)]="dbServer.driver"
-      >
-        <ion-select-option value="sqlserver">MS SQL Server</ion-select-option>
-        <ion-select-option value="mysql" disabled>MySQL</ion-select-option>
-        <ion-select-option value="postgresql" disabled
-          >PostgreSQL</ion-select-option
+    <div
+      class="ion-padding"
+      role="status"
+      data-testid="server-create-unavailable"
+    >
+      <p>{{ unavailableReason }}</p>
+      @if (repositoryHref(); as href) {
+        <ion-button [href]="href" target="_blank" rel="noopener noreferrer"
+          >Open project files on GitHub</ion-button
         >
-        <ion-select-option value="oracle" disabled>Oracle</ion-select-option>
-      </ion-select>
-    </ion-item>
-    <ion-item>
-      <ion-input
-        label="Host name"
-        labelPlacement="stacked"
-        [disabled]="submitting()"
-        [(ngModel)]="dbServer.host"
-      />
-    </ion-item>
-    <ion-item>
-      <ion-input
-        label="Port (optional)"
-        labelPlacement="stacked"
-        type="number"
-        [disabled]="submitting()"
-        [(ngModel)]="dbServer.port"
-        placeholder="Leave empty to use the driver's default"
-      />
-    </ion-item>
-  </ion-list>
+      }
+    </div>
+  }
   @if (formError()) {
     <p class="ion-padding-horizontal" role="alert">
       <ion-text color="danger">{{ formError() }}</ion-text>
     </p>
   }
-  }
 </ion-content>
-<!-- Modal submit: footer, solid primary, with a clear Cancel (UI bible modals.md). -->
 <ion-footer>
   <ion-toolbar>
-    <ion-buttons slot="end">
-      <ion-button (click)="close()">Cancel</ion-button>
-      @if (!readonlyConnection()) {
-        <ion-button
-          color="primary"
-          fill="solid"
-          (click)="submit()"
-          [disabled]="submitting() || !dbServer.host.trim()"
-        >
-          @if (submitting()) {
-            <ion-spinner name="dots" slot="start" />
-          }
-          Add to project</ion-button
-        >
-      }
-    </ion-buttons>
+    <ion-buttons slot="end"
+      ><ion-button (click)="close()">Close</ion-button></ion-buttons
+    >
   </ion-toolbar>
 </ion-footer>

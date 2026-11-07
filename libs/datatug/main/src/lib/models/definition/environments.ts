@@ -16,6 +16,7 @@ export interface IEnvironmentPresentation {
 }
 
 export interface IEnvironmentBase {
+  readonly archived?: boolean;
   presentation?: IEnvironmentPresentation;
   id: string;
   title: string;
@@ -53,6 +54,7 @@ export interface IWebApiEnv {
 }
 
 export interface IConnection extends ITagged {
+  readonly archived?: boolean;
   host: string;
   type: 'SQL';
   kind: 'MSSQL' | 'MySQL' | 'Oracle';

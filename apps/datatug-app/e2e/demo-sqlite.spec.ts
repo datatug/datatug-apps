@@ -6,7 +6,6 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GITHUB_HOST, installFakeGithub } from './helpers/fake-github';
-import { demoProjectPin } from './helpers/github-pins';
 import { installPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
 
 /**
@@ -184,25 +183,24 @@ test('edited SQLite download registers and queries through the real local CLI', 
   await expect(page.getByTestId('project-copy-local-instructions')).toContainText('--env local --name chinook-browser');
 });
 
-test('demo project GitHub choice carries verified source into the existing setup form', async ({ page, context }) => {
+test('demo project GitHub choice opens native fork and cancel preserves browser edits', async ({ page, context }) => {
   const source = process.env['DATATUG_E2E_GITHUB_FAKE'];
   test.skip(!source, 'requires the offline demo project checkout');
   if (!source) return;
   await installPinnedChinookSqlite(context, source);
-  // The repository, its default branch's commit and its root tree come from the pinned checkout (the guard's GitHub fake,
-  // e2e/github-pins.json), in GitHub's response shapes: the summary names the pinned commit.
-  const commit = demoProjectPin().sha;
-  await openDataset(page, 'chinook');
+  await openDataset(page, 'chinook', 'Artist');
+  const edited = 'Native fork keeps this browser edit local';
+  await editName(page, SQLITE_ORIGINAL_ARTIST_1, edited);
+  const originalUrl = page.url();
   await page.getByTestId('project-copy-github').click();
-  await expect(page).toHaveURL(/\/new-project\?/);
-  await expect(page.getByTestId('project-copy-summary')).toContainText(`demo-project-1 at ${commit.slice(0, 10)}`);
-  await expect(page.getByTestId('project-copy-summary')).not.toContainText(commit);
-  await expect(page.locator('ion-title').filter({ hasText: 'Copy DataTug Project' })).toBeVisible();
-  await expect(page.getByTestId('new-project-submit').getByText('Copy project', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('project-copy-summary')).toContainText('Choose a repository below');
-  await page.getByTitle('Cancel', { exact: true }).click();
-  await expect(page).toHaveURL(/\/demo\/sqlite\/chinook$/);
-  await expect(page.getByTestId('ovdb-table-list')).toBeVisible();
+  const dialog = page.locator('ion-modal:visible');
+  await expect(dialog.locator('ion-title')).toHaveText('Fork project');
+  await expect(dialog.getByRole('link', { name: 'Fork on GitHub', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/datatug/datatug-demo-project/fork');
+  await expect(page).toHaveURL(originalUrl);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(nameCell(page, edited)).toBeVisible();
 });
 
 const rows = (page: Page): Locator => page.getByTestId('ovdb-rows').locator('tbody tr');

@@ -9,329 +9,380 @@
   screen size.
 -->
 <ion-split-pane [when]="false" contentId="env-db-table-main">
-<div class="ion-page" id="env-db-table-main">
-<ion-header>
-  <ion-toolbar>
-    <ion-buttons slot="start">
-      <ion-menu-button />
-      <ion-back-button defaultHref="datatug" />
-    </ion-buttons>
-    <sneat-datatug-page-title
-      [pageTitle]="
+  <div class="ion-page" id="env-db-table-main">
+    <ion-header>
+      <ion-toolbar>
+        <ion-buttons slot="start">
+          <ion-menu-button />
+          <ion-back-button defaultHref="datatug" />
+        </ion-buttons>
+        <sneat-datatug-page-title
+          [pageTitle]="
         'Table: ' + (table?.schema ? table.schema + '.' : '') + (table?.name || '')
       "
-    />
-  </ion-toolbar>
-</ion-header>
+        />
+      </ion-toolbar>
+    </ion-header>
 
-<ion-content>
-  @if (sessionContextNotice()) { <ion-item color="warning" role="status"><ion-label>{{ sessionContextNotice() }}</ion-label>@if (!sessionViewAll()) { <ion-button slot="end" (click)="viewAllSessionRows()">View all</ion-button> }</ion-item> }
-  <ion-item class="sql-editor ion-margin ion-no-padding" style="min-height: 0">
-    <sneat-datatug-sql [sql]="sql" [readonly]="true" />
-    <ion-buttons slot="end" class="ion-no-margin">
-      <ion-button color="medium">Columns</ion-button>
-      <ion-button color="medium">Group</ion-button>
-      <ion-button color="medium">Order</ion-button>
-    </ion-buttons>
-  </ion-item>
-
-  <!--	<sneat-datatug-table-meta-card [meta]="table?.meta"/>-->
-
-  <ion-segment
-    class="ion-margin-start ion-margin-end"
-    [(ngModel)]="tab"
-    (ionChange)="tabChanged()"
-  >
-    <ion-segment-button value="grid">
-      <ion-label>Grid</ion-label>
-    </ion-segment-button>
-    <ion-segment-button value="record">
-      <ion-label>Record</ion-label>
-    </ion-segment-button>
-    <ion-segment-button value="columns">
-      <ion-label>Columns</ion-label>
-    </ion-segment-button>
-    <ion-segment-button value="keys">
-      <ion-label>Keys</ion-label>
-    </ion-segment-button>
-    <ion-segment-button value="references">
-      <ion-label>Referenced by</ion-label>
-    </ion-segment-button>
-  </ion-segment>
-
-  @if (tab === 'columns') {
-    @if (tableRef(); as ref) {
-      <sneat-datatug-table-metadata [tableRef]="ref" />
-    }
-  }
-  @if (tab === 'keys') {
-  <ion-card>
-    <ion-card-header>
-      <ion-card-title>Primary key</ion-card-title>
-    </ion-card-header>
-    @if (table?.meta?.primaryKey; as pk) {
-    <ion-list>
-      <ion-item>
-        <ion-label>{{ pk.name }}</ion-label>
-        <ion-text slot="end" color="medium" style="font-size: smaller"
-          >({{ pk.columns.join(', ') }})</ion-text
-        >
-      </ion-item>
-    </ion-list>
-    } @else {
-    <ion-card-content>
-      <ion-text color="medium">No primary key.</ion-text>
-    </ion-card-content>
-    }
-  </ion-card>
-  <ion-card>
-    <ion-card-header>
-      <ion-card-title>Foreign keys</ion-card-title>
-    </ion-card-header>
-    @if (table?.meta?.foreignKeys?.length) {
-    <ion-list>
-      @for (fk of table.meta.foreignKeys || []; track fk.name) {
-      <ion-item>
-        <ion-label>
-          {{ fk.name }}
-          <p>
-            <ion-text color="medium" style="font-size: smaller">
-              ({{ fk.columns.join(', ') }}) ⇒
-              <a
-                href="{{ fk.refTable.schema }}.{{ fk.refTable.name }}"
-                (click)="goTable(fk.refTable.schema, fk.refTable.name, $event)"
-                >{{ fk.refTable.schema }}.{{ fk.refTable.name }}</a
-              >
-            </ion-text>
-          </p>
-        </ion-label>
-      </ion-item>
-      }
-    </ion-list>
-    } @else {
-    <ion-card-content>
-      <ion-text color="medium">No foreign keys.</ion-text>
-    </ion-card-content>
-    }
-  </ion-card>
-  @if (table?.meta?.alternateKeys?.length) {
-  <ion-card>
-    <ion-card-header>
-      <ion-card-title>Unique keys</ion-card-title>
-    </ion-card-header>
-    <ion-list>
-      @for (ak of table.meta.alternateKeys || []; track ak.name) {
-      <ion-item>
-        <ion-label>{{ ak.name }}</ion-label>
-        <ion-text slot="end" color="medium" style="font-size: smaller"
-          >({{ ak.columns.join(', ') }})</ion-text
-        >
-      </ion-item>
-      }
-    </ion-list>
-  </ion-card>
-  } @if (table?.meta?.indexes?.length) {
-  <ion-card>
-    <ion-card-header>
-      <ion-card-title>Indexes</ion-card-title>
-    </ion-card-header>
-    <ion-list>
-      @for (ix of table.meta.indexes || []; track ix.name) {
-      <ion-item>
-        <ion-label>
-          {{ ix.name }}
-          <p>
-            <ion-text color="medium" style="font-size: smaller">
-              ({{ indexColumns(ix) }})
-              @if (ix.type) { &middot; {{ ix.type }} }
-            </ion-text>
-          </p>
-        </ion-label>
-        @if (ix.primaryKey) {
-        <ion-badge slot="end" color="primary">PK</ion-badge>
-        } @if (ix.unique) {
-        <ion-badge slot="end" color="medium">unique</ion-badge>
-        }
-      </ion-item>
-      }
-    </ion-list>
-  </ion-card>
-  } } @if (tab === 'references') {
-  <ion-card>
-    <ion-item-divider>
-      <ion-label> Tables</ion-label>
-      <ion-badge
-        slot="end"
-        class="ion-margin-end"
-        color="light"
-        style="color: gray"
-        >3
-      </ion-badge>
-    </ion-item-divider>
-    <ion-list>
-      <ion-item>
-        <ion-label>SomeTable</ion-label>
-      </ion-item>
-    </ion-list>
-  </ion-card>
-  <ion-card>
-    <ion-card-header>
-      <ion-card-title>Views</ion-card-title>
-    </ion-card-header>
-  </ion-card>
-  <ion-card>
-    <ion-card-header>
-      <ion-card-title>Stored procedures</ion-card-title>
-    </ion-card-header>
-  </ion-card>
-  }
-
-  <ion-card [style]="{display: tab === 'grid' ? 'block' : 'none'}">
-    @if (groupByFks?.length) {
-    <ion-item>
-      <ion-label> Group by</ion-label>
-      <ion-select
-        [(ngModel)]="groupByFk"
-        interface="popover"
-        (ionChange)="onGroupByFkChanged()"
+    <ion-content>
+      @if (managedSource(); as source) {
+      <sneat-datatug-managed-table
+        [source]="source"
+        [active]="managedActive() && managedSessionAllowed()"
+        (legacy)="managedLegacy($event)"
+      />
+      } @if (contextSessionId && !legacyTableAllowed() && !sessionViewAll()) {
+      <ion-item
+        ><ion-label
+          >Resume this session and explicitly choose View all before reading
+          outside its Context Bag.</ion-label
+        ><ion-button
+          [disabled]="!managedSessionRunning()"
+          (click)="viewAllSessionRows()"
+          >View all</ion-button
+        ></ion-item
       >
-        @for (fk of groupByFks; track fk.name) {
-        <ion-select-option [value]="fk.name">
-          {{ fk.columns[0] }} => {{ fk.refTable.schema }}.{{ fk.refTable.name }}
-        </ion-select-option>
-        }
-      </ion-select>
-      @if (groupByFk) {
-      <ion-buttons>
-        <ion-button slot="end" color="medium" (click)="groupByFk = undefined">
-          <ion-icon name="close-outline" />
-        </ion-button>
-      </ion-buttons>
+      } @if (!legacyTableAllowed() && !managedSource()) { @if
+      (managedRouteProblem(); as problem) {
+      <p role="alert">{{ problem }}</p>
+      } @else {
+      <p role="status">
+        Waiting for the current project and table route before choosing a read
+        transport.
+      </p>
+      } } @if (legacyTableAllowed()) { @if (sessionContextNotice()) {
+      <ion-item color="warning" role="status"
+        ><ion-label>{{ sessionContextNotice() }}</ion-label>@if
+        (!sessionViewAll()) {
+        <ion-button slot="end" (click)="viewAllSessionRows()"
+          >View all</ion-button
+        >
+        }</ion-item
+      >
       }
-    </ion-item>
-    }
-    <ion-card-content style="padding: 0.5em">
-      <!-- REQ:limitation-visible (feature J4) — renders nothing until `exec/select`
-           reports `limitations`/`provenance` (lane S101, additive; absent from
-           today's servers). -->
-      <sneat-datatug-limitation-header
-        [limitations]="limitations()"
-        [executionProfile]="executionProfile()"
-      />
-      <sneat-datagrid
-        [data]="grid()?.rows"
-        [columns]="grid()?.columns"
-        [groupBy]="grid()?.groupBy"
-        [rowClick]="onGridRowClick"
-        [selectableRange]="1"
-        (cellSelected)="onGridCellSelected($event)"
-      />
-    </ion-card-content>
-  </ion-card>
-  <div [style]="{display: tab === 'record' ? 'block' : 'none'}">
-    <ion-card>
-      <ion-item>
-        <ion-label style="font-weight: bold">{{ table?.meta?.name }}</ion-label>
-        <ion-buttons slot="end">
-          <ion-button
-            [disabled]="!currentRow"
-            (click)="setCurrentRow((currentRow?.index || 0) - 1)"
-          >
-            <ion-icon name="chevron-back-outline" />
-          </ion-button>
-          <ion-button disabled>#{{ (currentRow?.index || 0) + 1 }}</ion-button>
-          <ion-button
-            [disabled]="!currentRow || currentRow.index + 1 === grid()?.rows?.length"
-            (click)="setCurrentRow((currentRow?.index || 0) + 1)"
-          >
-            <ion-icon name="chevron-forward-outline" />
-          </ion-button>
+      <ion-item
+        class="sql-editor ion-margin ion-no-padding"
+        style="min-height: 0"
+      >
+        <sneat-datatug-sql [sql]="sql()" [readonly]="true" />
+        <ion-buttons slot="end" class="ion-no-margin">
+          <ion-button color="medium">Columns</ion-button>
+          <ion-button color="medium">Group</ion-button>
+          <ion-button color="medium">Order</ion-button>
         </ion-buttons>
       </ion-item>
-      @if (currentRow?.data && table?.meta?.columns) { @for (col of
-      table.meta.columns || []; track col.name) {
-      <ion-item>
-        <ion-label>{{ col.name }}</ion-label>
-        <ion-input
-          style="text-align: right"
-          readonly="readonly"
-          [value]="colValue(col.name)"
+
+      <!--	<sneat-datatug-table-meta-card [meta]="table?.meta"/>-->
+
+      <ion-segment
+        class="ion-margin-start ion-margin-end"
+        [(ngModel)]="tab"
+        (ionChange)="tabChanged()"
+      >
+        <ion-segment-button value="grid">
+          <ion-label>Grid</ion-label>
+        </ion-segment-button>
+        <ion-segment-button value="record">
+          <ion-label>Record</ion-label>
+        </ion-segment-button>
+        <ion-segment-button value="columns">
+          <ion-label>Columns</ion-label>
+        </ion-segment-button>
+        <ion-segment-button value="keys">
+          <ion-label>Keys</ion-label>
+        </ion-segment-button>
+        <ion-segment-button value="references">
+          <ion-label>Referenced by</ion-label>
+        </ion-segment-button>
+      </ion-segment>
+
+      @if (tab === 'columns') { @if (tableRef(); as ref) {
+      <sneat-datatug-table-metadata [tableRef]="ref" />
+      } } @if (tab === 'keys') {
+      <ion-card>
+        <ion-card-header>
+          <ion-card-title>Primary key</ion-card-title>
+        </ion-card-header>
+        @if (table?.meta?.primaryKey; as pk) {
+        <ion-list>
+          <ion-item>
+            <ion-label>{{ pk.name }}</ion-label>
+            <ion-text slot="end" color="medium" style="font-size: smaller"
+              >({{ pk.columns.join(', ') }})</ion-text
+            >
+          </ion-item>
+        </ion-list>
+        } @else {
+        <ion-card-content>
+          <ion-text color="medium">No primary key.</ion-text>
+        </ion-card-content>
+        }
+      </ion-card>
+      <ion-card>
+        <ion-card-header>
+          <ion-card-title>Foreign keys</ion-card-title>
+        </ion-card-header>
+        @if (table?.meta?.foreignKeys?.length) {
+        <ion-list>
+          @for (fk of table.meta.foreignKeys || []; track fk.name) {
+          <ion-item>
+            <ion-label>
+              {{ fk.name }}
+              <p>
+                <ion-text color="medium" style="font-size: smaller">
+                  ({{ fk.columns.join(', ') }}) ⇒
+                  <a
+                    href="{{ fk.refTable.schema }}.{{ fk.refTable.name }}"
+                    (click)="goTable(fk.refTable.schema, fk.refTable.name, $event)"
+                    >{{ fk.refTable.schema }}.{{ fk.refTable.name }}</a
+                  >
+                </ion-text>
+              </p>
+            </ion-label>
+          </ion-item>
+          }
+        </ion-list>
+        } @else {
+        <ion-card-content>
+          <ion-text color="medium">No foreign keys.</ion-text>
+        </ion-card-content>
+        }
+      </ion-card>
+      @if (table?.meta?.alternateKeys?.length) {
+      <ion-card>
+        <ion-card-header>
+          <ion-card-title>Unique keys</ion-card-title>
+        </ion-card-header>
+        <ion-list>
+          @for (ak of table.meta.alternateKeys || []; track ak.name) {
+          <ion-item>
+            <ion-label>{{ ak.name }}</ion-label>
+            <ion-text slot="end" color="medium" style="font-size: smaller"
+              >({{ ak.columns.join(', ') }})</ion-text
+            >
+          </ion-item>
+          }
+        </ion-list>
+      </ion-card>
+      } @if (table?.meta?.indexes?.length) {
+      <ion-card>
+        <ion-card-header>
+          <ion-card-title>Indexes</ion-card-title>
+        </ion-card-header>
+        <ion-list>
+          @for (ix of table.meta.indexes || []; track ix.name) {
+          <ion-item>
+            <ion-label>
+              {{ ix.name }}
+              <p>
+                <ion-text color="medium" style="font-size: smaller">
+                  ({{ indexColumns(ix) }}) @if (ix.type) { &middot; {{ ix.type
+                  }} }
+                </ion-text>
+              </p>
+            </ion-label>
+            @if (ix.primaryKey) {
+            <ion-badge slot="end" color="primary">PK</ion-badge>
+            } @if (ix.unique) {
+            <ion-badge slot="end" color="medium">unique</ion-badge>
+            }
+          </ion-item>
+          }
+        </ion-list>
+      </ion-card>
+      } } @if (tab === 'references') {
+      <ion-card>
+        <ion-item-divider>
+          <ion-label> Tables</ion-label>
+          <ion-badge
+            slot="end"
+            class="ion-margin-end"
+            color="light"
+            style="color: gray"
+            >3
+          </ion-badge>
+        </ion-item-divider>
+        <ion-list>
+          <ion-item>
+            <ion-label>SomeTable</ion-label>
+          </ion-item>
+        </ion-list>
+      </ion-card>
+      <ion-card>
+        <ion-card-header>
+          <ion-card-title>Views</ion-card-title>
+        </ion-card-header>
+      </ion-card>
+      <ion-card>
+        <ion-card-header>
+          <ion-card-title>Stored procedures</ion-card-title>
+        </ion-card-header>
+      </ion-card>
+      } @if (tab === 'grid' || tab === 'record') { @if (tableReadProblem(); as
+      problem) {
+      <sneat-datatug-link-problem
+        [problem]="problem"
+        [tableRef]="tableRef()"
+        (checkAgain)="retryTableRead()"
+      />
+      } @else if (tableReadLoading()) {
+      <ion-item role="status"><ion-label>Loading records…</ion-label></ion-item>
+      } @else {
+      <ion-card [style]="{display: tab === 'grid' ? 'block' : 'none'}">
+        @if (groupByFks?.length) {
+        <ion-item>
+          <ion-label> Group by</ion-label>
+          <ion-select
+            [(ngModel)]="groupByFk"
+            interface="popover"
+            (ionChange)="onGroupByFkChanged()"
+          >
+            @for (fk of groupByFks; track fk.name) {
+            <ion-select-option [value]="fk.name">
+              {{ fk.columns[0] }} => {{ fk.refTable.schema }}.{{
+              fk.refTable.name }}
+            </ion-select-option>
+            }
+          </ion-select>
+          @if (groupByFk) {
+          <ion-buttons>
+            <ion-button
+              slot="end"
+              color="medium"
+              (click)="groupByFk = undefined"
+            >
+              <ion-icon name="close-outline" />
+            </ion-button>
+          </ion-buttons>
+          }
+        </ion-item>
+        }
+        <ion-card-content style="padding: 0.5em">
+          <!-- REQ:limitation-visible (feature J4) — renders nothing until `exec/select`
+           reports `limitations`/`provenance` (lane S101, additive; absent from
+           today's servers). -->
+          <sneat-datatug-limitation-header
+            [limitations]="limitations()"
+            [executionProfile]="executionProfile()"
+          />
+          <sneat-datagrid
+            [data]="grid()?.rows"
+            [columns]="grid()?.columns"
+            [groupBy]="grid()?.groupBy"
+            [rowClick]="onGridRowClick"
+            [selectableRange]="1"
+            (cellSelected)="onGridCellSelected($event)"
+          />
+        </ion-card-content>
+      </ion-card>
+      <div [style]="{display: tab === 'record' ? 'block' : 'none'}">
+        <ion-card>
+          <ion-item>
+            <ion-label style="font-weight: bold"
+              >{{ table?.meta?.name }}</ion-label
+            >
+            <ion-buttons slot="end">
+              <ion-button
+                [disabled]="!currentRow"
+                (click)="setCurrentRow((currentRow?.index || 0) - 1)"
+              >
+                <ion-icon name="chevron-back-outline" />
+              </ion-button>
+              <ion-button disabled
+                >#{{ (currentRow?.index || 0) + 1 }}</ion-button
+              >
+              <ion-button
+                [disabled]="!currentRow || currentRow.index + 1 === grid()?.rows?.length"
+                (click)="setCurrentRow((currentRow?.index || 0) + 1)"
+              >
+                <ion-icon name="chevron-forward-outline" />
+              </ion-button>
+            </ion-buttons>
+          </ion-item>
+          @if (currentRow?.data && table?.meta?.columns) { @for (col of
+          table.meta.columns || []; track col.name) {
+          <ion-item>
+            <ion-label>{{ col.name }}</ion-label>
+            <ion-input
+              style="text-align: right"
+              readonly="readonly"
+              [value]="colValue(col.name)"
+            />
+          </ion-item>
+
+          } }
+        </ion-card>
+
+        <ion-segment [(ngModel)]="cardTab">
+          <ion-segment-button value="fks">Referencing</ion-segment-button>
+          <ion-segment-button value="refs">Referenced by</ion-segment-button>
+        </ion-segment>
+
+        @if (table?.meta && cardTab === 'fks') { @if
+        (table.meta.foreignKeys?.length) { @for (fk of table.meta.foreignKeys ||
+        []; track fk) {
+        <sneat-datatug-fk-card
+          [fk]="fk"
+          [row]="currentRow?.data"
+          [tableNavParams]="tableNavParams"
         />
-      </ion-item>
-
-      } }
-    </ion-card>
-
-    <ion-segment [(ngModel)]="cardTab">
-      <ion-segment-button value="fks">Referencing</ion-segment-button>
-      <ion-segment-button value="refs">Referenced by</ion-segment-button>
-    </ion-segment>
-
-    @if (table?.meta && cardTab === 'fks') { @if
-    (table.meta.foreignKeys?.length) { @for (fk of table.meta.foreignKeys ||
-    []; track fk) {
-    <sneat-datatug-fk-card
-      [fk]="fk"
-      [row]="currentRow?.data"
-      [tableNavParams]="tableNavParams"
-    />
-    } } @else {
-    <p>No foreign keys</p>
-    } } @if (table?.meta && cardTab === 'refs') { @if
-    (table.meta.referencedBy?.length) {
-    <ion-card>
-      @for (ref of table.meta.referencedBy || []; track ref.schema + ref.name)
-      { @for (fk of ref.foreignKeys; track fk.name) {
-      <ion-item>
-        <a
-          href="{{ref.schema}}.{{ref.name}}"
-          (click)="goTable(ref.schema, ref.name, $event)"
-          >{{ ref.schema }}.{{ ref.name }}</a
-        >
-        <p>
-          <ion-text
-            color="medium"
-            class="ion-margin-start"
-            style="font-size: smaller"
-          >
-            ({{ fk.columns.join(', ') }}) ⇒ ({{
-            table.meta.primaryKey?.columns?.join(', ') }})
-            <small>by foreign key {{ fk.name }}</small></ion-text
-          >
-        </p>
-      </ion-item>
-      } }
-    </ion-card>
-    } @else {
-    <p>No known references.</p>
-    } }
+        } } @else {
+        <p>No foreign keys</p>
+        } } @if (table?.meta && cardTab === 'refs') { @if
+        (table.meta.referencedBy?.length) {
+        <ion-card>
+          @for (ref of table.meta.referencedBy || []; track ref.schema +
+          ref.name) { @for (fk of ref.foreignKeys; track fk.name) {
+          <ion-item>
+            <a
+              href="{{ref.schema}}.{{ref.name}}"
+              (click)="goTable(ref.schema, ref.name, $event)"
+              >{{ ref.schema }}.{{ ref.name }}</a
+            >
+            <p>
+              <ion-text
+                color="medium"
+                class="ion-margin-start"
+                style="font-size: smaller"
+              >
+                ({{ fk.columns.join(', ') }}) ⇒ ({{
+                table.meta.primaryKey?.columns?.join(', ') }})
+                <small>by foreign key {{ fk.name }}</small></ion-text
+              >
+            </p>
+          </ion-item>
+          } }
+        </ion-card>
+        } @else {
+        <p>No known references.</p>
+        } }
+      </div>
+      } } }
+    </ion-content>
   </div>
-</ion-content>
-</div>
-@if (paneOpen() && !contextSessionId) {
-<div class="ion-page context-panel-pane">
-  <ion-header>
-    <ion-toolbar>
-      <ion-title>Context</ion-title>
-      <ion-buttons slot="end">
-        <ion-button (click)="closeContextPanel()">
-          <ion-icon name="close-outline" />
-        </ion-button>
-      </ion-buttons>
-    </ion-toolbar>
-  </ion-header>
-  <ion-content>
-    <sneat-datatug-cell-card-panel />
-    @if (hasSelection()) {
+  @if (legacyTableAllowed() && paneOpen() && !contextSessionId) {
+  <div class="ion-page context-panel-pane">
+    <ion-header>
+      <ion-toolbar>
+        <ion-title>Context</ion-title>
+        <ion-buttons slot="end">
+          <ion-button (click)="closeContextPanel()">
+            <ion-icon name="close-outline" />
+          </ion-button>
+        </ion-buttons>
+      </ion-toolbar>
+    </ion-header>
+    <ion-content>
+      <sneat-datatug-cell-card-panel />
+      @if (hasSelection()) {
       <sneat-datatug-context-panel
         [project]="project?.ref?.projectId || ''"
         [environment]="envId || ''"
         [selection]="selection()"
         (openQuery)="onOpenQuery($event)"
       />
-    }
-  </ion-content>
-</div>
-}
-<sneat-datatug-cell-card-popover />
+      }
+    </ion-content>
+  </div>
+  } @if (legacyTableAllowed()) { <sneat-datatug-cell-card-popover /> }
 </ion-split-pane>

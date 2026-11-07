@@ -60,7 +60,7 @@ async function stored(page: Page) {
 async function exported(page: Page) {
   const pending = page.waitForEvent('download');
   await page
-    .getByRole('button', { name: 'Download fiddle JSON', exact: true })
+    .getByRole('button', { name: 'Download snippet JSON', exact: true })
     .click();
   const download = await pending,
     path = await download.path();

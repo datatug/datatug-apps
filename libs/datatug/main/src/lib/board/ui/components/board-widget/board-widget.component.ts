@@ -57,6 +57,7 @@ import {
   SQLWidgetDef,
   TabsWidgetDef,
   TextWidgetDef,
+  resolveRowLink,
 } from '@datatug/board-models';
 import { IBoardContext } from '../../../../models/definition/board/board';
 import { IProjectRef } from '../../../../core/project-context';
@@ -69,6 +70,7 @@ import { QueryType } from '../../../../models/definition/query-def';
 import { IQueryDef } from '../../../../models/definition/query-def';
 import { firstValueFrom, fromEvent, takeUntil, timeout } from 'rxjs';
 import { QueriesService } from '../../../../queries/queries.service';
+import { MISSING_QUERY_PARAMETER } from '../../../../queries/query-parameter-binding';
 import { QueryDispatchService } from '../../../../queries/query-dispatch.service';
 import {
   QueryDispatchError,
@@ -1565,6 +1567,7 @@ export class BoardWidgetComponent {
                   'This board card needs a value for ',
                 ) ||
                 error.message.startsWith('This saved query changed.') ||
+                error.message.startsWith(MISSING_QUERY_PARAMETER) ||
                 error.message.startsWith('This chart source')))
               ? error.message
               : 'The saved query could not run. Try again or open the saved query to inspect it.'),
@@ -1877,6 +1880,47 @@ export class BoardWidgetComponent {
         ? JSON.stringify(value)
         : String(value);
   }
+
+  /** Where a result row links to, from the widget's row link. */
+  readonly rowHref = (
+    row: readonly { readonly value?: unknown }[],
+    columns: readonly { readonly name: string }[],
+  ): UrlTree | undefined => {
+    const link = this.sqlWidgetDef()?.sql?.rowLink;
+    const ref = this.projectRef();
+    if (!link || !ref) return undefined;
+    const target = resolveRowLink(
+      link,
+      Object.fromEntries(columns.map((column, i) => [column.name, row[i]?.value])),
+    );
+    if (!target) return undefined;
+    const otherProject = target.projectId !== undefined;
+    const storeId = target.storeId ?? ref.storeId;
+    const projectRef = otherProject
+      ? {
+          storeId,
+          projectId: target.projectId as string,
+          // A Space belongs to this store.
+          ...(ref.spaceID && storeId === ref.storeId ? { spaceID: ref.spaceID } : {}),
+        }
+      : ref;
+    const href = projectPageHref(
+      projectRef,
+      target.queryId !== undefined ? ['query', target.queryId] : ['board', target.boardId as string],
+    );
+    if (href === '/') return undefined;
+    const tree = this.router.parseUrl(href);
+    // An environment belongs to this project.
+    const environment = otherProject ? undefined : this.boardContext()?.environment;
+    // The project's own address parts win over a row link parameter of the same name.
+    tree.queryParams = {
+      ...target.parameters,
+      ...tree.queryParams,
+      ...(target.queryId !== undefined ? { id: target.queryId } : {}),
+      ...(environment ? { env: environment } : {}),
+    };
+    return tree;
+  };
 
   displayCell(cell: { readonly value?: unknown }): string {
     return cell.value == null ? 'NULL' : String(cell.value);

@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { DestroyRef, Injectable, inject } from '@angular/core';
-import { catchError, Observable, of, take } from 'rxjs';
+import { catchError, Observable, of, take, throwError } from 'rxjs';
 import { map, switchMap, tap } from 'rxjs/operators';
 import { IEntity } from '../../models/definition/metapedia/entity';
 import { StoreApiService } from '../repo/store-api.service';
@@ -141,9 +141,11 @@ export class EntityService {
     project: string,
     request: IEntity,
   ): Observable<IRecord<IEntity>> =>
-    this.agentProvider.put(repo, '/entities/save_entity', request, {
-      params: { project },
-    });
+    request.readOnly
+      ? throwError(() => new Error('This entity is read-only because the current editor cannot preserve all source fields.'))
+      : this.agentProvider.put(repo, '/entities/save_entity', request, {
+          params: { project },
+        });
 
   public deleteEntity = (
     from: IProjectRef,

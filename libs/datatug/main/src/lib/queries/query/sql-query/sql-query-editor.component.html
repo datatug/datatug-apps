@@ -52,7 +52,7 @@
           <ion-label
             [color]="
               !queryState.targetDbModel?.id &&
-              currentProject()?.summary?.dbModels?.length
+              activeDbModels().length
                 ? 'danger'
                 : 'medium'
             "
@@ -62,11 +62,16 @@
           <ion-select
             interface="popover"
             placeholder="DB model"
-            [disabled]="!currentProject()?.summary?.dbModels?.length"
+            [disabled]="!activeDbModels().length"
             [value]="queryState.targetDbModel?.id"
           >
+            @if (queryState.targetDbModel?.archived) {
+              <ion-select-option [value]="queryState.targetDbModel?.id" [disabled]="true">
+                {{ queryState.targetDbModel?.title || queryState.targetDbModel?.id }} (archived)
+              </ion-select-option>
+            }
             @for (
-              dbModel of currentProject()?.summary?.dbModels || [];
+              dbModel of activeDbModels();
               track dbModel.id
             ) {
               <ion-select-option [value]="dbModel.id">

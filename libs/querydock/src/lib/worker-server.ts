@@ -157,6 +157,7 @@ export function serveQueryDockWorker(
         await database.applySeed(snapshot.seed);
         if (isCancelled()) return;
         pane = 'query';
+        send({ op: 'executing', generation });
         const result = await database.query(
           {
             ...bound,

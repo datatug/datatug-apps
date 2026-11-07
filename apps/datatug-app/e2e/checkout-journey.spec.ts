@@ -157,7 +157,10 @@ async function signUp(page: Page) {
     'value',
     'Customer',
   );
-  const signUpButton = page.getByRole('button', { name: 'Sign up', exact: true });
+  const signUpButton = page.getByRole('button', {
+    name: 'Sign up',
+    exact: true,
+  });
   await signUpButton.scrollIntoViewIfNeeded();
   await expect(
     page.locator('ion-button').filter({ hasText: /^Sign up$/ }),
@@ -165,7 +168,9 @@ async function signUp(page: Page) {
   await expect(signUpButton).toBeEnabled();
   await signUpButton.click();
   await expect(
-    page.getByText(`Signed in as ${email}`, { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible({ timeout: 20000 });
   await readyCheckout(page, 'purchase');
 }
@@ -198,7 +203,9 @@ async function signIn(page: Page, email: string) {
   await expect(signInButton).toBeEnabled();
   await signInButton.click();
   await expect(
-    page.getByText(`Signed in as ${email}`, { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible({ timeout: 20000 });
   await readyCheckout(page, 'purchase');
 }
@@ -271,7 +278,7 @@ async function paymentFake(page: Page) {
     const business = plan.includes('business'),
       annual = plan.endsWith('annual');
     if (url.pathname.endsWith('/session')) selectedPlan = plan;
-    const list = (business ? 9900 : 1900) * (annual ? 10 : 1);
+    const list = (business ? 19900 : 1900) * (annual ? 10 : 1);
     let data: unknown;
     if (url.pathname.endsWith('/users/init_user_record')) {
       const token =
@@ -336,7 +343,7 @@ async function paymentFake(page: Page) {
                   state: 'setup_required',
                   purchasedAtUTC: '2026-10-13T09:00:00Z',
                   currency: 'eur',
-                  amountPaidMinor: 6930,
+                  amountPaidMinor: 13930,
                   spaceReference: 'intended_business',
                 },
               ]
@@ -496,7 +503,7 @@ for (const plan of ['pro', 'business'])
         ).toHaveLength(0);
         await signUp(page);
       } else await signIn(page, email);
-      await expectDue(page, plan === 'pro' ? '€13.30' : '€69.30');
+      await expectDue(page, plan === 'pro' ? '€13.30' : '€139.30');
       expect(new URL(page.url()).pathname).toBe(
         plan === 'pro' ? '/subscribe' : '/business/checkout',
       );
@@ -518,17 +525,17 @@ for (const plan of ['pro', 'business'])
       if (unsigned)
         await page.getByRole('button', { name: /Switch to yearly/ }).click();
       else await page.getByRole('tab', { name: /Yearly/ }).click();
-      await expectDue(page, plan === 'pro' ? '€133.00' : '€693.00');
+      await expectDue(page, plan === 'pro' ? '€133.00' : '€1,393.00');
       expect(new URL(page.url()).searchParams.get('checkout')).toBe('test');
       if (plan === 'business')
         expect(new URL(page.url()).searchParams.get('purchaseId')).toBe(
           purchaseId,
         );
       await page.goBack();
-      await expectDue(page, plan === 'pro' ? '€13.30' : '€69.30');
+      await expectDue(page, plan === 'pro' ? '€13.30' : '€139.30');
       await page.goForward();
       await page.reload();
-      await expectDue(page, plan === 'pro' ? '€133.00' : '€693.00');
+      await expectDue(page, plan === 'pro' ? '€133.00' : '€1,393.00');
       expect(
         fake.seen
           .filter((x) => x.path.includes('/checkout/'))
@@ -916,8 +923,8 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     scheduledEndUTC: '0001-01-01T00:00:00Z',
     firstPaidUTC: '2026-10-13T10:00:00Z',
     currency: 'eur',
-    regularMinor: 9900,
-    renewalMinor: 6930,
+    regularMinor: 19900,
+    renewalMinor: 13930,
     discountPercent: 30,
     priceConfirmed: true,
     launchDiscount: true,
@@ -949,8 +956,8 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
       planId: 'datatug-business-usage-annual',
       kind: 'organisation',
       spaceID: 'third_business',
-      regularMinor: 99000,
-      renewalMinor: 69300,
+      regularMinor: 199000,
+      renewalMinor: 139300,
     },
   ];
   const mutations: { path: string; body: Record<string, unknown> }[] = [];
@@ -1021,7 +1028,7 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     settings.getByText('Receiving space: Existing Business'),
   ).toBeVisible();
   await expect(
-    settings.getByText('Regular price: €99.00 / month', { exact: true }),
+    settings.getByText('Regular price: €199.00 / month', { exact: true }),
   ).toBeVisible();
   await settings
     .getByRole('button', { name: 'Cancel renewal', exact: true })
@@ -1078,7 +1085,7 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     }),
   ).toHaveCount(0);
   expect(mutations).toHaveLength(2);
-  expect(subscriptions[1].renewalMinor).toBe(6930);
+  expect(subscriptions[1].renewalMinor).toBe(13930);
   expect(subscriptions[1].paidThroughUTC).toBe(common.paidThroughUTC);
   expect(
     (await (await page.request.get(originalProjectPath)).json()).fields,

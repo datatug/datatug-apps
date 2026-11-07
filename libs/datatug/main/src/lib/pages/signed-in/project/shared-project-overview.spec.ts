@@ -1,4 +1,9 @@
-import { HttpParams, HttpClient, HttpResponse } from '@angular/common/http';
+import {
+  HttpParams,
+  HttpClient,
+  HttpResponse,
+  HttpErrorResponse,
+} from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -9,7 +14,7 @@ import {
 } from '@sneat/auth-core';
 import { DatatugApiService } from '../../../services/base/datatug-api.service';
 import { Firestore } from 'firebase/firestore';
-import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, of } from 'rxjs';
 import { datatugRoutes } from '../../../routes/datatug-routing.module';
 import { ProjectPageComponent } from './project-page.component';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
@@ -21,10 +26,11 @@ import { EnvironmentState } from '../../../models/definition/environment-state';
 import { SchemaService } from '../../../services/unsorted/schema.service';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 import { DatatugUserService } from '../../../services/base/datatug-user-service';
+import { ProjectLifecycleCatalog } from '../../../project/lifecycle/project-lifecycle-contract';
 
-const { docMock, reads } = vi.hoisted(() => ({
+const { docMock, summaryReads } = vi.hoisted(() => ({
   docMock: vi.fn((...args: unknown[]) => ({ path: args[1] })),
-  reads: new Map<string, Subject<unknown>>(),
+  summaryReads: new Map<string, Subject<unknown>>(),
 }));
 vi.mock('firebase/firestore', async (original) => ({
   ...(await original<typeof import('firebase/firestore')>()),
@@ -34,42 +40,65 @@ vi.mock('../../../services/repo/firestore-observables', async (original) => ({
   ...(await original<
     typeof import('../../../services/repo/firestore-observables')
   >()),
-  docData: (ref: { path: string }) => {
-    const s = new Subject<unknown>();
-    reads.set(ref.path, s);
-    return s;
+  docData: () => {
+    throw new Error('Shared metadata must use the authorized backend summary');
   },
 }));
 
-function requiredRead(path: string): Subject<unknown> {
-  const read = reads.get(path);
-  if (!read) throw new Error(`Missing metadata fixture: ${path}`);
+function requiredRead(spaceID: string): Subject<unknown> {
+  const read = summaryReads.get(spaceID);
+  if (!read) throw new Error(`Missing backend summary fixture: ${spaceID}`);
   return read;
 }
 
 describe('real cold shared overview route and metadata read', () => {
   let auth: BehaviorSubject<{ status: string; user: { uid: string } | null }>;
   const http = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };
-  const api = { get: vi.fn(), post: vi.fn(), put: vi.fn(), getResponse: vi.fn() };
+  const api = {
+    get: vi.fn(),
+    post: vi.fn(),
+    put: vi.fn(),
+    getResponse: vi.fn(),
+  };
   /** Environment-state answers by Space; the Overview tabs' own reads (boards, queries, catalog) answer empty. */
   let environmentStates: Record<string, Subject<EnvironmentState>> = {};
+  let archiveCatalogs: Record<string, Subject<ProjectLifecycleCatalog>> = {};
+  const emptyArchive = (revision: string): ProjectLifecycleCatalog => ({
+    revision,
+    complete: false,
+    archiveSupported: true,
+    items: [],
+  });
   const storeFactory = { getDatatugStoreService: vi.fn() };
   beforeEach(() => {
     docMock.mockClear();
-    reads.clear();
+    summaryReads.clear();
     Object.values(http).forEach((v) => v.mockClear());
     Object.values(api).forEach((v) => v.mockClear());
     storeFactory.getDatatugStoreService.mockClear();
     environmentStates = {};
+    archiveCatalogs = {};
     api.getResponse.mockImplementation(() =>
       of(new HttpResponse({ body: { connections: [] } })),
     );
     api.get.mockImplementation((endpoint: string, params: HttpParams) => {
       if (endpoint === 'datatug/boards/all_boards') return of([]);
-      if (endpoint === 'datatug/projects/project_summary')
-        return throwError(() => ({ status: 403 }));
+      if (endpoint === 'datatug/projects/project_summary') {
+        expect(params.get('storage')).toBe('firestore');
+        expect(params.get('project')).toBe('same');
+        const spaceID = params.get('spaceID');
+        expect(['S1', 'S2']).toContain(spaceID);
+        const pending = new Subject<unknown>();
+        summaryReads.set(spaceID as string, pending);
+        return pending;
+      }
       if (endpoint === 'datatug/queries/all_queries')
         return of({ id: '~', items: [], folders: [] });
+      if (endpoint === 'datatug/projects/lifecycle/catalog') {
+        expect(params.get('archived')).toBe('true');
+        const space = params.get('spaceID') ?? '';
+        return archiveCatalogs[space] ?? of(emptyArchive(`archive-${space}`));
+      }
       expect(endpoint).toBe('datatug/environments/state');
       const pending = environmentStates[params.get('spaceID') ?? ''];
       if (pending) return pending;
@@ -155,8 +184,6 @@ describe('real cold shared overview route and metadata read', () => {
   });
   const url = (spaceID: string) =>
     `/space/${spaceID}/store/firestore/project/same/overview`;
-  const path = (spaceID: string) =>
-    `spaces/${spaceID}/ext/datatug/projects/same`;
   const metadata = (title: string) => ({
     title,
     access: 'protected',
@@ -172,14 +199,23 @@ describe('real cold shared overview route and metadata read', () => {
   it('cold-loads actual metadata, clears A on B navigation, and ignores late A without unsupported calls', async () => {
     const firstEnvironments = new Subject<EnvironmentState>();
     const secondEnvironments = new Subject<EnvironmentState>();
+    const firstArchive = new Subject<ProjectLifecycleCatalog>();
+    const secondArchive = new Subject<ProjectLifecycleCatalog>();
     environmentStates = { S1: firstEnvironments, S2: secondEnvironments };
+    archiveCatalogs = { S1: firstArchive, S2: secondArchive };
     const h = await RouterTestingHarness.create();
     await h.navigateByUrl(url('S1'), ProjectPageComponent);
-    const first = requiredRead(path('S1'));
+    const first = requiredRead('S1');
     first.next(metadata('First title'));
     await settle(h);
     expect(title(h)).toBe('First title');
-    expect(h.routeNativeElement?.textContent).toContain('Space: S1');
+    expect(
+      (
+        h.routeDebugElement?.componentInstance as {
+          project: () => { ref: { spaceID: string } };
+        }
+      ).project().ref.spaceID,
+    ).toBe('S1');
     expect(
       h.routeNativeElement?.querySelector(
         'a[href="/space/S1/store/firestore/project/same/shipping"], ion-item[href="/space/S1/store/firestore/project/same/shipping"]',
@@ -217,14 +253,21 @@ describe('real cold shared overview route and metadata read', () => {
           project: () => { summary?: { environments?: { id: string }[] } };
         }
       ).project().summary?.environments;
+    // An admitted environment inventory is still pending discovery until the
+    // same Space's archive metadata has answered. Metadata/title remain usable.
+    expect(currentEnvironments()).toBeUndefined();
+    expect(title(h)).toBe('First title');
+    firstArchive.next(emptyArchive('archive-a'));
+    await settle(h);
     expect(currentEnvironments()?.map((item) => item.id)).toEqual(['a-only']);
     await h.navigateByUrl(url('S2'), ProjectPageComponent);
     expect(title(h)).not.toBe('First title');
-    requiredRead(path('S2')).next(metadata('Second title'));
+    requiredRead('S2').next(metadata('Second title'));
     await settle(h);
     expect(currentEnvironments()).toBeUndefined();
     first.next(metadata('Late first title'));
     firstEnvironments.next({ ...firstState, revision: 'late-a' });
+    firstArchive.next(emptyArchive('late-archive-a'));
     await settle(h);
     expect(currentEnvironments()).toBeUndefined();
     secondEnvironments.next({
@@ -236,13 +279,25 @@ describe('real cold shared overview route and metadata read', () => {
       order: [],
     });
     await settle(h);
+    expect(currentEnvironments()).toBeUndefined();
+    secondArchive.next(emptyArchive('archive-b'));
+    await settle(h);
     expect(currentEnvironments()).toEqual([]);
     expect(title(h)).toBe('Second title');
-    expect(h.routeNativeElement?.textContent).toContain('Space: S2');
-    expect(docMock.mock.calls.map((c) => c[1])).toEqual([
-      path('S1'),
-      path('S2'),
-    ]);
+    expect(
+      (
+        h.routeDebugElement?.componentInstance as {
+          project: () => { ref: { spaceID: string } };
+        }
+      ).project().ref.spaceID,
+    ).toBe('S2');
+
+    expect(docMock).not.toHaveBeenCalled();
+    expect(
+      api.get.mock.calls
+        .filter((call) => call[0] === 'datatug/projects/project_summary')
+        .map((call) => (call[1] as HttpParams).get('spaceID')),
+    ).toEqual(['S1', 'S2']);
     Object.values(http).forEach((v) => expect(v).not.toHaveBeenCalled());
     expect(api.post).not.toHaveBeenCalled();
     expect(api.put).not.toHaveBeenCalled();
@@ -251,20 +306,29 @@ describe('real cold shared overview route and metadata read', () => {
         .filter((call) => call[0] === 'datatug/environments/state')
         .map((call) => (call[1] as HttpParams).get('spaceID')),
     ).toEqual(['S1', 'S2']);
-    // A legacy Space project (no dedicatedSpace mark) reads no DataTug Cloud catalog or dev boards.
+    expect(
+      api.get.mock.calls
+        .filter((call) => call[0] === 'datatug/projects/lifecycle/catalog')
+        .map((call) => (call[1] as HttpParams).get('spaceID')),
+    ).toEqual(['S1', 'S2']);
+    // A legacy Space project (no dedicatedSpace mark) reads no connection catalog or dev boards.
     expect(
       [...new Set(api.get.mock.calls.map((call) => call[0]))].sort(),
-    ).toEqual(['datatug/environments/state']);
+    ).toEqual([
+      'datatug/environments/state',
+      'datatug/projects/lifecycle/catalog',
+      'datatug/projects/project_summary',
+    ]);
     expect(api.getResponse).not.toHaveBeenCalled();
     expect(storeFactory.getDatatugStoreService).not.toHaveBeenCalled();
   });
   it('permission error and sign-out clear rendered metadata; next identity rereads', async () => {
     const h = await RouterTestingHarness.create();
     await h.navigateByUrl(url('S1'), ProjectPageComponent);
-    requiredRead(path('S1')).next(metadata('Visible title'));
+    requiredRead('S1').next(metadata('Visible title'));
     await settle(h);
     expect(title(h)).toBe('Visible title');
-    requiredRead(path('S1')).error({ code: 'permission-denied' });
+    requiredRead('S1').error(new HttpErrorResponse({ status: 403 }));
     await settle(h);
     expect(title(h)).toBe('same');
     expect(h.routeNativeElement?.textContent).toContain(
@@ -274,7 +338,7 @@ describe('real cold shared overview route and metadata read', () => {
     await settle(h);
     expect(title(h)).toBe('same');
     auth.next({ status: 'authenticated', user: { uid: 'bob' } });
-    requiredRead(path('S1')).next(metadata('Bob title'));
+    requiredRead('S1').next(metadata('Bob title'));
     await settle(h);
     expect(title(h)).toBe('Bob title');
   });
@@ -283,7 +347,7 @@ describe('real cold shared overview route and metadata read', () => {
     environmentStates = { S1: environments };
     const h = await RouterTestingHarness.create();
     await h.navigateByUrl(url('S1'), ProjectPageComponent);
-    requiredRead(path('S1')).next(metadata('Independent title'));
+    requiredRead('S1').next(metadata('Independent title'));
     await settle(h);
     expect(title(h)).toBe('Independent title');
     environments.error({ status: 403 });

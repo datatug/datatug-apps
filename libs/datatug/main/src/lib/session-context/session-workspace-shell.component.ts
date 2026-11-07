@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injector, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
@@ -20,6 +20,10 @@ import { LegacyContextImportService, LegacyImportPreview } from './legacy-contex
 import { SessionWorkspaceService } from './session-workspace.service';
 import { PublicDemoInvestigationPreviewComponent } from '../detective/public-demo-investigation-preview.component';
 import { isCanonicalPublicDemo } from '../detective/public-scenario-catalog';
+import { sessionLifecycleObject } from './session-lifecycle-identity';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
+import { ellipsisVertical } from 'ionicons/icons';
+import { projectItemScope } from '../project/lifecycle/project-item-scope';
 
 @Component({
   selector: 'sneat-datatug-session-workspace',
@@ -36,6 +40,7 @@ export class SessionWorkspaceShellComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
   private readonly auth = inject(SneatAuthStateService, { optional: true });
   private readonly legacyImporter = inject(LegacyContextImportService);
   private readonly trackerStop = new Subject<void>();
@@ -59,7 +64,6 @@ export class SessionWorkspaceShellComponent {
   readonly createOpen = signal(false);
   readonly addBagOpen = signal(false);
   readonly clearOpen = signal(false);
-  readonly deleteOpen = signal(false);
   readonly attachAllOpen = signal(false);
   readonly runHistoryOpen = signal(false);
   readonly runHistoryLoading = signal(false);
@@ -94,6 +98,21 @@ export class SessionWorkspaceShellComponent {
   readonly formError = signal('');
   readonly focusTabId = signal('');
   private readonly project = signal<IProjectRef | undefined>(undefined);
+  private readonly authority = projectItemScope(() => this.project(), () => undefined);
+  private openedIdentity?: string;
+  readonly managing = signal(false);
+  readonly managementError = signal('');
+  readonly manageIcon = ellipsisVertical;
+  readonly sessionManagementUnavailable = computed(() => {
+    const ref = this.project(), session = this.workspace.session();
+    return ref && session && !sessionLifecycleObject(ref, this.workspace.capabilities(), session)
+      ? 'Session management needs a verified storage namespace from this provider. Archive and delete remain unavailable.' : '';
+  });
+  readonly canManageSession = computed(() => {
+    const ref = this.project(), session = this.workspace.session();
+    this.focusTabId();
+    return !!ref && !!session && this.routeSessionId() === session.id && !!sessionLifecycleObject(ref, this.workspace.capabilities(), session) && this.workspace.managementCurrent(ref, session);
+  });
   protected readonly projectResolved = signal(false);
   protected readonly publicDemo = computed(() => isCanonicalPublicDemo(this.project()));
   private routeGeneration = 0;
@@ -128,10 +147,6 @@ export class SessionWorkspaceShellComponent {
     { text: 'Cancel', role: 'cancel' },
     { text: 'Confirm', role: 'confirm', handler: () => { void this.workspace.clearBag(); } },
   ];
-  readonly deleteButtons = [
-    { text: 'Cancel', role: 'cancel' },
-    { text: 'Delete session', role: 'destructive', handler: () => { void this.workspace.transition('delete'); } },
-  ];
   readonly attachAllButtons = [{ text: 'Cancel', role: 'cancel' }, { text: 'Attach all', handler: () => this.workspace.attachAll() }];
   readonly outcomeUnknownButtons = [
     { text: 'Keep awaiting outcome', role: 'cancel' },
@@ -149,6 +164,38 @@ export class SessionWorkspaceShellComponent {
     });
     this.tracker.projectRef.pipe(takeUntilDestroyed()).subscribe((project) => { this.project.set(project); this.projectResolved.set(true); void this.openProject(project); });
     this.router.events.pipe(filter((event) => event instanceof NavigationEnd), takeUntilDestroyed()).subscribe(() => { void this.focusRoute(); });
+    effect(() => {
+      const identity = this.authority();
+      const project = this.project();
+      untracked(() => { if (project && identity !== this.openedIdentity) void this.openProject(project); });
+    });
+  }
+
+  async manageSession(): Promise<void> {
+    const project = this.project(), session = this.workspace.session(), capabilities = this.workspace.capabilities();
+    const authority = this.authority();
+    if (!project || !session || this.routeSessionId() !== session.id || !this.canManageSession() || this.managing()) return;
+    const object = sessionLifecycleObject(project, capabilities, session);
+    if (!object) return;
+    const current = () => !this.destroyRef.destroyed && authority === this.authority() && this.routeSessionId() === session.id && project === this.project() && capabilities === this.workspace.capabilities() && this.workspace.managementCurrent(project, session);
+    this.managing.set(true); this.managementError.set('');
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(project, object, session.title, {scopeCurrent: current});
+      if (!current() || !result?.refresh) return;
+      await this.workspace.refreshProject(project);
+      if (this.destroyRef.destroyed || authority !== this.authority() || project !== this.project() || this.routeSessionId() !== session.id) return;
+      if (result.action === 'archive' || result.action === 'delete') {
+        const tree = this.router.parseUrl(projectPageHref(project, 'sessions'));
+        tree.queryParams = {...this.route.snapshot.queryParams};
+        await this.router.navigateByUrl(tree, {replaceUrl: true});
+      } else await this.focusRoute();
+    } catch { if (current()) this.managementError.set('Project usage could not be opened. Try again.'); }
+    finally { this.managing.set(false); }
+  }
+
+  private routeSessionId(): string {
+    const match = this.router.url.match(/(?:^|\/)sessions\/([^/?#]+)/);
+    try { return match?.[1] ? decodeURIComponent(match[1]) : ''; } catch { return ''; }
   }
 
   protected async retryAgentAdmission(): Promise<void> {
@@ -157,6 +204,7 @@ export class SessionWorkspaceShellComponent {
   }
   private async openProject(project: IProjectRef): Promise<void> {
     if (isCanonicalPublicDemo(project)) return;
+    this.openedIdentity = this.authority();
     await this.workspace.openProject(project);
     await this.focusRoute();
   }

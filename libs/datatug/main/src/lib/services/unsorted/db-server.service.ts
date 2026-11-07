@@ -1,14 +1,30 @@
-import { Injectable, inject } from '@angular/core';
-import { Observable, forkJoin, of, throwError } from 'rxjs';
+import { projectServerEndpointKey } from '../../project/lifecycle/project-server-identity';
+import { Injectable, Injector, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { ProjectQueryApiService } from '../project/project-query-api.service';
+import {
+  Observable,
+  defer,
+  catchError,
+  forkJoin,
+  from,
+  mergeMap,
+  of,
+  throwError,
+  toArray,
+} from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 import { map, switchMap } from 'rxjs/operators';
 import { STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
-import { buildAgentUrl } from '../repo/agent-url';
+import { agentBaseUrl, buildAgentUrl } from '../repo/agent-url';
 import { GITHUB_READ_ONLY_MESSAGE } from '../repo/store-api.service';
 import { GithubProjectReaderService } from '../repo/github/github-project-reader.service';
-import { IProjectRef } from '../../core/project-context';
+import { IProjectRef, isLocalProjectRef } from '../../core/project-context';
 import { GetServerDatabasesRequest } from '../../dto/requests';
 import {
+  IDeclaredDbServerHeader,
   IDbCatalogSummary,
   IDbServer,
   IDbServerSummary,
@@ -17,6 +33,13 @@ import {
 } from '../../models/definition/apis/database';
 import { ProjectContextService } from '../project/project-context.service';
 import { ProjectService } from '../project/project.service';
+import { githubProjectAddressForRef } from '../project/project-assets-read.service';
+import { isCanonicalPublicDemo } from '../../detective/public-scenario-catalog';
+
+export interface ActiveServerInventory {
+  readonly rows: IProjDbServerSummary[];
+  readonly headers: IDeclaredDbServerHeader[];
+}
 
 const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
@@ -42,6 +65,11 @@ export const GITHUB_DBSERVER_DETAIL_MESSAGE =
 @Injectable({ providedIn: 'root' })
 export class DbServerService {
   private readonly http = inject(HttpClient);
+  private readonly injector = inject(Injector);
+  private readonly account = toSignal(
+    inject(SneatAuthStateService, { optional: true })?.authState ??
+      of(undefined),
+  );
   private readonly projectContextService = inject(ProjectContextService);
   private readonly projectService = inject(ProjectService);
   private readonly githubReader = inject(GithubProjectReaderService);
@@ -119,7 +147,7 @@ export class DbServerService {
     projectRef: IProjectRef,
   ): Observable<IProjDbServerSummary[]> {
     if (isGithubStoreId(projectRef.storeId)) {
-      return this.getGithubDbServers(projectRef.projectId);
+      return this.getGithubDbServers(githubProjectAddressForRef(projectRef));
     }
     return this.projectService.getFull(projectRef).pipe(
       map((p) => {
@@ -129,15 +157,21 @@ export class DbServerService {
             dbServer: IDbServer;
             declaredDatabasesCount: number;
             environments: Map<string, number>;
+            lifecycleId?: string;
+            archived?: boolean;
           }
         >();
         const addServer = (
           dbServer: IDbServer,
           declaredDatabasesCount: number,
+          lifecycleId?: string,
+          archived?: boolean,
         ) => {
           const key = serverKey(dbServer);
           const existing = byKey.get(key);
           if (existing) {
+            if (lifecycleId) existing.lifecycleId = lifecycleId;
+            existing.archived ||= archived;
             existing.declaredDatabasesCount = Math.max(
               existing.declaredDatabasesCount,
               declaredDatabasesCount,
@@ -148,6 +182,8 @@ export class DbServerService {
             dbServer,
             declaredDatabasesCount,
             environments: new Map<string, number>(),
+            lifecycleId,
+            archived,
           };
           byKey.set(key, added);
           return added;
@@ -161,11 +197,18 @@ export class DbServerService {
                 driver: server.server.driver || driver.id,
               },
               server.catalogs?.length ?? 0,
+              nativeServerLifecycleId(driver.id, server.id),
+              server.archived,
             );
           }
         }
         for (const legacy of p.dbServers ?? []) {
-          addServer(legacy.dbServer, legacy.databases?.length ?? 0);
+          addServer(
+            legacy.dbServer,
+            legacy.databases?.length ?? 0,
+            nativeServerLifecycleId(legacy.dbServer.driver, legacy.id),
+            legacy.archived,
+          );
         }
         for (const environment of p.environments ?? []) {
           for (const candidate of environment.dbServers ??
@@ -198,6 +241,8 @@ export class DbServerService {
           );
           return {
             dbServer: entry.dbServer,
+            ...(entry.lifecycleId ? { lifecycleId: entry.lifecycleId } : {}),
+            ...(entry.archived ? { archived: true } : {}),
             databasesCount: environments.length
               ? environments.reduce(
                   (sum, environment) => sum + environment.databasesCount,
@@ -211,18 +256,199 @@ export class DbServerService {
     );
   }
 
+  /** Discovery only: direct server verification and execution retain the complete declarations above. */
+  public listActiveDbServers(
+    projectRef: IProjectRef,
+  ): Observable<IProjDbServerSummary[]> {
+    if (
+      !isGithubStoreId(projectRef.storeId) &&
+      projectRef.storeId !== 'firestore'
+    )
+      return this.nativeActiveDbServers(projectRef);
+    if (isCanonicalPublicDemo(projectRef))
+      return this.getDbServers(projectRef).pipe(
+        map((rows) => rows.filter((row) => !row.archived)),
+      );
+    if (projectRef.storeId === 'firestore')
+      return throwError(
+        () =>
+          new Error(
+            'Cloud server declarations are available, but connection details are not supported here yet.',
+          ),
+      );
+    return this.listActiveServerInventory(projectRef).pipe(
+      map(({ rows, headers }) => {
+        if (headers.length)
+          throw new Error(
+            'Some saved server identities have no supported connection details. Open Servers to browse their identities.',
+          );
+        return rows;
+      }),
+    );
+  }
+
+  /** Discovery inventory keeps unsupported rich enrichment distinct from endpoint data. */
+  public listActiveServerInventory(
+    ref: IProjectRef,
+  ): Observable<ActiveServerInventory> {
+    if (!isGithubStoreId(ref.storeId) || isCanonicalPublicDemo(ref))
+      return this.listActiveDbServers(ref).pipe(
+        map((rows) => ({ rows, headers: [] })),
+      );
+    return defer(() => {
+      const scope = this.discoveryScope(ref);
+      return forkJoin({
+        catalog: this.getGithubServerInventory(
+          githubProjectAddressForRef(ref),
+          true,
+        ),
+        active: this.injector
+          .get(ProjectQueryApiService)
+          .dbServersDiscoveryRefs(ref)
+          .pipe(map(hostedActiveServerRefs)),
+      }).pipe(
+        map(({ catalog, active }) => {
+          if (scope !== this.discoveryScope(ref))
+            throw new Error(
+              'Project access changed while reading active servers. Reload to retry.',
+            );
+          if ([...active].some((id) => !catalog.identities.has(id)))
+            throw new Error(
+              'Active servers do not match the complete project declarations. Reload to retry.',
+            );
+          const rows = catalog.rows.filter(
+            (row) =>
+              !row.archived &&
+              (!row.lifecycleId || active.has(row.lifecycleId)),
+          );
+          const enriched = new Set(
+            rows.flatMap((row) => (row.lifecycleId ? [row.lifecycleId] : [])),
+          );
+          return {
+            rows,
+            headers: [...active]
+              .filter((id) => !enriched.has(id))
+              .map((lifecycleId) => ({ lifecycleId })),
+          };
+        }),
+      );
+    });
+  }
+
+  /** Hosted identity headers stay separate from endpoint summaries and direct resolvers. */
+  public listActiveDeclaredServerHeaders(
+    ref: IProjectRef,
+  ): Observable<IDeclaredDbServerHeader[]> {
+    return defer(() => {
+      if (ref.storeId !== 'firestore')
+        throw new Error('Saved server headers require a Cloud project.');
+      const scope = this.discoveryScope(ref);
+      return this.injector
+        .get(ProjectQueryApiService)
+        .dbServersDiscoveryRefs(ref)
+        .pipe(
+          map(hostedActiveServerRefs),
+          map((ids) => {
+            if (scope !== this.discoveryScope(ref))
+              throw new Error(
+                'Project access changed while reading active servers. Reload to retry.',
+              );
+            return [...ids].map((lifecycleId) => ({ lifecycleId }));
+          }),
+        );
+    });
+  }
+
+  private discoveryScope(ref: IProjectRef): string {
+    const actor = this.account();
+    const agent = isLocalProjectRef(ref)
+      ? this.injector.get(AgentContextService, null)
+      : null;
+    return JSON.stringify([
+      ref,
+      isLocalProjectRef(ref) ? undefined : actor?.status,
+      actor?.user?.uid,
+      agent?.contextFor(agentBaseUrl(ref.storeId)).securityContextId(),
+    ]);
+  }
+
+  private nativeActiveDbServers(
+    ref: IProjectRef,
+  ): Observable<IProjDbServerSummary[]> {
+    return defer(() => {
+      const scope = this.discoveryScope(ref);
+      const active = this.injector
+        .get(ProjectQueryApiService)
+        .dbServersDiscovery(ref)
+        .pipe(
+          map(nativeDiscoveryRows),
+          catchError((failure: { status?: number }) =>
+            [404, 501].includes(failure?.status ?? 0)
+              ? throwError(
+                  () =>
+                    new Error(
+                      'Active server discovery is unavailable on this server. Update DataTug CLI, then retry.',
+                    ),
+                )
+              : throwError(() => failure),
+          ),
+        );
+      // Qualified legacy project_full is explicitly unsupported. The ordinary
+      // declarations supply catalog counts, never invented environment usage.
+      const qualified =
+        ref.branch !== undefined || ref.projectApi !== undefined;
+      return forkJoin({
+        active,
+        complete: qualified ? of(undefined) : this.getDbServers(ref),
+      }).pipe(
+        map(({ active, complete }) => {
+          if (scope !== this.discoveryScope(ref))
+            throw new Error(
+              'Project access changed while reading active servers. Reload to retry.',
+            );
+          if (!complete) return active;
+          const identities = new Set(
+            complete.flatMap((row) =>
+              row.lifecycleId ? [row.lifecycleId] : [],
+            ),
+          );
+          if (active.some((row) => !identities.has(row.lifecycleId)))
+            throw new Error(
+              'Active servers do not match the complete project declarations. Reload to retry.',
+            );
+          const visible = new Set(active.map((row) => row.lifecycleId));
+          return complete.filter(
+            (row) =>
+              !row.archived &&
+              (!row.lifecycleId || visible.has(row.lifecycleId)),
+          );
+        }),
+      );
+    });
+  }
+
   /**
    * Aggregates the distinct `{driver, host}` db servers this project's
    * environments declare (unioned across every `environments/<id>/<id>.env.json`)
-   * — GitHub has no project-level "servers" concept of its own (each
-   * environment file declares its own `dbServers` independently), so this is
-   * this task's own read of what `GET /projects/project_full`'s
-   * `dbServers` field would otherwise have supplied.
+   * Native dbs definitions retain their owning IDs; environment-only endpoints
+   * are references, so they do not acquire lifecycle authority from aggregation.
    */
   private getGithubDbServers(
     projectId: string,
   ): Observable<IProjDbServerSummary[]> {
-    return this.githubReader.listEnvironmentIds(projectId).pipe(
+    return this.getGithubServerInventory(projectId, false).pipe(
+      map((result) => result.rows),
+    );
+  }
+
+  private getGithubServerInventory(
+    projectId: string,
+    allowIdentityOnly: boolean,
+  ): Observable<{
+    rows: IProjDbServerSummary[];
+    identities: ReadonlySet<string>;
+  }> {
+    const environments = this.githubReader.listEnvironmentIds(projectId).pipe(
       switchMap((envIds) =>
         envIds.length
           ? forkJoin(
@@ -268,10 +494,302 @@ export class DbServerService {
         );
       }),
     );
+    return forkJoin({
+      environments,
+      native: this.githubNativeDbServers(projectId, allowIdentityOnly),
+    }).pipe(
+      map(({ environments, native }) => {
+        if (!native.complete && environments.length)
+          throw new Error(
+            'The native server ownership catalog exceeds its rich read limit. Environment references cannot be classified safely.',
+          );
+        // Keep each owning declaration until active eligibility is known. An
+        // endpoint can have several valid legacy file identities.
+        const nativeByEndpoint = new Map<string, IProjDbServerSummary[]>();
+        for (const row of native.rows) {
+          const key = serverKey(row.dbServer);
+          nativeByEndpoint.set(key, [
+            ...(nativeByEndpoint.get(key) ?? []),
+            row,
+          ]);
+        }
+        // Preserve the existing environment-first display order without merging
+        // owning identities. Every known owner receives the endpoint's usage.
+        const rows: IProjDbServerSummary[] = [];
+        for (const environment of environments) {
+          const key = serverKey(environment.dbServer);
+          const matching = nativeByEndpoint.get(key);
+          if (!matching) {
+            rows.push(environment);
+            continue;
+          }
+          for (const row of matching)
+            rows.push({
+              ...row,
+              dbServer: { ...environment.dbServer },
+              environments: environment.environments,
+              databasesCount: Math.max(
+                environment.databasesCount,
+                row.databasesCount,
+              ),
+            });
+          nativeByEndpoint.delete(key);
+        }
+        for (const matching of nativeByEndpoint.values())
+          rows.push(...matching);
+        return { rows, identities: native.identities };
+      }),
+    );
+  }
+
+  private githubNativeDbServers(
+    project: string,
+    allowIdentityOnly: boolean,
+  ): Observable<{
+    rows: IProjDbServerSummary[];
+    identities: ReadonlySet<string>;
+    complete: boolean;
+  }> {
+    return this.githubReader.listDbServerDefinitionFiles(project).pipe(
+      switchMap(({ driverCount, definitions: files }) => {
+        if (driverCount > 32)
+          throw new Error('The native server catalog exceeds its read limit.');
+        const identities = new Set<string>();
+        for (const file of files) {
+          const id = nativeServerLifecycleId(file.driver, file.id);
+          if (!id || identities.has(id))
+            throw new Error(
+              'A native server identity is invalid or duplicated.',
+            );
+          identities.add(id);
+        }
+        if (files.length > 4096)
+          throw new Error(
+            'The native server identity catalog exceeds its read limit.',
+          );
+        if (files.length > 256) {
+          if (allowIdentityOnly)
+            return of({ rows: [], identities, complete: false });
+          throw new Error('The native server catalog exceeds its read limit.');
+        }
+        return from(files).pipe(
+          mergeMap(
+            (file) =>
+              this.githubReader.getRawJson<unknown>(project, file.path).pipe(
+                map((raw) => {
+                  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+                    throw new Error(
+                      'A native server definition is unavailable.',
+                    );
+                  const definition = raw as Record<string, unknown>;
+                  const canonical = definition['server'] !== undefined;
+                  if (
+                    canonical &&
+                    (!definition['server'] ||
+                      typeof definition['server'] !== 'object' ||
+                      Array.isArray(definition['server']) ||
+                      ('id' in definition && definition['id'] !== file.id) ||
+                      (definition['server'] as Record<string, unknown>)[
+                        'driver'
+                      ] !== file.driver)
+                  )
+                    throw new Error('A native server definition is invalid.');
+                  if (canonical)
+                    return nativeDiscoveryRows([
+                      { ...definition, id: file.id, archived: false },
+                    ])[0];
+                  const value = (canonical ? definition['server'] : raw) as {
+                    driver?: unknown;
+                    host?: unknown;
+                    port?: unknown;
+                    path?: unknown;
+                    catalogs?: unknown;
+                  };
+                  const lifecycleId = nativeServerLifecycleId(
+                    file.driver,
+                    file.id,
+                  );
+                  if (
+                    !lifecycleId ||
+                    value.driver !== file.driver ||
+                    (value.host !== undefined &&
+                      (typeof value.host !== 'string' ||
+                        value.host.length > 2048 ||
+                        Array.from(value.host).some(
+                          (char) =>
+                            char.charCodeAt(0) < 32 ||
+                            char.charCodeAt(0) === 127,
+                        ))) ||
+                    (value.port !== undefined &&
+                      (!Number.isInteger(value.port) ||
+                        Number(value.port) < 0 ||
+                        Number(value.port) > 65535)) ||
+                    (value.path !== undefined &&
+                      (typeof value.path !== 'string' ||
+                        value.path.length > 4096 ||
+                        Array.from(value.path).some(
+                          (char) =>
+                            char.charCodeAt(0) < 32 ||
+                            char.charCodeAt(0) === 127,
+                        )))
+                  )
+                    throw new Error('A native server definition is invalid.');
+                  const dbServer: IDbServer = {
+                    driver: file.driver,
+                    host: (value.host as string | undefined) ?? '',
+                    ...(value.port === undefined
+                      ? {}
+                      : { port: value.port as number }),
+                    ...(value.path === undefined
+                      ? {}
+                      : { path: value.path as string }),
+                  };
+                  return {
+                    dbServer,
+                    lifecycleId,
+                    databasesCount: Array.isArray(definition['catalogs'])
+                      ? definition['catalogs'].length
+                      : 0,
+                  };
+                }),
+              ),
+            4,
+          ),
+          toArray(),
+          map((rows) => ({ rows, identities, complete: true })),
+        );
+      }),
+    );
   }
 }
 
-const serverKey = (server: IDbServer): string =>
-  [server.driver, server.host ?? '', server.port ?? '', server.path ?? ''].join(
-    ':',
-  );
+// Endpoint ownership uses a tuple, with Go's omitted/zero port equivalence.
+const serverKey = projectServerEndpointKey;
+
+const nativeServerLifecycleId = (
+  driver: string,
+  id: string | undefined,
+): string | undefined =>
+  id &&
+  `${driver}/${id}`.length <= 512 &&
+  [driver, id].every(
+    (part) =>
+      !!part &&
+      part !== '.' &&
+      part !== '..' &&
+      part.length <= 256 &&
+      part.trim() === part &&
+      !/[/\\]/.test(part) &&
+      !Array.from(part).some(
+        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
+      ),
+  )
+    ? `${driver}/${id}`
+    : undefined;
+
+/** Exact ordinary all_dbservers DTO. Identity remains the owning driver/file ID. */
+type NativeDiscoveryRow = IProjDbServerSummary & {
+  readonly lifecycleId: string;
+};
+function nativeDiscoveryRows(value: unknown): NativeDiscoveryRow[] {
+  const invalid = (): never => {
+    throw new Error('The active server response is invalid or unsupported.');
+  };
+  if (!Array.isArray(value) || value.length > 4096) return invalid();
+  const seen = new Set<string>();
+  return value.map((raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return invalid();
+    const item = raw as Record<string, unknown>;
+    const server = item['server'];
+    if (!server || typeof server !== 'object' || Array.isArray(server))
+      return invalid();
+    // Go nil DbCatalogs slices serialize as null; stored definitions may omit them.
+    const catalogs = item['catalogs'] ?? [];
+    const fields = server as Record<string, unknown>;
+    const driver = fields['driver'],
+      host = fields['host'] ?? '',
+      port = fields['port'] ?? 0,
+      path = fields['path'];
+    if (
+      typeof driver !== 'string' ||
+      typeof host !== 'string' ||
+      host.length > 2048 ||
+      !Number.isInteger(port) ||
+      Number(port) < 0 ||
+      Number(port) > 65535 ||
+      (path !== undefined &&
+        (typeof path !== 'string' || path.length > 4096)) ||
+      !Array.isArray(catalogs) ||
+      catalogs.length > 4096 ||
+      item['archived'] === true
+    )
+      return invalid();
+    const control = (value: string) =>
+      Array.from(value).some(
+        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
+      );
+    if (control(host) || (typeof path === 'string' && control(path)))
+      return invalid();
+    const catalogIds = new Set<string>();
+    for (const catalog of catalogs) {
+      if (
+        !catalog ||
+        typeof catalog !== 'object' ||
+        Array.isArray(catalog) ||
+        typeof catalog.id !== 'string' ||
+        !catalog.id ||
+        catalog.id.length > 512 ||
+        control(catalog.id) ||
+        catalogIds.has(catalog.id)
+      )
+        return invalid();
+      catalogIds.add(catalog.id);
+    }
+    const id = `${driver}:${host}${Number(port) > 0 ? ':' + port : ''}`;
+    if (item['id'] !== id) return invalid();
+    const lifecycleId = nativeServerLifecycleId(driver, id);
+    if (!lifecycleId || seen.has(lifecycleId)) return invalid();
+    seen.add(lifecycleId);
+    return {
+      lifecycleId,
+      dbServer: {
+        driver,
+        host,
+        ...(Number(port) > 0 ? { port: Number(port) } : {}),
+        ...(path === undefined ? {} : { path: path as string }),
+      },
+      databasesCount: catalogs.length,
+    };
+  });
+}
+
+/** Strict hosted identity projection. An invalid member refuses the entire read. */
+// The hosted producer admits at most 4096 selected source files before projecting
+// identities. This does not widen the separate rich-definition fetch budgets.
+const HOSTED_SERVER_DISCOVERY_MAX_REFS = 4096;
+
+function hostedActiveServerRefs(value: unknown): ReadonlySet<string> {
+  if (!Array.isArray(value) || value.length > HOSTED_SERVER_DISCOVERY_MAX_REFS)
+    throw new Error('The active server identity projection is invalid.');
+  const ids = new Set<string>();
+  for (const item of value) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      Array.isArray(item) ||
+      Object.keys(item).some((key) => key !== 'kind' && key !== 'id') ||
+      item.kind !== 'server' ||
+      typeof item.id !== 'string'
+    )
+      throw new Error('The active server identity projection is invalid.');
+    const parts = item.id.split('/');
+    if (
+      parts.length !== 2 ||
+      nativeServerLifecycleId(parts[0], parts[1]) !== item.id ||
+      ids.has(item.id)
+    )
+      throw new Error('The active server identity projection is invalid.');
+    ids.add(item.id);
+  }
+  return ids;
+}

@@ -186,7 +186,21 @@ async function importSnapshot(page: Page, value: unknown) {
     (value as { title: string }).title,
   );
 }
+async function workspacePane(page: Page, pane: 'editors' | 'results') {
+  const navigation = page.locator('.mobile-workspace-navigation');
+  if (await navigation.isVisible()) {
+    const button = navigation.locator(`ion-segment-button[value=${pane}]`);
+    await button.click();
+    await expect(button.getByRole('tab')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  }
+}
 async function editor(page: Page, label: string, sql: string) {
+  if (label === 'Schema' || label === 'Seed') {
+    await page.locator(`#${label.toLowerCase()}-editor-tab`).click();
+  }
   const field = page.getByRole('textbox', { name: label, exact: true });
   await field.fill(sql);
   await expect(field).toHaveText(sql);
@@ -203,8 +217,9 @@ async function editor(page: Page, label: string, sql: string) {
       .click();
 }
 async function run(page: Page, engine: Engine) {
-  await page.getByRole('button', { name: /^Run/ }).click();
-  await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled({
+  const quickRun = page.getByRole('button', { name: 'Quick Run', exact: true });
+  await quickRun.click();
+  await expect(quickRun).toBeEnabled({
     timeout: 65_000,
   });
   await expect(
@@ -218,7 +233,9 @@ async function run(page: Page, engine: Engine) {
     `${engine} ${versions[engine]}`,
     { timeout: 65_000 },
   );
+  await workspacePane(page, 'editors');
   await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled();
+  await workspacePane(page, 'results');
 }
 async function downloadText(
   page: Page,
@@ -447,6 +464,7 @@ for (const width of [390, 1280])
         value.schemaSql +
           ' CREATE TABLE ports (id INTEGER PRIMARY KEY, name TEXT);',
       );
+      await page.locator('#seed-editor-tab').click();
       // Real file picker input feeds the shared editor and keyed multi-table importer.
       await page
         .locator('input[type=file]')
@@ -471,18 +489,29 @@ for (const width of [390, 1280])
       await run(page, 'sqlite');
       await expect(page.locator('.schema-rail')).toContainText('ports');
       await page
-        .locator('ion-segment-button')
-        .filter({ hasText: 'Chart' })
+        .locator('.results-card ion-segment-button')
+        .filter({
+          has: page.getByRole('tab', {
+            name: /^(Chart|Диаграмма)$/,
+            exact: true,
+          }),
+        })
         .click();
       await expect(page.locator('.category-bars li')).toHaveCount(2);
       await page
-        .locator('ion-segment-button')
-        .filter({ hasText: 'Results' })
+        .locator('.results-card ion-segment-button')
+        .filter({
+          has: page.getByRole('tab', {
+            name: /^(Results|Результаты)$/,
+            exact: true,
+          }),
+        })
         .click();
       const csv = await downloadText(page, 'Export CSV');
       expect(csv).toContain("'=2+2");
       expect(csv).toContain('"Quote, ""ship"""');
       // CSV import preserves quoted comma/newline and supplies its header mapping.
+      await workspacePane(page, 'editors');
       await page
         .locator('input[type=file]')
         .nth(2)
@@ -501,6 +530,7 @@ for (const width of [390, 1280])
       await expect(
         page.locator('.ag-cell').filter({ hasText: 'Line\none' }),
       ).toBeVisible();
+      await workspacePane(page, 'editors');
       if (locale === 'ru') {
         await page.locator('.workspace-controls ion-select').nth(2).click();
         await page.getByRole('radio', { name: 'Русский', exact: true }).click();
@@ -524,6 +554,7 @@ for (const width of [390, 1280])
       await page.screenshot({
         path: info.outputPath(`workspace-${width}-${locale}.png`),
       });
+      await workspacePane(page, 'results');
       await page.locator('.results-card').scrollIntoViewIfNeeded();
       await page.screenshot({
         path: info.outputPath(`results-${width}-${locale}.png`),
@@ -537,7 +568,7 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
   await open(page);
   const original = snapshot('sqlite');
   await importSnapshot(page, original);
-  const exported = JSON.parse(await downloadText(page, 'Download fiddle JSON'));
+  const exported = JSON.parse(await downloadText(page, 'Download snippet JSON'));
   expect(exported).toEqual(original);
   await page.getByRole('button', { name: 'Count', exact: true }).click();
   await page
@@ -545,8 +576,12 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
     .getByRole('button', { name: 'Duplicate', exact: true })
     .click();
   await expect(page.locator('.title-field input')).toHaveValue(original.title);
+  await expect(page.locator('.title-field input')).toHaveCSS(
+    'font-weight',
+    '700',
+  );
   await page
-    .getByRole('textbox', { name: 'Fiddle title', exact: true })
+    .getByRole('textbox', { name: 'Snippet title', exact: true })
     .fill('Second private harbour');
   await expect(page.locator('ion-footer')).toContainText(
     'Saved only in this browser',
@@ -588,12 +623,12 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
     page.getByRole('button', { name: 'New local query', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Count', exact: true }).click();
-  await page.getByRole('button', { name: 'New fiddle', exact: true }).click();
+  await page.getByRole('button', { name: 'New snippet', exact: true }).click();
   await expect(
-    page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
-  ).toHaveValue('Untitled fiddle');
+    page.getByRole('textbox', { name: 'Snippet title', exact: true }),
+  ).toHaveValue('Untitled snippet');
   await page
-    .getByRole('textbox', { name: 'Fiddle title', exact: true })
+    .getByRole('textbox', { name: 'Snippet title', exact: true })
     .fill('Temporary fiddle');
   await page
     .locator('.workspace-controls')
@@ -601,14 +636,14 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
     .click();
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(
-    page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
+    page.getByRole('textbox', { name: 'Snippet title', exact: true }),
   ).not.toHaveValue('Temporary fiddle');
   await page.locator('.workspace-controls ion-select').first().click();
   await page
     .getByRole('radio', { name: 'Second private harbour', exact: true })
     .click();
   await expect(
-    page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
+    page.getByRole('textbox', { name: 'Snippet title', exact: true }),
   ).toHaveValue('Second private harbour');
   // Only storage writes fail: real reads/engines remain intact. No injected query results.
   await page.evaluate(() => {
@@ -624,7 +659,7 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
     };
   });
   await page
-    .getByRole('textbox', { name: 'Fiddle title', exact: true })
+    .getByRole('textbox', { name: 'Snippet title', exact: true })
     .fill('Unsaved private harbour');
   await expect(page.locator('ion-footer')).toContainText('Not saved');
   await page.locator('.storage-summary').click();
@@ -632,7 +667,7 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
     'Browser cleanup and private browsing may remove drafts.',
   );
   await expect(
-    page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
+    page.getByRole('textbox', { name: 'Snippet title', exact: true }),
   ).toHaveValue('Unsaved private harbour');
   const recovery = JSON.parse(
     await downloadText(
@@ -656,7 +691,7 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
   );
   await page.reload();
   await expect(
-    page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
+    page.getByRole('textbox', { name: 'Snippet title', exact: true }),
   ).toHaveValue('Unsaved private harbour');
 });
 
@@ -688,7 +723,7 @@ test('strict snapshot and payload import failures preserve the current local dra
       });
     await expect(page.locator('[role=alert]').first()).toContainText(message);
     await expect(
-      page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
+      page.getByRole('textbox', { name: 'Snippet title', exact: true }),
     ).toHaveValue('Harbour calls');
   }
   await page

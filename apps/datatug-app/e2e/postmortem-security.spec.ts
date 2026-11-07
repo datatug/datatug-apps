@@ -76,7 +76,9 @@ async function signIn(page: Page, actor: string) {
     .fill(password);
   await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(
-    page.getByText(`Signed in as ${actor}@work.example.test`, { exact: true }),
+    page
+      .locator('#main-content')
+      .getByText(`Signed in as ${actor}@work.example.test`, { exact: true }),
   ).toBeVisible();
 }
 

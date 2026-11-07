@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Window as BrowserWindow } from 'happy-dom';
 import { ImproveItEmbed, type FeedbackConfig } from './improveit-embed';
+import type { FeedbackHostAuth } from './feedback-host-auth';
 
 // Reviewed producer candidate bytes. Producer deployment and exact-byte live verification precede consumer release.
 import source from './improveit-widget.production.fixture.txt?raw';
@@ -10,15 +11,25 @@ const config: FeedbackConfig = {
   origins: ['https://datatug.app'],
 };
 const windows: BrowserWindow[] = [];
+function required<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error('Expected the feedback fixture element');
+  return value;
+}
 function setup(
   url = 'https://datatug.app/sql/#s=private',
   eligible: () => boolean = () => true,
+  localFrames = false,
+  hostAuth?: FeedbackHostAuth,
 ) {
   const browser = new BrowserWindow({
     url,
     settings: {
       disableJavaScriptFileLoading: true,
-      disableIframePageLoading: true,
+      disableIframePageLoading: !localFrames,
+      enableIframePageLoading: localFrames,
+      fetch: {
+        interceptor: { beforeAsyncRequest: () => new Promise(() => undefined) },
+      },
     },
   });
   windows.push(browser);
@@ -50,6 +61,7 @@ function setup(
     failed,
     undefined,
     eligible,
+    hostAuth,
   );
   const script = () =>
     doc.querySelector<HTMLScriptElement>(
@@ -58,7 +70,7 @@ function setup(
   const roots: ShadowRoot[] = [];
   const attach = browser.HTMLElement.prototype.attachShadow;
   vi.spyOn(browser.HTMLElement.prototype, 'attachShadow').mockImplementation(
-    function (options) {
+    function (this: InstanceType<typeof browser.HTMLElement>, options) {
       const root = attach.call(this, options);
       roots.push(root as unknown as ShadowRoot);
       return root;
@@ -87,7 +99,7 @@ function setup(
     pending.dispatchEvent(new browser.Event('load') as unknown as Event);
     return host;
   };
-  return { win, doc, embed, ready, failed, script, load, roots };
+  return { browser, win, doc, embed, ready, failed, script, load, roots };
 }
 
 afterEach(() => {
@@ -97,8 +109,84 @@ afterEach(() => {
 
 it('pins the frozen producer SDK contract fixture', () => {
   expect(createHash('sha256').update(source).digest('hex')).toBe(
-    'a0d1d885b2ac5dd95a323471f9caa9e14ad97388dbad70c6986ce0e230bb0e33',
+    '4d39e67be807f7fe0dbc30ee1f5ef3331f1632f5afca856b5558159f4241ec08',
   );
+});
+
+it('refuses unsupported host-auth SDKs before any iframe navigation', () => {
+  const port = { getIdToken: vi.fn(), subscribe: vi.fn() };
+  const f = setup(undefined, undefined, false, port);
+  f.embed.setEnabled(true);
+  f.embed.open();
+  f.load(undefined, () => {
+    f.win.ImproveIt = {
+      ...required(f.win.ImproveIt),
+      configureSneatAuth: undefined,
+    } as typeof f.win.ImproveIt;
+  });
+  expect(f.roots[0].querySelector('iframe')).toBeNull();
+  expect(f.doc.querySelector('[data-improveit-host]')).toBeNull();
+  expect(port.subscribe).not.toHaveBeenCalled();
+});
+
+it('binds one host owner for the document and disconnects only after its final view is destroyed', () => {
+  const unsubscribe = vi.fn();
+  const port: FeedbackHostAuth = {
+    getIdToken: vi.fn(),
+    subscribe: vi.fn(() => unsubscribe),
+  };
+  const f = setup(undefined, undefined, false, port);
+  f.embed.setEnabled(true);
+  f.embed.open();
+  f.load();
+  const shared = new ImproveItEmbed(
+    f.doc,
+    f.win,
+    config,
+    vi.fn(),
+    undefined,
+    undefined,
+    undefined,
+    port,
+  );
+  shared.setEnabled(true);
+  f.embed.destroy();
+  expect(unsubscribe).not.toHaveBeenCalled();
+  shared.cancel();
+  shared.setEnabled(true);
+  shared.open();
+  expect(port.subscribe).toHaveBeenCalledTimes(1);
+  const independent = new ImproveItEmbed(f.doc, f.win, config, vi.fn());
+  independent.setEnabled(true);
+  independent.open();
+  shared.destroy();
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(f.doc.querySelector('[data-improveit-host]')).toBeNull();
+  independent.open();
+  expect(f.doc.querySelector('[data-improveit-host]')).toBeNull();
+  independent.destroy();
+});
+
+it('never opts the protected local-frame transport into host authentication', () => {
+  const port = { getIdToken: vi.fn(), subscribe: vi.fn() };
+  const f = setup(undefined, undefined, true);
+  const local = new ImproveItEmbed(
+    f.doc,
+    f.win,
+    { ...config, transport: 'local-frame' },
+    vi.fn(),
+    undefined,
+    undefined,
+    undefined,
+    port,
+  );
+  local.setEnabled(true);
+  local.open();
+  const frame = required(f.roots[0].querySelector('iframe'));
+  expect(new URL(frame.src).searchParams.has('hostAuth')).toBe(false);
+  expect(port.subscribe).not.toHaveBeenCalled();
+  expect(port.getIdToken).not.toHaveBeenCalled();
+  local.destroy();
 });
 it('loads no script for protected cold boots or unregistered origins', () => {
   const protectedPage = setup();
@@ -279,11 +367,11 @@ it('detaches a completed download when its owner is destroyed or enters a protec
   expect(host?.isConnected).toBe(false);
 });
 it('retries only after an explicit request, deduplicates concurrent attempts, then initializes the actual script', () => {
-  const { embed, script, doc, failed, load, ready } = setup();
+  const { browser, embed, script, doc, failed, load, ready } = setup();
   embed.setEnabled(true);
   embed.open();
   const first = script();
-  first?.dispatchEvent(new Event('error'));
+  first?.dispatchEvent(new browser.Event('error') as unknown as Event);
   expect(failed).toHaveBeenLastCalledWith(true);
   expect(first?.isConnected).toBe(false);
   embed.setEnabled(false);
@@ -429,4 +517,70 @@ it('fails closed when the live eligibility callback throws', () => {
   embed.setEnabled(true);
   embed.open();
   expect(script()).toBeNull();
+});
+
+it('uses the local frame transport without a script/global and rejects a mixed SDK claim', () => {
+  const f = setup(undefined, undefined, true),
+    status = vi.fn();
+  const local = new ImproveItEmbed(
+    f.doc,
+    f.win,
+    { ...config, transport: 'local-frame' },
+    vi.fn(),
+    vi.fn(),
+    status,
+  );
+  local.setEnabled(true);
+  expect(f.doc.querySelector('iframe,script,[data-improveit-host]')).toBeNull();
+  f.embed.setEnabled(true); // A different transport cannot claim the document.
+  expect(f.script()).toBeNull();
+  const trigger = f.doc.createElement('button');
+  f.doc.body.append(trigger);
+  local.setTheme('dark');
+  local.open(trigger);
+  const frame = required(f.roots[0].querySelector('iframe'));
+  expect(new URL(frame.src).searchParams.get('theme')).toBe('dark');
+  expect(f.script()).toBeNull();
+  expect(f.win.ImproveIt).toBeUndefined();
+  local.setEnabled(false);
+  expect(frame.isConnected).toBe(false);
+  expect(f.doc.querySelector('[data-improveit-host]')).toBeNull();
+  local.setEnabled(true);
+  expect(f.roots[0].querySelector('iframe')).toBeNull();
+  local.destroy();
+  f.embed.destroy();
+});
+
+it('fences a local pending frame and focus-triggered interruption before dispatching init', () => {
+  const f = setup(undefined, undefined, true);
+  const local = new ImproveItEmbed(
+    f.doc,
+    f.win,
+    { ...config, transport: 'local-frame' },
+    vi.fn(),
+  );
+  const trigger = f.doc.createElement('button');
+  f.doc.body.append(trigger);
+  local.setEnabled(true);
+  trigger.addEventListener('focus', () => local.cancel(), { once: true });
+  local.open(trigger);
+  expect(f.roots[0].querySelector('iframe')).toBeNull();
+  local.setEnabled(true);
+  local.open(trigger);
+  const frame = required(f.roots[0].querySelector('iframe'));
+  const source = frame.contentWindow;
+  const post = vi.spyOn(required(source), 'postMessage');
+  local.cancel();
+  local.setEnabled(true);
+  f.win.dispatchEvent(
+    new f.browser.MessageEvent('message', {
+      origin: 'https://improveit.now',
+      source: source as never,
+      data: { type: 'improveit:ready' },
+    }) as unknown as Event,
+  );
+  expect(post).not.toHaveBeenCalled();
+  expect(frame.isConnected).toBe(false);
+  expect(f.roots[0].querySelector('dialog')?.open).toBe(false);
+  local.destroy();
 });

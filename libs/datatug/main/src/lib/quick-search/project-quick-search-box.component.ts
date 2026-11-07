@@ -106,7 +106,9 @@ let nextBoxId = 0;
   imports: [RouterLink, IonIcon, IonSpinner, QueryListItemComponent],
   host: {
     class: 'ph-no-capture',
+    '[class.compact]': 'compact()',
     '(focusout)': 'onFocusOut($event)',
+    '(document:keydown)': 'onDocumentKeydown($event)',
   },
   template: `
     <form role="search" (submit)="onSubmit($event)" [attr.aria-label]="label()">
@@ -128,12 +130,16 @@ let nextBoxId = 0;
           [attr.aria-expanded]="suggestions() ? hasOptions() : null"
           [attr.aria-controls]="suggestions() ? listboxId : null"
           [attr.aria-activedescendant]="activeOptionId()"
+          [attr.aria-keyshortcuts]="compact() ? '/' : null"
           [placeholder]="placeholder()"
           [value]="query()"
           (input)="onInput($event)"
           (focus)="onFocus()"
           (keydown)="onKeydown($event)"
         />
+        @if (compact() && !query()) {
+          <kbd class="shortcut" aria-hidden="true">/</kbd>
+        }
         @if (query()) {
           <button
             type="button"
@@ -287,6 +293,32 @@ let nextBoxId = 0;
       display: block;
       font-weight: 600;
       margin-bottom: 6px;
+    }
+    :host(.compact) .label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .shortcut {
+      flex: none;
+      padding: 0 6px;
+      border: 1px solid var(--ion-color-step-300, var(--ion-color-medium-tint));
+      border-radius: 4px;
+      color: var(--ion-color-medium);
+      font: inherit;
+      font-size: 0.75rem;
+      line-height: 1.4;
+    }
+    .field:focus-within .shortcut {
+      display: none;
+    }
+    @media (hover: none) {
+      .shortcut {
+        display: none;
+      }
     }
     .field {
       display: flex;
@@ -461,6 +493,8 @@ export class ProjectQuickSearchBoxComponent {
   /** The text in the field; two-way bindable. */
   readonly query = model('');
   readonly label = input('Quick Search');
+  /** For a page's main search: the label is for screen readers only, and `/` focuses the field. */
+  readonly compact = input(false, { transform: booleanAttribute });
   readonly placeholder = input(
     'Search queries, boards, tables, columns, tags…',
   );
@@ -668,6 +702,35 @@ export class ProjectQuickSearchBoxComponent {
     this.submitted.emit(q);
     const link = this.navigateOnSubmit() ? this.resultsLink(q) : undefined;
     if (link) void this.router.navigateByUrl(link);
+  }
+
+  /** `/` focuses the field, unless the person is typing somewhere, an overlay is open, or this box's page is in the background of the stack. */
+  onDocumentKeydown(event: KeyboardEvent): void {
+    if (
+      !this.compact() ||
+      event.key !== '/' ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
+      return;
+    const target = event.composedPath()[0];
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.matches('input, textarea, select, [contenteditable]'))
+    )
+      return;
+    const host = this.host.nativeElement;
+    if (
+      host.closest('.ion-page-hidden') ||
+      document.querySelector(
+        'ion-modal:not(.overlay-hidden), ion-alert:not(.overlay-hidden), ion-action-sheet:not(.overlay-hidden), ion-popover:not(.overlay-hidden)',
+      )
+    )
+      return;
+    event.preventDefault();
+    host.querySelector('input')?.focus();
   }
 
   onFocusOut(event: FocusEvent): void {

@@ -1,14 +1,20 @@
 import { waitForAngularRoot } from './helpers/app-readiness';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './helpers/demodb-guard';
+import { installFakeGithub } from './helpers/fake-github';
+import { readGithubPins } from './helpers/github-pins';
 
-const demoDir = process.env['DATATUG_E2E_GITHUB_FAKE'];
+// This journey links actual declared databases, which the older default demo
+// pin does not contain. Serve the existing immutable declared-database source
+// only for this spec; other browser journeys keep their selected pins.
+const demo = readGithubPins().find(pin => pin.id === 'demo-cloud-copy');
+if (!demo) throw new Error('Missing declared-database demo pin.');
+const demoDir = demo.dir;
 const base =
   '/project/github.com/datatug/datatug-demo-project/demo-project-1/-';
-test.skip(
-  !demoDir,
-  'Set DATATUG_E2E_GITHUB_FAKE to a checkout of the demo repository',
-);
+test.beforeEach(async ({ page }) => {
+  await installFakeGithub(page, [{ fullName: demo.repo, dir: demo.dir, sha: demo.sha, refs: ['HEAD', 'main'] }]);
+});
 for (const width of [1440, 900, 390]) {
   test(`environment connections and catalog journey at ${width}px`, async ({
     page,
@@ -56,11 +62,11 @@ for (const width of [1440, 900, 390]) {
         detail.locator('[data-testid="edition-assignment"]'),
       ).toHaveCount(6);
       await expect(
-        detail.getByText('chinook-postgresql', { exact: true }),
+        detail.locator('[data-testid="edition-assignment"]').filter({hasText: 'chinook-postgresql'}),
       ).toBeVisible();
       await expect(
-        detail.getByText(/do not enable browser query execution/),
-      ).toBeVisible();
+        detail.getByRole('link', {name: /Browse tables and start a query/}),
+      ).toHaveCount(6);
       expect(
         await detail.evaluate((el) => el.scrollWidth <= el.clientWidth),
       ).toBe(true);

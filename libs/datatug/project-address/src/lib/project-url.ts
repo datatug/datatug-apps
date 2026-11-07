@@ -86,7 +86,10 @@ function sharedBrowserDbPage(rest: string): boolean {
   if (match[2] === undefined) return true;
   try {
     const table = decodeURIComponent(match[2]);
-    return BROWSER_DB_TABLE_NAME.test(table) && encodeURIComponent(table) === match[2];
+    return (
+      BROWSER_DB_TABLE_NAME.test(table) &&
+      encodeURIComponent(table) === match[2]
+    );
   } catch {
     return false;
   }
@@ -95,7 +98,15 @@ function sharedBrowserDbPage(rest: string): boolean {
 function sharedQueryPage(rest: string): boolean {
   return (
     rest === '' ||
+    rest === '/teams' ||
+    rest === '/teams/access' ||
+    rest === '/menu' ||
+    rest === '/menu/teams/access' ||
+    rest === '/settings' ||
+    rest === '/settings/teams/access' ||
     rest === '/overview' ||
+    rest === '/archived' ||
+    rest === '/items' ||
     rest === '/quick-search' ||
     rest === '/tags' ||
     /^\/search-schema\/[A-Za-z0-9_-]+$/.test(rest) ||
@@ -116,13 +127,15 @@ function sharedQueryPage(rest: string): boolean {
     rest === '/watch' ||
     /^\/watch\/[A-Za-z0-9_-]{1,128}$/.test(rest) ||
     rest === '/detective' ||
+    /^\/access(?:\/[A-Za-z0-9_-]{1,128})?$/.test(rest) ||
     /^\/work(?:\/[A-Za-z0-9_-]{1,128})?$/.test(rest) ||
     rest === '/incidents' ||
     rest === '/incidents/new' ||
     /^\/incidents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/(?:checks|detective)\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/detective\/scenario\/[A-Za-z0-9_-]+$/.test(rest) ||
-    /^\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*$/.test(rest) ||
+    // The router accepts the same logical ID after a browser decodes its folder separators.
+    /^\/query\/[A-Za-z0-9_-]+(?:(?:%2F|\/)[A-Za-z0-9_-]+)*$/.test(rest) ||
     // A DataTug Cloud project's own database browser, chat and unsaved query editor (first-cloud-project-journey).
     rest === '/chat' ||
     rest === '/query' ||
@@ -278,6 +291,7 @@ function pageSegmentsOf(
  * The datatug-main route table is checked against this list by a spec, so a new page cannot be missed.
  */
 export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
+  'archived',
   'board',
   'boards',
   'browser-db',
@@ -298,10 +312,13 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'entity',
   'env',
   'environments',
+  'graph-source',
   'incidents',
   'invoice-explorer',
   'invoice-overview',
+  'items',
   'meanings',
+  'menu',
   'new-entity',
   'overview',
   'project',
@@ -313,11 +330,13 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'search-schema',
   'server',
   'servers',
+  'settings',
   'sessions',
   'shipping',
   'sources',
   'start-chat',
   'tags',
+  'teams',
   'variables',
   'walkthrough',
   'watch',

@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import { TestBed } from '@angular/core/testing';
 import { BehaviorSubject, of, throwError } from 'rxjs';
 import {
@@ -59,6 +60,7 @@ function setup(
   });
   TestBed.configureTestingModule({
     providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
       {provide:QuickSearchApiService,useValue:{}},
       {
         provide: ProjectService,
@@ -280,6 +282,7 @@ describe('inline schema navigation and snapshot consistency', () => {
     TestBed.configureTestingModule({
       imports: [QuickSearchPageComponent],
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         provideRouter([]),
         {
           provide: ActivatedRoute,

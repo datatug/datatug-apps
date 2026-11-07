@@ -1,5 +1,44 @@
 import { test, expect } from '@playwright/test';
 
+test('Safari: mobile Editors and Results retain mounted editor state and real results across navigation', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto('/sql/');
+  const query = page.getByRole('textbox', { name: 'Query', exact: true });
+  const navigation = page.locator('.mobile-workspace-navigation');
+  await query.fill('SELECT 9 AS retained WHERE :minimum >= 0;');
+  await query.evaluate((node) =>
+    node.setAttribute('data-retained-editor', 'original'),
+  );
+  await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
+  await expect(page.locator('.result-summary')).toContainText('1 rows', {
+    timeout: 65_000,
+  });
+  await expect(page.locator('.workbench')).not.toBeVisible();
+  await expect(
+    navigation.getByRole('tab', { name: 'Results', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
+  const cell = page.locator('.ag-cell[col-id=c0]').filter({ hasText: /^9$/ });
+  await expect(cell).toBeInViewport();
+  await navigation.locator('ion-segment-button[value=editors]').click();
+  await expect(
+    navigation.getByRole('tab', { name: 'Editors', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await expect(query).toHaveText('SELECT 9 AS retained WHERE :minimum >= 0;');
+  await expect(query).toHaveAttribute('data-retained-editor', 'original');
+  await expect(page.locator('.results-card')).not.toBeVisible();
+  await navigation.locator('ion-segment-button[value=results]').click();
+  await expect(
+    navigation.getByRole('tab', { name: 'Results', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await expect(cell).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.locator('.workbench')).toBeVisible();
+  await expect(page.locator('.results-card')).toBeVisible();
+  await expect(query).toHaveAttribute('data-retained-editor', 'original');
+});
+
 for (const route of ['/en/', '/sql/']) {
   for (const dark of [false, true]) {
     test(`Safari: editor palette matches its workspace on ${route} (${dark ? 'dark' : 'light'})`, async ({
@@ -121,21 +160,21 @@ test('Safari: homepage prose and editor text are selectable', async ({
   );
 });
 
-test('Safari: execution card follows Query and compact footer exposes details and quick Run', async ({
+test('Safari: query-card footer exposes execution and compact page footer exposes details and quick Run', async ({
   page,
 }) => {
   await page.goto('/en/');
-  const run = page.locator('.run-card');
+  const run = page.locator('.query-card .query-card-footer');
   await expect(run.getByRole('button', { name: /^Run/ })).toBeEnabled();
   await expect(
     page.locator('ion-header').getByRole('button', { name: /^Run/ }),
   ).toHaveCount(0);
   const order = await page
-    .locator('.query-card, .run-card, .results-card')
+    .locator('.query-card, .results-card')
     .evaluateAll((nodes) => nodes.map((node) => node.className));
   expect(order[0]).toContain('query-card');
-  expect(order[1]).toContain('run-card');
-  expect(order[2]).toContain('results-card');
+  expect(order[1]).toContain('results-card');
+  await expect(page.locator('.run-card')).toHaveCount(0);
   const footer = page.locator('.save-footer');
   expect(
     await footer.evaluate((node) =>
@@ -304,7 +343,10 @@ test('Safari: query tabs survive reload, numeric links and history without execu
   ).toHaveAttribute('aria-pressed', 'true');
   const selected = page.locator('[data-draft-id][aria-current="true"]');
   const originalId = await selected.getAttribute('data-draft-id');
-  await page.getByTestId('snippet-actions').getByRole('button', { name: 'Clone', exact: true }).click();
+  await page
+    .getByTestId('snippet-actions')
+    .getByRole('button', { name: 'Clone', exact: true })
+    .click();
   await expect(selected).not.toHaveAttribute('data-draft-id', originalId ?? '');
   const cloneId = await selected.getAttribute('data-draft-id');
   await page.reload();
@@ -385,6 +427,13 @@ test('Safari: completed footer Run respects deliberate query focus', async ({
     await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
     await seen;
     await expect(page.locator('.footer-run ion-spinner')).toBeVisible();
+    if (isMobile) {
+      const navigation = page.locator('.mobile-workspace-navigation');
+      await navigation.locator('ion-segment-button[value=editors]').click();
+      await expect(
+        navigation.getByRole('tab', { name: 'Editors', exact: true }),
+      ).toHaveAttribute('aria-selected', 'true');
+    }
     await query.click();
     await expect(query).toBeFocused();
     release();
@@ -395,7 +444,8 @@ test('Safari: completed footer Run respects deliberate query focus', async ({
       .locator('.grid-pane .ag-cell')
       .filter({ hasText: /^Aurora$/ })
       .first();
-    await expect(cell).toBeVisible();
+    if (isMobile) await expect(page.locator('.results-card')).not.toBeVisible();
+    else await expect(cell).toBeVisible();
     await page.evaluate(
       () =>
         new Promise<void>((resolve) =>

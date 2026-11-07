@@ -1,4 +1,4 @@
-import { PostgrestDatabase } from '@dal-go/dalgo2postgrest';
+import { PostgrestDatabase } from '@dalgo/dalgo2postgrest';
 import { BrowserProviderFailure } from '@datatug/browser-provider';
 
 /**

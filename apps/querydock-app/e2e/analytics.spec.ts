@@ -14,7 +14,7 @@ const feedbackSdkFixture = readFileSync(
   'utf8',
 );
 expect(createHash('sha256').update(feedbackSdkFixture).digest('hex')).toBe(
-  'a0d1d885b2ac5dd95a323471f9caa9e14ad97388dbad70c6986ce0e230bb0e33',
+  '4d39e67be807f7fe0dbc30ee1f5ef3331f1632f5afca856b5558159f4241ec08',
 );
 const sdkFixture = String.raw`(()=>{
  const disabled='ga-disable-G-0Y3KSYJCEF';
@@ -230,6 +230,7 @@ test('analytics: opt-in sends only safe manual pageviews and disables before pri
   await page
     .getByRole('textbox', { name: 'Schema', exact: true })
     .fill('CREATE TABLE private_schema_2947 (value TEXT);');
+  await page.locator('#seed-editor-tab').click();
   await page
     .getByRole('textbox', { name: 'Seed', exact: true })
     .fill("INSERT INTO private_schema_2947 VALUES ('private_seed_2947');");

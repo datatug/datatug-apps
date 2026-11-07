@@ -8,6 +8,7 @@ import {
 } from './apis/database';
 
 export interface IDbModelBase {
+  readonly archived?: boolean;
   id: string;
   title?: string;
 }

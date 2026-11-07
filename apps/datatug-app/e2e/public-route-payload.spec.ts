@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { expect, test } from './helpers/demodb-guard';
 import {
   PUBLIC_ROUTE_OBSERVATION_WINDOW_MS,
@@ -26,6 +28,19 @@ interface PublicRoute {
   name: string;
   path: string;
   assertVisible: (page: Page) => Promise<void>;
+}
+
+/** Built by the same all-chunk guard that qualifies the production artifact. */
+function httpAdapterChunks(): ReadonlySet<string> {
+  const raw: unknown = JSON.parse(
+    readFileSync(resolve('dist/apps/datatug-app/browser-provider-chunks.json'), 'utf8'),
+  );
+  if (!raw || typeof raw !== 'object' || !('schemaVersion' in raw) || raw.schemaVersion !== 1 ||
+      !('httpAdapterChunks' in raw) || !Array.isArray(raw.httpAdapterChunks) ||
+      raw.httpAdapterChunks.length < 1 ||
+      !raw.httpAdapterChunks.every((path: unknown) => typeof path === 'string' && path.startsWith('/')))
+    throw new Error('The production browser adapter chunk manifest is missing or invalid.');
+  return new Set(raw.httpAdapterChunks as string[]);
 }
 
 const routes: readonly PublicRoute[] = [
@@ -61,9 +76,16 @@ for (const route of routes) {
     expect(testInfo.project.name).toBe('chromium');
     expect(testInfo.project.retries).toBe(0);
     const origin = new URL(baseURL as string).origin;
+    const forbiddenAdapterChunks = httpAdapterChunks();
+    const downloadedAdapters = new Set<string>();
 
     // A fresh signed-out context for this route: no storage, no cookies, service workers blocked.
     const context = await browser.newContext({ baseURL: origin, serviceWorkers: 'block' });
+    context.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.origin === origin && forbiddenAdapterChunks.has(url.pathname))
+        downloadedAdapters.add(url.pathname);
+    });
     try {
       const page = await context.newPage();
       const monitor = await installPublicRoutePayloadMonitor(context, page, { origin });
@@ -96,6 +118,10 @@ for (const route of routes) {
       const reportFile = await persistPublicRoutePayloadReport(report, testInfo);
 
       expect(report.violations, payloadFailureMessage(report)).toEqual([]);
+      expect(
+        [...downloadedAdapters],
+        'Home/login must not download any HTTP query adapter, even a small late-loaded chunk',
+      ).toEqual([]);
       expect(report.transferBytes, payloadFailureMessage(report)).toBeLessThanOrEqual(
         PUBLIC_ROUTE_PAYLOAD_BUDGET_BYTES,
       );

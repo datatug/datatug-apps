@@ -1,3 +1,5 @@
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import { formDisclosure } from '../core/disclosure';
 import {
   ChangeDetectionStrategy,
@@ -123,6 +125,7 @@ const emptyForm = (): WatchForm => ({
   templateUrl: './watch-page.component.html',
   styleUrl: './watch-page.component.scss',
   imports: [
+    DemoMutationActionsComponent,
     WorkWatchComponent,
     DatePipe,
     RouterLink,
@@ -238,7 +241,6 @@ export class WatchPageComponent {
   protected readonly form = signal<WatchForm>(emptyForm());
   protected readonly channels = signal<WatchChannel[]>(['in_app']);
   protected readonly subscribed = signal(false);
-  protected readonly deleteReview = signal(false);
   protected readonly telegramConnected = signal(false);
   protected readonly telegramReconnectRequired = signal(false);
   protected readonly telegramConnectionError = signal('');
@@ -675,7 +677,6 @@ export class WatchPageComponent {
     this.editing.set(false);
     this.form.set(emptyForm());
     this.checks.set([]);
-    this.deleteReview.set(false);
     this.resetReview.set(false);
     this.workEvidenceOpen.set(false);
   }
@@ -1150,16 +1151,23 @@ export class WatchPageComponent {
       );
     });
   }
-  protected async remove() {
-    const d = this.current();
-    if (!d || !this.canEdit() || !this.deleteReview()) return;
-    await this.mutate(async (active) => {
-      await this.client.delete(d);
-      if (!active()) return;
-      await this.router.navigateByUrl(this.pageHref('watch'), {
-        replaceUrl: true,
+  protected async manageWatch() {
+    const d = this.current(), ref = this.scope.ref(), generation = this.generation, user = this.identity();
+    if (!d || !ref || this.busy()) return;
+    try {
+      // A Watch ID is only unique inside its coordinator namespace/environment.
+      const id = `${d.namespace}/${d.environment}/${d.id}`;
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'watch', id}, d.title, {
+        environment: d.environment,
+        scopeCurrent: () => generation === this.generation && this.current() === d && this.scope.ref() === ref && this.identity() === user,
+        ...(!this.hosted() ? {unavailableReason: 'Lifecycle actions for external Watch coordinators are unavailable until coordinator identity and all retained references can be verified. Pause stops future evaluations without deleting the Watch.'} : {}),
       });
-    });
+      if (!result?.refresh || generation !== this.generation || this.current() !== d || this.scope.ref() !== ref) return;
+      if (result.action === 'delete') await this.router.navigateByUrl(this.pageHref('watch'), {replaceUrl: true});
+      else await this.refresh();
+    } catch {
+      if (generation === this.generation && this.current() === d) this.error.set('Project usage could not be opened. Try again.');
+    }
   }
   protected toggleChannel(channel: WatchChannel, on: boolean) {
     this.channels.update((values) =>

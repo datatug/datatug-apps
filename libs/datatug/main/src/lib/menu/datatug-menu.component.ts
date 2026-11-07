@@ -1,11 +1,21 @@
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
-import { NavigationEnd, Router } from '@angular/router';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { AnalyticsService, ErrorLogger, IErrorLogger } from '@sneat/core';
 import { Subject } from 'rxjs';
 import { filter, takeUntil } from 'rxjs/operators';
-import { IonCard } from '@ionic/angular';
+import {
+  IonButton,
+  IonCard,
+  IonItem,
+  IonItemDivider,
+  IonLabel,
+  IonMenuToggle,
+} from '@ionic/angular';
 import { AppVersionComponent } from '@sneat/components';
-import { PRODUCT_PROFILE } from '@datatug/product-profiles';
+import {
+  ImproveItFeedbackTrigger,
+  PRODUCT_PROFILE,
+} from '@datatug/product-profiles';
 import { DatatugCoreModule } from '../core/datatug-core.module';
 import { DatatugServicesStoreModule } from '../services/repo/datatug-services-store.module';
 import { DatatugServicesProjectModule } from '../services/project/datatug-services-project.module';
@@ -29,7 +39,13 @@ import { DatatugAuthMenuItemComponent } from './datatug-auth-menu-item.component
   templateUrl: './datatug-menu.component.html',
   styleUrls: ['./datatug-menu.component.scss'],
   imports: [
+    IonButton,
     IonCard,
+    IonItemDivider,
+    IonLabel,
+    IonItem,
+    IonMenuToggle,
+    RouterLink,
     DatatugAuthMenuItemComponent,
     DatatugCoreModule,
     DatatugServicesStoreModule,
@@ -47,6 +63,7 @@ import { DatatugAuthMenuItemComponent } from './datatug-auth-menu-item.component
   providers: [NewProjectService],
 })
 export class DatatugMenuComponent implements OnDestroy {
+  protected readonly feedback = inject(ImproveItFeedbackTrigger);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly datatugNavContextService = inject(DatatugNavContextService);
   private readonly datatugUserService = inject(DatatugUserService);
@@ -56,7 +73,7 @@ export class DatatugMenuComponent implements OnDestroy {
   private readonly analytics = inject(AnalyticsService, { optional: true });
   // Resolved once at bootstrap (or overridden directly in a test — see
   // `PRODUCT_PROFILE`'s own doc comment) and read here only for its
-  // declarative `showPoweredByDalgo` field — never branched on by identity
+  // declarative `minimalSignedOutHome` and `homePath` fields — never branched on by identity
   // (REQ:profile-config-is-declarative).
   protected readonly profile = inject(PRODUCT_PROFILE);
 

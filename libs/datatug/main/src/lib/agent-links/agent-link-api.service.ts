@@ -1,9 +1,17 @@
-import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import {
+  HttpClient,
+  HttpErrorResponse,
+  HttpParams,
+} from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, map, throwError } from 'rxjs';
 import { buildAgentUrl } from '../services/repo/agent-url';
 import { KeyValue } from './record-key';
-import { ResultVersionError, StoredResult, decodeStoredResult } from './query-result/query-result';
+import {
+  ResultVersionError,
+  StoredResult,
+  decodeStoredResult,
+} from './query-result/query-result';
 import { TableIdentity, qualifiedTableName } from './table-identity';
 
 /**
@@ -80,6 +88,7 @@ function displayText(value: unknown): string {
  */
 export type LinkProblem =
   | 'agent-unreachable'
+  | 'access-denied'
   | 'link-expired'
   | 'project-not-found'
   | 'database-not-found'
@@ -106,7 +115,8 @@ export class LinkProblemError extends Error {
  * Classifies a failed agent request by its status and the `field` of the contract error envelope only:
  *
  * - no answer (status 0: not running, blocked by the browser, or refused by the agent's origin check, which sends
- *   no CORS header) and 403 (ACCESS_DENIED, the same answer for every principal the policy refuses): agent-unreachable;
+ *   no CORS header): agent-unreachable;
+ * - 403 (the agent refused the read): access-denied;
  * - 401: link-expired (no valid session token: the code was used or expired, or the agent restarted);
  * - 404 with field project / source (or env) / table or schema / key: project-, database-, table-, record-not-found;
  * - 400 with field key: bad-key;
@@ -119,11 +129,31 @@ export function classifyAgentError(err: unknown): LinkProblem {
   if (!(err instanceof HttpErrorResponse)) {
     return 'read-failed';
   }
-  if (err.status === 0 || err.status === 403) {
+  if (err.status === 0) {
     return 'agent-unreachable';
+  }
+  if (err.status === 403) {
+    return 'access-denied';
   }
   if (err.status === 401) {
     return 'link-expired';
+  }
+  // Additive metadata-only CLI envelope; raw or differently tagged 404s stay terminal.
+  const flat = err.error as {
+    error?: unknown;
+    code?: unknown;
+    field?: unknown;
+  } | null;
+  if (
+    err.status === 404 &&
+    flat &&
+    typeof flat === 'object' &&
+    !Array.isArray(flat) &&
+    typeof flat.error === 'string' &&
+    flat.code === 'NOT_FOUND'
+  ) {
+    if (flat.field === 'project') return 'project-not-found';
+    if (flat.field === 'source') return 'database-not-found';
   }
   const body = err.error as { error?: { field?: unknown } } | null;
   const field =
@@ -252,7 +282,9 @@ export class AgentLinkApiService {
    */
   storedResult(storeId: string, id: string): Observable<StoredResult> {
     return this.http
-      .get<unknown>(buildAgentUrl(storeId, '/results/' + encodeURIComponent(id)))
+      .get<unknown>(
+        buildAgentUrl(storeId, '/results/' + encodeURIComponent(id)),
+      )
       .pipe(
         map((response) => decodeStoredResult(response)),
         catchError((err: unknown) =>
@@ -270,9 +302,16 @@ export class AgentLinkApiService {
  */
 export function classifyResultError(err: unknown): LinkProblem {
   if (err instanceof ResultVersionError) return 'version-unsupported';
-  if (err instanceof HttpErrorResponse && err.status !== 0 && err.status !== 401) {
-    const body = (err.error ?? {}) as { error?: { message?: unknown; field?: unknown } };
-    const reason = typeof body.error?.message === 'string' ? body.error.message : '';
+  if (
+    err instanceof HttpErrorResponse &&
+    err.status !== 0 &&
+    err.status !== 401
+  ) {
+    const body = (err.error ?? {}) as {
+      error?: { message?: unknown; field?: unknown };
+    };
+    const reason =
+      typeof body.error?.message === 'string' ? body.error.message : '';
     switch (reason) {
       case 'result-not-found':
       case 'bad-result-id':
@@ -286,7 +325,9 @@ export function classifyResultError(err: unknown): LinkProblem {
     }
   }
   const problem = classifyAgentError(err);
-  return problem === 'record-not-found' || problem === 'bad-key' ? 'read-failed' : problem;
+  return problem === 'record-not-found' || problem === 'bad-key'
+    ? 'read-failed'
+    : problem;
 }
 
 function rethrowClassified(err: unknown): Observable<never> {
@@ -295,9 +336,9 @@ function rethrowClassified(err: unknown): Observable<never> {
 
 /** `records/lookup` answers the contract Result: `recordset.columns[{name}]`, `rows[[{type, value}]]`. */
 function contractRows(response: unknown): AgentRows {
-  const recordset = ((response ?? {}) as Record<string, unknown>)['recordset'] as
-    | Record<string, unknown>
-    | undefined;
+  const recordset = ((response ?? {}) as Record<string, unknown>)[
+    'recordset'
+  ] as Record<string, unknown> | undefined;
   const columns = Array.isArray(recordset?.['columns'])
     ? (recordset['columns'] as unknown[]).map((c) =>
         displayText((c as Record<string, unknown> | null)?.['name']),
@@ -339,7 +380,10 @@ function foreignKeysOf(value: unknown): AgentForeignKey[] {
     out.push({
       name: typeof fk['name'] === 'string' ? fk['name'] : '',
       columns,
-      refTable: { schema: typeof ref['schema'] === 'string' ? ref['schema'] : '', name: ref['name'] },
+      refTable: {
+        schema: typeof ref['schema'] === 'string' ? ref['schema'] : '',
+        name: ref['name'],
+      },
       refColumns,
     });
   }

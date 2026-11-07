@@ -1,0 +1,499 @@
+<ion-header>
+  <ion-toolbar color="light">
+    <ion-buttons slot="start"
+      ><ion-back-button [defaultHref]="projectHref()"
+    /></ion-buttons>
+    <ion-title>Data access</ion-title>
+    <ion-buttons slot="end"
+      ><ion-button [disabled]="busy() || loading()" (click)="reload()"
+        >Refresh</ion-button
+      ></ion-buttons
+    >
+  </ion-toolbar>
+</ion-header>
+<ion-content color="light">
+  <sneat-datatug-page-content>
+    @if (!ref()) {
+      <p role="status">Open data access from a Space project.</p>
+    } @else if (controlledMode() && !controlledAvailable()) {
+      <p role="status">Controlled access is unavailable for this connection.</p>
+    } @else if (!signedIn() && controlledMode()) {
+      <p role="status">
+        Authorize this connection to view your access requests. Native review is
+        separate.
+      </p>
+      @if (authorizationError()) {
+        <p role="alert">{{ authorizationError() }}</p>
+      }
+      <ion-button [disabled]="authorizationBusy()" (click)="productSignIn()"
+        >Product sign-in</ion-button
+      >
+      <ion-button
+        fill="outline"
+        [disabled]="authorizationBusy()"
+        (click)="nativeReview()"
+        >Native review</ion-button
+      >
+    } @else if (!signedIn()) {
+      <p role="status">Sign in to request or review data access.</p>
+      <ion-button routerLink="/login">Sign in</ion-button>
+    } @else {
+      @if (controlledMode()) {
+        <p role="status">
+          {{
+            controlled?.mode() === 'native' ? 'Native review' : 'Product access'
+          }}
+          · {{ controlled?.currentIdentity()?.subject }}
+        </p>
+        <ion-button
+          fill="outline"
+          [disabled]="authorizationBusy() || busy()"
+          (click)="leaveControlled()"
+          >End authorization</ion-button
+        >
+        @if (controlled?.mode() === 'product') {
+          <ion-button
+            fill="outline"
+            [disabled]="authorizationBusy() || busy()"
+            (click)="nativeReview()"
+            >Native review</ion-button
+          >
+        }
+        @if (authorizationError()) {
+          <p role="alert">{{ authorizationError() }}</p>
+        }
+      }
+      @if (error()) {
+        <p role="alert">{{ error() }}</p>
+      }
+      @if (loading()) {
+        <p role="status"><ion-spinner name="dots" /> Loading…</p>
+      }
+      @if (returnTableHref(); as href) {
+        <ion-item
+          ><ion-label
+            >Return to the requested table. Reading remains an explicit action
+            after fresh source and access checks.</ion-label
+          ><a slot="end" [routerLink]="href">Return to table</a></ion-item
+        >
+      }
+      <ion-card>
+        <ion-item-divider color="light"
+          ><ion-label>Connection</ion-label></ion-item-divider
+        >
+        <ion-item>
+          <ion-select
+            label="Connection"
+            interface="popover"
+            [value]="connectionId()"
+            [disabled]="loading() || busy()"
+            (ionChange)="chooseConnection($event.detail.value)"
+          >
+            @for (choice of catalog(); track choice.id) {
+              <ion-select-option [value]="choice.id">{{
+                choice.title || choice.name || choice.id
+              }}</ion-select-option>
+            }
+          </ion-select>
+        </ion-item>
+        @if (!loading() && !error() && !catalog().length) {
+          <ion-card-content
+            >No connections yet. Add a connection to this project
+            first.</ion-card-content
+          >
+        }
+        @if (protection(); as settings) {
+          <ion-card-content>
+            <p>
+              {{ settings.protection.name || settings.catalogConnectionId }}
+            </p>
+            <p>{{ settings.connection.fingerprint.database }}</p>
+            <p>
+              {{
+                settings.protection.readPosture === 'none'
+                  ? 'Reading requires approved access.'
+                  : 'Reading is available under the connection policy.'
+              }}
+            </p>
+          </ion-card-content>
+        }
+      </ion-card>
+      @if (
+        controlledMode() &&
+        controlled?.mode() === 'product' &&
+        protection()?.protection.readPosture === 'exact-v1'
+      ) {
+        <ion-card>
+          <ion-item-divider color="light"
+            ><ion-label>Table preview</ion-label></ion-item-divider
+          >
+          <form [formGroup]="tableForm" (ngSubmit)="previewTable()">
+            <ion-item
+              ><ion-input label="Namespace" formControlName="namespace"
+            /></ion-item>
+            <ion-item
+              ><ion-input label="Table" formControlName="name"
+            /></ion-item>
+            <ion-card-content>
+              <p>
+                Read up to 20 rows from this configured connection. Filters and
+                query execution are unavailable in this preview.
+              </p>
+              <ion-button type="submit" [disabled]="tableBusy()">{{
+                tableBusy() ? 'Reading…' : 'Read table'
+              }}</ion-button>
+              @if (tableError()) {
+                <p role="alert">{{ tableError() }}</p>
+              }
+              @if (tableColumns().length) {
+                <table aria-label="Authorized table preview">
+                  <thead>
+                    <tr>
+                      @for (column of tableColumns(); track $index) {
+                        <th>{{ column }}</th>
+                      }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (row of tableRows(); track $index) {
+                      <tr>
+                        @for (cell of row; track $index) {
+                          <td>{{ cell }}</td>
+                        }
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              }
+            </ion-card-content>
+          </form>
+        </ion-card>
+      }
+      @if (protection(); as settings) {
+        @if (
+          !creating() &&
+          !grantId() &&
+          settings.canConfigure &&
+          settings.protection.readPosture !== 'exact-v1'
+        ) {
+          <ion-card>
+            <ion-item-divider color="light"
+              ><ion-label
+                >Connection access settings</ion-label
+              ></ion-item-divider
+            >
+            <form [formGroup]="configuration" (ngSubmit)="configure()">
+              <ion-item>
+                <ion-select
+                  label="Reading policy"
+                  interface="popover"
+                  formControlName="readPosture"
+                >
+                  <ion-select-option value="none"
+                    >Require approved access</ion-select-option
+                  >
+                  <ion-select-option value="all"
+                    >Allow reading under the connection
+                    policy</ion-select-option
+                  >
+                </ion-select>
+              </ion-item>
+              <ion-item>
+                <ion-select
+                  label="Maximum access duration"
+                  interface="popover"
+                  formControlName="maxReadSeconds"
+                >
+                  @for (
+                    seconds of settings.durationChoicesSeconds;
+                    track seconds
+                  ) {
+                    <ion-select-option [value]="seconds">{{
+                      seconds < 60
+                        ? seconds + ' seconds'
+                        : seconds / 60 + ' minutes'
+                    }}</ion-select-option>
+                  }
+                </ion-select>
+              </ion-item>
+              <ion-item>
+                <ion-select
+                  label="Roles that can approve read access"
+                  interface="popover"
+                  [multiple]="true"
+                  formControlName="roles"
+                >
+                  @for (role of settings.roleChoices; track role) {
+                    <ion-select-option [value]="role">{{
+                      role
+                    }}</ion-select-option>
+                  }
+                </ion-select>
+              </ion-item>
+              <ion-card-content>
+                <p>
+                  Approvers cannot approve their own requests. Access expires
+                  automatically.
+                </p>
+                <ion-button type="submit" [disabled]="busy() || loading()">{{
+                  busy() ? 'Saving…' : 'Save access settings'
+                }}</ion-button>
+              </ion-card-content>
+            </form>
+          </ion-card>
+        }
+        @if (creating()) {
+          <ion-card>
+            <ion-item-divider color="light"
+              ><ion-label>Request read access</ion-label></ion-item-divider
+            >
+            <form [formGroup]="form" (ngSubmit)="submit()">
+              @if (
+                settings.objectScopes?.length ||
+                form.controls.scope.value !== 'connection'
+              ) {
+                <ion-item>
+                  <ion-select
+                    label="Access scope"
+                    interface="popover"
+                    formControlName="scope"
+                  >
+                    @if (settings.protection.readPosture !== 'exact-v1') {
+                      <ion-select-option value="connection"
+                        >Entire connection</ion-select-option
+                      >
+                    }
+                    @for (
+                      scope of settings.objectScopes ?? [];
+                      track scopeKey(scope)
+                    ) {
+                      <ion-select-option [value]="scopeKey(scope)">{{
+                        scopeLabel(scope)
+                      }}</ion-select-option>
+                    }
+                  </ion-select>
+                </ion-item>
+              }
+              <ion-item
+                ><ion-textarea
+                  label="Why do you need access?"
+                  labelPlacement="stacked"
+                  formControlName="reason"
+                  [maxlength]="256"
+                  [autoGrow]="true"
+              /></ion-item>
+              @if (submitted() && form.controls.reason.invalid) {
+                <p role="alert">
+                  Enter a reason on one line, up to 256 UTF-8 bytes.
+                </p>
+              }
+              <ion-item>
+                <ion-select
+                  label="Access duration"
+                  interface="popover"
+                  formControlName="duration"
+                >
+                  @for (
+                    seconds of settings.durationChoicesSeconds;
+                    track seconds
+                  ) {
+                    <ion-select-option [value]="seconds">{{
+                      seconds < 60
+                        ? seconds + ' seconds'
+                        : seconds / 60 + ' minutes'
+                    }}</ion-select-option>
+                  }
+                </ion-select>
+              </ion-item>
+              <ion-card-content>
+                <p>
+                  This request is for read access. It does not allow changing
+                  data.
+                </p>
+                @if (priorGrantId()) {
+                  <p>This is a new request linked to the earlier decision.</p>
+                }
+                <ion-button
+                  type="submit"
+                  [disabled]="
+                    busy() ||
+                    loading() ||
+                    !settings.canRequest ||
+                    (controlledMode() && controlled?.mode() === 'native')
+                  "
+                  >{{ busy() ? 'Submitting…' : 'Submit request' }}</ion-button
+                >
+                <ion-button
+                  fill="clear"
+                  [disabled]="busy()"
+                  [routerLink]="listHref()"
+                  [queryParams]="connectionQuery()"
+                  >Cancel</ion-button
+                >
+              </ion-card-content>
+            </form>
+          </ion-card>
+        } @else if (grantId()) {
+          <ion-card>
+            <ion-item-divider color="light"
+              ><ion-label>Access request</ion-label></ion-item-divider
+            >
+            @if (selected(); as view) {
+              <ion-card-content>
+                <p>
+                  <strong data-testid="access-request-state">{{
+                    view.effectiveState
+                  }}</strong>
+                </p>
+                <p>{{ view.grant.reason }}</p>
+                <p data-testid="access-request-scope">
+                  {{ scopeLabel(view.grant.scope) }}
+                </p>
+                <p>Requested by {{ view.grant.requestedBy.id }}</p>
+                <p>
+                  Read access · expires
+                  {{ view.grant.expiresAt | date: 'medium' }}
+                </p>
+                @if (view.grant.decision; as decision) {
+                  <p>
+                    Decision by {{ decision.by.id }} ·
+                    {{ decision.at | date: 'medium' }}
+                  </p>
+                  <p>{{ decision.note }}</p>
+                }
+              </ion-card-content>
+              @if (view.canApprove || view.canRevoke) {
+                <ion-item
+                  ><ion-textarea
+                    label="Decision note (one line)"
+                    labelPlacement="stacked"
+                    [formControl]="note"
+                    [maxlength]="256"
+                    [autoGrow]="true"
+                /></ion-item>
+                <ion-card-content>
+                  @if (view.canApprove) {
+                    <ion-button
+                      [disabled]="busy() || loading()"
+                      (click)="decide('approve')"
+                      >Approve read access</ion-button
+                    >
+                    <ion-button
+                      color="medium"
+                      fill="outline"
+                      [disabled]="busy() || loading()"
+                      (click)="decide('refuse')"
+                      >Refuse</ion-button
+                    >
+                  }
+                  @if (view.canRevoke) {
+                    <ion-button
+                      color="danger"
+                      fill="outline"
+                      [disabled]="busy() || loading()"
+                      (click)="decide('revoke')"
+                      >Revoke access</ion-button
+                    >
+                  }
+                </ion-card-content>
+              }
+            } @else if (!loading()) {
+              <ion-card-content
+                >This request is unavailable. Refresh or return to the request
+                list.</ion-card-content
+              >
+            }
+            @if (
+              selected()?.canRequestAgain &&
+              (!controlledMode() || controlled?.mode() === 'product')
+            ) {
+              <ion-card-content
+                ><ion-button
+                  fill="outline"
+                  [routerLink]="newHref()"
+                  [queryParams]="requestAgainQuery(selected()!)"
+                  >Request again</ion-button
+                ></ion-card-content
+              >
+            }
+            <ion-card-content
+              ><ion-button
+                fill="clear"
+                [routerLink]="listHref()"
+                [queryParams]="connectionQuery()"
+                >All requests</ion-button
+              ></ion-card-content
+            >
+          </ion-card>
+        } @else {
+          <ion-card>
+            <ion-item-divider color="light">
+              <ion-label>Access requests</ion-label>
+              @if (
+                settings.canRequest &&
+                (!controlledMode() || controlled?.mode() === 'product')
+              ) {
+                <ion-button
+                  slot="end"
+                  fill="clear"
+                  [routerLink]="newHref()"
+                  [queryParams]="connectionQuery()"
+                  >Request access</ion-button
+                >
+              }
+            </ion-item-divider>
+            @if (settings.protection.revision === 0) {
+              <ion-card-content
+                >Access settings have not been saved. A project owner can enable
+                requests.</ion-card-content
+              >
+            } @else if (requests(); as result) {
+              <ion-list>
+                @for (view of result.grants; track view.grant.id) {
+                  <ion-item
+                    button
+                    detail
+                    [routerLink]="detailHref(view)"
+                    [queryParams]="connectionQuery()"
+                  >
+                    <ion-label class="ion-text-wrap"
+                      ><h2>{{ view.grant.reason }}</h2>
+                      <p>{{ scopeLabel(view.grant.scope) }}</p>
+                      <p>
+                        {{ view.effectiveState }} ·
+                        {{ view.grant.expiresAt | date: 'medium' }}
+                      </p></ion-label
+                    >
+                  </ion-item>
+                } @empty {
+                  <ion-item
+                    ><ion-label>No access requests yet.</ion-label></ion-item
+                  >
+                }
+              </ion-list>
+              <ion-card-content
+                ><small
+                  >Checked {{ result.serverTime | date: 'medium' }}. Refresh to
+                  see current status.</small
+                ></ion-card-content
+              >
+            }
+          </ion-card>
+          @if (
+            settings.protection.revision !== 0 && accessProject();
+            as project
+          ) {
+            <sneat-datatug-agent-access
+              [project]="project"
+              [connectionId]="connectionId()"
+              [protectionId]="settings.connection.id"
+              [reloadKey]="agentReloadKey()"
+              [canReview]="!controlledMode() || controlled?.mode() === 'native'"
+              [hideWhenUnavailable]="!controlledMode()"
+            />
+          }
+        }
+      }
+    }
+  </sneat-datatug-page-content>
+</ion-content>

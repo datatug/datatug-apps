@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button />
@@ -24,6 +24,12 @@
 </ion-header>
 
 <ion-content color="light">
+  @if (incidentManagement.checking()) {
+    <p role="status" class="ion-padding-horizontal">Checking permissions…</p>
+  }
+  @if (incidentManagement.permissionError(); as message) {
+    <p role="alert" class="ion-padding-horizontal">{{ message }}</p>
+  }
   @if (!requestContext()) {
     <sneat-datatug-incident-empty-state>
       <div class="ion-padding">
@@ -73,16 +79,32 @@
             incident of items;
             track incident.ref.storeId + '/' + incident.ref.incidentId
           ) {
-            <ion-item
-              [routerLink]="incidentLink(incident)"
-              [queryParams]="incidentNavigationQueryParams()"
-              button
-              detail
-            >
+            <ion-item>
               <ion-label>
-                <h2>{{ incident.title }}</h2>
+                <h2>
+                  <a
+                    [routerLink]="incidentLink(incident)"
+                    [queryParams]="incidentNavigationQueryParams()"
+                    >{{ incident.title }}</a
+                  >
+                </h2>
                 <p>{{ incident.status }}</p>
               </ion-label>
+              @if (projectIncidentRoute()) {
+                <ion-buttons slot="end"
+                  ><ion-button
+                    class="incident-manage-action"
+                    fill="clear"
+                    color="medium"
+                    aria-label="Manage Incident"
+                    title="Manage Incident"
+                    [disabled]="!canManageIncident(incident)"
+                    (click)="manageIncident(incident)"
+                    ><ion-icon
+                      slot="icon-only"
+                      [icon]="manageIcon" /></ion-button
+                ></ion-buttons>
+              }
             </ion-item>
           }
         </ion-list>

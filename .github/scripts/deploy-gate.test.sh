@@ -44,7 +44,8 @@ export REAL_PYTHON
 cat >"$tmp/bin/python3" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-  */workflow-baseline.py) printf '%s\n' "${DEPLOY_BASE:-}" ;;
+  # EXPECT_RECEIPT: the receipt target the gate must ask for; any other fails like an unreadable receipt.
+  */workflow-baseline.py) [ -z "${EXPECT_RECEIPT:-}" ] || [ "$2" = "$EXPECT_RECEIPT" ] || exit 3; printf '%s\n' "${DEPLOY_BASE:-}" ;;
   */classify-metadata-change.py) printf '%s\n' "${CLASSIFICATION:-full: application code changed}" ;;
   *) exec "$REAL_PYTHON" "$@" ;;
 esac
@@ -90,9 +91,18 @@ wr="EVENT_NAME=push REF=refs/heads/main DEPLOY_GATE_RESULT=success"
 g() { reset; page 7 1 "$@"; }
 reset; check "ci success"             true  0 -- $wr
 reset; check "metadata after actual deploy" false 0 -- $wr DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
+reset; check "Incidentius landing after actual deploy" false 0 -- $wr DEPLOY_BASE=bbb CLASSIFICATION=incidentius-only
+reset; check "Incidentius landing without a deploy receipt" true 0 -- $wr DEPLOY_BASE= CLASSIFICATION=incidentius-only
 reset; check "green code CI but code not deployed" true 0 -- $wr DEPLOY_BASE=bbb "CLASSIFICATION=full: application code changed"
 reset; check "missing actual deploy receipt" true 0 -- $wr DEPLOY_BASE= CLASSIFICATION=metadata-only
 reset; check "QueryDock skips the DataTug receipt" true 0 -- $wr SKIP_DEPLOY_RECEIPT=true DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
+reset; check "datatug.app reads its own receipt" false 0 -- $wr EXPECT_RECEIPT=deploy DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
+reset; check "QueryDock docs-only after its own deploy" false 0 -- $wr DEPLOY_RECEIPT=deploy-querydock EXPECT_RECEIPT=deploy-querydock DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
+reset; check "QueryDock Incidentius-only after its own deploy" false 0 -- $wr DEPLOY_RECEIPT=deploy-querydock EXPECT_RECEIPT=deploy-querydock DEPLOY_BASE=bbb CLASSIFICATION=incidentius-only
+reset; check "QueryDock code change deploys" true 0 -- $wr DEPLOY_RECEIPT=deploy-querydock EXPECT_RECEIPT=deploy-querydock DEPLOY_BASE=bbb "CLASSIFICATION=full: application code changed"
+reset; check "QueryDock never reads the datatug.app receipt" true 0 -- $wr DEPLOY_RECEIPT=deploy-querydock EXPECT_RECEIPT=deploy DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
+reset; check "QueryDock without its receipt deploys" true 0 -- $wr DEPLOY_RECEIPT=deploy-querydock DEPLOY_BASE= CLASSIFICATION=metadata-only
+reset; check "unknown receipt target refused" false 1 -- $wr DEPLOY_RECEIPT=bogus
 reset; check "deploy-gate failure"    false 0 -- $wr DEPLOY_GATE_RESULT=failure
 reset; check "deploy-gate cancelled"  false 0 -- $wr DEPLOY_GATE_RESULT=cancelled
 reset; check "deploy-gate skipped"    false 0 -- $wr DEPLOY_GATE_RESULT=skipped

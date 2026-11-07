@@ -1,9 +1,10 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NavigationEnd, Router } from '@angular/router';
 import { AnalyticsService } from '@sneat/core';
-import { PRODUCT_PROFILE, PRODUCT_PROFILES } from '@datatug/product-profiles';
+import { ImproveItFeedbackTrigger } from '@datatug/product-profiles';
 import { Subject } from 'rxjs';
+import { Window as BrowserWindow } from 'happy-dom';
 
 import { DatatugMenuComponent } from './datatug-menu.component';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
@@ -86,8 +87,101 @@ describe('DatatugMenuComponent', () => {
       .compileComponents();
   });
 
+  it('offers an embedded feedback entry that follows the shared owner without collecting page context', async () => {
+    // The shared setup stubs observers; Ionic needs real mutation delivery.
+    const observerWindow = new BrowserWindow();
+    onTestFinished(async () => {
+      try {
+        TestBed.resetTestingModule();
+      } finally {
+        vi.unstubAllGlobals();
+        await observerWindow.happyDOM.close();
+      }
+    });
+    vi.stubGlobal('MutationObserver', observerWindow.MutationObserver);
+    const fixture = createComponent('/home');
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="menu-feedback"]'),
+    ).toBeNull();
+    const port = {
+      available: signal(true),
+      loading: signal(false),
+      failed: signal(false),
+      label: signal('Suggest an improvement'),
+      open: vi.fn(),
+      retry: vi.fn(),
+    };
+    const disconnect = TestBed.inject(ImproveItFeedbackTrigger).connect(port);
+    await fixture.whenStable();
+    const button: HTMLElement = fixture.nativeElement.querySelector(
+      '[data-testid="menu-feedback"]',
+    );
+    expect(button.textContent).toContain('Suggest an improvement');
+    // Ionic forwards ARIA attributes to its accessible native shadow button.
+    const nativeButton = button.shadowRoot?.querySelector('button');
+    expect(nativeButton).not.toBeNull();
+    expect(nativeButton?.getAttribute('aria-haspopup')).toBe('dialog');
+    button.click();
+    expect(port.open).toHaveBeenCalledTimes(1);
+    expect(port.open.mock.calls[0][0].target).toBe(button);
+    port.loading.set(true);
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(nativeButton?.getAttribute('aria-busy')).toBe('true'),
+    );
+    button.click();
+    expect(port.open).toHaveBeenCalledTimes(1);
+    disconnect();
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="menu-feedback"]'),
+    ).toBeNull();
+  });
+
   it('should create', () => {
     expect(createComponent().componentInstance).toBeTruthy();
+  });
+
+  it.each(['/', '/home', '/login', '/teams'])(
+    'keeps Teams in the main menu at %s',
+    async (url) => {
+      const fixture = createComponent(url);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const teams = fixture.nativeElement.querySelector(
+        '[data-testid="teams-main-menu-item"]',
+      ) as HTMLElement;
+      expect(teams?.getAttribute('aria-label')).toBe('Teams');
+      expect(teams?.getAttribute('routerLink')).toBe('/teams');
+    },
+  );
+
+  it('links Settings from the main menu', async () => {
+    const fixture = createComponent('/teams');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const settings = fixture.nativeElement.querySelector(
+      '[data-testid="settings-main-menu-item"]',
+    ) as HTMLElement;
+    expect(settings?.getAttribute('routerLink')).toBe('/settings');
+  });
+
+  it('hides the main menu in a project side panel', async () => {
+    const fixture = createComponent('/store/firestore');
+    fixture.detectChanges();
+    project$.next({ ref: { storeId: 'firestore', projectId: 'p1' } });
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="teams-main-menu-item"]',
+      ),
+    ).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="settings-main-menu-item"]',
+      ),
+    ).toBeNull();
   });
 
   describe('isLoginPage', () => {
@@ -199,7 +293,7 @@ describe('DatatugMenuComponent', () => {
       expect(peek(c).isHomePage()).toBe(false);
     });
 
-    it('hides the store-selector card, the version card and the DALgo credit on /home', () => {
+    it('hides the store-selector card and the version card on /home', () => {
       const fixture = createComponent('/home');
       fixture.detectChanges();
       expect(
@@ -241,7 +335,7 @@ describe('DatatugMenuComponent', () => {
       ).toBeTruthy();
     });
 
-    it('keeps the version card and the DALgo credit on non-home pages', () => {
+    it('keeps the version card on non-home pages', () => {
       const fixture = createComponent('/login');
       fixture.detectChanges();
       expect(
@@ -249,7 +343,7 @@ describe('DatatugMenuComponent', () => {
       ).toBeTruthy();
       expect(
         fixture.nativeElement.querySelector('[data-testid="powered-by-dalgo"]'),
-      ).toBeTruthy();
+      ).toBeNull();
     });
   });
 
@@ -273,51 +367,6 @@ describe('DatatugMenuComponent', () => {
       expect(
         fixture.nativeElement.querySelector('sneat-app-version'),
       ).toBeTruthy();
-    });
-  });
-
-  describe('Powered by DALgo credit', () => {
-    const credit = (fixture: ComponentFixture<DatatugMenuComponent>) =>
-      fixture.nativeElement.querySelector(
-        '[data-testid="powered-by-dalgo"]',
-      ) as HTMLAnchorElement | null;
-
-    it('links to dalgo.io in a new tab, with the full accessible name, under the datatug profile', () => {
-      const fixture = createComponent('/');
-      fixture.detectChanges();
-      const link = credit(fixture);
-      expect(link).toBeTruthy();
-      expect(link?.getAttribute('href')).toBe('https://dalgo.io');
-      expect(link?.getAttribute('target')).toBe('_blank');
-      expect(link?.getAttribute('rel')).toBe('noopener');
-      expect(link?.getAttribute('aria-label')).toBe(
-        'Powered by DALgo, the database abstraction layer for Go',
-      );
-      expect(link?.textContent).toContain('Powered by DALgo');
-    });
-
-    it('is a standalone attribution line, outside the version card (UX brief §14)', () => {
-      const fixture = createComponent('/');
-      fixture.detectChanges();
-      const version = fixture.nativeElement.querySelector('sneat-app-version');
-      expect(version.closest('ion-card')?.contains(credit(fixture))).toBe(
-        false,
-      );
-    });
-
-    it('is on the login page too', () => {
-      const fixture = createComponent('/login');
-      fixture.detectChanges();
-      expect(credit(fixture)).toBeTruthy();
-    });
-
-    it('reads the declarative showPoweredByDalgo field: absent under incidentius', () => {
-      TestBed.overrideProvider(PRODUCT_PROFILE, {
-        useValue: PRODUCT_PROFILES.incidentius,
-      });
-      const fixture = createComponent('/');
-      fixture.detectChanges();
-      expect(credit(fixture)).toBeNull();
     });
   });
 

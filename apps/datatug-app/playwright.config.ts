@@ -48,6 +48,8 @@ export default defineConfig({
     'postmortem.spec.ts',
     'postmortem-origins.spec.ts',
     'postmortem-security.spec.ts',
+    'space-access-real.spec.ts', // Actual Cloud host + native emulator fixture: dedicated e2e-space-access-real.
+    'teams.spec.ts', // Isolated Teams Auth/Firestore and mock API contract journey.
     'watch-cloud.spec.ts', // Own isolated Firebase ports and app build: e2e-watch-cloud.
     'project-ai.spec.ts',
     'checkout-provider.spec.ts',
@@ -61,6 +63,8 @@ export default defineConfig({
     'hosted-cloud-logs.spec.ts',
     // Real datatug-cloud + Auth/Firestore emulators: e2e-first-cloud-project.
     'first-cloud-project-journey.spec.ts',
+    // Owned fixture, CLI/keyring and recording-disabled consent: required e2e-access.
+    'access-connection-journey.spec.ts',
     'showcase-live-measurement.spec.ts',
     'showcase-routing-ab.spec.ts',
     'query-grid-enterprise.spec.ts',
@@ -159,6 +163,9 @@ export default defineConfig({
       // under this default project.
       testIgnore: [
         'project-meanings-real.spec.ts',
+        // Project-level ignores replace the top-level list; these need their owned fixtures.
+        'space-access-real.spec.ts',
+        'teams.spec.ts',
         'checkout-journey.spec.ts',
         'hosted-incidents.spec.ts',
         // Real Auth/Firestore + paired Backend prerequisites: dedicated e2e-work profile.
@@ -180,6 +187,7 @@ export default defineConfig({
         'northwind-logs.spec.ts',
         'hosted-cloud-logs.spec.ts',
         'first-cloud-project-journey.spec.ts',
+        'access-connection-journey.spec.ts',
         'showcase-live-measurement.spec.ts',
         'showcase-routing-ab.spec.ts',
         'query-grid-enterprise.spec.ts',
@@ -206,11 +214,13 @@ export default defineConfig({
       // The session-continuity journey has its own agent fixture (and CLI pin, DATATUG_SESSION_CLI_REF).
       testIgnore: ['session-continuity.spec.ts'],
       // @live-network tests call a third-party service from the real agent; only the non-gating live step opts in.
-      grepInvert: process.env['DATATUG_E2E_LIVE_NETWORK'] ? undefined : /@live-network/,
+      grepInvert: process.env['DATATUG_E2E_LIVE_NETWORK']
+        ? undefined
+        : /@live-network/,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: demodbChromiumLaunch,
-        // The journey agent is the release pinned by DATATUG_CLI_REF in ci.yml (v0.113.0). datatug-cli (v0.110.0
+        // The journey agent is the release pinned by DATATUG_CLI_REF in ci.yml. datatug-cli (v0.110.0
         // and later) answers only pages whose Origin is https://datatug.app or the host
         // `datatug.localhost` (any port): `localhost` is refused with 403, and no flag adds an origin
         // (pkg/server/endpoints/validators.go IsSupportedOrigin). Chromium resolves `*.localhost` to the

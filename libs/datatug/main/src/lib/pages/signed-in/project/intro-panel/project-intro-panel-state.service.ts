@@ -10,14 +10,14 @@ function isState(value: unknown): value is ProjectIntroPanelState {
   return value === 'expanded' || value === 'collapsed' || value === 'hidden';
 }
 
-function readStored(): ProjectIntroPanelState {
+function readStored(): ProjectIntroPanelState | undefined {
   try {
     const value = globalThis.localStorage?.getItem(
       PROJECT_INTRO_PANEL_STORAGE_KEY,
     );
-    return isState(value) ? value : 'expanded';
+    return isState(value) ? value : undefined;
   } catch {
-    return 'expanded'; // storage blocked: the panel renders Expanded
+    return undefined; // storage blocked: the panel renders Expanded
   }
 }
 
@@ -28,11 +28,18 @@ function readStored(): ProjectIntroPanelState {
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectIntroPanelStateService {
-  private readonly current = signal<ProjectIntroPanelState>(readStored());
+  private readonly stored = readStored();
+  private readonly current = signal<ProjectIntroPanelState>(
+    this.stored ?? 'expanded',
+  );
   readonly state = this.current.asReadonly();
+  private readonly choiceMade = signal(this.stored !== undefined);
+  /** The person has set the state on this device; until then the panel may collapse itself once a project is in use. */
+  readonly chosen = this.choiceMade.asReadonly();
 
   set(state: ProjectIntroPanelState): void {
     this.current.set(state);
+    this.choiceMade.set(true);
     try {
       globalThis.localStorage?.setItem(PROJECT_INTRO_PANEL_STORAGE_KEY, state);
     } catch {
