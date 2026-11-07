@@ -71,10 +71,10 @@ jobs:
         # fresh network namespace whose only interface is loopback: no route to anything else, no DNS.
         run: |
           pnpm exec playwright install --with-deps chromium
-          sudo unshare --net -- sh -c 'ip link set lo up && exec sudo -u "$0" env PATH="$1" HOME="$2" \
+          sudo unshare --net -- sh -c 'set -eu; ip link set lo up; exec sudo -u "$0" env PATH="$1" HOME="$2" \
             DATATUG_BIN=/tmp/datatug DATATUG_WEB_UI_ARCHIVE="$3" \
             pnpm exec playwright test -c apps/datatug-app/playwright.local-web-ui.config.ts' \
-            "$USER" "$PATH" "$HOME" "$PWD/dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
+            "$(id -un)" "$PATH" "$HOME" "$PWD/dist/web-ui-release/datatug-web-ui-$VERSION.tar.gz"
 
       - name: Publish to datatug/web-ui
         env:
