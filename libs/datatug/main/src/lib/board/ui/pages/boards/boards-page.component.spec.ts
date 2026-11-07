@@ -1,6 +1,10 @@
+import { Router, provideRouter } from '@angular/router';
+import { HostedBoardListComponent } from './hosted-board-list.component';
+import { ProjectItemCreationService } from '../../../../services/project/project-item-creation.service';
+import { projectPageHref } from '../../../../nav/project-page-href';
 import { renderedText } from '../../../../testing/rendered-text.spec-helper';
 import { DatePipe } from '@angular/common';
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { Component, forwardRef, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ErrorLogger } from '@sneat/core';
 import { Observable, of, Subject, throwError } from 'rxjs';
@@ -19,6 +23,7 @@ import { ErrorStateComponent } from '../../../../components/error-state/error-st
 import { IProjectRef } from '../../../../core/project-context';
 import { QualifiedLocalReadVersionError } from '../../../../services/project/project-query-api.service';
 import { provideMockErrorLogger } from '../../../../testing/error-logger.spec-helper';
+import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
 
 const projectAssetsFromFolderReader = (
   watchFolder: (
@@ -212,7 +217,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
     expect(rows()).toEqual(['Board One']);
     // A store may accept create_board yet has no board reader. Do not offer
     // a creation action that strands the user on the next step.
-    expect(fixture.nativeElement.querySelector('[listActions]')?.hasAttribute('disabled')).toBe(false);
+    expect(fixture.nativeElement.querySelector('ion-header ion-buttons[slot="end"] ion-button')?.textContent).toContain('New board');
   });
 
   it('always offers the filter and sorts A-Z by default, in either direction', async () => {
@@ -292,6 +297,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
 
 describe('BoardsPage project switching', () => {
   it('reloads boards when the store changes for the same project ID and ignores stale folder results', async () => {
+    const manage = vi.fn().mockResolvedValue(undefined);
     const projects = new Subject<IProjectContext>();
     const firstFolder = new Subject<IFolder | null>();
     const secondFolder = new Subject<IFolder | null>();
@@ -306,6 +312,7 @@ describe('BoardsPage project switching', () => {
       imports: [BoardsPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        {provide: ProjectLifecycleService, useValue: {manage}},
         { provide: ErrorLogger, useValue: { logError: vi.fn() } },
         {
           provide: DatatugNavContextService,
@@ -338,6 +345,13 @@ describe('BoardsPage project switching', () => {
     projects.next({ ref: { storeId: 'github.com', projectId: 'shared-id' } });
     firstFolder.next({ id: '~', boards: { first: { name: 'First board' } } });
     expect(page.boards()).toEqual([{ id: 'first', title: 'First board' }]);
+    const oldBoard = page.boards()?.[0];
+    if (!oldBoard) throw new Error('Expected the loaded board fixture');
+    const management = page as unknown as {removeBoard(board: typeof oldBoard): Promise<void>};
+    await management.removeBoard(oldBoard);
+    const guard = manage.mock.calls[0][3].scopeCurrent;
+    expect(guard()).toBe(true);
+    manage.mockClear();
 
     projects.next({
       ref: {
@@ -346,6 +360,9 @@ describe('BoardsPage project switching', () => {
       },
     });
     expect(page.boards()).toBeUndefined();
+    expect(guard()).toBe(false);
+    await management.removeBoard(oldBoard);
+    expect(manage).not.toHaveBeenCalled();
     firstFolder.next({ id: '~', boards: { stale: { name: 'Stale board' } } });
     expect(page.boards()).toBeUndefined();
     secondFolder.next({
@@ -433,7 +450,7 @@ describe('BoardsPage read errors', () => {
       fixture.nativeElement.querySelector('sneat-datatug-list-card'),
     ).toBeNull();
 
-    (fixture.nativeElement.querySelector('ion-button') as HTMLElement).click();
+    (fixture.nativeElement.querySelector('sneat-datatug-error-state ion-button') as HTMLElement).click();
     await fixture.whenStable();
     expect(watchFolder).toHaveBeenCalledTimes(2);
     const list = fixture.nativeElement.querySelector(
@@ -494,5 +511,62 @@ describe('BoardsPage read errors', () => {
     expect(
       fixture.nativeElement.querySelector('[role="alert"]').textContent,
     ).toMatch(/update DataTug CLI to v0\.97\.0 or later.*restart its agent/i);
+  });
+});
+
+
+const hostedHeaderRef: IProjectRef = {storeId: 'firestore', spaceID: 'space', projectId: 'boards'};
+function headerScope() {
+  return {page: {ref: signal<IProjectRef | undefined>(hostedHeaderRef)}, admitted: signal(true), canWrite: signal(true),
+    loading: signal(false), error: signal(''), environment: signal('production')};
+}
+let currentHeaderScope: ReturnType<typeof headerScope>;
+@Component({selector: 'sneat-datatug-hosted-board-list', template: '',
+  providers: [{provide: HostedBoardListComponent, useExisting: forwardRef(() => HostedBoardHeaderStub)}]})
+class HostedBoardHeaderStub {
+  readonly scope = currentHeaderScope;
+  reload = vi.fn();
+  newHref() { return projectPageHref(this.scope.page.ref(), ['boards', 'new']); }
+}
+describe('Boards creation stays in one page header with current owning admission', () => {
+  async function setup() {
+    currentHeaderScope = headerScope();
+    const current = new Subject<IProjectContext | undefined>(), open = vi.fn(async () => undefined);
+    TestBed.configureTestingModule({imports: [BoardsPageComponent], providers: [provideRouter([]), provideMockErrorLogger(),
+      {provide: DatatugNavContextService, useValue: {currentProject: current, currentEnv: of(undefined)}},
+      {provide: ProjectAssetsReadService, useValue: {boards: () => of([])}},
+      {provide: ProjectItemCreationService, useValue: {open}},
+    ]});
+    TestBed.overrideComponent(BoardsPageComponent, {set: {imports: [HostedBoardHeaderStub], schemas: [CUSTOM_ELEMENTS_SCHEMA]}});
+    const fixture = TestBed.createComponent(BoardsPageComponent);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    fixture.detectChanges(); current.next({ref: hostedHeaderRef} as IProjectContext); await fixture.whenStable();
+    return {fixture, c: fixture.componentInstance, scope: currentHeaderScope, navigate, open, current};
+  }
+  it('places the sole hosted creation action in the page header and opens the exact project/environment', async () => {
+    const h = await setup();
+    const buttons = h.fixture.nativeElement.querySelectorAll('ion-button.datatug-primary-action');
+    expect(buttons).toHaveLength(1); expect(buttons[0].closest('ion-header')).toBeTruthy();
+    expect(h.c.canCreateBoard()).toBe(true); buttons[0].click();
+    expect(h.navigate).toHaveBeenCalledWith('/space/space/store/firestore/project/boards/boards/new?environment=production');
+    expect(h.open).not.toHaveBeenCalled();
+  });
+  it.each(['admission', 'capability', 'loading', 'error', 'project', 'space', 'branch'] as const)('refuses the hosted header synchronously after %s changes', async change => {
+    const h = await setup();
+    if (change === 'admission') h.scope.admitted.set(false);
+    if (change === 'capability') h.scope.canWrite.set(false);
+    if (change === 'loading') h.scope.loading.set(true);
+    if (change === 'error') h.scope.error.set('not verified');
+    if (change === 'project') h.scope.page.ref.set({...hostedHeaderRef, projectId: 'other'});
+    if (change === 'space') h.scope.page.ref.set({...hostedHeaderRef, spaceID: 'other'});
+    if (change === 'branch') h.scope.page.ref.set({...hostedHeaderRef, branch: 'other'});
+    expect(h.c.canCreateBoard()).toBe(false); h.c.newBoard();
+    expect(h.navigate).not.toHaveBeenCalled(); expect(h.open).not.toHaveBeenCalled();
+  });
+  it('keeps the authorized native creation service path in the same header', async () => {
+    const h = await setup(), ref = {storeId: 'http-localhost:8989', projectId: 'mine'};
+    h.current.next({ref} as IProjectContext); await h.fixture.whenStable();
+    expect(h.fixture.nativeElement.querySelectorAll('ion-header ion-button.datatug-primary-action')).toHaveLength(1);
+    h.c.newBoard(); expect(h.open).toHaveBeenCalledWith(ref, 'board'); expect(h.navigate).not.toHaveBeenCalled();
   });
 });

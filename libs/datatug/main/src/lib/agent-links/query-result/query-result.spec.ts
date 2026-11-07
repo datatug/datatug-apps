@@ -446,7 +446,7 @@ describe('classifyResultError', () => {
       'link-expired',
     );
     expect(classifyResultError(answer(403, 'ACCESS_DENIED'))).toBe(
-      'agent-unreachable',
+      'access-denied',
     );
     expect(classifyResultError(answer(503, 'results-store-unavailable'))).toBe(
       'read-failed',
@@ -485,7 +485,9 @@ describe('pkFirstOrder', () => {
       { name: 'City', pk: null, instance: 'root' },
       { name: 'A', pk: 1, instance: 'root' },
     ]);
-    expect(pkFirstOrder(meta, names('Name', 'B', 'City', 'A'))).toEqual([3, 1, 0, 2]);
+    expect(pkFirstOrder(meta, names('Name', 'B', 'City', 'A'))).toEqual([
+      3, 1, 0, 2,
+    ]);
   });
   it('moves nothing when the key is already first, there is none, or the metadata is not the recordset', () => {
     const meta = metaOf([
@@ -493,7 +495,9 @@ describe('pkFirstOrder', () => {
       { name: 'Name', pk: null, instance: 'root' },
     ]);
     expect(pkFirstOrder(meta, names('Id', 'Name'))).toBeUndefined();
-    expect(pkFirstOrder(metaOf([{ name: 'Id', pk: null }]), names('Id'))).toBeUndefined();
+    expect(
+      pkFirstOrder(metaOf([{ name: 'Id', pk: null }]), names('Id')),
+    ).toBeUndefined();
     expect(pkFirstOrder(meta, names('Name', 'Id'))).toBeUndefined();
     expect(pkFirstOrder(meta, names('Id'))).toBeUndefined();
   });
@@ -503,6 +507,8 @@ describe('pkFirstOrder', () => {
       { name: 'Id', pk: 1, instance: 'root' },
       { name: 'CustomerId', pk: 1, instance: 'c' },
     ]);
-    expect(pkFirstOrder(meta, names('Name', 'Id', 'CustomerId'))).toBeUndefined();
+    expect(
+      pkFirstOrder(meta, names('Name', 'Id', 'CustomerId')),
+    ).toBeUndefined();
   });
 });

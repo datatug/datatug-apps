@@ -1,0 +1,253 @@
+@if (!unavailable()) {
+  <ion-card data-testid="agent-requests">
+    <ion-item-divider color="light">
+      <ion-label>Your agents' requests</ion-label>
+    </ion-item-divider>
+    @if (!canReview()) {
+      <ion-card-content data-testid="agent-review-needed"
+        >Your agents' requests and your agents are managed with a fresh web
+        sign-in. Choose Native review to see them.</ion-card-content
+      >
+    } @else {
+      @if (requestsError()) {
+        <ion-card-content
+          ><p role="alert" data-testid="agent-access-error">
+            {{ requestsError() }}
+          </p></ion-card-content
+        >
+      }
+      @if (loading() && !requests() && !requestsError()) {
+        <ion-card-content role="status">Loading…</ion-card-content>
+      }
+      @if (requests(); as result) {
+        <ion-list>
+          @for (view of result.grants; track view.grant.id) {
+            <ion-item
+              button
+              [detail]="false"
+              [attr.aria-expanded]="selected()?.grant?.id === view.grant.id"
+              [attr.data-testid]="'agent-request-' + view.grant.id"
+              (click)="select(view)"
+            >
+              <ion-label class="ion-text-wrap"
+                ><h2>{{ agentName(view) }} · {{ view.grant.reason }}</h2>
+                <p>{{ scopeLabel(view.grant.scope) }}</p>
+                <p>
+                  <strong data-testid="agent-request-status">{{
+                    status(view)
+                  }}</strong>
+                  · {{ lifetime(view) }}
+                </p></ion-label
+              >
+            </ion-item>
+            @if (selected()?.grant?.id === view.grant.id) {
+              <ion-card-content data-testid="agent-request-detail">
+                @if (open(view)) {
+                  @if (view.grant.lifetime === 'session') {
+                    <p>
+                      Lasts only for the agent's current session, and no later
+                      than {{ view.grant.expiresAt | date: 'medium' }}.
+                    </p>
+                  } @else {
+                    <p>Until {{ view.grant.expiresAt | date: 'medium' }}.</p>
+                  }
+                }
+                @if (view.grant.forwarded; as forwarded) {
+                  <p>
+                    You forwarded it to approvers ·
+                    {{ forwarded.at | date: 'medium' }}
+                  </p>
+                }
+                @if (view.grant.decision; as decision) {
+                  <p data-testid="agent-request-decided-by">
+                    Decided by {{ decidedBy(view) }} ·
+                    {{ decision.at | date: 'medium' }}
+                  </p>
+                  @if (decision.note) {
+                    <p>{{ decision.note }}</p>
+                  }
+                }
+                @if (view.grant.effectiveAt) {
+                  <p>
+                    In effect since
+                    {{ view.grant.effectiveAt | date: 'medium' }}.
+                  </p>
+                } @else if (
+                  view.effectiveState === 'approved' &&
+                  view.grant.decision?.dormant
+                ) {
+                  <p data-testid="agent-request-dormant">
+                    You approved this before you could read it yourself. It
+                    takes effect once you have this access.
+                  </p>
+                }
+                @if (view.canApprove && view.agentUserLacksAccess) {
+                  <p data-testid="agent-request-lacks-access">
+                    You can't read this yet. If you approve, the approval waits
+                    until you can.
+                  </p>
+                }
+                @if (
+                  view.effectiveState === 'requested' &&
+                  !view.canApprove &&
+                  view.canForward
+                ) {
+                  <p data-testid="agent-request-forward-hint">
+                    You can't approve this yourself here. Forward it to
+                    approvers{{ view.canRefuse ? ', or decline it' : '' }}.
+                  </p>
+                }
+                @if (open(view)) {
+                  <ion-note
+                    >Your agent can never read more than you can, whatever you
+                    approve.</ion-note
+                  >
+                }
+              </ion-card-content>
+              @if (
+                view.canApprove ||
+                view.canRefuse ||
+                view.canForward ||
+                view.canRevoke
+              ) {
+                <ion-item
+                  ><ion-textarea
+                    label="Note (optional, one line)"
+                    labelPlacement="stacked"
+                    [formControl]="note"
+                    [maxlength]="256"
+                    [autoGrow]="true"
+                /></ion-item>
+                <ion-card-content>
+                  @if (view.canApprove) {
+                    <ion-button
+                      color="primary"
+                      fill="solid"
+                      data-testid="agent-request-approve"
+                      [disabled]="busy()"
+                      (click)="act(view, 'approve')"
+                      >Approve</ion-button
+                    >
+                  }
+                  @if (view.canRefuse) {
+                    <ion-button
+                      color="medium"
+                      fill="outline"
+                      data-testid="agent-request-decline"
+                      [disabled]="busy()"
+                      (click)="act(view, 'refuse')"
+                      >Decline</ion-button
+                    >
+                  }
+                  @if (view.canForward) {
+                    <ion-button
+                      fill="outline"
+                      data-testid="agent-request-forward"
+                      [disabled]="busy()"
+                      (click)="act(view, 'forward')"
+                      >Forward to approvers</ion-button
+                    >
+                  }
+                  @if (view.canRevoke) {
+                    <ion-button
+                      color="danger"
+                      fill="outline"
+                      data-testid="agent-request-revoke"
+                      [disabled]="busy()"
+                      (click)="act(view, 'revoke')"
+                      >{{
+                        view.effectiveState === 'requested'
+                          ? 'Withdraw request'
+                          : 'End approval'
+                      }}</ion-button
+                    >
+                  }
+                </ion-card-content>
+              }
+            }
+          } @empty {
+            <ion-item
+              ><ion-label
+                >None of your agents has asked for access to this
+                connection.</ion-label
+              ></ion-item
+            >
+          }
+        </ion-list>
+        <ion-card-content
+          ><small
+            >Checked {{ result.serverTime | date: 'medium' }}. Refresh to see
+            current status.</small
+          ></ion-card-content
+        >
+      }
+    }
+  </ion-card>
+
+  @if (canReview() && (agents() || agentsError())) {
+    <ion-card data-testid="agents">
+      <ion-item-divider color="light">
+        <ion-label>Your agents</ion-label>
+      </ion-item-divider>
+      @if (agentsError()) {
+        <ion-card-content
+          ><p role="alert" data-testid="agents-error">
+            {{ agentsError() }}
+          </p></ion-card-content
+        >
+      }
+      <ion-list>
+        @for (agent of agents() ?? []; track agent.id) {
+          <ion-item [attr.data-testid]="'agent-' + agent.id">
+            <ion-label class="ion-text-wrap"
+              ><h2>{{ agent.name }}</h2>
+              <p>
+                {{ agent.id }} ·
+                {{ agent.state === 'active' ? 'Active' : 'Disabled' }} · added
+                {{ agent.createdAt | date: 'mediumDate' }}
+              </p></ion-label
+            >
+            @if (agent.state === 'active') {
+              <ion-button
+                slot="end"
+                color="danger"
+                fill="outline"
+                [disabled]="busy()"
+                (click)="disable(agent)"
+                >Disable</ion-button
+              >
+            }
+          </ion-item>
+        } @empty {
+          @if (agents()) {
+            <ion-item
+              ><ion-label
+                >You have no agents in this project. Add one to give an AI agent
+                its own account that asks you for access.</ion-label
+              ></ion-item
+            >
+          }
+        }
+        <ion-item
+          ><ion-input
+            label="New agent name"
+            labelPlacement="stacked"
+            data-testid="agent-name"
+            [formControl]="name"
+            [maxlength]="64"
+        /></ion-item>
+      </ion-list>
+      <ion-card-content>
+        <ion-button
+          expand="block"
+          color="primary"
+          fill="solid"
+          data-testid="agent-register"
+          [disabled]="busy()"
+          (click)="register()"
+          >Add agent</ion-button
+        >
+      </ion-card-content>
+    </ion-card>
+  }
+}

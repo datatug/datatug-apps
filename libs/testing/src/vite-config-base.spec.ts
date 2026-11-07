@@ -50,13 +50,14 @@ describe('createBaseViteConfig test isolation', () => {
     createBaseViteConfig({ dirname, name: 'guard', moduleSharing }).test;
 
   it('isolates every spec file in forks by default', () => {
-    expect(testConfig()).toMatchObject({ pool: 'forks', isolate: true });
+    expect(testConfig()).toMatchObject({ pool: 'forks', isolate: true, fsModuleCache: false });
   });
 
   it('isolates the module-mocking run too', () => {
     expect(testConfig('mocking-only')).toMatchObject({
       pool: 'forks',
       isolate: true,
+      fsModuleCache: false,
     });
   });
 
@@ -64,6 +65,7 @@ describe('createBaseViteConfig test isolation', () => {
     expect(testConfig('shared')).toMatchObject({
       pool: 'forks',
       isolate: false,
+      fsModuleCache: false,
     });
   });
 });

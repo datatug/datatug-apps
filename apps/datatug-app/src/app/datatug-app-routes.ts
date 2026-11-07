@@ -1,5 +1,7 @@
-import { inject } from '@angular/core';
+import { inject, InjectionToken } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
 import {
+  CanActivateFn,
   CanMatchFn,
   RedirectCommand,
   Router,
@@ -95,21 +97,19 @@ export const legacyChinookDemoMatcher = (
   if (ref !== undefined && ref !== 'HEAD') return null;
   const rest = names.slice(4);
   if (rest[0] === 'tree' && segments[5]?.path !== 'HEAD') return null;
-  if (
-    !(
-      rest.length === 0 ||
-      (rest.length === 1 && (rest[0] === 'chat' || rest[0] === 'start-chat')) ||
-      (rest.length === 2 &&
-        rest[0] === '-' &&
-        (rest[1] === 'chat' || rest[1] === 'start-chat')) ||
-      (rest.length === 2 && rest[0] === 'tree' && rest[1] === 'head') ||
-      (rest.length === 4 &&
-        rest[0] === 'tree' &&
-        rest[1] === 'head' &&
-        rest[2] === '-' &&
-        (rest[3] === 'chat' || rest[3] === 'start-chat'))
-    )
-  )
+  if (!(
+    rest.length === 0 ||
+    (rest.length === 1 && (rest[0] === 'chat' || rest[0] === 'start-chat')) ||
+    (rest.length === 2 &&
+      rest[0] === '-' &&
+      (rest[1] === 'chat' || rest[1] === 'start-chat')) ||
+    (rest.length === 2 && rest[0] === 'tree' && rest[1] === 'head') ||
+    (rest.length === 4 &&
+      rest[0] === 'tree' &&
+      rest[1] === 'head' &&
+      rest[2] === '-' &&
+      (rest[3] === 'chat' || rest[3] === 'start-chat'))
+  ))
     return null;
   return { consumed: segments };
 };
@@ -251,10 +251,7 @@ export const datatugProfileOnly = (): boolean =>
  * The URL tree of an address built from its decoded segments, not parsed from a string: the router's parser reads
  * `(` as the start of an outlet group and `//` as a boundary, and the serializer encodes each segment again.
  */
-function urlTreeOfSegments(
-  segments: readonly string[],
-  ref?: string,
-): UrlTree {
+function urlTreeOfSegments(segments: readonly string[], ref?: string): UrlTree {
   // `ref`: the GitHub project's `?ref=`, inside the router the repository segment's matrix parameter (index 3).
   // `HEAD` is the default branch spelled out: the address has no ref (founder 2026-10-23).
   const primary = new UrlSegmentGroup(
@@ -310,14 +307,21 @@ export const handoffOrRoot: CanMatchFn = (_route, segments) => {
  * of the dataset in this browser (DemoSqlitePageComponent). The literal segments match case-insensitively, as the
  * dataset id does (an unknown id gets the page's "no such dataset" list); the table name keeps its case.
  */
-export const demoSqliteMatcher = (segments: UrlSegment[], group: UrlSegmentGroup): UrlMatchResult | null => {
+export const demoSqliteMatcher = (
+  segments: UrlSegment[],
+  group: UrlSegmentGroup,
+): UrlMatchResult | null => {
   if (hasOutletGroup(group)) return null;
   const names = segments.map((segment) => segment.path.toLowerCase());
   if (names[0] !== 'demo' || names[1] !== 'sqlite') return null;
   if (segments.length === 2) return { consumed: segments };
-  if (segments.length === 3) return { consumed: segments, posParams: { dataset: segments[2] } };
+  if (segments.length === 3)
+    return { consumed: segments, posParams: { dataset: segments[2] } };
   if (segments.length === 5 && names[3] === 'table')
-    return { consumed: segments, posParams: { dataset: segments[2], table: segments[4] } };
+    return {
+      consumed: segments,
+      posParams: { dataset: segments[2], table: segments[4] },
+    };
   return null;
 };
 
@@ -326,14 +330,21 @@ export const demoSqliteMatcher = (segments: UrlSegment[], group: UrlSegmentGroup
  * PostgreSQL edition (`<dataset>-postgresql`) through the public OpenVaultDB server (DemoOvdbPageComponent). Matched
  * like demoSqliteMatcher: literal segments case-insensitively, the table name with its case.
  */
-export const demoOvdbMatcher = (segments: UrlSegment[], group: UrlSegmentGroup): UrlMatchResult | null => {
+export const demoOvdbMatcher = (
+  segments: UrlSegment[],
+  group: UrlSegmentGroup,
+): UrlMatchResult | null => {
   if (hasOutletGroup(group)) return null;
   const names = segments.map((segment) => segment.path.toLowerCase());
   if (names[0] !== 'demo' || names[1] !== 'ovdb') return null;
   if (segments.length === 2) return { consumed: segments };
-  if (segments.length === 3) return { consumed: segments, posParams: { database: segments[2] } };
+  if (segments.length === 3)
+    return { consumed: segments, posParams: { database: segments[2] } };
   if (segments.length === 5 && names[3] === 'table')
-    return { consumed: segments, posParams: { database: segments[2], table: segments[4] } };
+    return {
+      consumed: segments,
+      posParams: { database: segments[2], table: segments[4] },
+    };
   return null;
 };
 
@@ -361,7 +372,73 @@ const loadProCheckoutPage = () =>
     },
   );
 
+/** Browser document boundary; tests replace the native navigation capability, not the guard. */
+export const FIDDLE_DOCUMENT_LOCATION = new InjectionToken<
+  Pick<Location, 'origin' | 'assign' | 'replace'> | undefined
+>('FIDDLE_DOCUMENT_LOCATION', {
+  providedIn: 'root',
+  factory: () => inject(DOCUMENT).defaultView?.location,
+});
+const assignedFiddleNavigations = new WeakMap<Router, number>();
+
+/** A local SQL workspace must receive a fresh document and its Worker policy. */
+export const fiddleDocumentHandoff: CanActivateFn = () => {
+  if (inject(PRODUCT_PROFILE).id !== 'datatug') return false;
+  const router = inject(Router),
+    navigation = router.currentNavigation();
+  const browserLocation = inject(FIDDLE_DOCUMENT_LOCATION);
+  if (
+    !navigation ||
+    !browserLocation ||
+    navigation.extras.skipLocationChange ||
+    navigation.extras.browserUrl
+  )
+    return false;
+  try {
+    const serialized = router.serializeUrl(navigation.extractedUrl);
+    if (
+      !serialized.startsWith('/') ||
+      serialized.startsWith('//') ||
+      serialized.includes('\\')
+    )
+      return false;
+    const path = serialized.split(/[?#]/, 1)[0];
+    if (
+      !/^\/fiddle\/import\/?$/.test(path) &&
+      !/^\/fiddle\/querydock\/[A-Za-z0-9_-]{16,128}\/[1-9][0-9]*\/?$/.test(path)
+    )
+      return false;
+    const target = new URL(serialized, browserLocation.origin);
+    if (
+      !['https:', 'http:'].includes(target.protocol) ||
+      target.origin !== browserLocation.origin ||
+      target.pathname !== path
+    )
+      return false;
+    if (assignedFiddleNavigations.get(router) === navigation.id) return false;
+    assignedFiddleNavigations.set(router, navigation.id);
+    if (navigation.extras.replaceUrl) browserLocation.replace(target.href);
+    else browserLocation.assign(target.href);
+  } catch {
+    // No target payload in errors/logs and no fallback to the old location.
+  }
+  return false; // canActivate cancels; canMatch(false) would fall through to the friendly 404.
+};
+
 export const routes: Routes = [
+  {
+    path: 'auth/callback',
+    loadComponent: () =>
+      import('@sneat/datatug-main/app-runtime').then((main) =>
+        main.loadProductAuthCallback(),
+      ),
+  },
+  {
+    path: 'fiddle',
+    children: [
+      { path: '**', canActivate: [fiddleDocumentHandoff], children: [] },
+    ],
+  },
   ...[
     'subscriptions/:accountId/transfer',
     'subscriptions/:accountId',
@@ -417,7 +494,9 @@ export const routes: Routes = [
     path: 'demo/logs',
     canMatch: [checkoutOrRoot],
     loadComponent: () =>
-      import('@sneat/datatug-main/app-runtime').then((m) => m.loadDemoLogsPage()),
+      import('@sneat/datatug-main/app-runtime').then((m) =>
+        m.loadDemoLogsPage(),
+      ),
   },
   {
     matcher: legacyChinookDemoMatcher,
@@ -457,6 +536,31 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./debug-page.component').then((m) => m.DebugPageComponent),
   },
+  // DataTug's own join page for a project invite, `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`
+  // (first-cloud-project-journey REQ share-with-a-friend). Public: it shows the invite anonymously and asks for
+  // sign-in at Join. The page itself provides contactus's InviteService, so the app (the composition root), never
+  // datatug-main, imports `@sneat/extension-contactus`, and only in this lazily loaded chunk.
+  {
+    path: 'join/:spaceType',
+    loadChildren: async () => {
+      const [main, page] = await Promise.all([
+        import('@sneat/datatug-main'),
+        import('./join/datatug-join-page.component'),
+      ]);
+      return [
+        {
+          path: '',
+          providers: [
+            {
+              provide: page.JOIN_PROJECT_API,
+              useFactory: () => inject(main.ProjectSharingService),
+            },
+          ],
+          component: page.DatatugJoinPageComponent,
+        },
+      ];
+    },
+  },
   {
     // The side menu is lazy-loaded into the named "menu" outlet in the app
     // shell, so it is code-split out of the initial bundle and the router (not
@@ -464,7 +568,9 @@ export const routes: Routes = [
     path: '',
     outlet: 'menu',
     loadComponent: () =>
-      import('@sneat/datatug-main/app-runtime').then((m) => m.loadDatatugMenu()),
+      import('@sneat/datatug-main/app-runtime').then((m) =>
+        m.loadDatatugMenu(),
+      ),
   },
   {
     path: '',

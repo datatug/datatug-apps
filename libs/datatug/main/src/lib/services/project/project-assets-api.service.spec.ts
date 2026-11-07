@@ -216,4 +216,24 @@ describe('ProjectAssetsApiService', () => {
       .flush({ board, revision: 'r', receipt: 'foreign' });
     await invalid;
   });
+  it('announces a saved board to the lists that show it, and a refused save announces nothing', async () => {
+    const service = TestBed.inject(ProjectAssetsApiService);
+    const saved: unknown[] = [];
+    service.boardSaved$.subscribe((s) => saved.push(s));
+    const write = { operationId: 'op-1', ifNoneMatch: true as const, board };
+    const ok = firstValueFrom(service.saveBoard(ref, 'dev', write));
+    http
+      .expectOne((r) => r.url.endsWith('/boards/save_board'))
+      .flush({ board, revision: 'r1', receipt: 'op-1' });
+    await ok;
+    expect(saved).toEqual([{ ref, environment: 'dev' }]);
+    const refused = expect(
+      firstValueFrom(service.saveBoard(ref, 'dev', write)),
+    ).rejects.toBeTruthy();
+    http
+      .expectOne((r) => r.url.endsWith('/boards/save_board'))
+      .flush({}, { status: 409, statusText: 'Conflict' });
+    await refused;
+    expect(saved).toHaveLength(1);
+  });
 });

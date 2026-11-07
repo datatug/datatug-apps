@@ -7,6 +7,7 @@ import {
   IonLabel,
   IonList,
 } from '@ionic/angular';
+import { ellipsisVertical, openOutline } from 'ionicons/icons';
 import { IDbServer } from '../../../models/definition/apis/database';
 
 export interface ProjectDatabaseTarget {
@@ -15,6 +16,7 @@ export interface ProjectDatabaseTarget {
   readonly environment?: string;
   readonly catalog?: string;
   readonly server?: IDbServer;
+  readonly declaredServerId?: string;
 }
 
 export interface ProjectDatabaseInstance {
@@ -43,12 +45,20 @@ export interface ProjectDatabaseGroup {
   imports: [IonButton, IonButtons, IonIcon, IonItem, IonLabel, IonList],
 })
 export class ProjectDatabaseSourcesComponent {
+  protected readonly manageIcon = ellipsisVertical;
+  protected readonly openIcon = openOutline;
   sourceHref(source: string | undefined): string | undefined {
     if (!source || source.length > 4096) return undefined;
     try {
       const url = new URL(source);
-      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
-    } catch { return undefined; }
+      return ['https:', 'http:'].includes(url.protocol) &&
+        !url.username &&
+        !url.password
+        ? url.href
+        : undefined;
+    } catch {
+      return undefined;
+    }
   }
   readonly groups = input.required<readonly ProjectDatabaseGroup[]>();
   readonly loading = input(false);

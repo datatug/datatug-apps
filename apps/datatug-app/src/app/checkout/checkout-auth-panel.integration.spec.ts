@@ -83,7 +83,7 @@ const businessQuote = {
   planID: 'datatug-business-usage-monthly',
   mode: 'test',
   accountKind: 'organisation',
-  amount: { currency: 'eur', list: 9900, due: 9900, taxIncluded: true },
+  amount: { currency: 'eur', list: 19900, due: 19900, taxIncluded: true },
   quantity: 1,
   period: { interval: 'month', count: 1 },
   appliedDiscount: { kind: 'none', percentOff: 0 },

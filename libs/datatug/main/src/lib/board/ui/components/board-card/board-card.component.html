@@ -54,16 +54,23 @@
   @if (refDef(); as ref) {
     @switch (refState().kind) {
       @case ('ready') {
-        <!-- The referenced card renders through this same component, body only: no card in a card. -->
-        <sneat-datatug-board-card
-          [bare]="true"
-          [cardMode]="true"
-          [boarCardDef]="refBoardCard()"
-          [boardContext]="refContext()"
-          [projectRef]="projectRef()"
-          [boardId]="boardId()"
-          [resultCache]="resultCache()"
-        />
+        @if (refMissing().length) {
+          <p class="ion-padding" role="status">
+            Set {{ refMissing()[0].title || refMissing()[0].id }} to see this
+            card.
+          </p>
+        } @else {
+          <!-- The referenced card renders through this same component, body only: no card in a card. -->
+          <sneat-datatug-board-card
+            [bare]="true"
+            [cardMode]="true"
+            [boarCardDef]="refBoardCard()"
+            [boardContext]="refContext()"
+            [projectRef]="projectRef()"
+            [boardId]="boardId()"
+            [resultCache]="resultCache()"
+          />
+        }
       }
       @case ('missing') {
         <p class="ion-padding" role="alert">Card not found: {{ ref.cardId }}</p>

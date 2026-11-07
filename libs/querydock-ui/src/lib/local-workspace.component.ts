@@ -7,6 +7,8 @@ import {
   output,
   signal,
   computed,
+  effect,
+  untracked,
   viewChild,
   ElementRef,
   inject,
@@ -16,7 +18,6 @@ import {
 } from '@angular/core';
 import { IonApp } from '@ionic/angular/ion-app';
 import { IonButton } from '@ionic/angular/ion-button';
-import { IonButtons } from '@ionic/angular/ion-buttons';
 import { IonCard } from '@ionic/angular/ion-card';
 import { IonCardContent } from '@ionic/angular/ion-card-content';
 import { IonCheckbox } from '@ionic/angular/ion-checkbox';
@@ -35,18 +36,22 @@ import { IonSpinner } from '@ionic/angular/ion-spinner';
 import { IonToolbar } from '@ionic/angular/ion-toolbar';
 import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
-import { ThemeSwitcherComponent } from '@datatug/query-ui/theme';
+import { ThemeService, ThemeSwitcherComponent } from '@datatug/query-ui/theme';
+import type { QueryGraphInput } from '@datatug/query-graph/core';
+import { QueryGraphPanelComponent } from '@datatug/query-graph-ui';
 import { LocalWorkspaceController } from './local-workspace-controller';
 import { WorkspaceFooterComponent } from './workspace-footer.component';
+import { WorkspacePaneNavigationComponent } from './workspace-pane-navigation.component';
 @Component({
   selector: 'datatug-local-workspace',
   imports: [
     NgTemplateOutlet,
     WorkspaceFooterComponent,
+    WorkspacePaneNavigationComponent,
     ThemeSwitcherComponent,
+    QueryGraphPanelComponent,
     IonApp,
     IonButton,
-    IonButtons,
     IonCard,
     IonCardContent,
     IonCheckbox,
@@ -71,6 +76,27 @@ import { WorkspaceFooterComponent } from './workspace-footer.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LocalWorkspaceComponent {
+  readonly graphTheme = inject(ThemeService).resolved;
+  readonly graphInput = computed<QueryGraphInput | undefined>(() => {
+    const c = this.controller();
+    if (!c.workspace.ready()) return undefined;
+    const snapshot = c.snapshot(),
+      query = c.query();
+    return {
+      language: 'sql',
+      source: query.sql,
+      dialect: snapshot.engine === 'postgres' ? 'postgresql' : snapshot.engine,
+      identity: `${c.workspace.drafts.workspace().activeFiddleId}:${snapshot.activeQueryId}`,
+    };
+  });
+  constructor() {
+    effect(() => {
+      const c = this.controller();
+      void c.workspace.drafts.workspace().activeFiddleId;
+      void c.snapshot().activeQueryId;
+      untracked(() => this.workspacePane.set('editors'));
+    });
+  }
   readonly themeLabels = computed(() =>
     this.controller().locale() === 'ru'
       ? {
@@ -103,6 +129,7 @@ export class LocalWorkspaceComponent {
     )
       return;
     this.footer()?.closeDetailsWithoutFocus();
+    this.workspacePane.set('results');
     const snapshot = c.snapshot();
     const completion = c.run();
     const generation = c.workspace.executionGeneration;
@@ -141,13 +168,15 @@ export class LocalWorkspaceComponent {
     const current = () =>
       !abandoned &&
       !stopped &&
+      this.workspacePane() === 'results' &&
       this.controller() === c &&
       c.snapshot() === snapshot &&
       c.workspace.executionGeneration === generation;
     afterNextRender(
       () => {
         if (!current()) return stop();
-        reconcileCompletion = this.revealResults() && !!c.workspace.running();
+        this.revealResults();
+        reconcileCompletion = !!c.workspace.running();
         if (!reconcileCompletion) stop();
       },
       { injector: this.injector },
@@ -207,6 +236,51 @@ export class LocalWorkspaceComponent {
     typeof matchMedia !== 'undefined' &&
       matchMedia('(max-width: 720px)').matches,
   );
+  readonly workspacePane = signal<'editors' | 'results'>('editors');
+  selectWorkspacePane(value: unknown): void {
+    if (value !== 'editors' && value !== 'results') return;
+    if (value === this.workspacePane()) return;
+    this.workspacePane.set(value);
+    if (value !== 'results' || !this.mobile()) return;
+    const c = this.controller(),
+      snapshot = c.snapshot(),
+      generation = c.workspace.executionGeneration;
+    let abandoned = false;
+    const onIntent = () => {
+      abandoned = true;
+    };
+    const intents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const stop = () => {
+      for (const event of intents)
+        document.removeEventListener(event, onIntent, true);
+      unregister();
+    };
+    for (const event of intents)
+      document.addEventListener(event, onIntent, {
+        capture: true,
+        passive: true,
+      });
+    const unregister = this.destroyRef.onDestroy(stop);
+    afterNextRender(
+      () => {
+        try {
+          if (
+            !abandoned &&
+            !this.destroyRef.destroyed &&
+            this.mobile() &&
+            this.workspacePane() === 'results' &&
+            this.controller() === c &&
+            c.snapshot() === snapshot &&
+            c.workspace.executionGeneration === generation
+          )
+            this.revealResults();
+        } finally {
+          stop();
+        }
+      },
+      { injector: this.injector },
+    );
+  }
   @HostListener('window:resize') updateViewport(): void {
     this.mobile.set(matchMedia('(max-width: 720px)').matches);
     if (!this.mobile()) this.mobileOpen.set(false);
@@ -219,6 +293,31 @@ export class LocalWorkspaceComponent {
     this.focused.set(!this.focused());
     this.collapsed.set(this.focused());
     this.mobileOpen.set(false);
+  }
+  readonly queryInTabs = signal(false);
+  readonly inputPane = signal<'schema' | 'seed' | 'query'>('schema');
+  readonly queryLayoutLabel = computed(() => {
+    const russian = this.controller().locale() === 'ru';
+    return this.queryInTabs()
+      ? russian
+        ? 'Переместить запрос в правую колонку'
+        : 'Move Query to right column'
+      : russian
+        ? 'Переместить запрос во вкладки'
+        : 'Move Query into tabs';
+  });
+  selectInputPane(value: unknown): void {
+    if (
+      value === 'schema' ||
+      value === 'seed' ||
+      (value === 'query' && this.queryInTabs())
+    ) {
+      this.inputPane.set(value);
+    }
+  }
+  toggleQueryLayout(): void {
+    this.queryInTabs.set(!this.queryInTabs());
+    this.inputPane.set(this.queryInTabs() ? 'query' : 'schema');
   }
   readonly focused = signal(false);
   readonly footer = viewChild(WorkspaceFooterComponent);
@@ -234,6 +333,11 @@ export class LocalWorkspaceComponent {
   @HostListener('document:keydown', ['$event']) onKey(
     event: KeyboardEvent,
   ): void {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void this.quickRun();
+      return;
+    }
     if (event.key === 'Escape' && this.footer()?.storageDetailsOpen()) {
       this.footer()?.closeStorageDetails();
       event.preventDefault();

@@ -2,6 +2,8 @@ import {
   editBoardDefinition,
   parseHostedBoardDefinition,
   validateHostedBoardDefinition,
+  validateHostedWidget,
+  validateProjectCard,
 } from './board-definition-edit';
 import { Board } from './board';
 const board = (): Board => ({
@@ -222,5 +224,51 @@ describe('canonical durable board definition edits', () => {
         }
       ).sql.parameters,
     ).toEqual([]);
+  });
+});
+
+describe('row links', () => {
+  const widget = (rowLink: unknown) => ({ name: 'SQL', data: { sql: { queryId: 'q', rowLink } } });
+  const good = { boardId: '{storage}-project', parameters: [{ id: 'projectId', column: '__key__' }] };
+
+  it('a project card keeps one', () => {
+    expect(
+      validateProjectCard({ id: 'c', title: 'C', widget: widget(good) }).widget,
+    ).toEqual(widget(good));
+  });
+
+  it('a project card keeps a link to a query of another project', () => {
+    const link = { queryId: '{query}', projectId: '{project}', storeId: 'github.com' };
+    expect(validateProjectCard({ id: 'c', title: 'C', widget: widget(link) }).widget).toEqual(widget(link));
+  });
+
+  it('a hosted board widget refuses one', () => {
+    expect(() => validateHostedWidget(widget(good) as never, 0)).toThrow();
+  });
+
+  it.each([
+    [{}],
+    [{ boardId: 'b', extra: 1 }],
+    [{ boardId: 'b', queryId: 'q' }],
+    [{ queryId: 'q', projectId: '' }],
+    [{ queryId: 'q', storeId: '' }],
+    [{ queryId: 'q', storeId: 1 }],
+    [{ queryId: 1 }],
+    [{ boardId: null, queryId: 'q' }],
+    [{ boardId: 'b', queryId: null }],
+    [{ boardId: 'b', projectId: null }],
+    [{ boardId: 'b', storeId: null }],
+    [{ boardId: '', queryId: 'q' }],
+    [{ boardId: 'b', queryId: '' }],
+    [{ boardId: 'b', parameters: {} }],
+    [{ boardId: 'b', parameters: [{ column: 'c' }] }],
+    [{ boardId: 'b', parameters: [{ id: 'p' }] }],
+    [{ boardId: 'b', parameters: [{ id: 'p', value: '' }] }],
+    [{ boardId: 'b', parameters: [{ id: 'env', value: 'x' }] }],
+    [{ boardId: 'b', parameters: [{ id: 'p', column: 'c', value: 'v' }] }],
+  ])('a project card refuses %j', (rowLink) => {
+    expect(() => validateProjectCard({ id: 'c', title: 'C', widget: widget(rowLink) })).toThrow(
+      /row link/u,
+    );
   });
 });

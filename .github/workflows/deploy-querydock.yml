@@ -1,9 +1,12 @@
 name: Deploy QueryDock (Cloudflare)
+# On a merge this is the deploy-querydock job of ci.yml, called after that run's deploy-gate.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  workflow_call:
+    inputs:
+      deploy_gate_result:
+        description: The calling CI run's deploy-gate result
+        type: string
+        required: true
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,12 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gate:
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-           github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
-           github.event.workflow_run.head_repository.full_name == github.repository &&
-           github.event.workflow_run.head_sha == github.sha) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -25,20 +23,18 @@ jobs:
     outputs:
       deploy: ${{ steps.gate.outputs.deploy }}
     steps:
+      # Full history: on a push the gate classifies the change since QueryDock's last receipted deploy.
       - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
-      # Check out only the trusted default-branch github.sha. Never execute or
-      # cache workflow_run head content in this privileged workflow. The job
-      # condition binds the triggering successful main CI to this same SHA.
-      # Use the existing strict manual-equivalent gate for both triggers. It
-      # verifies current main + a completed exact-SHA whole-CI deploy-gate and
-      # avoids the automatic branch's DataTug-specific deployed-sha receipt.
-      # No override input exists; the DataTug workflow and gate stay unchanged.
+          fetch-depth: 0
+      # The strict gate for both triggers: current main plus a green deploy-gate for this exact commit. On a push it also
+      # skips when only documentation or the Incidentius landing changed since QueryDock's own last successful deploy
+      # (the querydock-deployed-sha receipt below; workflow-baseline.py deploy-querydock). No override input exists.
       - id: gate
         run: bash .github/scripts/deploy-gate.sh
         env:
-          EVENT_NAME: workflow_dispatch
+          EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
@@ -46,6 +42,8 @@ jobs:
           OVERRIDE: 'false'
           ACTOR: ${{ github.actor }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          DEPLOY_GATE_RESULT: ${{ inputs.deploy_gate_result }}
+          DEPLOY_RECEIPT: deploy-querydock
   deploy:
     needs: gate
     if: needs.gate.outputs.deploy == 'true'
@@ -59,10 +57,10 @@ jobs:
           private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
       - uses: pnpm/action-setup@v6
         with:
-          version: 12.15.0
+          version: 12.16.1
       - uses: actions/setup-node@v7
         with:
-          node-version: '24.22.1'
+          node-version: '24.22.2'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         env:
@@ -76,11 +74,27 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      - name: Record successful QueryDock deployment
+
+  # The receipt workflow-baseline.py deploy-querydock reads; same shape and rules as deploy.yml's deploy-receipt.
+  deploy-receipt:
+    needs: [gate, deploy]
+    if: needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record the commit after successful QueryDock deployment
         env:
-          SHA: ${{ github.sha }}
-        run: printf '%s\n' "$SHA" > querydock-deployed-sha.txt
+          DEPLOYED_SHA: ${{ github.sha }}
+          DEPLOY_RUN_ID: ${{ github.run_id }}
+          DEPLOY_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: >-
+          python3 -c 'import json, os;
+          print(json.dumps({"schema_version": 1, "head_sha": os.environ["DEPLOYED_SHA"],
+          "run_id": int(os.environ["DEPLOY_RUN_ID"]),
+          "run_attempt": int(os.environ["DEPLOY_RUN_ATTEMPT"])}))' > querydock-deployed-sha.json
       - uses: actions/upload-artifact@v7
         with:
           name: querydock-deployed-sha
-          path: querydock-deployed-sha.txt
+          path: querydock-deployed-sha.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90

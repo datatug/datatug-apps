@@ -1,3 +1,6 @@
+import { QueryDockOffline } from './offline/offline.service';
+import { OfflineEditor } from './offline/editor-state';
+import { OfflinePanelComponent } from './offline/offline-panel.component';
 import {
   fragmentValues,
   withFragmentValue,
@@ -52,6 +55,7 @@ import {
 } from './embed/fragment';
 import { SAMPLE_SNAPSHOT, blankSnapshot } from './sample';
 import { EXAMPLES } from './examples';
+import CURATED_GUIDANCE from './curated-guidance.json';
 import { CURATED_ROUTE, readCuratedExample } from './curated-examples';
 import {
   decodeSnapshotFragment,
@@ -73,6 +77,7 @@ import type {
   PendingDeletion,
 } from './publishing/contracts';
 import { PUBLICATION_LABELS, type PublicationLabel } from './publishing/labels';
+import { revisionDiff } from './publishing/revision-diff';
 export const QUERYDOCK_PUBLICATION_REPOSITORY =
   new InjectionToken<PublicationMetadataRepository>(
     'QUERYDOCK_PUBLICATION_REPOSITORY',
@@ -103,6 +108,7 @@ export const QUERYDOCK_WORKSPACE =
 @Component({
   selector: 'querydock-root',
   imports: [
+    OfflinePanelComponent,
     ThemeSwitcherComponent,
     WebsiteConsentComponent,
     ImproveItFeedbackComponent,
@@ -120,7 +126,21 @@ export const QUERYDOCK_WORKSPACE =
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App extends LocalWorkspaceController {
+  readonly offlineEditor = new OfflineEditor(this);
+  /** Completion of browser recovery and the initial route, including native IDB work. */
+  readonly initialization: Promise<void>;
+  #editorDisposed = false;
+  #importIntent = 0;
+  readonly offline = inject(QueryDockOffline);
+  readonly offlineReloadBlocked = signal(false);
   readonly feedbackConfig = QUERYDOCK_FEEDBACK;
+  readonly feedbackHeight = signal(56);
+  // The launcher sits 72px above the page bottom. A 48px footer allowance
+  // leaves at least 8px clearance with the workspace's minimum 56px footer.
+  readonly feedbackClearance = computed(
+    () =>
+      `calc(${Math.max(56, this.feedbackHeight()) + 24}px + env(safe-area-inset-bottom, 0px))`,
+  );
   private readonly feedbackPageAllowed = signal(
     productFeedbackAllowed(location),
   );
@@ -145,11 +165,63 @@ export class App extends LocalWorkspaceController {
   );
   readonly websiteAnalytics = new WebsiteAnalytics(window, document);
   readonly examples = EXAMPLES;
+  readonly lessonDrafts = signal<Readonly<Record<string, string>>>({});
+  readonly lesson = computed(() => {
+    const identity =
+      this.lessonDrafts()[this.workspace.drafts.workspace().activeFiddleId];
+    if (!identity) return undefined;
+    const local = EXAMPLES.find((example) => example.id === identity);
+    if (local)
+      return this.locale() === 'ru'
+        ? {
+            goal: local.ruDescription,
+            why: local.ruWhy,
+            expected: local.ruExpected,
+            tryNext: local.ruTryNext,
+          }
+        : {
+            goal: local.description,
+            why: local.why,
+            expected: local.expected,
+            tryNext: local.tryNext,
+          };
+    const curated = Object.hasOwn(CURATED_GUIDANCE, identity)
+      ? (
+          CURATED_GUIDANCE as Record<
+            string,
+            {
+              goal: string;
+              why: string;
+              ruGoal: string;
+              ruWhy: string;
+              tryNext: string;
+              ruTryNext: string;
+              columns: string[];
+              rows: unknown[][];
+              rowCount: number;
+            }
+          >
+        )[identity]
+      : undefined;
+    if (!curated) return undefined;
+    return {
+      goal: this.locale() === 'ru' ? curated.ruGoal : curated.goal,
+      why: this.locale() === 'ru' ? curated.ruWhy : curated.why,
+      expected: `${curated.rowCount} ${this.locale() === 'ru' ? 'строк' : 'rows'} · ${curated.columns.join(', ')}\n${JSON.stringify(curated.rows, null, 2)}`,
+      tryNext:
+        this.locale() === 'ru'
+          ? curated.ruTryNext +
+            ' Ожидания относятся к исходному запросу; показаны первые три строки.'
+          : curated.tryNext +
+            ' Expectations describe the original query; up to three sample rows are shown.',
+    };
+  });
   readonly examplesView = signal(/\/examples\/$/.test(location.pathname));
   readonly homepage = signal(
-    location.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
-      location.pathname,
-    ),
+    location.pathname === '/' ||
+      /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+        location.pathname,
+      ),
   );
   readonly handoffRecovery = signal('');
   readonly handoffBusy = signal(false);
@@ -206,6 +278,31 @@ export class App extends LocalWorkspaceController {
     );
   });
   readonly publicNotice = signal('');
+  readonly historyOpen = signal(false);
+  readonly historyBusy = signal(false);
+  readonly historyError = signal('');
+  readonly revisionNumbers = signal<readonly number[]>([]);
+  readonly selectedRevision = signal(1);
+  readonly comparisonRevision = signal(1);
+  readonly comparison = signal<
+    | (ReturnType<typeof revisionDiff> & {
+        beforeRevision: number;
+        afterRevision: number;
+        publicationId: string;
+      })
+    | null
+  >(null);
+  #historyGeneration = 0;
+  #historyController: AbortController | undefined;
+  readonly cloneSource = computed(() => {
+    const source = this.publication.currentMetadata().forkedFrom;
+    return source &&
+      PUBLIC_ID.test(source.id) &&
+      Number.isSafeInteger(source.revision) &&
+      source.revision > 0
+      ? { ...source, url: `/sql/${source.id}/${source.revision}` }
+      : undefined;
+  });
   readonly copiedLink = signal('');
   readonly embedOpen = signal(false);
   readonly embedInvalid = computed(
@@ -228,11 +325,49 @@ export class App extends LocalWorkspaceController {
   );
   constructor() {
     super(inject(QUERYDOCK_WORKSPACE), inject(AlertController));
-    void this.workspace.initialize().then(() => this.openRoute());
+    this.initialization = this.workspace.initialize().then(async () => {
+      await this.offlineEditor.initialize();
+      if (this.#editorDisposed) return;
+      await this.openRoute();
+      this.offlineEditor.changed();
+    });
+    effect(() => {
+      this.workspace.drafts.workspace();
+      this.snapshot();
+      this.parameterBuffers();
+      this.mappingBuffer();
+      this.seedTableIndex();
+      untracked(() => this.offlineEditor.changed());
+    });
+    effect(() => {
+      const engine = this.snapshot().engine,
+        phase = this.workspace.failedPhase();
+      untracked(() => {
+        void this.offline.executionFailed(engine, phase);
+      });
+    });
+    let observedResult = this.workspace.result(),
+      observedPlan = this.workspace.plan();
+    effect(() => {
+      // Explain preserves the previous query result. Always subscribe to both
+      // signals, and admit only a newly completed result/plan, never that old result.
+      const result = this.workspace.result(),
+        plan = this.workspace.plan();
+      const freshSqlite =
+        (result !== observedResult && result?.engine === 'sqlite') ||
+        (plan !== observedPlan && plan?.engine === 'sqlite');
+      observedResult = result;
+      observedPlan = plan;
+      if (freshSqlite && this.snapshot().engine === 'sqlite')
+        untracked(() => {
+          void this.offline.executionSucceeded('sqlite');
+        });
+    });
     void this.publication.initialize();
     effect(() => {
       this.handoffKey();
       untracked(() => {
+        this.closeRevisionHistory();
         this.#handoffGeneration++;
         this.#handoffController?.abort();
         this.handoffBusy.set(false);
@@ -300,14 +435,45 @@ export class App extends LocalWorkspaceController {
       });
     });
     inject(DestroyRef).onDestroy(() => {
+      this.#editorDisposed = true;
+      this.#importIntent++;
+      this.offlineEditor.dispose();
       this.websiteAnalytics.dispose();
       this.#handoffGeneration++;
       this.#handoffController?.abort();
       this.#publicRead++;
       this.#publicReadController?.abort();
+      this.closeRevisionHistory();
       this.workspace.dispose();
       this.publication.dispose();
     });
+  }
+  @HostListener('input', ['$event'])
+  @HostListener('change', ['$event'])
+  offlineInputChanged(event: Event): void {
+    // File selection is an asynchronous replacement, not a raw editor edit.
+    // Its immutable File is admitted below after recovery has completed.
+    if (
+      event.target instanceof HTMLInputElement &&
+      event.target.type === 'file'
+    )
+      return;
+    this.#importIntent++;
+    this.offlineEditor.changed(true);
+  }
+  async reloadOfflineUpdate(): Promise<void> {
+    this.offlineReloadBlocked.set(false);
+    const idle = () =>
+      !this.publication.busy() && !this.handoffBusy() && !this.#authActive;
+    if (!idle() || !(await this.offlineEditor.canReload()) || !idle()) {
+      this.offlineReloadBlocked.set(true);
+      return;
+    }
+    location.reload();
+  }
+  downloadOfflineRecovery(): void {
+    this.exportRecovery();
+    this.offlineEditor.downloadStoredRecovery();
   }
   @HostListener('window:beforeunload', ['$event']) protectUnsaved(
     event: BeforeUnloadEvent,
@@ -315,7 +481,8 @@ export class App extends LocalWorkspaceController {
     if (
       this.hasParameterError() ||
       !!this.workspace.validationError() ||
-      ['saving', 'error'].includes(this.workspace.drafts.status().phase)
+      ['saving', 'error'].includes(this.workspace.drafts.status().phase) ||
+      ['saving', 'error'].includes(this.offlineEditor.status())
     ) {
       event.preventDefault();
       event.returnValue = '';
@@ -376,6 +543,7 @@ export class App extends LocalWorkspaceController {
   }
   @HostListener('window:popstate')
   onRouteChange(): void {
+    this.closeRevisionHistory();
     if (sourceAddress(location.href) === this.#querySource) {
       this.applyLocalRoute();
       if (this.#queryRouteReady) this.applyQueryFragment();
@@ -538,7 +706,9 @@ export class App extends LocalWorkspaceController {
     super.selectFiddle(id);
     this.reconcileQuerySelection(before);
   }
-  override async deleteFiddle(id = this.workspace.drafts.activeDraft().id): Promise<void> {
+  override async deleteFiddle(
+    id = this.workspace.drafts.activeDraft().id,
+  ): Promise<void> {
     const before = this.querySelectionKey();
     await super.deleteFiddle(id);
     this.reconcileQuerySelection(before);
@@ -547,8 +717,24 @@ export class App extends LocalWorkspaceController {
     event: Event,
     kind: 'snapshot' | 'schema' | 'query' | 'seed',
   ): Promise<void> {
+    const input = event.target as HTMLInputElement,
+      file = input.files?.[0];
+    if (!file) return;
+    const intent = ++this.#importIntent;
+    // Do not reread a mutable FileList after recovery or let an older selection
+    // replace a newer import/raw edit. The inherited reader fences later edits.
+    const selected = {
+      target: { files: [file], value: '' },
+    } as unknown as Event;
+    await this.initialization;
+    if (this.#editorDisposed || intent !== this.#importIntent) return;
+    if (this.offlineEditor.status() === 'error') {
+      this.actionError.set(this.t('editInvalid'));
+      return;
+    }
     const before = this.querySelectionKey();
-    await super.importFile(event, kind);
+    await super.importFile(selected, kind);
+    if (input.files?.[0] === file) input.value = '';
     this.reconcileQuerySelection(before);
   }
   private querySelectionKey(): string {
@@ -621,51 +807,84 @@ export class App extends LocalWorkspaceController {
     this.updateFeedbackAllowed();
     this.websiteAnalytics.updateRoute();
     const match = /^\/(en|ru)\//.exec(location.pathname);
-    const home = location.pathname === '/' || /^\/(en|ru)\/$/.test(location.pathname);
+    const home =
+      location.pathname === '/' || /^\/(en|ru)\/$/.test(location.pathname);
     if (match || location.pathname === '/') {
       this.locale.set(match?.[1] === 'ru' ? 'ru' : 'en');
       document.documentElement.lang = this.locale();
-      const canonical = home && this.locale() === 'en' ? '/' : location.pathname;
-      const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')
-        ?? document.head.appendChild(document.createElement('link'));
+      const canonical =
+        home && this.locale() === 'en' ? '/' : location.pathname;
+      const canonicalLink =
+        document.querySelector<HTMLLinkElement>('link[rel="canonical"]') ??
+        document.head.appendChild(document.createElement('link'));
       canonicalLink.rel = 'canonical';
       canonicalLink.href = `https://querydock.run${canonical}`;
       for (const language of ['en', 'ru', 'x-default']) {
-        const alternate = document.querySelector<HTMLLinkElement>(`link[rel="alternate"][hreflang="${language}"]`)
-          ?? document.head.appendChild(document.createElement('link'));
+        const alternate =
+          document.querySelector<HTMLLinkElement>(
+            `link[rel="alternate"][hreflang="${language}"]`,
+          ) ?? document.head.appendChild(document.createElement('link'));
         const targetLocale = language === 'ru' ? 'ru' : 'en';
-        const path = home ? (targetLocale === 'en' ? '/' : '/ru/')
+        const path = home
+          ? targetLocale === 'en'
+            ? '/'
+            : '/ru/'
           : location.pathname.replace(/^\/(en|ru)\//, `/${targetLocale}/`);
         alternate.rel = 'alternate';
         alternate.hreflang = language;
         alternate.href = `https://querydock.run${path}`;
       }
-      const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]')
-        ?? document.head.appendChild(document.createElement('meta'));
+      const ogUrl =
+        document.querySelector<HTMLMetaElement>('meta[property="og:url"]') ??
+        document.head.appendChild(document.createElement('meta'));
       ogUrl.setAttribute('property', 'og:url');
       ogUrl.content = `https://querydock.run${canonical}`;
     }
     this.examplesView.set(/\/examples\/$/.test(location.pathname));
-    this.homepage.set(home || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(location.pathname));
-    const engine = /^\/(en|ru)\/sql\/(postgres|sqlite|duckdb)\/run\/$/.exec(location.pathname)?.[2];
-    const engineName = engine === 'postgres' ? 'PostgreSQL' : engine === 'sqlite' ? 'SQLite' : 'DuckDB';
+    this.homepage.set(
+      home ||
+        /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+          location.pathname,
+        ),
+    );
+    const engine = /^\/(en|ru)\/sql\/(postgres|sqlite|duckdb)\/run\/$/.exec(
+      location.pathname,
+    )?.[2];
+    const engineName =
+      engine === 'postgres'
+        ? 'PostgreSQL'
+        : engine === 'sqlite'
+          ? 'SQLite'
+          : 'DuckDB';
     document.title = this.examplesView()
-      ? this.locale() === 'ru' ? 'Бесплатные примеры SQL — QueryDock' : 'Free SQL examples — QueryDock'
+      ? this.locale() === 'ru'
+        ? 'Бесплатные примеры SQL — QueryDock'
+        : 'Free SQL examples — QueryDock'
       : engine
-        ? this.locale() === 'ru' ? `${engineName} — бесплатная SQL-песочница QueryDock` : `Free ${engineName} playground — QueryDock`
-        : this.locale() === 'ru' ? 'Бесплатная SQL-песочница — QueryDock' : 'Free SQL playground — QueryDock';
-    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]')
-      ?? document.head.appendChild(document.createElement('meta'));
+        ? this.locale() === 'ru'
+          ? `${engineName} — бесплатная SQL-песочница QueryDock`
+          : `Free ${engineName} playground — QueryDock`
+        : this.locale() === 'ru'
+          ? 'Бесплатная SQL-песочница — QueryDock'
+          : 'Free SQL playground — QueryDock';
+    const ogTitle =
+      document.querySelector<HTMLMetaElement>('meta[property="og:title"]') ??
+      document.head.appendChild(document.createElement('meta'));
     ogTitle.setAttribute('property', 'og:title');
     ogTitle.content = document.title;
   }
   navigateLocal(examples: boolean, locale = this.locale()): void {
+    this.closeRevisionHistory();
     // Retain all raw buffers in this mounted controller; no document reload.
     this.#publicRead++;
     this.#publicReadController?.abort();
     this.#handoffGeneration++;
     this.#handoffController?.abort();
-    const path = examples ? `/${locale}/examples/` : locale === 'en' ? '/' : '/ru/';
+    const path = examples
+      ? `/${locale}/examples/`
+      : locale === 'en'
+        ? '/'
+        : '/ru/';
     history.pushState(null, '', path);
     this.applyLocalRoute();
     this.acceptQueryRoute();
@@ -675,8 +894,13 @@ export class App extends LocalWorkspaceController {
     if (!example || !this.workspace.ready()) return;
     const before = this.workspace.drafts.workspace().activeFiddleId;
     this.mutate((drafts) => drafts.createFiddle(example.snapshot));
-    if (before !== this.workspace.drafts.workspace().activeFiddleId)
+    if (before !== this.workspace.drafts.workspace().activeFiddleId) {
+      this.lessonDrafts.update((lessons) => ({
+        ...lessons,
+        [this.workspace.drafts.workspace().activeFiddleId]: id,
+      }));
       this.navigateLocal(false);
+    }
   }
   cloneWorkspace(): void {
     if (this.publication.shareReceipt() || this.latestReceipt())
@@ -774,6 +998,7 @@ export class App extends LocalWorkspaceController {
     return PUBLICATION_LABELS[this.locale()][key];
   }
   async signInOnline(): Promise<void> {
+    this.closeRevisionHistory();
     try {
       this.#session = await this.loginWithSafeQueryAddress();
       this.signedIn.set(!!this.#session);
@@ -785,6 +1010,7 @@ export class App extends LocalWorkspaceController {
     }
   }
   async signOutOnline(): Promise<void> {
+    this.closeRevisionHistory();
     this.publication.accountChanged();
     this.#session = null;
     this.signedIn.set(false);
@@ -872,6 +1098,126 @@ export class App extends LocalWorkspaceController {
             : `Use revision ${revision} as the next append base? Your local edits remain unchanged.`,
         ),
       );
+  }
+  closeRevisionHistory(): void {
+    this.#historyGeneration++;
+    this.#historyController?.abort();
+    this.historyOpen.set(false);
+    this.historyBusy.set(false);
+    this.historyError.set('');
+    this.revisionNumbers.set([]);
+    this.comparison.set(null);
+  }
+  selectComparisonRevision(
+    value: string,
+    side: 'before' | 'after' = 'before',
+  ): void {
+    const revision = Number(value);
+    if (this.revisionNumbers().includes(revision)) {
+      this.#historyGeneration++;
+      this.#historyController?.abort();
+      this.historyBusy.set(false);
+      (side === 'before' ? this.selectedRevision : this.comparisonRevision).set(
+        revision,
+      );
+      this.comparison.set(null);
+      this.historyError.set('');
+    }
+  }
+  async revisionHistory(compare = false): Promise<void> {
+    const source = this.latestReceipt();
+    if (
+      !source ||
+      this.historyBusy() ||
+      this.hasParameterError() ||
+      this.workspace.validationError()
+    )
+      return;
+    const key = this.handoffKey(),
+      address = sourceAddress(location.href);
+    const publicationContext = () =>
+      JSON.stringify([
+        this.#session?.uid,
+        this.#session?.epoch(),
+        this.latestReceipt(),
+      ]);
+    const initialPublication = publicationContext();
+    const generation = ++this.#historyGeneration;
+    this.#historyController?.abort();
+    const controller = (this.#historyController = new AbortController());
+    const beforeRevision = this.selectedRevision(),
+      afterRevision = this.comparisonRevision();
+    if (
+      compare &&
+      (!this.revisionNumbers().includes(beforeRevision) ||
+        !this.revisionNumbers().includes(afterRevision))
+    )
+      return;
+    this.historyOpen.set(true);
+    this.historyBusy.set(true);
+    this.historyError.set('');
+    this.comparison.set(null);
+    const current = () =>
+      generation === this.#historyGeneration &&
+      !controller.signal.aborted &&
+      key === this.handoffKey() &&
+      address === sourceAddress(location.href) &&
+      initialPublication === publicationContext() &&
+      (!compare ||
+        (beforeRevision === this.selectedRevision() &&
+          afterRevision === this.comparisonRevision()));
+    try {
+      // At most two bounded pinned GETs. Never send or replace the local draft.
+      const saved = await readPublication(
+        source.id,
+        compare ? beforeRevision : undefined,
+        fetch,
+        controller.signal,
+      );
+      if (!current()) return;
+      if (saved.receipt.revision > 100)
+        throw new Error('Unsupported revision count.');
+      if (compare) {
+        const target =
+          beforeRevision === afterRevision
+            ? saved
+            : await readPublication(
+                source.id,
+                afterRevision,
+                fetch,
+                controller.signal,
+              );
+        if (!current()) return;
+        this.comparison.set({
+          ...revisionDiff(saved.snapshot, target.snapshot),
+          beforeRevision: saved.receipt.revision,
+          afterRevision: target.receipt.revision,
+          publicationId: saved.receipt.id,
+        });
+      } else {
+        this.revisionNumbers.set(
+          Array.from(
+            { length: saved.receipt.revision },
+            (_, index) => index + 1,
+          ),
+        );
+        this.selectedRevision.set(
+          Math.min(source.revision, saved.receipt.revision),
+        );
+        this.comparisonRevision.set(saved.receipt.revision);
+      }
+    } catch {
+      if (current())
+        this.historyError.set(
+          this.locale() === 'ru'
+            ? 'Ревизия недоступна. Повторите запрос. Локальные правки сохранены.'
+            : 'Revision unavailable. Retry the read. Your local edits are preserved.',
+        );
+    } finally {
+      if (current()) this.historyBusy.set(false);
+      else if (generation === this.#historyGeneration)
+        this.closeRevisionHistory();
+    }
   }
   async openRoute(): Promise<void> {
     this.#queryRouteReady = false;
@@ -1014,6 +1360,12 @@ export class App extends LocalWorkspaceController {
       this.workspace.mutate((drafts) => drafts.createFiddle(snapshot));
       this.resetTransitionBuffers();
       const importedId = this.workspace.drafts.workspace().activeFiddleId;
+      const curated = CURATED_ROUTE.exec(location.pathname);
+      if (!portable && curated)
+        this.lessonDrafts.update((lessons) => ({
+          ...lessons,
+          [importedId]: curated[3],
+        }));
       this.acceptQueryRoute(snapshot.activeQueryId);
       await this.workspace.drafts.flush();
       if (

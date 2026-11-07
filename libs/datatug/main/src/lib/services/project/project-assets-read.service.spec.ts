@@ -1,5 +1,8 @@
 import { TestBed } from '@angular/core/testing';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import type { ProjectLifecycleCatalog } from '../../project/lifecycle/project-lifecycle-contract';
+import { Subject, firstValueFrom, of, throwError } from 'rxjs';
+import { ProjectAssetsApiService } from './project-assets-api.service';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
 import { map } from 'rxjs';
 import { ProjectService } from './project.service';
@@ -9,6 +12,14 @@ import { GithubProjectReaderService } from '../repo/github/github-project-reader
 
 describe('ProjectAssetsReadService', () => {
   const api = {
+    lifecycleCatalog: vi.fn(() =>
+      of<ProjectLifecycleCatalog>({
+        revision: 'r1',
+        complete: false,
+        archiveSupported: true,
+        items: [],
+      }),
+    ),
     boards: vi.fn(() => of([])),
     board: vi.fn(() => of({})),
     entities: vi.fn(() => of([])),
@@ -61,6 +72,59 @@ describe('ProjectAssetsReadService', () => {
     });
   });
 
+  it('keeps retained board/entity references readable without any management catalog request even when that inventory is denied', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: SneatAuthStateService,
+          useValue: {
+            authState: of({
+              status: 'authenticated',
+              user: { uid: 'ordinary-reader' },
+            }),
+          },
+        },
+      ],
+    });
+    const service = TestBed.inject(ProjectAssetsReadService);
+    const ref = {
+      storeId: 'github.com',
+      projectId: 'repo@owner@project',
+      branch: 'selected',
+    };
+    api.lifecycleCatalog.mockImplementation(() =>
+      throwError(() => ({ status: 403 })),
+    );
+    try {
+      expect(await firstValueFrom(service.retainedBoards(ref))).toEqual([
+        { id: 'b1' },
+      ]);
+      expect(await firstValueFrom(service.retainedEntities(ref))).toEqual([
+        { id: 'e1', title: undefined },
+      ]);
+      expect(await firstValueFrom(service.board(ref, 'b1'))).toEqual({
+        id: 'b1',
+      });
+      expect(await firstValueFrom(service.entity(ref, 'e1'))).toMatchObject({
+        id: 'e1',
+        extends: { def: 'keep' },
+      });
+      expect(api.lifecycleCatalog).not.toHaveBeenCalled();
+      expect(github.getBoard).toHaveBeenCalledWith(
+        expect.stringContaining('selected'),
+        'b1',
+      );
+    } finally {
+      api.lifecycleCatalog.mockReset().mockReturnValue(
+        of({
+          revision: 'r1',
+          complete: false,
+          archiveSupported: true,
+          items: [],
+        }),
+      );
+    }
+  });
   it('answers a personal cloud project with empty lists instead of a read the API refuses without a Space', async () => {
     const service = TestBed.inject(ProjectAssetsReadService);
     const ref = { storeId: 'firestore', projectId: 'N4qxYiAK' };
@@ -68,7 +132,9 @@ describe('ProjectAssetsReadService', () => {
     await expect(firstValueFrom(service.entities(ref))).resolves.toEqual([]);
     const state = TestBed.inject(ProjectEnvironmentStateService);
     const watch = vi.spyOn(state, 'watch');
-    await expect(firstValueFrom(service.environments(ref))).resolves.toEqual([]);
+    await expect(firstValueFrom(service.environments(ref))).resolves.toEqual(
+      [],
+    );
     // The environment state read is a Space-only contract the API refuses with 400 for a personal project.
     expect(watch).not.toHaveBeenCalled();
     expect(api.boards).not.toHaveBeenCalled();
@@ -88,6 +154,32 @@ describe('ProjectAssetsReadService', () => {
     expect(full.getFull).toHaveBeenCalledWith(ref);
     expect(api.boards).not.toHaveBeenCalled();
     expect(api.environments).not.toHaveBeenCalled();
+  });
+
+  it('applies the local archive catalog only to active board discovery', async () => {
+    const ref = { storeId: 'http-127.0.0.1:44082', projectId: 'demo' };
+    const service = TestBed.inject(ProjectAssetsReadService);
+    api.lifecycleCatalog.mockReturnValueOnce(
+      of({
+        revision: 'archived',
+        complete: false,
+        archiveSupported: true,
+        items: [{ ref: { kind: 'board', id: 'working' }, archived: true }],
+      }),
+    );
+    expect(await firstValueFrom(service.boards(ref))).toEqual([]);
+    expect(api.lifecycleCatalog).toHaveBeenCalledWith(ref, true);
+    // Opening the archived definition bypasses active-list projection.
+    api.board.mockReturnValueOnce(of({ id: 'working', title: 'Working copy' }));
+    expect(await firstValueFrom(service.board(ref, 'working'))).toMatchObject({
+      id: 'working',
+      title: 'Working copy',
+    });
+    expect(api.board).toHaveBeenCalledWith(ref, 'working');
+    expect(api.lifecycleCatalog).toHaveBeenCalledTimes(1);
+    expect(await firstValueFrom(service.boards(ref))).toEqual([
+      { id: 'working', title: 'Working copy' },
+    ]);
   });
 
   it('keeps explicitly qualified local reads on the branch-aware API without downgrade', async () => {
@@ -294,5 +386,35 @@ describe('ProjectAssetsReadService', () => {
       ),
     ).rejects.toThrow('exceeds 100 items');
     expect(github.getBoard).not.toHaveBeenCalled();
+  });
+
+  it('reports a saved board only for its own project and environment', () => {
+    const saves = new Subject<{
+      ref: {
+        storeId: string;
+        spaceID?: string;
+        projectId: string;
+        projectApi?: 'cloud' | 'local';
+      };
+      environment: string;
+    }>();
+    TestBed.overrideProvider(ProjectAssetsApiService, {
+      useValue: { boardSaved$: saves.asObservable() },
+    });
+    const ref = { storeId: 'firestore', spaceID: 'S1', projectId: 'p' };
+    const seen: string[] = [];
+    TestBed.inject(ProjectAssetsReadService)
+      .boardsChanged(ref, 'dev')
+      .subscribe(() => seen.push('changed'));
+    saves.next({ ref, environment: 'dev' });
+    saves.next({ ref, environment: 'prod' });
+    saves.next({ ref: { ...ref, spaceID: 'S2' }, environment: 'dev' });
+    saves.next({ ref: { ...ref, projectId: 'other' }, environment: 'dev' });
+    expect(seen).toEqual(['changed']);
+    // The same project reference, by the same comparison the rest of the app uses.
+    saves.next({ ref: { ...ref }, environment: 'dev' });
+    expect(seen).toEqual(['changed', 'changed']);
+    saves.next({ ref: { ...ref, projectApi: 'cloud' }, environment: 'dev' });
+    expect(seen).toHaveLength(2);
   });
 });

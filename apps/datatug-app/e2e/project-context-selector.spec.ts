@@ -143,7 +143,7 @@ test('overview tabs restore their URL fragment and follow browser history', asyn
   await expect(page.locator('.overview-environments')).toBeVisible();
 });
 
-test('queries page keeps folder view in the fragment and starts a draft query', async ({ page }) => {
+test('queries page keeps folder view in the fragment and requires a demo fork for a new query', async ({ page }) => {
   await page.goto(`${PROJECT_URL}/-/queries?branch=main#view=folders`);
   await expect(page.getByTestId('queries-by-folder')).toBeVisible(coldLoad);
   await expect(page.getByTestId('project-challenges')).toHaveCount(0);
@@ -159,15 +159,16 @@ test('queries page keeps folder view in the fragment and starts a draft query', 
   await page.getByTestId('queries-by-folder').getByText('albums', { exact: true }).click();
   await expect(page).toHaveURL(/folder=albums.*#view=folders$/);
   await page.getByRole('button', { name: 'New query', exact: true }).first().click();
-  await expect(page.getByText('Select type of query to be created')).toBeVisible();
-  await page.getByRole('button', { name: 'SQL', exact: true }).click();
-  await expect(page).toHaveURL(/\/query\//);
+  await expect(page.getByRole('heading', { name: 'New query', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Fork on GitHub', exact: true})).toBeVisible();
+  await page.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await expect(page).toHaveURL(/folder=albums.*#view=folders$/);
 });
 
-test('overview query Add opens the query type picker', async ({ page }) => {
+test('overview query Add requires a demo project copy', async ({ page }) => {
   await page.goto(`${PROJECT_URL}#tab=queries`);
   const panel = page.getByTestId('overview-queries-panel');
   await expect(panel).toBeVisible(coldLoad);
   await panel.getByRole('button', { name: '+ Add' }).click();
-  await expect(page.getByText('Select type of query to be created')).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Fork on GitHub', exact: true})).toBeVisible();
 });

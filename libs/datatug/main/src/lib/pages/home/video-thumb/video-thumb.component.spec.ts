@@ -26,7 +26,7 @@ describe('VideoThumbComponent', () => {
   it('is a plain link plus a local poster with its size set, and no YouTube iframe before a click', () => {
     create();
     const link = root.querySelector<HTMLAnchorElement>('a.video-thumb');
-    expect(link?.getAttribute('href')).toBe('https://youtu.be/tjOzdzB_PGA');
+    expect(link?.getAttribute('href')).toBe('https://youtu.be/8-KHMVIe1S0');
     const img = root.querySelector('img');
     expect(img?.getAttribute('src')).toBe(
       'assets/home/intro-video-poster-1280.webp',
@@ -50,7 +50,7 @@ describe('VideoThumbComponent', () => {
     expect(dialog.showModal).toHaveBeenCalled();
     const iframe = root.querySelector('iframe');
     expect(iframe?.getAttribute('src')).toBe(
-      'https://www.youtube-nocookie.com/embed/tjOzdzB_PGA?autoplay=1&rel=0',
+      'https://www.youtube-nocookie.com/embed/8-KHMVIe1S0?autoplay=1&rel=0',
     );
 
     el<HTMLButtonElement>('button.close').click();
@@ -73,7 +73,7 @@ describe('VideoThumbComponent', () => {
   it('uses the Russian film, poster and 1:09 duration', () => {
     create(INTRO_VIDEO_RU);
     expect(root.querySelector('a.video-thumb')?.getAttribute('href')).toBe(
-      'https://youtu.be/vZ269hlOMBs',
+      'https://youtu.be/rMjZr91x6SI',
     );
     expect(root.querySelector('.duration')?.textContent).toBe('1:09');
     expect(root.querySelector('img')?.getAttribute('src')).toBe(

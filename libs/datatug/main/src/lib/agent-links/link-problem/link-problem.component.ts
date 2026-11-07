@@ -32,7 +32,10 @@ export function browserMayBlockLoopback(
   if (nav.brave) return true;
   const ua = nav.userAgent || '';
   if (/iPhone|iPad|iPod/.test(ua)) return true;
-  return /Safari\//.test(ua) && !/Chrome\/|Chromium\/|Edg\/|OPR\/|Firefox\/|FxiOS\//.test(ua);
+  return (
+    /Safari\//.test(ua) &&
+    !/Chrome\/|Chromium\/|Edg\/|OPR\/|Firefox\/|FxiOS\//.test(ua)
+  );
 }
 
 /** The agent address of a store id such as `http-127.0.0.1:8989`, for the text: `127.0.0.1:8989`. */
@@ -65,10 +68,17 @@ export function linkProblemText(
             : 'If the agent is running, the request may be blocked by the browser or an extension (an ad blocker, Brave Shields, or the built-in browser of an AI tool, which usually cannot reach a local agent). Open the link in Chrome.',
         ],
       };
+    case 'access-denied':
+      return {
+        title: 'You do not have permission to read this view.',
+        hints: [
+          'Ask the person who manages this agent to review your access, then press Check again.',
+        ],
+      };
     case 'link-expired':
       return {
-        title: 'This link has expired or was already used.',
-        hints: ['Press Check again on the card in Claude Code for a fresh link.'],
+        title: 'Your connection needs a fresh link from this agent.',
+        hints: ['Open a fresh link from the running agent to reconnect.'],
       };
     case 'project-not-found':
       return {
@@ -95,17 +105,24 @@ export function linkProblemText(
     case 'bad-key':
       return {
         title: `The key in this link is not a primary key of ${table}.`,
-        hints: ['Press Check again on the card in Claude Code for a fresh link.'],
+        hints: [
+          'Press Check again on the card in Claude Code for a fresh link.',
+        ],
       };
     case 'result-not-found':
       return {
         title: 'These results expired or are no longer on this computer.',
-        hints: ['Run the query again in Claude Code for fresh results and a fresh link.'],
+        hints: [
+          'Run the query again in Claude Code for fresh results and a fresh link.',
+        ],
       };
     case 'result-incomplete':
       return {
-        title: 'These results are incomplete: a file of the saved result is missing or was changed.',
-        hints: ['Run the query again in Claude Code for fresh results and a fresh link.'],
+        title:
+          'These results are incomplete: a file of the saved result is missing or was changed.',
+        hints: [
+          'Run the query again in Claude Code for fresh results and a fresh link.',
+        ],
       };
     case 'result-refused':
       return {
@@ -116,7 +133,8 @@ export function linkProblemText(
       };
     case 'version-unsupported':
       return {
-        title: 'These results were saved in a format this version of DataTug cannot read.',
+        title:
+          'These results were saved in a format this version of DataTug cannot read.',
         hints: [
           'Reload this page for the latest DataTug web app, and update the DataTug CLI (brew upgrade datatug), then press Check again.',
         ],
@@ -124,7 +142,9 @@ export function linkProblemText(
     default:
       return {
         title: 'The DataTug agent could not read this view.',
-        hints: ['Press Check again. If it keeps failing, see the agent log: datatug daemon status.'],
+        hints: [
+          'Press Check again. If it keeps failing, see the agent log: datatug daemon status.',
+        ],
       };
   }
 }
@@ -136,7 +156,14 @@ export function linkProblemText(
 @Component({
   selector: 'sneat-datatug-link-problem',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonCard, IonCardHeader, IonCardTitle, IonCardContent, IonText, IonButton],
+  imports: [
+    IonCard,
+    IonCardHeader,
+    IonCardTitle,
+    IonCardContent,
+    IonText,
+    IonButton,
+  ],
   template: `
     <ion-card data-testid="link-problem" [attr.data-problem]="problem()">
       <ion-card-header>
@@ -147,9 +174,13 @@ export function linkProblemText(
           <p data-testid="link-problem-hint">{{ hint }}</p>
         }
         <p>
-          <ion-text color="medium"><small>{{ problem() }}</small></ion-text>
+          <ion-text color="medium"
+            ><small>{{ problem() }}</small></ion-text
+          >
         </p>
-        <ion-button data-testid="link-check-again" (click)="checkAgain.emit()">Check again</ion-button>
+        <ion-button data-testid="link-check-again" (click)="checkAgain.emit()"
+          >Check again</ion-button
+        >
       </ion-card-content>
     </ion-card>
   `,

@@ -5,9 +5,10 @@ const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
   require.resolve('wrangler'),
 )('miniflare');
-/** Owner: calling test/runner. Always await dispose() in finally, including signals. */
-export function localWorker(directory) {
+/** Pure options shared by single- and multi-worker acceptance owners. */
+export function localWorkerOptions(directory, name) {
   const options = convertV4MiniflareOptions({
+    name,
     modulesRoot: resolve(directory),
     modules: [
       { type: 'ESModule', path: resolve(directory, 'worker.mjs') },
@@ -27,6 +28,10 @@ export function localWorker(directory) {
   // Miniflare 5 legacy conversion omits this new routing field. Match Wrangler's
   // user Worker + ASSETS setup explicitly; otherwise the assets router bypasses it.
   options.workers[0].config.assets.hasUserWorker = true;
-  return new Miniflare(options);
+  return options;
+}
+/** Owner: calling test/runner. Always await dispose() in finally, including signals. */
+export function localWorker(directory) {
+  return new Miniflare(localWorkerOptions(directory));
 }
 export { Miniflare, convertV4MiniflareOptions };

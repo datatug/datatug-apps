@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import { TestBed } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
 import { QuickSearchSnapshotService } from './quick-search-snapshot.service';
@@ -32,6 +33,7 @@ function setup(
   const getRawJson = vi.fn(() => of(raw));
   TestBed.configureTestingModule({
     providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
       { provide: QuickSearchApiService, useValue: { status } },
       {
         provide: GithubProjectReaderService,

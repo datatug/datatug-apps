@@ -14,7 +14,10 @@ import { DatatugNavContextService } from '../services/nav/datatug-nav-context.se
 import { QueriesService } from '../queries/queries.service';
 import { QueryDispatchService } from '../queries/query-dispatch.service';
 import { QueryType } from '../models/definition/query-def';
-import { CardNotFoundError, ProjectCardsService } from './project-cards.service';
+import {
+  CardNotFoundError,
+  ProjectCardsService,
+} from './project-cards.service';
 import {
   ProjectCardViewComponent,
   cardQueryIds,
@@ -130,9 +133,15 @@ describe('ProjectCardViewComponent', () => {
     fixture.componentRef.setInput('environment', 'dev');
     await settle();
     const view = fixture.componentInstance;
-    expect(view.lookupContext()).toEqual({ projectRef: ref, environment: 'dev' });
+    expect(view.lookupContext()).toEqual({
+      projectRef: ref,
+      environment: 'dev',
+    });
     expect(view.draftText('customerId')).toBeUndefined();
-    view.onLookupPicked('customerId', { value: 'BOTTM', key: { type: 'string', value: 'BOTTM' } });
+    view.onLookupPicked('customerId', {
+      value: 'BOTTM',
+      key: { type: 'string', value: 'BOTTM' },
+    });
     expect(view.draft()['customerId']).toBe('BOTTM');
     expect(view.draftText('customerId')).toBe('BOTTM');
     expect(view.lookupPicked()).toEqual({ customerId: true });
@@ -146,18 +155,28 @@ describe('ProjectCardViewComponent', () => {
     fixture.componentRef.setInput('projectRef', ref);
     fixture.componentRef.setInput('parameterValues', { customerId: 'ALFKI' });
     await settle();
-    expect(fixture.nativeElement.querySelector('sneat-datatug-board-card')).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-board-card'),
+    ).not.toBeNull();
     expect(text()).toContain('Customer');
     expect(text()).toContain('Ann');
-    const request = run.mock.calls[0][0] as { parameters: Record<string, unknown> };
-    expect(request.parameters['id']).toEqual({ type: 'string', value: 'ALFKI' });
+    const request = run.mock.calls[0][0] as {
+      parameters: Record<string, unknown>;
+    };
+    expect(request.parameters['id']).toEqual({
+      type: 'string',
+      value: 'ALFKI',
+    });
   });
 
   it('renders no tab strip for one tab and shows both widgets with their titles (AC tabs-text-fields)', async () => {
     const card: ProjectCard = {
       id: 'tt',
       title: 'TT',
-      parameters: [{ id: 'who', type: 'string' }, { id: 'row', type: 'record' }],
+      parameters: [
+        { id: 'who', type: 'string' },
+        { id: 'row', type: 'record' },
+      ],
       widget: {
         name: 'tabs',
         data: {
@@ -165,8 +184,14 @@ describe('ProjectCardViewComponent', () => {
             {
               title: 'Only',
               widgets: [
-                { name: 'text', data: { title: 'Note', markdown: 'Hi {{who}}' } },
-                { name: 'fields', data: { title: 'Record', source: { parameter: 'row' } } },
+                {
+                  name: 'text',
+                  data: { title: 'Note', markdown: 'Hi {{who}}' },
+                },
+                {
+                  name: 'fields',
+                  data: { title: 'Record', source: { parameter: 'row' } },
+                },
               ],
             },
           ],
@@ -197,8 +222,19 @@ describe('ProjectCardViewComponent', () => {
         name: 'tabs',
         data: {
           tabs: [
-            { id: 'a', title: 'First', widgets: [{ name: 'text', data: { markdown: 'one' } }, { name: 'text', data: { markdown: 'two' } }] },
-            { id: 'b', title: 'Second', widget: { name: 'text', data: { markdown: 'legacy' } } },
+            {
+              id: 'a',
+              title: 'First',
+              widgets: [
+                { name: 'text', data: { markdown: 'one' } },
+                { name: 'text', data: { markdown: 'two' } },
+              ],
+            },
+            {
+              id: 'b',
+              title: 'Second',
+              widget: { name: 'text', data: { markdown: 'legacy' } },
+            },
           ],
         },
       },
@@ -225,7 +261,15 @@ describe('ProjectCardViewComponent', () => {
             {
               title: 'Only',
               widgets: [
-                { name: 'SQL', data: { sql: { queryId: 'customers/by-id', parameters: [{ id: 'id', value: 'x' }] } } },
+                {
+                  name: 'SQL',
+                  data: {
+                    sql: {
+                      queryId: 'customers/by-id',
+                      parameters: [{ id: 'id', value: 'x' }],
+                    },
+                  },
+                },
                 { name: 'text', data: { markdown: 'still here' } },
                 { name: 'mystery', data: {} },
               ],
@@ -245,12 +289,18 @@ describe('ProjectCardViewComponent', () => {
   it('asks for a missing required input and issues no query until it is filled (AC missing-input)', async () => {
     fixture.componentRef.setInput(
       'card',
-      queryCard({ parameters: [{ id: 'region', type: 'string', isRequired: true, title: 'Region' }] }),
+      queryCard({
+        parameters: [
+          { id: 'region', type: 'string', isRequired: true, title: 'Region' },
+        ],
+      }),
     );
     fixture.componentRef.setInput('projectRef', ref);
     fixture.componentRef.setInput('parameterValues', { customerId: 'ALFKI' });
     const emitted: Record<string, unknown>[] = [];
-    fixture.componentInstance.parameterValuesChange.subscribe((v) => emitted.push(v));
+    fixture.componentInstance.parameterValuesChange.subscribe((v) =>
+      emitted.push(v),
+    );
     await settle();
     const el: HTMLElement = fixture.nativeElement;
     expect(el.querySelector('form[aria-label="Card inputs"]')).not.toBeNull();
@@ -272,10 +322,37 @@ describe('ProjectCardViewComponent', () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
+  it('keeps execution blocked with externally owned inputs and runs only after required values arrive', async () => {
+    fixture.componentRef.setInput('card', queryCard());
+    fixture.componentRef.setInput('projectRef', ref);
+    fixture.componentRef.setInput('showInputs', false);
+    await settle();
+    expect(fixture.nativeElement.querySelector('form')).toBeNull();
+    expect(text()).toContain('Enter required inputs above');
+    expect(run).not.toHaveBeenCalled();
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-board-card'),
+    ).toBeNull();
+    fixture.componentRef.setInput('parameterValues', { customerId: 'ALFKI' });
+    await settle();
+    expect(run).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('parameterValues', {});
+    await settle();
+    expect(fixture.nativeElement.querySelector('form')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-board-card'),
+    ).toBeNull();
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it('keeps values entered inline when the same supplied values arrive again, and drops them for different ones', async () => {
     fixture.componentRef.setInput(
       'card',
-      queryCard({ parameters: [{ id: 'region', type: 'string', isRequired: true, title: 'Region' }] }),
+      queryCard({
+        parameters: [
+          { id: 'region', type: 'string', isRequired: true, title: 'Region' },
+        ],
+      }),
     );
     fixture.componentRef.setInput('projectRef', ref);
     fixture.componentRef.setInput('parameterValues', { customerId: 'ALFKI' });
@@ -326,8 +403,17 @@ describe('ProjectCardViewComponent', () => {
           name: 'tabs',
           data: {
             tabs: [
-              { title: 't', widget: { name: 'SQL', data: { sql: { queryId: 'a' } } } },
-              { title: 'u', widgets: [{ name: 'fields', data: { source: { queryId: 'b' } } }, { name: 'chart', data: { sources: [{ queryId: 'c' }] } }] },
+              {
+                title: 't',
+                widget: { name: 'SQL', data: { sql: { queryId: 'a' } } },
+              },
+              {
+                title: 'u',
+                widgets: [
+                  { name: 'fields', data: { source: { queryId: 'b' } } },
+                  { name: 'chart', data: { sources: [{ queryId: 'c' }] } },
+                ],
+              },
             ],
           },
         },
@@ -365,8 +451,13 @@ describe('ProjectCardViewComponent', () => {
       expect(text(cell)).toContain('Ann');
       expect(el.querySelectorAll('ion-card')).toHaveLength(1);
       expect(el.querySelectorAll('sneat-datatug-board-card')).toHaveLength(1);
-      const request = run.mock.calls[0][0] as { parameters: Record<string, unknown> };
-      expect(request.parameters['id']).toEqual({ type: 'string', value: 'ALFKI' });
+      const request = run.mock.calls[0][0] as {
+        parameters: Record<string, unknown>;
+      };
+      expect(request.parameters['id']).toEqual({
+        type: 'string',
+        value: 'ALFKI',
+      });
     });
 
     it('binds a constant and falls back to the parameter default', async () => {
@@ -380,15 +471,25 @@ describe('ProjectCardViewComponent', () => {
       cell.componentRef.setInput('boarCardDef', {
         id: 'cell2',
         title: 'Const',
-        ref: { cardId: 'customer', parameters: [{ id: 'customerId', value: 'CONST' }] },
+        ref: {
+          cardId: 'customer',
+          parameters: [{ id: 'customerId', value: 'CONST' }],
+        },
       });
       await settle(cell);
-      const request = run.mock.calls[0][0] as { parameters: Record<string, unknown> };
-      expect(request.parameters['id']).toEqual({ type: 'string', value: 'CONST' });
+      const request = run.mock.calls[0][0] as {
+        parameters: Record<string, unknown>;
+      };
+      expect(request.parameters['id']).toEqual({
+        type: 'string',
+        value: 'CONST',
+      });
     });
 
     it('shows "Card not found: <id>" for an unresolved reference', async () => {
-      getCard.mockReturnValue(throwError(() => new CardNotFoundError('customer')));
+      getCard.mockReturnValue(
+        throwError(() => new CardNotFoundError('customer')),
+      );
       cell.componentRef.setInput('boarCardDef', {
         id: 'cell3',
         title: 'Missing',
@@ -409,7 +510,9 @@ describe('ProjectCardViewComponent', () => {
       await settle(cell);
       expect(text(cell)).toContain('offline');
       getCard.mockReturnValue(of(queryCard()));
-      const retry = [...(cell.nativeElement as HTMLElement).querySelectorAll('ion-button')].find((b) => b.textContent?.includes('Retry')) as HTMLElement;
+      const retry = [
+        ...(cell.nativeElement as HTMLElement).querySelectorAll('ion-button'),
+      ].find((b) => b.textContent?.includes('Retry')) as HTMLElement;
       retry.click();
       await settle(cell);
       expect(text(cell)).not.toContain('offline');

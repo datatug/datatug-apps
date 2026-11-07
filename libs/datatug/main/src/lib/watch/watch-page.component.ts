@@ -1,11 +1,17 @@
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
+import { formDisclosure } from '../core/disclosure';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   Injector,
+  afterNextRender,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -86,6 +92,18 @@ interface WatchForm {
   inputs: Record<string, { value: string; end: string }>;
   requirements: string;
 }
+/** Whether any Advanced settings field differs from a new Watch's default. */
+function advancedNonDefault(form: WatchForm): boolean {
+  const d = emptyForm();
+  return (
+    form.interval !== d.interval ||
+    form.initial !== d.initial ||
+    form.mode !== d.mode ||
+    form.recovery !== d.recovery ||
+    form.cooldown !== d.cooldown ||
+    !!form.requirements.trim()
+  );
+}
 const emptyForm = (): WatchForm => ({
   title: '',
   checkId: '',
@@ -107,6 +125,7 @@ const emptyForm = (): WatchForm => ({
   templateUrl: './watch-page.component.html',
   styleUrl: './watch-page.component.scss',
   imports: [
+    DemoMutationActionsComponent,
     WorkWatchComponent,
     DatePipe,
     RouterLink,
@@ -222,7 +241,6 @@ export class WatchPageComponent {
   protected readonly form = signal<WatchForm>(emptyForm());
   protected readonly channels = signal<WatchChannel[]>(['in_app']);
   protected readonly subscribed = signal(false);
-  protected readonly deleteReview = signal(false);
   protected readonly telegramConnected = signal(false);
   protected readonly telegramReconnectRequired = signal(false);
   protected readonly telegramConnectionError = signal('');
@@ -269,6 +287,36 @@ export class WatchPageComponent {
       fields.includes(field) ? fields : [...fields, field],
     );
   }
+  private readonly saveErrorRef = viewChild<ElementRef<HTMLElement>>('saveError');
+  /** Whether the create/edit form (and so the error beside its Save) is shown. */
+  protected formOpen(): boolean {
+    return !!this.identity() && (this.isNew || this.editing());
+  }
+  /** Brings the error next to Save Watch into view after a failed save. */
+  private revealSaveError(): void {
+    if (!this.error() || !this.formOpen()) return;
+    afterNextRender(
+      () =>
+        this.saveErrorRef()?.nativeElement.scrollIntoView?.({
+          block: 'center',
+          behavior: 'smooth',
+        }),
+      { injector: this.injector },
+    );
+  }
+  /** Whether an Advanced settings field currently shows an error. */
+  protected advancedHasError(): boolean {
+    return !!(this.fieldError('interval') || this.fieldError('cooldown'));
+  }
+  /**
+   * Advanced settings: open when one of its fields has an error or holds a
+   * non-default value (an existing Watch's schedule); the details' own toggle
+   * writes it, and fixing an error never closes it.
+   */
+  protected readonly advancedOpen = formDisclosure({
+    error: () => this.advancedHasError(),
+    nonDefault: () => advancedNonDefault(this.form()),
+  });
   protected fieldError(field: string): string {
     if (!this.submitted() && !this.touched().includes(field)) return '';
     const form = this.form();
@@ -629,7 +677,6 @@ export class WatchPageComponent {
     this.editing.set(false);
     this.form.set(emptyForm());
     this.checks.set([]);
-    this.deleteReview.set(false);
     this.resetReview.set(false);
     this.workEvidenceOpen.set(false);
   }
@@ -933,6 +980,14 @@ export class WatchPageComponent {
     }
   }
   protected async save() {
+    try {
+      await this.saveWatch();
+    } finally {
+      this.revealSaveError();
+    }
+  }
+
+  private async saveWatch() {
     const user = this.identity(),
       check = this.selectedCheck(),
       f = this.form(),
@@ -1096,16 +1151,23 @@ export class WatchPageComponent {
       );
     });
   }
-  protected async remove() {
-    const d = this.current();
-    if (!d || !this.canEdit() || !this.deleteReview()) return;
-    await this.mutate(async (active) => {
-      await this.client.delete(d);
-      if (!active()) return;
-      await this.router.navigateByUrl(this.pageHref('watch'), {
-        replaceUrl: true,
+  protected async manageWatch() {
+    const d = this.current(), ref = this.scope.ref(), generation = this.generation, user = this.identity();
+    if (!d || !ref || this.busy()) return;
+    try {
+      // A Watch ID is only unique inside its coordinator namespace/environment.
+      const id = `${d.namespace}/${d.environment}/${d.id}`;
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'watch', id}, d.title, {
+        environment: d.environment,
+        scopeCurrent: () => generation === this.generation && this.current() === d && this.scope.ref() === ref && this.identity() === user,
+        ...(!this.hosted() ? {unavailableReason: 'Lifecycle actions for external Watch coordinators are unavailable until coordinator identity and all retained references can be verified. Pause stops future evaluations without deleting the Watch.'} : {}),
       });
-    });
+      if (!result?.refresh || generation !== this.generation || this.current() !== d || this.scope.ref() !== ref) return;
+      if (result.action === 'delete') await this.router.navigateByUrl(this.pageHref('watch'), {replaceUrl: true});
+      else await this.refresh();
+    } catch {
+      if (generation === this.generation && this.current() === d) this.error.set('Project usage could not be opened. Try again.');
+    }
   }
   protected toggleChannel(channel: WatchChannel, on: boolean) {
     this.channels.update((values) =>

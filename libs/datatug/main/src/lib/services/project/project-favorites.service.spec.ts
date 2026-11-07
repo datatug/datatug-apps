@@ -19,6 +19,15 @@ describe('ProjectFavoritesService', () => {
     ] });
     service = TestBed.inject(ProjectFavoritesService);
   });
+  it('keeps the confirmed state and explains when a new target cannot be verified', async () => {
+    service.load(ref);
+    post.mockReturnValueOnce(throwError(() => ({ status: 409, error: { code: 'favorite_target_unavailable' } })));
+    expect(await service.set(ref, 'board', 'northwind', true)).toBe(false);
+    expect(service.contains(ref, 'board', 'northwind')).toBe(false);
+    expect(service.state(ref)?.saving).toBe(false);
+    expect(service.state(ref)?.error).toContain('Reopen it');
+    expect(service.state(ref)?.error).not.toContain('GitHub access');
+  });
   it('keeps Firebase guest sessions in browser favorites without account API reads', () => {
     auth.next({ status: 'authenticated', user: { uid: 'guest', isAnonymous: true } });
     service.load(ref);

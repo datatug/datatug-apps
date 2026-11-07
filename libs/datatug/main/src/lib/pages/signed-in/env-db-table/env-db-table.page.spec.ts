@@ -1,3 +1,6 @@
+import { ManagedTableComponent } from '../../../data-access/managed-table/managed-table.component';
+import { EnvironmentService } from '../../../services/unsorted/environment.service';
+import { DataAccessApiService } from '../../../data-access/data-access-api.service';
 import { CardLookupService } from '../../../cards/card-lookup.service';
 import { ProjectCardsService } from '../../../cards/project-cards.service';
 import {
@@ -11,8 +14,16 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute, Router } from '@angular/router';
+import {
+  HttpClient,
+  HttpErrorResponse,
+  provideHttpClient,
+} from '@angular/common/http';
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { Firestore } from 'firebase/firestore';
 import { ErrorLogger } from '@sneat/core';
@@ -20,10 +31,14 @@ import {
   AgentContextService,
   InvestigationContextService,
   SemanticApiService,
+  SemanticColumnMapping,
 } from '@sneat/datatug-semantic';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 
 import { EnvDbTablePageComponent } from './env-db-table.page';
+import { LinkProblemComponent } from '../../../agent-links/link-problem/link-problem.component';
+import { TableMetadataComponent } from '../../../agent-links/table-metadata/table-metadata.component';
+import { ISelectResponse } from '../../../dto/execute';
 import { IEnvDbTableContext, IProjectContext } from '../../../nav/nav-models';
 import {
   routingParamDbCatalogId,
@@ -50,7 +65,7 @@ function sqlEditorTemplate(): string {
     ),
     'utf8',
   );
-  const start = template.indexOf('<ion-item class="sql-editor');
+  const start = template.search(/<ion-item\s+class="sql-editor\b/);
   const end = template.indexOf('</ion-item>', start);
   if (start < 0 || end < 0) {
     throw new Error(
@@ -76,7 +91,7 @@ function activatedRouteStub() {
     paramMap: of({ get: () => null }),
     snapshot: {
       paramMap: {
-        get: (key: string) =>
+        get: (key: string): string | null =>
           key === routingParamEnvironmentId ? 'production' : null,
       },
       params: {},
@@ -160,7 +175,7 @@ describe('EnvDbTablePage', () => {
       'utf8',
     );
     expect(template).toContain(
-      '<sneat-datatug-sql [sql]="sql" [readonly]="true"',
+      '<sneat-datatug-sql [sql]="sql()" [readonly]="true"',
     );
     expect(template).not.toContain('<code-editor');
   });
@@ -177,7 +192,7 @@ describe('EnvDbTablePage', () => {
     expect(sqlEditor.componentInstance.disabled()).toBe(false);
     sqlEditor.componentInstance.sqlChanged.emit('SELECT 1;');
     fixture.detectChanges();
-    expect(component.sql).toBe('select * from');
+    expect(component.sql()).toBe('select * from');
   });
 
   it('should create', () => {
@@ -193,22 +208,40 @@ describe('EnvDbTablePage', () => {
         dbCatalogId: 'chinook',
         tableType,
       };
-      const paramMap = { get: (k: string) => params[k] ?? null, keys: Object.keys(params) };
-      const queryParamMap = { get: (k: string) => query[k] ?? null, keys: Object.keys(query) };
-      const snapshot = { paramMap, queryParamMap, params, pathFromRoot: [] as unknown[] };
+      const paramMap = {
+        get: (k: string) => params[k] ?? null,
+        keys: Object.keys(params),
+      };
+      const queryParamMap = {
+        get: (k: string) => query[k] ?? null,
+        keys: Object.keys(query),
+      };
+      const snapshot = {
+        paramMap,
+        queryParamMap,
+        params,
+        pathFromRoot: [] as unknown[],
+      };
       snapshot.pathFromRoot = [snapshot];
-      return { snapshot, paramMap: of(paramMap), queryParamMap: of(queryParamMap) };
+      return {
+        snapshot,
+        paramMap: of(paramMap),
+        queryParamMap: of(queryParamMap),
+      };
     }
 
     function create(tableType: string, query: Record<string, string>) {
       // The suite's route stub is a plain object: point it at this link's address before the page reads it.
-      Object.assign(TestBed.inject(ActivatedRoute), linkRoute(tableType, query));
+      Object.assign(
+        TestBed.inject(ActivatedRoute),
+        linkRoute(tableType, query),
+      );
       return TestBed.createComponent(EnvDbTablePageComponent).componentInstance;
     }
 
     it('reads the segment as the whole name when schema is present, and opens on the metadata', () => {
       const page = create('a.b', { schema: '' });
-            expect(page.tab).toBe('columns');
+      expect(page.tab).toBe('columns');
       expect(page.tableRef()).toEqual({
         storeId: 'http-127.0.0.1:8989',
         project: 'demo',
@@ -229,7 +262,6 @@ describe('EnvDbTablePage', () => {
       expect(page.tab).toBe('grid');
     });
   });
-
 });
 
 // REQ:semantic-markers-in-grid, REQ:context-basket (INTEGRATION.md §2-3).
@@ -466,7 +498,12 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
 
     it('looks cards up by physical table and column with the meaning from the semantic mapping', async () => {
       component = await createComponent([
-        { column: 'CustomerId', entity: 'Customer', field: 'ID', provenance: 'declared' },
+        {
+          column: 'CustomerId',
+          entity: 'Customer',
+          field: 'ID',
+          provenance: 'declared',
+        },
       ]);
       component.onGridCellSelected({
         row: {},
@@ -515,27 +552,41 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
 
     it('looks cards up from one source: a click selects semantically, the cell selection feeds the cards', async () => {
       component = await createComponent([
-        { column: 'CustomerId', entity: 'Customer', field: 'ID', provenance: 'declared' },
+        {
+          column: 'CustomerId',
+          entity: 'Customer',
+          field: 'ID',
+          provenance: 'declared',
+        },
       ]);
       const select = vi.spyOn(lookupOf(component), 'select');
       const cellEl = document.createElement('div');
       cellEl.setAttribute('tabulator-field', 'CustomerId');
-      component.onGridRowClick(
-        { target: cellEl } as unknown as Event,
-        { getData: () => ({ CustomerId: 5 }) },
-      );
+      component.onGridRowClick({ target: cellEl } as unknown as Event, {
+        getData: () => ({ CustomerId: 5 }),
+      });
       expect(component.selection()?.value).toBe(5);
       expect(select).not.toHaveBeenCalled();
-      component.onGridCellSelected({ row: {}, column: { field: 'CustomerId' }, rowData: { CustomerId: 5 } });
+      component.onGridCellSelected({
+        row: {},
+        column: { field: 'CustomerId' },
+        rowData: { CustomerId: 5 },
+      });
       expect(select).toHaveBeenCalledTimes(1);
     });
 
     it('looks cards up when the grid selects a cell by keyboard or touch, anchored on that cell', async () => {
       component = await createComponent([
-        { column: 'CustomerId', entity: 'Customer', field: 'ID', provenance: 'declared' },
+        {
+          column: 'CustomerId',
+          entity: 'Customer',
+          field: 'ID',
+          provenance: 'declared',
+        },
       ]);
       const element = document.createElement('div');
-      element.getBoundingClientRect = () => ({ left: 40, bottom: 90 }) as DOMRect;
+      element.getBoundingClientRect = () =>
+        ({ left: 40, bottom: 90 }) as DOMRect;
       const row = { getCell: vi.fn(() => ({ getElement: () => element })) };
       component.onGridCellSelected({
         row,
@@ -545,7 +596,10 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
       const cell = lookupOf(component).cell();
       expect(row.getCell).toHaveBeenCalledWith('CustomerId');
       expect(cell?.value).toBe(9);
-      expect(cell?.identity.entity).toEqual({ entity: 'Customer', field: 'ID' });
+      expect(cell?.identity.entity).toEqual({
+        entity: 'Customer',
+        field: 'ID',
+      });
       expect(cell?.anchor).toEqual({ x: 40, y: 90 });
       // a grid that cannot say where the cell is still selects it
       component.onGridCellSelected({
@@ -562,7 +616,9 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
       const lookup = lookupOf(component);
       expect(component.paneOpen()).toBe(false);
       lookup.resolvedCell.set({ identity: { column: 'x' }, value: 1 });
-      lookup.matches.set([{ card: { id: 'c', title: 'C' }, parameterId: 'p', rank: 4 }]);
+      lookup.matches.set([
+        { card: { id: 'c', title: 'C' }, parameterId: 'p', rank: 4 },
+      ]);
       expect(component.paneOpen()).toBe(true);
       component.closeContextPanel();
       expect(component.paneOpen()).toBe(false);
@@ -1240,5 +1296,626 @@ describe('EnvDbTablePage dependency injection', () => {
 
   it('resolves AgentService, which is provided by a module and never `providedIn: root`', () => {
     expect(TestBed.inject(AgentService, null)).toBeTruthy();
+  });
+});
+
+@Component({
+  selector: 'sneat-datagrid',
+  standalone: true,
+  template: `@for (row of data() ?? []; track $index) {
+    <span data-testid="normal-table-row">{{ row['label'] }}</span>
+  }`,
+})
+class NormalTableReadGridStub {
+  readonly data = input<readonly Record<string, unknown>[]>();
+}
+
+describe('EnvDbTablePage — denied normal table reads', () => {
+  async function mountNormalRead({
+    metadata = false,
+    pendingSemantic = false,
+    managed = false,
+    nativeQuery = 'schema=main',
+    commonLocal = false,
+    github = false,
+    missingProject = false,
+  } = {}) {
+    const semanticRequests: Subject<{ columns: SemanticColumnMapping[] }>[] =
+      [];
+    const semanticRead = vi.fn(() => {
+      if (!pendingSemantic) return of({ columns: [] });
+      const request = new Subject<{ columns: SemanticColumnMapping[] }>();
+      semanticRequests.push(request);
+      return request;
+    });
+    const tables = new Subject<IEnvDbTableContext | undefined>();
+    const requests: Subject<ISelectResponse>[] = [];
+    const select = vi.fn(() => {
+      const request = new Subject<ISelectResponse>();
+      requests.push(request);
+      return request;
+    });
+    const storeId = github ? 'github.com' : 'http-127.0.0.1:8989';
+    const project: IProjectContext = {
+      ref: {
+        storeId,
+        projectId: 'owned',
+        ...(commonLocal
+          ? { projectApi: 'local' as const, branch: 'main' }
+          : {}),
+      },
+    };
+    const paramMap = convertToParamMap({
+      storeId,
+      projectId: 'owned',
+      environmentId: 'production',
+      dbCatalogId: 'sqlite',
+      tableType: 'A',
+    });
+    const query = new URLSearchParams(nativeQuery);
+    const queryParamMap = convertToParamMap(
+      managed
+        ? Object.fromEntries(
+            [...new Set(query.keys())].map((key) => [key, query.getAll(key)]),
+          )
+        : metadata
+          ? { schema: '' }
+          : {},
+    );
+    const discovery = vi.fn(() =>
+      of({
+        tables: [{ schema: 'main', name: 'A' }],
+        views: [],
+        hostedTableRead: {
+          version: 1,
+          status: 'unavailable',
+          reasonCode: 'source-binding-unavailable',
+        },
+      }),
+    );
+    const snapshot = {
+      paramMap,
+      queryParamMap,
+      params: {},
+      pathFromRoot: [] as unknown[],
+    };
+    snapshot.pathFromRoot = [snapshot];
+    const route = {
+      snapshot,
+      paramMap: of(paramMap),
+      queryParamMap: of(queryParamMap),
+    };
+    const routerState = {
+      navigate: vi.fn(() => Promise.resolve(true)),
+      url: managed
+        ? `/store/${storeId}/project/owned/env/production/db/sqlite/table/A?${nativeQuery}`
+        : undefined,
+    };
+    await TestBed.configureTestingModule({
+      imports: [EnvDbTablePageComponent],
+      providers: [
+        provideMockErrorLogger(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: EnvironmentService,
+          useValue: {
+            getCatalogTables: discovery,
+          },
+        },
+        { provide: DataAccessApiService, useValue: { protection: vi.fn() } },
+        { provide: ActivatedRoute, useValue: route },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: of(missingProject ? undefined : project),
+            currentEnv: of(undefined),
+            currentEnvDbTable: tables,
+            setCurrentEnvironment: vi.fn(),
+          },
+        },
+        {
+          provide: ProjectService,
+          useValue: { watchProjectSummary: vi.fn(), getFull: vi.fn() },
+        },
+        { provide: AgentService, useValue: { select } },
+        { provide: DatatugNavService, useValue: { goTable: vi.fn() } },
+        {
+          provide: SemanticApiService,
+          useValue: { getSemanticColumns: semanticRead },
+        },
+        {
+          provide: InvestigationContextService,
+          useValue: { addValue: vi.fn(), items: () => [] },
+        },
+        {
+          provide: Router,
+          useValue: routerState,
+        },
+        {
+          provide: AgentContextService,
+          useValue: {
+            ...agentContextStub(),
+            contextFor: () => ({
+              info: signal({ securityContextId: 'native-session' }),
+            }),
+          },
+        },
+        ...cardTestProviders,
+      ],
+    })
+      .overrideComponent(EnvDbTablePageComponent, {
+        set: {
+          // Maintain the real page template and shared problem/retry component. Only the
+          // grid and unrelated nested components are replaced for this read-lifecycle test.
+          template: readFileSync(
+            resolve(
+              'libs/datatug/main/src/lib/pages/signed-in/env-db-table/env-db-table.page.html',
+            ),
+            'utf8',
+          ),
+          imports: [
+            ManagedTableComponent,
+            NormalTableReadGridStub,
+            LinkProblemComponent,
+            TableMetadataComponent,
+          ],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          providers: [],
+        },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(EnvDbTablePageComponent);
+    fixture.detectChanges();
+    return {
+      fixture,
+      page: fixture.componentInstance,
+      tables,
+      requests,
+      select,
+      schemaHttp: TestBed.inject(HttpTestingController),
+      semanticRequests,
+      discovery,
+      router: routerState,
+      route,
+    };
+  }
+
+  it('gates the actual cold table template before native rows, Columns schema, semantic and card consumers for a present unavailable witness', async () => {
+    const { fixture, page, tables, select, schemaHttp, semanticRequests } =
+      await mountNormalRead({ managed: true, pendingSemantic: true });
+    tables.next({ name: 'A', schema: 'main' });
+    await fixture.whenStable();
+    expect(page.legacyTableAllowed()).toBe(false);
+    expect(select).not.toHaveBeenCalled();
+    expect(semanticRequests).toEqual([]);
+    schemaHttp.expectNone(
+      (request) =>
+        request.url.includes('/records/schema') ||
+        request.url.includes('/exec/select'),
+    );
+    expect(fixture.nativeElement.textContent).toContain('Controlled table');
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-table-metadata'),
+    ).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-cell-card-panel'),
+    ).toBeNull();
+    fixture.destroy();
+  });
+
+  it.each([
+    'branch=x',
+    'branch=',
+    'branch=x&branch=y',
+    'ref=x',
+    'ref=',
+    'projectApi=',
+    'projectApi=other&branch=main',
+    'projectApi=local',
+    'projectApi=local&branch=',
+    'projectApi=local&branch=main&branch=other',
+    'projectApi=local&projectApi=local&branch=main',
+    'projectApi=cloud&branch=main',
+    'projectApi=local&branch=%0A',
+  ])(
+    'never enables legacy rows or schema for a native qualifier %s',
+    async (qualifier) => {
+      const h = await mountNormalRead({
+        managed: true,
+        pendingSemantic: true,
+        nativeQuery: `schema=main&${qualifier}`,
+      });
+      try {
+        h.tables.next({ name: 'A', schema: 'main' });
+        await h.fixture.whenStable();
+        expect(h.page.legacyTableAllowed()).toBe(false);
+        expect(h.page.managedSource()).toBeUndefined();
+        expect(h.fixture.nativeElement.textContent).toContain(
+          'This local table link has unsupported project options.',
+        );
+        expect(h.fixture.nativeElement.textContent).not.toContain(
+          'Waiting for',
+        );
+        expect(h.discovery).not.toHaveBeenCalled();
+        expect(h.select).not.toHaveBeenCalled();
+        expect(h.semanticRequests).toEqual([]);
+        h.schemaHttp.expectNone(
+          (request) =>
+            request.url.includes('/records/schema') ||
+            request.url.includes('/exec/select'),
+        );
+      } finally {
+        h.fixture.destroy();
+      }
+    },
+  );
+
+  it('refuses an unsupported common local project version without stripping its qualifiers or enabling legacy reads', async () => {
+    const h = await mountNormalRead({
+      managed: true,
+      pendingSemantic: true,
+      commonLocal: true,
+      nativeQuery: 'schema=main&projectApi=local&branch=main',
+    });
+    try {
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.router.url).toContain('projectApi=local&branch=main');
+      expect(h.page.managedSource()).toBeUndefined();
+      expect(h.discovery).not.toHaveBeenCalled();
+      expect(h.fixture.nativeElement.textContent).toContain(
+        'This local table link has unsupported project options.',
+      );
+      expect(h.fixture.nativeElement.textContent).not.toContain('Waiting for');
+      expect(h.page.legacyTableAllowed()).toBe(false);
+      expect(h.select).not.toHaveBeenCalled();
+      expect(h.semanticRequests).toEqual([]);
+      h.schemaHttp.expectNone(
+        (request) =>
+          request.url.includes('/records/schema') ||
+          request.url.includes('/exec/select'),
+      );
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
+  it('clears a rejected qualifier message on an actual unqualified route and performs only discovery', async () => {
+    const h = await mountNormalRead({
+      managed: true,
+      nativeQuery: 'schema=main&branch=x',
+    });
+    try {
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.page.managedRouteProblem()).toBeDefined();
+      h.router.url =
+        '/store/http-127.0.0.1:8989/project/owned/env/production/db/sqlite/table/A?schema=main';
+      h.route.snapshot.queryParamMap = convertToParamMap({ schema: 'main' });
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.page.managedRouteProblem()).toBeUndefined();
+      expect(h.fixture.nativeElement.textContent).not.toContain(
+        'unsupported project options',
+      );
+      expect(h.page.managedSource()).toBeDefined();
+      expect(h.discovery).toHaveBeenCalled();
+      expect(h.page.legacyTableAllowed()).toBe(false);
+      expect(h.select).not.toHaveBeenCalled();
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
+  it('keeps an actually missing project pending rather than reporting unsupported qualifiers', async () => {
+    const h = await mountNormalRead({ managed: true, missingProject: true });
+    try {
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.page.managedRouteProblem()).toBeUndefined();
+      expect(h.fixture.nativeElement.textContent).toContain('Waiting for');
+      expect(h.page.legacyTableAllowed()).toBe(false);
+      expect(h.discovery).not.toHaveBeenCalled();
+      expect(h.select).not.toHaveBeenCalled();
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
+  it('keeps the GitHub exemption outside native discovery', async () => {
+    const h = await mountNormalRead({ managed: true, github: true });
+    try {
+      h.tables.next({ name: 'A', schema: 'main' });
+      await h.fixture.whenStable();
+      expect(h.page.managedSource()).toBeUndefined();
+      expect(h.page.legacyTableAllowed()).toBe(true);
+      expect(h.page.managedRouteProblem()).toBeUndefined();
+      expect(h.discovery).not.toHaveBeenCalled();
+      expect(h.select).toHaveBeenCalled();
+    } finally {
+      h.fixture.destroy();
+    }
+  });
+
+  const rows = (label: string): ISelectResponse => ({
+    columns: ['label'],
+    rows: [{ label }],
+    limitations: [
+      { policy: 'owned', rowsFiltered: true, hiddenColumns: ['hidden'] },
+    ],
+    provenance: {
+      source: 'sqlite',
+      mode: 'live',
+      observedAt: '2026-11-02T00:00:00Z',
+      executionProfile: 'protected',
+    },
+  });
+  const denied = () =>
+    new HttpErrorResponse({
+      status: 403,
+      error: {
+        error: { code: 'ACCESS_DENIED', message: 'private-backend-detail' },
+      },
+    });
+
+  it('clears A rows and selections for denied B, then retries B on the same page and can read A again', async () => {
+    const { fixture, page, tables, requests, select } = await mountNormalRead();
+    tables.next({ name: 'A', schema: '' });
+    requests[0].next(rows('allowed-A'));
+    await fixture.whenStable();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.textContent).toContain('allowed-A');
+    page.selection.set({
+      entity: 'Item',
+      field: 'ID',
+      value: 'A',
+      label: 'A',
+      source: 'grid',
+    });
+    const cards = TestBed.inject(CardLookupService);
+    const clearCards = vi.spyOn(cards, 'clear');
+
+    tables.next({ name: 'B', schema: '' });
+    expect(page.recordset).toBeUndefined();
+    expect(page.currentRow).toBeUndefined();
+    expect(page.grid()?.rows).toBeUndefined();
+    expect(page.selection()).toBeUndefined();
+    expect(page.limitations()).toEqual([]);
+    expect(page.executionProfile()).toBeUndefined();
+    expect(clearCards).toHaveBeenCalled();
+    requests[1].error(denied());
+    await fixture.whenStable();
+    expect(
+      element
+        .querySelector('[data-testid="link-problem"]')
+        ?.getAttribute('data-problem'),
+    ).toBe('access-denied');
+    expect(element.textContent).toContain(
+      'You do not have permission to read this view.',
+    );
+    expect(element.textContent).not.toContain('allowed-A');
+    expect(element.textContent).not.toContain('private-backend-detail');
+    expect(element.textContent).not.toContain('datatug daemon start');
+    expect(
+      element.querySelector('[data-testid="normal-table-row"]'),
+    ).toBeNull();
+
+    (
+      element.querySelector('[data-testid="link-check-again"]') as HTMLElement
+    ).click();
+    expect(select).toHaveBeenLastCalledWith('http-127.0.0.1:8989', {
+      proj: 'owned',
+      env: 'production',
+      db: 'sqlite',
+      from: 'B',
+      limit: 100,
+    });
+    requests[2].next(rows('newly-allowed-B'));
+    await fixture.whenStable();
+    expect(element.textContent).toContain('newly-allowed-B');
+    expect(element.querySelector('[data-testid="link-problem"]')).toBeNull();
+    tables.next({ name: 'A', schema: '' });
+    requests[3].next(rows('allowed-A-again'));
+    await fixture.whenStable();
+    expect(element.textContent).toContain('allowed-A-again');
+    expect(element.textContent).not.toContain('newly-allowed-B');
+  });
+
+  it('cancels an older A read so its late success cannot replace the newer B denial', async () => {
+    const { fixture, page, tables, requests } = await mountNormalRead();
+    tables.next({ name: 'A', schema: '' });
+    const oldA = requests[0];
+    expect(oldA.observed).toBe(true);
+    tables.next({ name: 'B', schema: '' });
+    expect(oldA.observed).toBe(false);
+    requests[1].error(denied());
+    oldA.next(rows('late-A-secret'));
+    oldA.complete();
+    await fixture.whenStable();
+    expect(page.tableReadProblem()).toBe('access-denied');
+    expect(page.recordset).toBeUndefined();
+    expect(page.currentRow).toBeUndefined();
+    expect(page.grid()).toBeUndefined();
+    expect(fixture.nativeElement.textContent).not.toContain('late-A-secret');
+  });
+
+  it.each([
+    [0, 'agent-unreachable'],
+    [401, 'link-expired'],
+  ] as const)('keeps status %s distinct as %s', async (status, problem) => {
+    const { fixture, page, tables, requests } = await mountNormalRead();
+    tables.next({ name: 'A', schema: '' });
+    requests[0].error(new HttpErrorResponse({ status }));
+    await fixture.whenStable();
+    expect(page.tableReadProblem()).toBe(problem);
+    expect(
+      fixture.nativeElement
+        .querySelector('[data-testid="link-problem"]')
+        ?.getAttribute('data-problem'),
+    ).toBe(problem);
+  });
+
+  it('clears a removed table and detaches pending reads and navigation on destruction', async () => {
+    const { fixture, page, tables, requests } = await mountNormalRead();
+    tables.next({ name: 'A', schema: '' });
+    requests[0].next(rows('removed-A'));
+    tables.next(undefined);
+    expect(page.recordset).toBeUndefined();
+    expect(page.currentRow).toBeUndefined();
+    expect(page.grid()).toBeUndefined();
+    tables.next({ name: 'B', schema: '' });
+    const pending = requests[1];
+    expect(pending.observed).toBe(true);
+    fixture.destroy();
+    expect(pending.observed).toBe(false);
+    expect(tables.observed).toBe(false);
+    pending.next(rows('after-destroy'));
+    expect(page.recordset).toBeUndefined();
+  });
+
+  it('keeps schema200 metadata on a schema link when select403 denies rows, and shows denial on Grid', async () => {
+    const { fixture, page, tables, requests, schemaHttp } =
+      await mountNormalRead({ metadata: true });
+    tables.next({ name: 'A', schema: '' });
+    requests[0].error(denied());
+    schemaHttp.expectOne('http://127.0.0.1:8989/datatug/records/schema').flush({
+      columns: [{ name: 'allowed-schema-column', type: 'integer' }],
+      primaryKey: [],
+      foreignKeys: [],
+      referencedBy: [],
+    });
+    await fixture.whenStable();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(page.tab).toBe('columns');
+    expect(
+      element.querySelector('[data-testid="table-metadata-columns"]')
+        ?.textContent,
+    ).toContain('allowed-schema-column');
+    expect(element.querySelector('[data-testid="link-problem"]')).toBeNull();
+    expect(
+      element.querySelector('[data-testid="normal-table-row"]'),
+    ).toBeNull();
+    // Use the maintained segment's Angular output binding, like a user tab change.
+    fixture.debugElement
+      .query(By.css('ion-segment'))
+      .triggerEventHandler('ngModelChange', 'grid');
+    await fixture.whenStable();
+    expect(page.tab).toBe('grid');
+    expect(
+      element
+        .querySelector('[data-testid="link-problem"]')
+        ?.getAttribute('data-problem'),
+    ).toBe('access-denied');
+    expect(element.textContent).not.toContain('private-backend-detail');
+    schemaHttp.verify();
+  });
+
+  it('does not hide a metadata project-not-found behind an independent generic row500', async () => {
+    const { fixture, tables, requests, schemaHttp } = await mountNormalRead({
+      metadata: true,
+    });
+    tables.next({ name: 'A', schema: '' });
+    requests[0].error(
+      new HttpErrorResponse({ status: 500, error: 'private-row-failure' }),
+    );
+    schemaHttp.expectOne('http://127.0.0.1:8989/datatug/records/schema').flush(
+      {
+        error: {
+          code: 'NOT_FOUND',
+          field: 'project',
+          message: 'private-schema-failure',
+        },
+      },
+      { status: 404, statusText: 'Not Found' },
+    );
+    await fixture.whenStable();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(
+      element
+        .querySelector('[data-testid="link-problem"]')
+        ?.getAttribute('data-problem'),
+    ).toBe('project-not-found');
+    expect(element.textContent).not.toContain('private-row-failure');
+    expect(element.textContent).not.toContain('private-schema-failure');
+    schemaHttp.verify();
+  });
+
+  it('renders schema metadata while the independent row read is still pending', async () => {
+    const { fixture, page, tables, requests, schemaHttp } =
+      await mountNormalRead({ metadata: true });
+    tables.next({ name: 'A', schema: '' });
+    schemaHttp.expectOne('http://127.0.0.1:8989/datatug/records/schema').flush({
+      columns: [{ name: 'schema-without-rows', type: 'text' }],
+      primaryKey: [],
+      foreignKeys: [],
+      referencedBy: [],
+    });
+    await fixture.whenStable();
+    expect(page.tableReadLoading()).toBe(true);
+    expect(page.sql()).toBe('select *\nfrom A');
+    expect(requests[0].observed).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('schema-without-rows');
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="normal-table-row"]'),
+    ).toBeNull();
+    schemaHttp.verify();
+  });
+
+  it('cancels old-table semantic metadata and preserves the new-table fetch across row refusal', async () => {
+    const { fixture, page, tables, requests, semanticRequests } =
+      await mountNormalRead({ pendingSemantic: true });
+    tables.next({ name: 'A', schema: '' });
+    const oldA = semanticRequests[0];
+    expect(oldA.observed).toBe(true);
+    tables.next({ name: 'B', schema: '' });
+    expect(oldA.observed).toBe(false);
+    expect(page.semanticColumns()).toEqual([]);
+    requests[1].error(denied());
+    expect(semanticRequests[1].observed).toBe(true);
+    oldA.next({
+      columns: [
+        {
+          column: 'label',
+          entity: 'Thing',
+          field: 'OldA',
+          provenance: 'declared',
+        },
+      ],
+    });
+    const fresh = [
+      {
+        column: 'label',
+        entity: 'Thing',
+        field: 'NewB',
+        provenance: 'declared' as const,
+      },
+    ];
+    semanticRequests[1].next({ columns: fresh });
+    await fixture.whenStable();
+    expect(page.semanticColumns()).toEqual(fresh);
+    expect(page.tableReadProblem()).toBe('access-denied');
+    expect(page.recordset).toBeUndefined();
+    page.retryTableRead();
+    requests[2].next(rows('allowed-B'));
+    await fixture.whenStable();
+    expect(page.grid()?.columns?.[0]?.title).toContain('Thing.NewB');
+    expect(page.grid()?.columns?.[0]?.title).not.toContain('OldA');
+  });
+
+  it('logs only safe client classification for a non-HTTP read failure', async () => {
+    const { fixture, page, tables, requests } = await mountNormalRead();
+    const logger = TestBed.inject(ErrorLogger);
+    tables.next({ name: 'A', schema: '' });
+    requests[0].error(new Error('secret-driver-connection'));
+    await fixture.whenStable();
+    expect(page.tableReadProblem()).toBe('read-failed');
+    expect(logger.logError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Table read failed (read-failed)' }),
+      'Failed to read table',
+    );
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'secret-driver-connection',
+    );
   });
 });

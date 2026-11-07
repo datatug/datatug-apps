@@ -1,3 +1,4 @@
+import { DestroyRef } from '@angular/core';
 import { BehaviorSubject, Observable, Subject } from 'rxjs';
 import { filter } from 'rxjs/operators';
 import { IProjectRef, projectRefToString } from '../../core/project-context';
@@ -20,6 +21,28 @@ export class ProjectItemsByAgent<T> {
   public clear(ref: IProjectRef): void {
     const key = projectRefToString(ref);
     if (key) delete this.subjects[key];
+  }
+
+  /** Forgets every project's items, so the next read goes to the source again. */
+  public clearAll(): void {
+    for (const key of Object.keys(this.subjects)) delete this.subjects[key];
+  }
+
+  /**
+   * Clears the whole cache whenever one of these window events fires (a sign-out, another account), and stops
+   * listening when `destroyRef` is destroyed. A cache that outlives its page must call this: what a private
+   * repository's reader saw must not reach the next visitor of the tab.
+   */
+  public clearOn(
+    events: readonly string[],
+    destroyRef: DestroyRef,
+    target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> | undefined = globalThis,
+  ): void {
+    const clear = () => this.clearAll();
+    for (const event of events) target?.addEventListener?.(event, clear);
+    destroyRef.onDestroy(() => {
+      for (const event of events) target?.removeEventListener?.(event, clear);
+    });
   }
 
   public setItems$(ref: IProjectRef, items: Observable<T[]>): Observable<T[]> {

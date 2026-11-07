@@ -1,3 +1,6 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import { WorkArtifactLinksComponent } from '../work/work-artifact-links.component';
 import { EvidenceCopyLinkComponent } from '../evidence/evidence-copy-link.component';
 import type { EvidenceLink } from '../evidence/evidence-link';
@@ -24,12 +27,15 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   Injector,
+  afterNextRender,
   computed,
   effect,
   inject,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -110,7 +116,7 @@ import {
 import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
-import { shieldCheckmarkOutline } from 'ionicons/icons';
+import { ellipsisVertical, shieldCheckmarkOutline } from 'ionicons/icons';
 import { summarizeCheck } from './check-summary';
 import { ProductActivityService } from '../services/product-activity.service';
 import { activityProjectFromRef } from '../services/product-activity-projection';
@@ -149,6 +155,7 @@ type RetainedRunLink = EvidenceLink;
   styleUrl: './detective-pages.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     WorkArtifactLinksComponent,
     EvidenceCopyLinkComponent,
     BusinessClockChipComponent,
@@ -198,6 +205,7 @@ export class ChecksPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly client = inject(DetectiveClientService);
+  private readonly visibility = inject(ProjectItemVisibilityService);
   private readonly projectService = inject(ProjectService);
   private readonly queriesService = inject(QueriesService);
   private readonly document = inject(DOCUMENT);
@@ -217,6 +225,10 @@ export class ChecksPageComponent {
   private readonly publicationVisit = signal(0);
   private readonly publicationVisible = signal(true);
   private enteredOnce = false;
+  private readonly definitionSaveToken = signal<symbol | undefined>(undefined);
+  private readonly resumeDefinitionSave = signal<(() => void) | undefined>(
+    undefined,
+  );
   private runLifetime = new AbortController();
   private readonly nativeRunLifetime = useNativeRunLifetime();
   private readonly evidenceInjector = inject(Injector);
@@ -346,6 +358,18 @@ export class ChecksPageComponent {
   );
   protected readonly search = signal('');
   protected readonly draft = signal<CheckDefinition | undefined>(undefined);
+  /** What still blocks Save Check (shown beside it); '' once the required fields are valid. */
+  protected readonly draftRequiredProblem = computed(() => {
+    const draft = this.draft();
+    if (!draft) return '';
+    if (!detectiveSlug.test(draft.id))
+      return 'Give the Check a slug ID: lowercase letters, digits and hyphens, starting with a letter.';
+    if (!draft.title.trim()) return 'Give the Check a title.';
+    if (!draft.steps.length) return 'Add at least one step.';
+    return '';
+  });
+  private readonly saveErrorRef =
+    viewChild<ElementRef<HTMLElement>>('saveError');
   protected readonly validatorDraft = signal<PublishedValidator | undefined>(
     undefined,
   );
@@ -379,6 +403,20 @@ export class ChecksPageComponent {
   protected readonly caseId = computed(
     () => this.queryParams().get('caseId') || undefined,
   );
+  protected readonly validatorId = computed(
+    () => this.queryParams().get('validator') || undefined,
+  );
+  protected readonly currentPublished = computed(() =>
+    this.state()?.validators.find((item) => item.id === this.validatorId()),
+  );
+  protected readonly displayedPublishedValidators = computed(() => {
+    const selected = this.currentPublished();
+    return this.validatorId()
+      ? selected
+        ? [selected]
+        : []
+      : this.activePublishedValidators();
+  });
   protected readonly queryId = computed(
     () => this.queryParams().get('query') || undefined,
   );
@@ -386,7 +424,13 @@ export class ChecksPageComponent {
   protected readonly pageIdentity = computed(() => {
     const scope = this.scope.identity();
     return scope
-      ? JSON.stringify([scope, this.checkId(), this.queryId(), this.caseId()])
+      ? JSON.stringify([
+          scope,
+          this.checkId(),
+          this.queryId(),
+          this.caseId(),
+          this.validatorId(),
+        ])
       : undefined;
   });
   /** The exact page identity plus the credential generation that admitted it. */
@@ -408,6 +452,8 @@ export class ChecksPageComponent {
     if (identity === this.activeScopeIdentity) return;
     this.activeScopeIdentity = identity;
     this.admittedStateIdentity.set(undefined);
+    this.definitionSaveToken.set(undefined);
+    this.resumeDefinitionSave.set(undefined);
     this.draftScopeIdentity = '';
     this.validatorDraftScopeIdentity = '';
     this.queryValidatorDraftScopeIdentity = '';
@@ -459,6 +505,7 @@ export class ChecksPageComponent {
     if (this.enteredOnce) this.publicationVisit.update((n) => n + 1);
     this.enteredOnce = true;
     this.publicationVisible.set(true);
+    this.resumeDefinitionSave()?.();
   }
 
   ionViewWillLeave(): void {
@@ -466,6 +513,48 @@ export class ChecksPageComponent {
     // run may publish into that hidden visit.
     this.publicationVisible.set(false);
     this.publicationVisit.update((n) => n + 1);
+  }
+  private beginDefinitionSave(identity: string | undefined) {
+    const token = Symbol('definition-save');
+    const visit = this.publicationVisit();
+    const admission = this.admittedPageKey(identity);
+    this.resumeDefinitionSave.set(undefined);
+    this.definitionSaveToken.set(token);
+    const sameAdmission = () =>
+      !this.destroyRef.destroyed &&
+      this.isCurrentScope(identity) &&
+      this.admittedPageKey(identity) === admission;
+    const current = () =>
+      sameAdmission() &&
+      this.publicationVisible() &&
+      this.publicationVisit() === visit &&
+      this.definitionSaveToken() === token;
+    return {
+      current,
+      accepted: (settleBaseline: () => void) => {
+        if (!sameAdmission() || this.definitionSaveToken() !== token)
+          return false;
+        // An acknowledged write still owns its submitted baseline after the
+        // cached page leaves. Settle only that baseline on explicit re-entry;
+        // never refresh, close the editor, or navigate from the old visit.
+        const resume = () => {
+          if (this.resumeDefinitionSave() !== resume) return;
+          this.resumeDefinitionSave.set(undefined);
+          if (sameAdmission()) settleBaseline();
+        };
+        this.resumeDefinitionSave.set(resume);
+        if (current()) return true;
+        if (this.publicationVisible()) resume();
+        return false;
+      },
+      finish: () => {
+        if (this.destroyRef.destroyed || this.definitionSaveToken() !== token)
+          return;
+        if (current()) this.resumeDefinitionSave()?.();
+        this.definitionSaveToken.set(undefined);
+        if (this.isCurrentScope(identity)) this.busy.set(false);
+      },
+    };
   }
   private isCurrentScope(identity: string | undefined): boolean {
     return !!identity && identity === this.pageIdentity();
@@ -479,10 +568,102 @@ export class ChecksPageComponent {
   protected readonly sort = signal<string>(SORT_BY_NAME.id);
   protected readonly direction = signal<ListSortDirection>('asc');
   protected readonly checkIcon = shieldCheckmarkOutline;
+  protected readonly manageIcon = ellipsisVertical;
+  protected readonly managing = signal(false);
+  protected startNewPublished(): void {
+    const identity = this.pageIdentity();
+    if (
+      !identity ||
+      identity !== this.activeScopeIdentity ||
+      !this.state()?.capabilities?.canWrite ||
+      this.busy() ||
+      this.managing() ||
+      this.retainedPending() ||
+      this.validatorDraft()
+    )
+      return;
+    this.beginPromote({ ...NEW_VALIDATOR(), id: 'rule' });
+  }
+  protected async managePublished(
+    validator: PublishedValidator,
+  ): Promise<void> {
+    const ref = this.scope.ref(),
+      identity = this.pageIdentity();
+    const current = () =>
+      !this.destroyRef.destroyed &&
+      this.isCurrentScope(identity) &&
+      identity === this.activeScopeIdentity &&
+      !!this.state()?.validators.includes(validator) &&
+      !this.busy() &&
+      !this.retainedPending() &&
+      !this.validatorDraft() &&
+      !this.draft();
+    if (!ref || !current() || this.managing()) return;
+    this.managing.set(true);
+    try {
+      const result = await this.evidenceInjector
+        .get(ProjectLifecycleService)
+        .manage(ref, { kind: 'validator', id: validator.id }, validator.title, {
+          scopeCurrent: current,
+        });
+      if (current() && result?.refresh) await this.refresh();
+    } catch {
+      if (current())
+        this.error.set('Validator usage could not be opened. Try again.');
+    } finally {
+      this.managing.set(false);
+    }
+  }
+  protected async manageCheck(): Promise<void> {
+    const check = this.current(),
+      ref = this.scope.ref(),
+      identity = this.pageIdentity();
+    if (
+      !check ||
+      !ref ||
+      !identity ||
+      identity !== this.activeScopeIdentity ||
+      this.busy() ||
+      this.managing() ||
+      this.draft() ||
+      this.retainedPending()
+    )
+      return;
+    const current = () =>
+      !this.destroyRef.destroyed &&
+      this.isCurrentScope(identity) &&
+      this.current()?.id === check.id &&
+      !this.draft() &&
+      !this.busy() &&
+      !this.retainedPending();
+    this.managing.set(true);
+    try {
+      const result = await this.evidenceInjector
+        .get(ProjectLifecycleService)
+        .manage(ref, { kind: 'check', id: check.id }, check.title, {
+          scopeCurrent: current,
+        });
+      if (!current() || !result?.refresh) return;
+      if (result.action === 'archive' || result.action === 'delete')
+        await this.router.navigateByUrl(this.checksUrl(), { replaceUrl: true });
+      else await this.refresh();
+    } catch {
+      if (current())
+        this.error.set('Project usage could not be opened. Try again.');
+    } finally {
+      this.managing.set(false);
+    }
+  }
   /** The catalog rows: filtered by title, id, description and what each check looks at, then sorted. */
+  protected readonly activeChecks = computed(() =>
+    this.visibility.activeItems(this.state()?.checks),
+  );
+  protected readonly activePublishedValidators = computed(() =>
+    this.visibility.activeItems(this.state()?.validators),
+  );
   protected readonly checks = computed(() => {
     const search = this.search();
-    const rows = (this.state()?.checks || [])
+    const rows = this.activeChecks()
       .map((check) => ({
         check,
         summary: summarizeCheck(check),
@@ -678,6 +859,11 @@ export class ChecksPageComponent {
   }
   protected checksUrl(): string {
     return this.sessionPageHref('checks');
+  }
+  protected validatorUrl(id: string): UrlTree {
+    const url = this.router.parseUrl(this.checksUrl());
+    url.queryParams = { ...url.queryParams, validator: id };
+    return url;
   }
   protected checkUrl(id: string): string {
     return this.sessionPageHref(['checks', id]);
@@ -894,6 +1080,8 @@ export class ChecksPageComponent {
     }
   }
   protected async saveQueryValidators(): Promise<void> {
+    if (!this.state()?.capabilities?.canWrite || this.loading() || this.busy())
+      return;
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const draft = this.queryValidatorDraft();
@@ -982,6 +1170,8 @@ export class ChecksPageComponent {
     this.queryInputRows.update((all) => all.filter((_, i) => i !== index));
   }
   protected async runQueryValidators(): Promise<void> {
+    if (!this.state()?.capabilities?.canRun || this.loading() || this.busy())
+      return;
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const queryId = this.queryId();
@@ -1056,6 +1246,7 @@ export class ChecksPageComponent {
     }
   }
   protected async loadOlderRuns(): Promise<void> {
+    if (!this.state()?.capabilities?.canRun) return;
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const state = this.state();
@@ -1083,11 +1274,25 @@ export class ChecksPageComponent {
   }
 
   protected startNew(): void {
+    if (
+      !this.state()?.capabilities?.canWrite ||
+      this.loading() ||
+      this.busy() ||
+      this.pageIdentity() !== this.activeScopeIdentity
+    )
+      return;
     this.draftScopeIdentity = this.pageIdentity() || '';
     this.draft.set(NEW_CHECK());
     this.error.set('');
   }
   protected startEdit(): void {
+    if (
+      !this.state()?.capabilities?.canWrite ||
+      this.loading() ||
+      this.busy() ||
+      this.pageIdentity() !== this.activeScopeIdentity
+    )
+      return;
     const check = this.current();
     if (check) {
       this.draftScopeIdentity = this.pageIdentity() || '';
@@ -1277,11 +1482,42 @@ export class ChecksPageComponent {
     }
   }
 
+  /** Brings the error next to Save Check into view after a failed save. */
+  private revealSaveError(): void {
+    if (!this.error()) return;
+    afterNextRender(
+      () =>
+        this.saveErrorRef()?.nativeElement.scrollIntoView?.({
+          block: 'center',
+          behavior: 'smooth',
+        }),
+      { injector: this.evidenceInjector },
+    );
+  }
+
   protected async save(): Promise<void> {
+    try {
+      await this.saveDraft();
+    } finally {
+      this.revealSaveError();
+    }
+  }
+
+  private async saveDraft(): Promise<void> {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const draft = this.draft();
-    if (!context || !draft || identity !== this.draftScopeIdentity) return;
+    if (
+      this.destroyRef.destroyed ||
+      !this.publicationVisible() ||
+      !context ||
+      !draft ||
+      identity !== this.draftScopeIdentity ||
+      !this.state()?.capabilities?.canWrite ||
+      this.loading() ||
+      this.busy()
+    )
+      return;
     if (
       !detectiveSlug.test(draft.id) ||
       !draft.title.trim() ||
@@ -1317,37 +1553,52 @@ export class ChecksPageComponent {
       this.error.set(expectedProblem);
       return;
     }
+    const save = this.beginDefinitionSave(identity);
     this.busy.set(true);
     this.error.set('');
     try {
       const response = await firstValueFrom(
         this.client.action(context, { type: 'save-check', check: draft }),
       );
-      if (!this.isCurrentScope(identity)) return;
-      if (!response.check)
+      if (
+        !response.check ||
+        response.check.id !== draft.id ||
+        !Number.isSafeInteger(response.check.version) ||
+        response.check.version !== draft.version + 1
+      )
         throw new Error('The project store did not return the saved Check.');
-      await this.refresh();
-      if (!this.isCurrentScope(identity)) return;
+      const acceptedVersion = response.check.version;
+      const settleBaseline = () => {
+        const retained = this.draft();
+        if (retained?.id === draft.id && retained.version === draft.version)
+          this.draft.set({ ...retained, version: acceptedVersion });
+      };
+      if (!save.accepted(settleBaseline)) return;
+      await this.refresh(save.current);
+      if (!save.current()) return;
       if (this.draft() !== draft) {
+        const newer = this.draft();
+        if (newer?.id === draft.id && newer.version === draft.version)
+          this.draft.set({ ...newer, version: response.check.version });
         this.notify(
           'The earlier Check was saved; your newer edits remain open.',
         );
         return;
       }
       this.draft.set(undefined);
-      await this.router.navigateByUrl(this.checkUrl(response.check.id), {
-        replaceUrl: draft.version === 0,
-      });
       this.notify(
         `Saved Check ${response.check.id} · version ${response.check.version}.`,
       );
+      await this.router.navigateByUrl(this.checkUrl(response.check.id), {
+        replaceUrl: draft.version === 0,
+      });
     } catch (error) {
-      if (!this.isCurrentScope(identity) || this.draft() !== draft) return;
+      if (!save.current() || this.draft() !== draft) return;
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
     } finally {
-      if (this.isCurrentScope(identity)) this.busy.set(false);
+      save.finish();
     }
   }
 
@@ -1360,10 +1611,42 @@ export class ChecksPageComponent {
       version: 0,
       validator: structuredClone(validator),
     });
+    this.focusPublishedEditor();
   }
   protected editPublished(validator: PublishedValidator): void {
+    if (
+      !this.state()?.validators.includes(validator) ||
+      this.pageIdentity() !== this.activeScopeIdentity ||
+      !this.state()?.capabilities?.canWrite ||
+      this.busy() ||
+      this.managing()
+    )
+      return;
     this.validatorDraftScopeIdentity = this.pageIdentity() || '';
     this.validatorDraft.set(structuredClone(validator));
+    this.focusPublishedEditor();
+  }
+  private focusPublishedEditor(): void {
+    const identity = this.pageIdentity(),
+      draft = this.validatorDraft();
+    setTimeout(() => {
+      if (
+        this.destroyRef.destroyed ||
+        !this.isCurrentScope(identity) ||
+        draft !== this.validatorDraft()
+      )
+        return;
+      const editor = this.document.getElementById('published-validator-editor');
+      editor?.focus();
+      const reducedMotion =
+        this.document.defaultView?.matchMedia?.(
+          '(prefers-reduced-motion: reduce)',
+        ).matches ?? false;
+      editor?.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    });
   }
   protected updatePublished(patch: Partial<PublishedValidator>): void {
     this.validatorDraft.update((draft) =>
@@ -1427,7 +1710,16 @@ export class ChecksPageComponent {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const validator = this.validatorDraft();
-    if (!context || !validator || identity !== this.validatorDraftScopeIdentity)
+    if (
+      this.destroyRef.destroyed ||
+      !this.publicationVisible() ||
+      !context ||
+      !validator ||
+      identity !== this.validatorDraftScopeIdentity ||
+      this.busy() ||
+      this.managing() ||
+      !this.state()?.capabilities?.canWrite
+    )
       return;
     if (!detectiveSlug.test(validator.id) || !validator.title.trim()) {
       this.error.set('Published Validator needs a slug ID and title.');
@@ -1448,18 +1740,39 @@ export class ChecksPageComponent {
       this.error.set(expectedProblem);
       return;
     }
+    const save = this.beginDefinitionSave(identity);
     this.busy.set(true);
     this.error.set('');
     try {
       const response = await firstValueFrom(
         this.client.action(context, { type: 'save-validator', validator }),
       );
-      if (!this.isCurrentScope(identity)) return;
-      if (!response.validator)
+      if (
+        !response.validator ||
+        response.validator.id !== validator.id ||
+        !Number.isSafeInteger(response.validator.version) ||
+        response.validator.version !== validator.version + 1
+      )
         throw new Error('The project store did not return the Validator.');
-      await this.refresh();
-      if (!this.isCurrentScope(identity)) return;
+      const acceptedVersion = response.validator.version;
+      const settleBaseline = () => {
+        const retained = this.validatorDraft();
+        if (
+          retained?.id === validator.id &&
+          retained.version === validator.version
+        )
+          this.validatorDraft.set({ ...retained, version: acceptedVersion });
+      };
+      if (!save.accepted(settleBaseline)) return;
+      await this.refresh(save.current);
+      if (!save.current()) return;
       if (this.validatorDraft() !== validator) {
+        const newer = this.validatorDraft();
+        if (newer?.id === validator.id && newer.version === validator.version)
+          this.validatorDraft.set({
+            ...newer,
+            version: response.validator.version,
+          });
         this.notify(
           'The earlier Validator was saved; your newer edits remain open.',
         );
@@ -1467,14 +1780,17 @@ export class ChecksPageComponent {
       }
       this.validatorDraft.set(undefined);
       this.notify(`Published Validator ${response.validator.id}.`);
+      await this.router.navigateByUrl(
+        this.validatorUrl(response.validator.id),
+        { replaceUrl: validator.version === 0 },
+      );
     } catch (error) {
-      if (!this.isCurrentScope(identity) || this.validatorDraft() !== validator)
-        return;
+      if (!save.current() || this.validatorDraft() !== validator) return;
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
     } finally {
-      if (this.isCurrentScope(identity)) this.busy.set(false);
+      save.finish();
     }
   }
 
@@ -1573,6 +1889,8 @@ export class ChecksPageComponent {
     }
   }
   protected async run(): Promise<void> {
+    if (!this.state()?.capabilities?.canRun || this.loading() || this.busy())
+      return;
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const credentialGeneration = this.credentialGeneration();
@@ -1884,12 +2202,12 @@ export class ChecksPageComponent {
       this.runLinkNotice.set(undefined);
   }
 
-  protected async refresh(): Promise<void> {
+  protected async refresh(current: () => boolean = () => true): Promise<void> {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     if (context) {
       const state = await firstValueFrom(this.client.state(context));
-      if (this.isCurrentScope(identity)) this.state.set(state);
+      if (this.isCurrentScope(identity) && current()) this.state.set(state);
     }
   }
 }

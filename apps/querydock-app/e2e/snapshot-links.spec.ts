@@ -8,7 +8,7 @@ async function exported(page: Page) {
     await options.locator('summary').click();
   const download = page.waitForEvent('download');
   await page
-    .getByRole('button', { name: 'Download fiddle JSON', exact: true })
+    .getByRole('button', { name: 'Download snippet JSON', exact: true })
     .click();
   const stream = await (await download).createReadStream();
   if (!stream) throw new Error('Expected snapshot download');

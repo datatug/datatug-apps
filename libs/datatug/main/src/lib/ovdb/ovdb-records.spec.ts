@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OpenVaultDbHttpError } from '@dalgo/ovdb/client';
+import { OpenVaultDbHttpError } from '@openvaultdb/client';
 import { demoSqliteCatalog } from '../queries/demo-sqlite-catalog';
 import { localOvdbFetchFor, MemorySqliteDatabase } from '../demo-sqlite/local-demodb.spec-helper';
 import {
@@ -131,6 +131,21 @@ describe('OVDB record operations', () => {
     const before = requests.length;
     await expect(createOvdbRecord(connection, 'Artist', { ArtistId: '' })).rejects.toThrow('record key');
     expect(requests).toHaveLength(before);
+  });
+
+  it('filters rows to one field value, a field of the declared schema only', async () => {
+    const { connection, requests } = await localConnection();
+    await listOvdbRows(connection, 'Artist', 100, { field: 'ArtistId', value: 2 });
+    // The in-memory test server ignores filters; the request must carry the one equality filter.
+    const body = JSON.stringify(requests.at(-1)?.body);
+    expect(body).toContain('"ArtistId"');
+    expect(body).toMatch(/"==".*2|2.*"=="/);
+    const before = requests.length;
+    await expect(listOvdbRows(connection, 'Artist', 100, { field: 'Nope', value: 2 })).rejects.toThrow('no field Nope');
+    expect(requests).toHaveLength(before);
+    await expect(
+      listOvdbRows({ ...connection, descriptor: { ...neonLikeDescriptor, capabilities: { ...neonLikeDescriptor.capabilities, query: false } } }, 'artist', 100, { field: 'artist_id', value: 1 }),
+    ).rejects.toThrow('cannot filter');
   });
 
   it('lists rows through POST /query', async () => {

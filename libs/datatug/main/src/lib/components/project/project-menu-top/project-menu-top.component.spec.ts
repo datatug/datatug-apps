@@ -73,6 +73,20 @@ describe('ProjectContextMenuComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('has no project Teams destination and preserves a cloud project owning Space in its target', () => {
+    component.project = {
+      ref: { storeId: 'firestore', projectId: 'p', spaceID: 'owner_space' },
+    };
+    expect(
+      component.projTopLevelPages.some(
+        (page) => (page.path as string) === 'teams',
+      ),
+    ).toBe(false);
+    expect(component.projectPageUrl('menu')).toBe(
+      '/space/owner_space/store/firestore/project/p/menu',
+    );
+  });
+
   it.each([
     [
       { storeId: 'localhost:8989', projectId: 'p1' },
@@ -381,6 +395,66 @@ describe('ProjectMenuTopComponent — Incidents link (UX brief §13)', () => {
     });
   });
 
+  it.each([
+    [
+      {
+        storeId: 'github.com',
+        projectId: 'datatug-demo-project@datatug@demo-project-1',
+      },
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-',
+      '',
+    ],
+    [
+      {
+        storeId: 'github.com',
+        projectId: 'repo@owner@folder/deep@release/context',
+      },
+      '/project/github.com/owner/repo/folder/deep/-',
+      '?ref=release%2Fcontext',
+    ],
+  ])(
+    'keeps rendered sample Session sidebar links in the full project scope for %j',
+    async (ref, base, query) => {
+      const fixture = render(PRODUCT_PROFILES.datatug);
+      const router = TestBed.inject(Router);
+      router.resetConfig([{ path: '**', component: MenuRoutePage }]);
+      storeId$.next(ref.storeId);
+      project$.next({ ref });
+      const linkTree = (title: string) => {
+        const item = fixture.debugElement
+          .queryAll(By.directive(RouterLink))
+          .find(
+            (item) =>
+              item.nativeElement
+                .querySelector('ion-label')
+                ?.textContent.trim() === title,
+          );
+        if (!item) throw new Error(`Missing rendered ${title} project link.`);
+        const tree = item.injector.get(RouterLink).urlTree;
+        if (!tree) throw new Error(`Missing ${title} project URL.`);
+        return tree;
+      };
+      for (const source of [
+        'sessions/examples/customer-coverage-investigation',
+        'sessions',
+      ]) {
+        await router.navigateByUrl(`${base}/${source}${query}`);
+        await fixture.whenStable();
+        for (const [title, page] of [
+          ['Queries', 'queries'],
+          ['Overview', 'overview'],
+        ]) {
+          const tree = linkTree(title);
+          expect(router.serializeUrl(tree)).toBe(`${base}/${page}${query}`);
+          await router.navigateByUrl(tree);
+          expect(router.url).toBe(`${base}/${page}${query}`);
+          await router.navigateByUrl(`${base}/${source}${query}`);
+          await fixture.whenStable();
+        }
+      }
+    },
+  );
+
   it('keeps every project Incident link project-qualified, including an agent project without an environment', () => {
     const fixture = render(PRODUCT_PROFILES.datatug);
     project$.next({ ref: DEMO_PROJECT_REF });
@@ -412,5 +486,73 @@ describe('ProjectMenuTopComponent — Incidents link (UX brief §13)', () => {
         fixture.componentInstance as unknown as IncidentInternals
       ).incidentQueryParams(),
     ).toBeUndefined();
+  });
+  it('distinguishes static sample Session menu chrome from a real Session workspace', async () => {
+    const fixture = render(PRODUCT_PROFILES.datatug);
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: '**', component: MenuRoutePage }]);
+    // Exercise the existing dormant label branch without adding a production menu item.
+    fixture.componentInstance.projTopLevelPages.push({
+      path: 'variables',
+      title: 'Variables',
+      icon: 'list-outline',
+    });
+    project$.next({ ref: DEMO_PROJECT_REF });
+    const base =
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-';
+    await router.navigateByUrl(
+      `${base}/sessions/examples/customer-coverage-investigation`,
+    );
+    await fixture.whenStable();
+    expect(fixture.componentInstance.inSessionWorkspace()).toBe(false);
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-investigation-context-bar',
+      ),
+    ).not.toBeNull();
+    const labels = () =>
+      Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll('ion-label'),
+      ).map((item) => item.textContent?.trim());
+    expect(labels()).toContain('Variables');
+    expect(labels()).not.toContain('Context Bag');
+    await router.navigateByUrl(`${base}/sessions/session-a/overview`);
+    await fixture.whenStable();
+    expect(fixture.componentInstance.inSessionWorkspace()).toBe(true);
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-investigation-context-bar',
+      ),
+    ).toBeNull();
+    expect(labels()).toContain('Context Bag');
+    await router.navigateByUrl(`${base}/sessions`);
+    await fixture.whenStable();
+    expect(fixture.componentInstance.inSessionWorkspace()).toBe(false);
+    expect(labels()).toContain('Variables');
+  });
+
+  it('updates Session workspace chrome when the selected project no longer owns the route', async () => {
+    const fixture = render(PRODUCT_PROFILES.datatug);
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: '**', component: MenuRoutePage }]);
+    project$.next({ ref: DEMO_PROJECT_REF });
+    await router.navigateByUrl(
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/sessions/session-a/overview',
+    );
+    await fixture.whenStable();
+    expect(fixture.componentInstance.inSessionWorkspace()).toBe(true);
+    project$.next({
+      ref: { storeId: 'github.com', projectId: 'another@owner@folder' },
+    });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.inSessionWorkspace()).toBe(false);
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-investigation-context-bar',
+      ),
+    ).not.toBeNull();
+    expect(fixture.componentInstance.projectPageUrl('queries')).toBe(
+      '/project/github.com/owner/another/folder/-/queries',
+    );
   });
 });

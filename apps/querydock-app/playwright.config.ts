@@ -7,6 +7,7 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: '*.spec.ts',
   testIgnore: [
+    '**/offline.spec.ts',
     ...(!process.env['DATATUG_HANDOFF_WORKER_ORIGIN']
       ? ['**/handoff.spec.ts']
       : []),
@@ -46,5 +47,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     acceptDownloads: true,
+    // Existing network/failed-asset assertions must exercise their real requests;
+    // the separate offline target allows and proves the production service worker.
+    serviceWorkers: 'block',
   },
 });

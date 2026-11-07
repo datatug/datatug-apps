@@ -232,7 +232,11 @@
                 </th>
                 @for (value of row; track $index) {
                   <td [class.null]="value.type === 'null'">
-                    {{ display(value) }}
+                    @if ($first && rowHref?.(row, result.recordset.columns); as tree) {
+                      <a [routerLink]="tree">{{ display(value) }}</a>
+                    } @else {
+                      {{ display(value) }}
+                    }
                   </td>
                 }
               </tr>

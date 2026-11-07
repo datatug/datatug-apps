@@ -1,9 +1,9 @@
 // Record browsing and mutations over an OVDB connection, through the DALgo OVDB
-// client (`@dalgo/ovdb/client`): rows come from `POST /query`, an edit is one
+// client (`@openvaultdb/client`): rows come from `POST /query`, an edit is one
 // `runReadwriteTransaction` with `update` (`POST /batch`, op "update"), a delete is
 // one with `delete` (`POST /batch`, op "delete"). Keys are `<Table>/<pk>`.
 import { Key, NotFoundError, AlreadyExistsError, UnsupportedError } from '@dalgo/core';
-import { OpenVaultDbDatabase, OpenVaultDbHttpError } from '@dalgo/ovdb/client';
+import { OpenVaultDbDatabase, OpenVaultDbHttpError } from '@openvaultdb/client';
 import { ovdbCollectionSchema, ovdbCollectionTarget, ovdbDatabaseUrl, ovdbHttpError, type OvdbConnection, type OvdbDescriptor } from './ovdb-connection';
 
 export interface OvdbRow {
@@ -57,15 +57,36 @@ async function listOvdbRowsWithTugql(connection: OvdbConnection, collection: str
   }));
 }
 
+/** Rows whose `field` equals `value`: how Related opens a linked table at one row's key. */
+export interface OvdbRowFilter {
+  readonly field: string;
+  readonly value: string | number;
+}
+
+/** A filter value typed by the field's declared type, so `"5"` from a URL matches an integer key. */
+export function typedOvdbFilterValue(descriptor: OvdbDescriptor | undefined, collection: string, field: string, value: string): string | number {
+  const type = ovdbCollectionSchema(descriptor, collection)?.fields?.[field]?.type;
+  return (type === 'integer' || type === 'number' || type === 'float' || type === 'decimal') && /^-?\d+(?:\.\d+)?$/.test(value)
+    ? Number(value)
+    : value;
+}
+
 export async function listOvdbRows(
   connection: OvdbConnection,
   collection: string,
   limit = OVDB_PAGE_SIZE,
+  filter?: OvdbRowFilter,
 ): Promise<readonly OvdbRow[]> {
-  if (ovdbReadsWithTugql(connection.descriptor)) return listOvdbRowsWithTugql(connection, collection, limit);
+  // A filter names a field of the table's declared schema, never arbitrary text from a URL.
+  if (filter && !Object.hasOwn(ovdbCollectionSchema(connection.descriptor, collection)?.fields ?? {}, filter.field))
+    throw new TypeError(`The table ${collection} has no field ${filter.field}.`);
+  if (ovdbReadsWithTugql(connection.descriptor)) {
+    if (filter) throw new UnsupportedError('This database cannot filter rows in the browser.');
+    return listOvdbRowsWithTugql(connection, collection, limit);
+  }
   const page = await ovdbDatabase(connection).query<Record<string, unknown>>({
     source: { kind: 'collection', name: collection },
-    filters: [],
+    filters: filter ? [{ field: filter.field, operator: '==', value: filter.value }] : [],
     orders: [],
     limit,
   });

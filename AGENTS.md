@@ -75,6 +75,22 @@ The divider colour is `light` by default. Status, warning and error cards use `c
 
 `tools/check-card-headers.mjs` (`pnpm run check:card-headers`, wired into CI's `build` job next to `check:zoneless`) parses every `*.html` under `libs/` and `apps/`, plus inline `template:` literals in non-spec `.ts` files, and fails when a card's first child is not that divider (it understands `@if`/`@for`/`@switch`; a block with a missing `@else`/`@default`/`@empty` counts as no header, `ng-container` is looked through, `ng-template` never passes). `tools/card-header-allowlist.txt` lists the cards that still violate, as `path: count`. It may only shrink: a new violation fails, and so does a stale entry (convert the card, then lower or delete the line). Never add to it: CI also compares the list with the base branch's copy on pull requests and merge groups and fails if a count rose or a file was added. Briefs for any lane that touches a template with a card must cite this section.
 
+# Forms UX guards
+
+A page form's submit is a solid `expand="block"` button right under its last field, never in a page `ion-footer` or toolbar; a modal's submit is `color="primary" fill="solid"` in its `ion-footer`; any submit inside `ion-buttons` sets `fill="solid"`; `danger` is only for destructive actions; never a card in a card (UI bible `forms.md`, `buttons.md`, `modals.md`, README hard rule 1; founder 2026-10-29). `pnpm run check:forms-ux` (`tools/check-forms-ux.mjs`, one parse for all four; wired into CI's `build` job after `check:card-headers`) runs the template scans that enforce this: `tools/check-submit-in-toolbar-needs-solid-fill.mjs`, `tools/check-no-submit-in-page-footer.mjs` (page footers and page header toolbars; exempt per element inside an `ion-modal` or `ng-template`, in a component opened through ModalController or hosted in an inline `ion-modal`, and in a footer with the `composer-footer` class), `tools/check-submit-colour-semantics.mjs` and `tools/check-nested-card.mjs`, on the shared engine `tools/forms-ux-guard.mjs`. Each has `tools/<rule>-allowlist.txt` with `path: N # reason` lines (a reason is required; the placeholder `--print-allowlist` writes fails until edited); like the card-header list it may only shrink, and CI compares it with the base branch's copy.
+
+Optional form sections ("More options", "Advanced settings") use `formDisclosure()` (`libs/datatug/main/src/lib/core/disclosure.ts`): open when the section holds a non-default value or one of its fields has an error, the user's toggle writes it, and an error never closes it.
+
 # Product architecture
 
 - Before adding or changing a DataTug screen, component or demo workflow, read [rule:datatug-ui-is-domain-neutral](https://github.com/datatug/backstage/blob/main/spec/rules/README.md).
+
+# Batch releases — no per-change PRs to main
+
+datatug-apps is an end-user app: every merge to main runs the full gating CI and a production deploy, so changes ship in batches ([rule:batch-changes-per-repo](https://github.com/sneat-co/backstage/blob/main/spec/rules/batch-changes-per-repo/README.md); founder 2026-11-05).
+
+- Base every change on `batch/next-release` (the accumulation branch; no ruleset), in a wb worktree: `wb worktree create <task> datatug/datatug-apps --base batch/next-release ...`.
+- Never open a PR to main for a single change. Push your branch and hand it to the release owner (named in the open batch PR, or ask the founder), with its head SHA and the checks you ran.
+- The release owner gets each lane head an independent review, merges it locally into `batch/next-release` with a merge commit, runs lint, typecheck, unit tests and a production build, and pushes.
+- The release owner opens the single `batch/next-release` → main PR when the batch is worth a full CI run and deploy, lands it with `wb pr land` after a fresh review of its exact head and the founder's deploy go-ahead, then recreates `batch/next-release` from the new main.
+- Exceptions (hotfix for broken production, security fix, a forced deploy order, a founder "ship now") are the rule's own list; say which one applies in the PR.

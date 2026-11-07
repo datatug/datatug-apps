@@ -1,3 +1,5 @@
+import { activeProjectSummaryItems } from '../project/lifecycle/project-summary-discovery';
+import { isReadOnlyDemoProject } from '../services/project/project-mutation-policy';
 import { HttpErrorResponse } from '@angular/common/http';
 import { isDevicePersonalQuery } from './device-personal-queries';
 import {
@@ -5,7 +7,10 @@ import {
   savableHttpHeaders,
   savableHttpRequest,
 } from './http-credential-headers';
-import { httpMethodAllowsBody, httpRequestSaveProblem } from './http-request-rules';
+import {
+  httpMethodAllowsBody,
+  httpRequestSaveProblem,
+} from './http-request-rules';
 import { equalProjectRef, isSharedProjectRef } from '../core/project-context';
 import {
   fromProjectQueryWire,
@@ -72,7 +77,8 @@ export const isQueryChanged = (queryState: IQueryState): boolean => {
   }
   if (
     queryState.parameters !== undefined &&
-    JSON.stringify(queryState.parameters) !== JSON.stringify(def.parameters ?? [])
+    JSON.stringify(queryState.parameters) !==
+      JSON.stringify(def.parameters ?? [])
   ) {
     return true;
   }
@@ -266,7 +272,11 @@ export class QueryEditorStateService {
         this.authSubscription?.unsubscribe();
         this.denialSubscription?.unsubscribe();
         this.clearScope();
-        if (currentProject && (currentProject.ref.projectApi === 'cloud' || isSharedProjectRef(currentProject.ref))) {
+        if (
+          currentProject &&
+          (currentProject.ref.projectApi === 'cloud' ||
+            isSharedProjectRef(currentProject.ref))
+        ) {
           this.denialSubscription = this.queriesService
             .authorityDenied?.()
             .subscribe((denied) => {
@@ -329,7 +339,9 @@ export class QueryEditorStateService {
       expectedProjectRef &&
       !equalProjectRef(this.currentProject?.ref, expectedProjectRef)
     ) {
-      throw new Error('The active project changed before the query could open.');
+      throw new Error(
+        'The active project changed before the query could open.',
+      );
     }
     if (def.id !== id) {
       throw new Error('The authorized query definition does not match its ID.');
@@ -352,8 +364,8 @@ export class QueryEditorStateService {
                 cached.saveSupported !== false,
               saveError:
                 revision.saveSupported === false
-                  ? revision.unsupportedSaveReason ??
-                    'This query can be read, but the current save API cannot preserve all its fields.'
+                  ? (revision.unsupportedSaveReason ??
+                    'This query can be read, but the current save API cannot preserve all its fields.')
                   : cached.saveSupported === false
                     ? cached.saveError
                     : undefined,
@@ -367,7 +379,9 @@ export class QueryEditorStateService {
         id,
         queryType: def.request.queryType,
         def,
-        request: cached?.isLoading ? def.request : (cached?.request ?? def.request),
+        request: cached?.isLoading
+          ? def.request
+          : (cached?.request ?? def.request),
         title: cached?.title ?? def.title,
         isLoading: false,
         ...(revision
@@ -377,8 +391,8 @@ export class QueryEditorStateService {
               saveSupported: revision.saveSupported !== false,
               saveError:
                 revision.saveSupported === false
-                  ? revision.unsupportedSaveReason ??
-                    'This query can be read, but the current save API cannot preserve all its fields.'
+                  ? (revision.unsupportedSaveReason ??
+                    'This query can be read, but the current save API cannot preserve all its fields.')
                   : undefined,
             }
           : {}),
@@ -421,7 +435,9 @@ export class QueryEditorStateService {
       };
       let queryState = state?.activeQueries?.find((q) => q.id === id);
       if (
-        (this.currentProject?.ref.projectApi === 'cloud' || (this.currentProject && isSharedProjectRef(this.currentProject.ref))) &&
+        (this.currentProject?.ref.projectApi === 'cloud' ||
+          (this.currentProject &&
+            isSharedProjectRef(this.currentProject.ref))) &&
         queryState &&
         !queryState.isNew
       ) {
@@ -529,7 +545,9 @@ export class QueryEditorStateService {
         state = {
           ...state,
           request: def?.request,
-          ...(def?.request?.queryType ? { queryType: def.request.queryType } : {}),
+          ...(def?.request?.queryType
+            ? { queryType: def.request.queryType }
+            : {}),
         };
       }
       if (state.title === undefined) {
@@ -537,14 +555,18 @@ export class QueryEditorStateService {
       }
       state = this.updateQueryStateWithEnvs(state);
       if (!state.targetDbModel) {
+        const activeDbModels = activeProjectSummaryItems(
+          this.currentProject?.summary,
+          this.currentProject?.summary?.dbModels,
+        );
         state = {
           ...state,
           targetDbModel: def?.dbModel
             ? this.currentProject?.summary?.dbModels?.find(
                 (m) => m.id === def.dbModel,
               )
-            : this.currentProject?.summary?.dbModels?.length === 1
-              ? this.currentProject?.summary?.dbModels[0]
+            : activeDbModels?.length === 1
+              ? activeDbModels[0]
               : undefined,
         };
       }
@@ -552,7 +574,11 @@ export class QueryEditorStateService {
     };
     if (this.currentProject) {
       const currentProject = this.currentProject;
-      if (!isDevicePersonalQuery(id) && (currentProject.ref.projectApi || isSharedProjectRef(currentProject.ref))) {
+      if (
+        !isDevicePersonalQuery(id) &&
+        (currentProject.ref.projectApi ||
+          isSharedProjectRef(currentProject.ref))
+      ) {
         const readVersion = (this.readVersions.get(id) || 0) + 1;
         this.readVersions.set(id, readVersion);
         this.queriesService
@@ -605,7 +631,8 @@ export class QueryEditorStateService {
               )
                 return;
               if (
-                (currentProject.ref.projectApi === 'cloud' || isSharedProjectRef(currentProject.ref)) &&
+                (currentProject.ref.projectApi === 'cloud' ||
+                  isSharedProjectRef(currentProject.ref)) &&
                 [401, 403].includes(error?.status)
               ) {
                 this.clearScope();
@@ -616,6 +643,7 @@ export class QueryEditorStateService {
                 this.updateQueryState({
                   ...state,
                   isLoading: false,
+                  loadError: error,
                   saveError:
                     'The query could not be loaded. Any unsaved draft is retained until access can be checked; try opening it again.',
                 });
@@ -658,16 +686,32 @@ export class QueryEditorStateService {
         // this demo project has.
         error: (error) => {
           if (generation !== this.generation) return;
-          if (!isDevicePersonalQuery(id) && isGithubStoreId(currentProject.ref.storeId)) {
+          if (
+            !isDevicePersonalQuery(id) &&
+            isGithubStoreId(currentProject.ref.storeId)
+          ) {
             // A project read from GitHub has no agent to ask instead (`project_full` would only fail again, with a
             // misleading "Can't reach" toast): the page shows what happened, with Retry.
             const state = this.getQueryState(id);
-            if (state) this.updateQueryState({ ...state, isLoading: false, loadError: error });
+            if (state)
+              this.updateQueryState({
+                ...state,
+                isLoading: false,
+                loadError: error,
+              });
             return;
           }
           if (isDevicePersonalQuery(id)) {
             const state = this.getQueryState(id);
-            if (state) this.updateQueryState({ ...state, isLoading: false, saveError: error instanceof Error ? error.message : 'Personal query unavailable on this device.' });
+            if (state)
+              this.updateQueryState({
+                ...state,
+                isLoading: false,
+                saveError:
+                  error instanceof Error
+                    ? error.message
+                    : 'Personal query unavailable on this device.',
+              });
           } else this.loadQueryFromProjectFull(currentProject, id, onCompleted);
         },
       });
@@ -720,7 +764,12 @@ export class QueryEditorStateService {
         if (Object.hasOwn(item, 'comparison')) {
           if (!Object.values(QueryType).includes(item.type as QueryType))
             throw new UnsupportedQueryContractError();
-          return fromProjectQueryWire({ ...item, folderPath: folder.id || '~', type: item.type as QueryType, text: item.text ?? '' });
+          return fromProjectQueryWire({
+            ...item,
+            folderPath: folder.id || '~',
+            type: item.type as QueryType,
+            text: item.text ?? '',
+          });
         }
         return {
           id: item.id,
@@ -784,7 +833,10 @@ export class QueryEditorStateService {
     if (!this.currentProject) {
       return state;
     }
-    const projDbModels = this.currentProject.summary?.dbModels;
+    const projDbModels = activeProjectSummaryItems(
+      this.currentProject.summary,
+      this.currentProject.summary?.dbModels,
+    );
     if (projDbModels?.length === 1) {
       state = {
         ...state,
@@ -844,8 +896,26 @@ export class QueryEditorStateService {
     queryState: IQueryState,
     projectRef: IProjectRef,
   ): Observable<void> {
-    if (queryState.def?.semanticModel && !isDevicePersonalQuery(queryState.id ?? '') && !projectRef.projectApi && !isSharedProjectRef(projectRef))
-      return throwError(() => new Error('This legacy project cannot save meanings safely. Use a personal copy on this device.'));
+    if (
+      isReadOnlyDemoProject(projectRef) &&
+      !isDevicePersonalQuery(queryState.id ?? '')
+    )
+      return throwError(
+        () =>
+          new Error('Fork this read-only demo project before saving changes.'),
+      );
+    if (
+      queryState.def?.semanticModel &&
+      !isDevicePersonalQuery(queryState.id ?? '') &&
+      !projectRef.projectApi &&
+      !isSharedProjectRef(projectRef)
+    )
+      return throwError(
+        () =>
+          new Error(
+            'This legacy project cannot save meanings safely. Use a personal copy on this device.',
+          ),
+      );
     if (!this.currentProject) {
       return throwError(() => 'no current project');
     }
@@ -855,7 +925,10 @@ export class QueryEditorStateService {
           'An attempt to save a query after current project have been changed',
       );
     }
-    if (!isDevicePersonalQuery(queryState.id ?? "") && (projectRef.projectApi || isSharedProjectRef(projectRef)))
+    if (
+      !isDevicePersonalQuery(queryState.id ?? '') &&
+      (projectRef.projectApi || isSharedProjectRef(projectRef))
+    )
       return this.saveCommonQuery(queryState, projectRef);
     const { id } = queryState;
     if (!id) {
@@ -992,7 +1065,12 @@ export class QueryEditorStateService {
         throw new Error(
           'This query cannot be saved losslessly by the current API.',
         );
-      if (!id || !queryState.def || !queryState.request || (!isSharedProjectRef(ref) && !ref.branch))
+      if (
+        !id ||
+        !queryState.def ||
+        !queryState.request ||
+        (!isSharedProjectRef(ref) && !ref.branch)
+      )
         throw new Error('Load a query and select its branch before saving.');
       const problem =
         queryState.request.queryType === QueryType.HTTP
@@ -1038,7 +1116,9 @@ export class QueryEditorStateService {
               ...(queryState.isNew
                 ? { ifNoneMatch: true as const }
                 : { ifMatch: queryState.revision }),
-              ...(ref.branch ? { expectedBranchHead: queryState.branchHead } : {}),
+              ...(ref.branch
+                ? { expectedBranchHead: queryState.branchHead }
+                : {}),
             };
       if (!queryState.isNew && !queryState.revision)
         throw new Error(
@@ -1054,7 +1134,10 @@ export class QueryEditorStateService {
         switchMap((capabilities) => {
           if (generation !== this.generation)
             throw new Error('Project scope changed during save.');
-          if (query.semanticModel && !capabilities.semanticModel) throw new Error("This server does not support meanings yet. Save a personal copy on this device.");
+          if (query.semanticModel && !capabilities.semanticModel)
+            throw new Error(
+              'This server does not support meanings yet. Save a personal copy on this device.',
+            );
           if (!capabilities.querySave)
             throw new Error(
               'This project does not currently allow saving queries.',

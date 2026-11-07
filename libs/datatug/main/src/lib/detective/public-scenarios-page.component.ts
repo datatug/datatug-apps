@@ -29,6 +29,7 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { documentTextOutline } from 'ionicons/icons';
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
 import { ListCardComponent } from '../components/list-card/list-card.component';
 import { matchesListFilter } from '../components/list-card/list-filter';
 import {
@@ -56,6 +57,7 @@ import {
   styleUrl: './detective-pages.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     CommonModule,
     RouterLink,
     IonBackButton,

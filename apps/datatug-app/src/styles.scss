@@ -189,8 +189,21 @@ ion-header > ion-toolbar {
   --background: var(--ion-color-light);
 }
 
+// The chat composer's input is exactly as many lines as its `rows`, not Ionic's taller default.
+ion-textarea.composer-question,
+ion-textarea.composer-question .textarea-wrapper,
+ion-textarea.composer-question .native-wrapper {
+  min-height: 0;
+}
+
+ion-textarea.composer-question .native-textarea {
+  height: auto;
+  min-height: 0;
+}
+
 // Section labels in lists use the same light background throughout DataTug.
-ion-item-divider,
+// A coloured divider keeps its colour: warning and danger headers are how a card asks for attention.
+ion-item-divider:not(.ion-color),
 ion-list-header {
   --background: var(--ion-color-light);
   background: var(--ion-color-light);
@@ -277,6 +290,20 @@ ion-popover.datatug-dialog {
   --width: min(90vw, calc(100vw - 2rem));
   --max-width: calc(100vw - 2rem);
   --max-height: calc(100dvh - 2rem);
+}
+
+ion-modal.project-lifecycle-dialog {
+  --width: min(42rem, calc(100vw - 2rem));
+  --height: min(36rem, calc(100dvh - 2rem));
+}
+
+ion-modal.project-lifecycle-unavailable-dialog {
+  --height: min(22rem, calc(100dvh - 2rem));
+}
+
+ion-modal.public-ovdb-connection-dialog {
+  --width: min(36rem, calc(100vw - 2rem));
+  --height: min(22rem, calc(100dvh - 2rem));
 }
 
 // Project names are user data and can be long; make the selector popover wide
@@ -503,11 +530,6 @@ sneat-datatug-chat-page {
     }
   }
 
-  .composer-grid ion-row {
-    align-items: center;
-    gap: 0.5rem;
-  }
-
   // One block inside the footer toolbar: iOS lays a toolbar's children out in a row, which squeezed the
   // status text, the composer and the status bar into three narrow columns on phones.
   .composer-body {
@@ -524,48 +546,10 @@ sneat-datatug-chat-page {
     min-width: 0;
   }
 
-  .composer-question {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-
-  .composer-provider {
-    flex: 0 0 116px;
-  }
-
-  .composer-send {
-    flex: 0 0 104px;
-  }
-
-  .composer-input-item {
-    --background: var(--ion-color-light);
-    --inner-padding-end: 0;
-    --padding-start: 0;
-    border: 1px solid var(--ion-color-light-shade);
-    border-radius: 0.6rem;
-
-    ion-input {
-      --padding-start: 0.75rem;
-      --padding-end: 0.75rem;
-      min-width: 0;
-    }
-  }
-
-  .provider-select {
-    --padding-start: 0.5rem;
-    --padding-end: 0.5rem;
-    background: var(--ion-color-light);
-    border: 1px solid var(--ion-color-light-shade);
-    border-radius: 0.6rem;
-    min-height: 2.8rem;
-    width: 100%;
-  }
-
-  .composer-send ion-button {
-    --padding-start: 0.85rem;
-    --padding-end: 0.85rem;
-    margin: 0;
-    width: 100%;
+  .composer-hint {
+    color: var(--dt-text-muted);
+    font-size: 0.85rem;
+    margin: 0 0 0.4rem;
   }
 
   @media (max-width: 540px) {
@@ -576,24 +560,6 @@ sneat-datatug-chat-page {
       max-width: none;
       min-width: 0;
       resize: none;
-    }
-
-    .composer-grid ion-row {
-      flex-wrap: wrap;
-    }
-
-    // The question takes the whole first line; provider and Send share the next one.
-    .composer-question {
-      flex: 1 1 100%;
-      max-width: 100%;
-    }
-
-    .composer-provider {
-      flex: 1 1 0;
-    }
-
-    .composer-send ion-button {
-      min-width: 0;
     }
   }
 }
@@ -1146,4 +1112,19 @@ ion-app:not(.compact-header-mode) .shell-adopted-menu {
 // Cards placed directly in a page's content (pages not wrapped in sneat-datatug-page-content) share its 16px side inset.
 ion-content > ion-card {
   margin-inline: 16px;
+}
+
+// Ionic toolbar actions otherwise inherit a 32px minimum from ion-buttons.
+// Size both the host and the shadow pointer target consistently across creation controls.
+ion-header ion-toolbar ion-button,
+ion-header ion-toolbar ion-button::part(native) {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+// Keep the page title readable beside creation and account controls on phones.
+.datatug-primary-action .action-label-short { display: none; }
+@media (max-width: 575px) {
+  .datatug-primary-action .action-label { display: none; }
+  .datatug-primary-action .action-label-short { display: inline; }
 }

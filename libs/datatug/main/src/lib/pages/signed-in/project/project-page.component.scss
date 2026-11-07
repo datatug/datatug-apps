@@ -1,9 +1,28 @@
+// A row under the toolbar on narrow screens, over the middle of the toolbar on wide ones (the title gives way, see
+// .project-title-row). One element at every width, so resizing keeps its focus and open suggestions.
 .overview-quick-search {
   display: block;
-  margin: 16px;
-  // The suggestions panel floats over the cards below it.
   position: relative;
-  z-index: 10;
+  z-index: 11;
+  padding: 8px 16px;
+  background: var(--ion-color-light);
+
+  @media (min-width: 992px) {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: min(30%, 28rem);
+    padding: 0;
+    background: none;
+    transform: translate(-50%, -50%);
+
+    ::ng-deep .field {
+      min-height: 36px;
+    }
+    ::ng-deep input {
+      padding-block: 6px;
+    }
+  }
 }
 
 .overview-source-entries {
@@ -55,8 +74,9 @@
   > :empty {
     display: none;
   }
+  align-items: start;
   ::ng-deep ion-card {
-    margin-inline: 0;
+    margin: 8px 0 16px;
   }
 
   @media (min-width: 992px) {
@@ -65,12 +85,10 @@
   }
 }
 
+// A row of its own above the card it switches, not part of the card.
 .overview-tabs {
-  margin: 8px 16px -8px;
+  margin: 8px 16px 0;
   width: auto;
-  padding: 6px 8px;
-  background: var(--ion-card-background, var(--ion-background-color, #fff));
-  border-radius: 8px 8px 0 0;
 
   // Four tabs stay on one row down to 320px: no upper-casing, tight padding,
   // and a label that clips instead of ellipsising "Databases".
@@ -89,15 +107,86 @@
 }
 
 .project-title {
-  overflow-wrap: anywhere;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: 0;
   font-size: clamp(1rem, 4vw, 1.3rem);
   font-weight: 600;
-  white-space: normal;
+  white-space: nowrap;
 }
 
-.project-context-meta {
+.project-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+
+  @media (min-width: 992px) {
+    max-width: 28%;
+  }
+}
+@media (min-width: 992px) {
+  .project-toolbar sneat-datatug-business-clock {
+    display: block;
+    max-width: 28%;
+  }
+}
+.project-access-badge {
+  flex: none;
+  font-weight: 500;
+}
+// iOS centres the title between the toolbar's buttons, so the row must not sit at its left edge under them.
+:host-context(.ios) .project-title-row {
+  justify-content: center;
+}
+// A phone toolbar has no width to spare beside the title.
+@media (max-width: 575.98px) {
+  .project-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .project-title {
+    align-self: stretch;
+  }
+  .project-access-badge {
+    font-size: 0.65rem;
+  }
+}
+// iOS lays its title absolutely across the whole toolbar, relying on a 90px inset that the padding below
+// replaces, so a long title and the business clock ran under the buttons. Here it is an ordinary flex item between
+// the start and end buttons instead, which also lets the stacked title, badge and clock grow the toolbar.
+:host-context(.ios) .project-toolbar ion-title {
+  position: static;
+  width: auto;
+  height: auto;
+}
+@media (max-width: 575.98px) {
+  :host-context(.ios) .project-title-row {
+    align-items: center;
+  }
+}
+
+.overview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   margin: 8px 16px 12px;
+}
+
+// Pads itself for the pages where it stands alone; here it is empty until a graph is opened from the ⋯ menu.
+.overview-graph {
+  margin-inline: 16px;
+
+  ::ng-deep section {
+    padding: 0;
+  }
+}
+
+.overview-feedback p {
+  margin: 0 0 12px;
 }
 .public-data-link {
   margin: 0;
@@ -125,4 +214,81 @@
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
+}
+.feedback-entry {
+  min-height: 44px;
+  white-space: normal;
+}
+
+.project-toolbar ion-title {
+  min-width: 0;
+  padding-inline: 8px;
+}
+
+// The feedback card is ImproveIt's: its credit and its colours (ImproveIt's own button, improveit-feedback.component.ts).
+.improveit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.improveit-mark {
+  width: 20px;
+  height: 20px;
+  margin-inline-end: 8px;
+  flex: none;
+  // The mark's own square keeps its edge on the button's same-coloured background.
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px #788d63;
+}
+.improveit-credit {
+  font-size: 0.875rem;
+  color: var(--dt-text-muted);
+  white-space: nowrap;
+
+  a {
+    color: #3e5a1f;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .external-arrow {
+    margin-inline-start: 2px;
+  }
+}
+.improveit-button {
+  --background: #d4ef83;
+  --background-hover: #c6e36f;
+  --background-activated: #c6e36f;
+  --background-focused: #c6e36f;
+  --color: #202c2a;
+  --border-color: #788d63;
+  --border-style: solid;
+  --border-width: 1px;
+  --box-shadow: none;
+
+  &[aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: default;
+  }
+}
+:host-context(.ion-palette-dark) {
+  .improveit-credit a {
+    color: #b4cb83;
+  }
+  .improveit-button {
+    --background: #b4cb83;
+    --background-hover: #a5bd73;
+    --background-activated: #a5bd73;
+    --background-focused: #a5bd73;
+    --color: #1b2420;
+    --border-color: #82976c;
+  }
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

@@ -32,6 +32,7 @@ describe('Hosted Board native mutation auth/scope fence', () => {
     });
     const project = new BehaviorSubject({
       ref: { storeId: 'firestore', spaceID: 'S1', projectId: 'training' },
+      summary: { id: 'training' },
     });
     const params = new BehaviorSubject(convertToParamMap({ board: 'saved' }));
     const query = new BehaviorSubject(
@@ -124,6 +125,7 @@ describe('Hosted Board native mutation auth/scope fence', () => {
       if (change === 'project')
         f.project.next({
           ref: { storeId: 'firestore', spaceID: 'S1', projectId: 'other' },
+          summary: { id: 'other' },
         });
       if (change === 'environment')
         f.query.next(convertToParamMap({ environment: 'other' }));

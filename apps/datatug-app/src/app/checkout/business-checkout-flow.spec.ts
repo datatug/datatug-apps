@@ -26,7 +26,7 @@ const quote = (claimed = false) => ({
   planID: selection.planID,
   mode: 'test',
   accountKind: 'organisation',
-  amount: { currency: 'eur', list: 9900, due: 9900, taxIncluded: true },
+  amount: { currency: 'eur', list: 19900, due: 19900, taxIncluded: true },
   quantity: 1,
   period: { interval: 'month', count: 1 },
   appliedDiscount: { kind: 'none', percentOff: 0 },
@@ -102,7 +102,7 @@ it('validates only the server quoted LIVE 30 percent launch amount and rail keys
   const liveQuote = {
     ...quote(),
     mode: 'live',
-    amount: { currency: 'eur', list: 9900, due: 6930, taxIncluded: true },
+    amount: { currency: 'eur', list: 19900, due: 13930, taxIncluded: true },
     appliedDiscount: { kind: 'launch', percentOff: 30 },
   };
   expect(validSpaceServiceQuote(liveQuote, liveSelection)).toBe(true);
@@ -121,7 +121,7 @@ it('validates only the server quoted LIVE 30 percent launch amount and rail keys
   expect(
     validSpaceServiceSession(
       {
-        ...session(6930),
+        ...session(13930),
         mode: 'live',
         sessionID: 'cs_live_123',
         clientSecret: 'cs_live_123_secret_memory',
@@ -130,14 +130,14 @@ it('validates only the server quoted LIVE 30 percent launch amount and rail keys
       {
         ...liveSelection,
         quoteID: 'quote_1',
-        quotedDueMinor: 6930,
+        quotedDueMinor: 13930,
       },
     ),
   ).toBe(true);
   expect(
     validSpaceServiceSession(
       { ...session(), mode: 'test' },
-      { ...liveSelection, quoteID: 'quote_1', quotedDueMinor: 6930 },
+      { ...liveSelection, quoteID: 'quote_1', quotedDueMinor: 13930 },
     ),
   ).toBe(false);
 });
@@ -429,14 +429,14 @@ it('accepts a nullable provider total and reports completed Test checkout only a
     validSpaceServiceSession(session(null), {
       ...selection,
       quoteID: 'quote_1',
-      quotedDueMinor: 9900,
+      quotedDueMinor: 19900,
     }),
   ).toBe(true);
   expect(
     validSpaceServiceSession(session(9901), {
       ...selection,
       quoteID: 'quote_1',
-      quotedDueMinor: 9900,
+      quotedDueMinor: 19900,
     }),
   ).toBe(false);
   expect(
@@ -538,7 +538,7 @@ it('grants the active return state only for a matching LIVE paid status', async 
     mode: 'live',
     sessionID: 'cs_live_123',
     status: 'complete',
-    providerAmountTotal: 6930,
+    providerAmountTotal: 13930,
     accessStatus: 'active',
   };
   expect(
@@ -582,7 +582,7 @@ it('shows native TEST active access only for the matching Space, service, mode a
     mode: 'test',
     sessionID: 'cs_test_123',
     status: 'complete',
-    providerAmountTotal: 6930,
+    providerAmountTotal: 13930,
     accessStatus: 'active',
   };
   for (const [candidate, expected] of [
@@ -622,7 +622,7 @@ it('shows a matching ended TEST service without implying active access', async (
     mode: 'test',
     sessionID: 'cs_test_123',
     status: 'complete',
-    providerAmountTotal: 6930,
+    providerAmountTotal: 13930,
     accessStatus: 'ended',
   };
   const flow = createReturnFlow({
@@ -651,7 +651,7 @@ it('keeps ended and unverified LIVE access out of the active state', async () =>
       mode: 'live',
       sessionID: 'cs_live_123',
       status: 'complete',
-      providerAmountTotal: 6930,
+      providerAmountTotal: 13930,
       accessStatus,
     };
     const flow = createReturnFlow({

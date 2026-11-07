@@ -54,6 +54,8 @@ export interface ProjectQueryRevision {
 }
 
 export interface ProjectQueryCapabilities {
+  /** Fresh native-provider admission for this exact project and checked-out branch. */
+  readonly guardedBoardCreate?: boolean;
   readonly queryRead: boolean;
   readonly semanticModel?: boolean;
   readonly querySave: boolean;

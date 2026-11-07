@@ -17,10 +17,14 @@
       />
     }
     <ion-buttons slot="end">
+<sneat-datatug-demo-mutation-actions [projectRef]="project()" primary="New work" />
       @if (!mine && !creating && !itemId() && page()?.capabilities?.canCreate) {
-        <ion-button [routerLink]="createHref()" color="primary"
+        <ion-button [routerLink]="createHref()" color="primary" fill="solid"
           >Create work</ion-button
         >
+      }
+      @if (detail() && !creating) {
+        <ion-button fill="clear" color="medium" aria-label="Manage work item" title="Manage work item" [disabled]="locked() || editing()" (click)="manageItem()"><ion-icon slot="icon-only" name="ellipsis-horizontal-outline" /></ion-button>
       }
       <ion-menu-button /></ion-buttons></ion-toolbar
 ></ion-header>

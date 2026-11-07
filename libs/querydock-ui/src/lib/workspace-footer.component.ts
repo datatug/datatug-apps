@@ -22,6 +22,19 @@ import { LocalWorkspaceController } from './local-workspace-controller';
 export class WorkspaceFooterComponent {
   readonly controller = input.required<LocalWorkspaceController>();
   readonly querydockActions = input(false);
+  readonly showFocus = input(false);
+  readonly focused = input(false);
+  readonly focusRequested = output<void>();
+  readonly focusLabel = computed(() => {
+    const russian = this.controller().locale() === 'ru';
+    return this.focused()
+      ? russian
+        ? 'Обзор'
+        : 'Overview'
+      : russian
+        ? 'Фокус'
+        : 'Focus';
+  });
   readonly runRequested = output<void>();
   readonly cloneRequested = output<void>();
   readonly handoffRequested = output<void>();

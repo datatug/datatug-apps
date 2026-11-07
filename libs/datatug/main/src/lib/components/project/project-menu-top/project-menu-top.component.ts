@@ -1,3 +1,4 @@
+import { activeProjectSummaryItems } from '../../../project/lifecycle/project-summary-discovery';
 import { AsyncPipe } from '@angular/common';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, UrlTree } from '@angular/router';
@@ -23,11 +24,7 @@ import {
 } from '../../../services/nav/datatug-nav.service';
 import { DatatugUserService } from '../../../services/base/datatug-user-service';
 import { IProjectSummary } from '../../../models/definition/project';
-import {
-  IEnvContext,
-  IProjectContext,
-  parseProjectUrl,
-} from '../../../nav/nav-models';
+import { IEnvContext, IProjectContext } from '../../../nav/nav-models';
 import { incidentContextQueryParams } from '../../../incidents/incident-route-context';
 import {
   incidentPageQueryParams,
@@ -38,21 +35,34 @@ import { PRODUCT_PROFILE } from '@datatug/product-profiles';
 import {
   projectPageHref,
   projectRouterCommands,
+  projectPageInCurrentSession,
   type ProjectRouterCommand,
 } from '../../../nav/project-page-href';
 import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalog';
+import { isSharedProjectRef } from '../../../core/project-context';
+import { ProjectIntroPanelStateService } from '../../../pages/signed-in/project/intro-panel/project-intro-panel-state.service';
+import {
+  PROJECT_INTRO_VIDEOS,
+  configuredIntroVideoSet,
+} from '../../../pages/signed-in/project/intro-panel/project-intro-videos';
 import { addIcons } from 'ionicons';
 import {
   briefcaseOutline,
+  archiveOutline,
+  listOutline,
   chatbubblesOutline,
   idCardOutline,
+  playCircleOutline,
   warningOutline,
 } from 'ionicons/icons';
 
 addIcons({
+  archiveOutline,
+  listOutline,
   briefcaseOutline,
   chatbubblesOutline,
   idCardOutline,
+  playCircleOutline,
   warningOutline,
 });
 
@@ -165,7 +175,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       path: 'dbmodels',
       title: 'DB models',
       icon: 'layers-outline',
-      count: (proj) => proj?.dbModels?.length,
+      count: (proj) => activeProjectSummaryItems(proj, proj?.dbModels).length,
     },
     {
       path: 'tags',
@@ -189,6 +199,8 @@ export class ProjectMenuTopComponent implements OnDestroy {
       icon: 'home-outline',
     },
     ...ProjectMenuTopComponent.sortProjectPages([
+      { path: 'items', title: 'Project items', icon: 'list-outline' },
+      { path: 'archived', title: 'Archived items', icon: 'archive-outline' },
       { path: 'quick-search', title: 'Quick Search', icon: 'search-outline' },
       { path: 'data-models', title: 'Data models', icon: 'layers-outline' },
       { path: 'watch', title: 'Watch', icon: 'eye-outline' },
@@ -272,18 +284,29 @@ export class ProjectMenuTopComponent implements OnDestroy {
     this.projectState.set(value);
   }
   readonly metadataOnly = signal(false);
+  private readonly introPanel = inject(ProjectIntroPanelStateService);
+  private readonly introFilmConfigured = !!configuredIntroVideoSet(
+    inject(PROJECT_INTRO_VIDEOS).overview,
+  );
+  /** Only once the panel is hidden, only where it applies, and never when no Overview film is configured. */
+  protected readonly showIntroPanelItem = computed(() => {
+    const ref = this.projectState()?.ref;
+    return (
+      this.introFilmConfigured &&
+      !!ref &&
+      isSharedProjectRef(ref) &&
+      this.introPanel.state() === 'hidden'
+    );
+  });
+  protected showIntroPanel(): void {
+    this.introPanel.set('expanded');
+  }
   public currentFolder: Observable<string | undefined>;
 
   private destroyed = new Subject<void>();
 
   constructor() {
-    const syncSession = () => {
-      this.currentUrl.set(this.router?.url || location.href);
-      const parsed = this.router ? parseProjectUrl(this.router.url) : undefined;
-      this.inSessionWorkspace.set(
-        !!parsed?.ok && /^\/sessions\/[^/]+(?:\/|$)/.test(parsed.rest),
-      );
-    };
+    const syncSession = () => this.syncSessionWorkspace();
     syncSession();
     this.router?.events
       .pipe(
@@ -320,10 +343,23 @@ export class ProjectMenuTopComponent implements OnDestroy {
     this.currentFolder = datatugNavContextService.currentFolder;
   }
 
+  private syncSessionWorkspace(): void {
+    const url = this.router?.url;
+    this.currentUrl.set(url || location.href);
+    const ref = this.project?.ref;
+    // The canonical navigation helper distinguishes public examples from a real Session in this project.
+    this.inSessionWorkspace.set(
+      !!url &&
+        !!ref &&
+        Array.isArray(projectPageInCurrentSession(ref, undefined, url)),
+    );
+  }
+
   private setProject = (project?: IProjectContext) => {
     this.project = project;
     this.currentProjectId.set(project?.ref.projectId);
     this.metadataOnly.set(project?.ref.spaceID !== undefined);
+    this.syncSessionWorkspace();
   };
 
   ngOnDestroy() {
@@ -360,6 +396,8 @@ export class ProjectMenuTopComponent implements OnDestroy {
       (this.metadataOnly() &&
         ![
           'overview',
+          'items',
+          'archived',
           'quick-search',
           'queries',
           'checks',

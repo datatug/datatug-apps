@@ -166,8 +166,8 @@ describe('shared project menu refuses active-query tab', () => {
       host.querySelector('sneat-datatug-investigation-context-bar'),
     ).toBeNull();
     const items = [...host.querySelectorAll('ion-item')];
-    // Metadata destinations include Work, Watch, Quick Search, hosted Boards and Incidents.
-    expect(items).toHaveLength(11);
+    // Metadata destinations include Project items, Archived items, Work, Watch, Quick Search, hosted Boards and Incidents.
+    expect(items).toHaveLength(13);
     const menu = fixture.debugElement.query(
       By.directive(ProjectMenuTopComponent),
     ).componentInstance as ProjectMenuTopComponent;
@@ -182,6 +182,18 @@ describe('shared project menu refuses active-query tab', () => {
         if (!tree) throw new Error('Project menu link has no destination.');
         return router.serializeUrl(tree);
       });
+    expect(
+      menu.projTopLevelPages.find((page) => page.path === 'items')?.title,
+    ).toBe('Project items');
+    expect(destinations).toContain(
+      '/space/S1/store/firestore/project/same/items',
+    );
+    expect(
+      menu.projTopLevelPages.find((page) => page.path === 'archived')?.title,
+    ).toBe('Archived items');
+    expect(destinations).toContain(
+      '/space/S1/store/firestore/project/same/archived',
+    );
     expect(destinations).toContain(
       '/space/S1/store/firestore/project/same/boards',
     );
@@ -194,7 +206,9 @@ describe('shared project menu refuses active-query tab', () => {
     expect(destinations).toContain(
       '/space/S1/store/firestore/project/same/watch',
     );
-    expect(destinations).toContain('/space/S1/store/firestore/project/same/work');
+    expect(destinations).toContain(
+      '/space/S1/store/firestore/project/same/work',
+    );
     expect(
       host.querySelector('[data-testid="incidents-project-menu-item"]'),
     ).toBeTruthy();

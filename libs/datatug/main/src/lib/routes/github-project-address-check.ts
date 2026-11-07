@@ -58,7 +58,9 @@ const encodedPath = (segments: readonly string[], ref?: string): string =>
  * where the app's URL serializer puts the `?ref=` query parameter (apps/datatug-app/src/app/github-ref-url-serializer.ts).
  */
 export function githubRefOfSegments(
-  segments: readonly { readonly parameters: { readonly [name: string]: string } }[],
+  segments: readonly {
+    readonly parameters: { readonly [name: string]: string };
+  }[],
 ): string | undefined {
   const parameters = segments[3]?.parameters;
   return parameters && Object.prototype.hasOwnProperty.call(parameters, 'ref')
@@ -301,7 +303,10 @@ export class GithubAddressCheck {
    */
   async decide(
     segments: readonly string[],
-    options: { readonly matrixParameters?: boolean; readonly ref?: string } = {},
+    options: {
+      readonly matrixParameters?: boolean;
+      readonly ref?: string;
+    } = {},
   ): Promise<AddressDecision> {
     const address = readShortGithubAddress(segments, options.ref);
     if (address.kind === 'not-short-github') {

@@ -639,4 +639,15 @@ describe('EntityPage source preview states (zoneless)', () => {
     );
     expect(fixture.nativeElement.innerHTML).not.toContain('0 rows in source');
   });
+  it('explains a readonly source while keeping its full inherited definition readable', async () => {
+    fixture.detectChanges();
+    paramMap$.next({get: key => key === 'storeId' ? 'http-localhost:8989' : key === 'projectId' ? 'project' : 'Country'});
+    const definition: IEntity = {id: 'Country', readOnly: true, extends: {def: 'https://raw.githubusercontent.com/datatug/example/main/country.json'}, fields: [{id: 'CountryCode', type: 'string'}]};
+    getEntity$.next({id: 'Country', dbo: definition});
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('[data-testid=entity-read-only]')?.textContent).toContain('cannot preserve all source fields');
+    expect(component.entity()).toBe(definition);
+    expect(component.entity()?.extends).toEqual(definition.extends);
+  });
+
 });

@@ -84,13 +84,13 @@ it('identifies same-plan purchases by date, amount, destination and stable refer
         ...item,
         purchasedAtUTC: '2026-10-13T09:00:00Z',
         currency: 'eur',
-        amountPaidMinor: 6930,
+        amountPaidMinor: 13930,
         spaceReference: 'acme',
       },
     ],
   });
   const result = await port().load('test', '');
-  expect(result.items[0].description).toContain('69.30');
+  expect(result.items[0].description).toContain('139.30');
   expect(result.items[0].description).toContain('Intended space: acme');
   expect(result.items[0].description).toContain('Reference hase-one');
   mocks.purchases.mockResolvedValue({
@@ -99,7 +99,7 @@ it('identifies same-plan purchases by date, amount, destination and stable refer
         ...item,
         purchasedAtUTC: 'invalid',
         currency: 'eur',
-        amountPaidMinor: 6930,
+        amountPaidMinor: 13930,
       },
     ],
   });

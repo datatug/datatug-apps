@@ -6,7 +6,7 @@ import * as path from 'node:path';
 
 /**
  * A real `datatug daemon start` for the card-link e2e (Feature claude-mod-web-links), isolated from the person's
- * own DataTug setup: it runs with a temporary HOME whose `.datatug.yaml` registers only the demo project, and its
+ * own DataTug setup: its temporary HOME registers the demo project plus an intentionally missing owned project path; its
  * state (record, log, access key) lives in that HOME. Owner: the Playwright worker; teardown: `datatug daemon stop`
  * in the worker's teardown, then the temporary HOME is removed.
  *
@@ -94,10 +94,17 @@ function resolveDemoDir(): Resolved<string> {
     ? [path.resolve(explicit)]
     : ['datatug-demo-project', 'datatug-demo-projects'].flatMap((name) =>
         [1, 2, 3, 4, 5, 6].map((up) =>
-          path.resolve(root, ...Array<string>(up).fill('..'), name, 'demo-project-1'),
+          path.resolve(
+            root,
+            ...Array<string>(up).fill('..'),
+            name,
+            'demo-project-1',
+          ),
         ),
       );
-  const found = candidates.find((c) => fs.existsSync(path.join(c, 'datatug-project.json')));
+  const found = candidates.find((c) =>
+    fs.existsSync(path.join(c, 'datatug-project.json')),
+  );
   return found
     ? { ok: true, value: found }
     : { ok: false, skipReason: 'No demo project: set DATATUG_DEMO_DIR.' };
@@ -112,16 +119,33 @@ function resolveBinary(): Resolved<string> {
   }
   const cliDir = process.env['DATATUG_CLI_DIR'];
   if (!cliDir) {
-    return { ok: false, skipReason: 'Card-link e2e needs DATATUG_BIN or DATATUG_CLI_DIR.' };
+    return {
+      ok: false,
+      skipReason: 'Card-link e2e needs DATATUG_BIN or DATATUG_CLI_DIR.',
+    };
   }
-  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'datatug-links-bin-')), 'datatug');
-  const build = spawnSync('go', ['build', '-o', out, '.'], { cwd: cliDir, encoding: 'utf8' });
+  const out = path.join(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'datatug-links-bin-')),
+    'datatug',
+  );
+  const build = spawnSync('go', ['build', '-o', out, '.'], {
+    cwd: cliDir,
+    encoding: 'utf8',
+  });
   return build.status === 0
     ? { ok: true, value: out }
-    : { ok: false, skipReason: `go build failed in ${cliDir}: ${build.stderr}` };
+    : {
+        ok: false,
+        skipReason: `go build failed in ${cliDir}: ${build.stderr}`,
+      };
 }
 
-const chinook = path.join(os.homedir(), 'datatug', 'dbs', 'chinook-local.sqlite');
+const chinook = path.join(
+  os.homedir(),
+  'datatug',
+  'dbs',
+  'chinook-local.sqlite',
+);
 
 export const test = base.extend<object, { linkDaemon: LinkDaemon }>({
   // This lane only talks to a local agent: count and detect DemoDB requests but install no route, for the tests of THIS fixture
@@ -143,12 +167,21 @@ export const test = base.extend<object, { linkDaemon: LinkDaemon }>({
         test.skip(true, skip);
         return;
       }
-      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'datatug-links-home-'));
+      const home = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'datatug-links-home-'),
+      );
       fs.mkdirSync(path.join(home, 'datatug', 'dbs'), { recursive: true });
-      fs.symlinkSync(chinook, path.join(home, 'datatug', 'dbs', 'chinook-local.sqlite'));
+      fs.symlinkSync(
+        chinook,
+        path.join(home, 'datatug', 'dbs', 'chinook-local.sqlite'),
+      );
+      // Bind the missing-project case to this served local store, not an unknown store.
+      // Leave the owned path absent so the real CLI must report project absence.
+      const missingProjectPath = path.join(home, 'missing-project');
+      expect(fs.existsSync(missingProjectPath)).toBe(false);
       fs.writeFileSync(
         path.join(home, '.datatug.yaml'),
-        `projects:\n  - id: ${DEMO_PROJECT}\n    path: ${JSON.stringify(demo.value)}\n`,
+        `projects:\n  - id: ${DEMO_PROJECT}\n    path: ${JSON.stringify(demo.value)}\n  - id: no-such-project\n    path: ${JSON.stringify(missingProjectPath)}\n`,
       );
       const baseURL = String(workerInfo.project.use.baseURL);
       const env = {
@@ -166,7 +199,9 @@ export const test = base.extend<object, { linkDaemon: LinkDaemon }>({
       const run = (args: string[]) => {
         const r = spawnSync(bin.value, args, { env, cwd, encoding: 'utf8' });
         if (r.status !== 0) {
-          throw new Error(`datatug ${args.join(' ')} exited ${r.status}: ${r.stderr}`);
+          throw new Error(
+            `datatug ${args.join(' ')} exited ${r.status}: ${r.stderr}`,
+          );
         }
         return JSON.parse(r.stdout) as Record<string, unknown>;
       };
@@ -175,22 +210,38 @@ export const test = base.extend<object, { linkDaemon: LinkDaemon }>({
         if (st['startedBy'] !== 'cli') {
           // An API already on the preferred port was adopted: it is not ours, so it has none of our keys.
           run(['daemon', 'stop', '--format', 'json']);
-          throw new Error('Another DataTug API listens on the daemon port; stop it to run the card-link e2e.');
+          throw new Error(
+            'Another DataTug API listens on the daemon port; stop it to run the card-link e2e.',
+          );
         }
         return Number(st['port']);
       };
       const port = start();
-      const help = spawnSync(bin.value, ['daemon', 'url', '--help'], { env, cwd, encoding: 'utf8' });
-      const storeHelp = spawnSync(bin.value, ['query', 'results', '--help'], { env, cwd, encoding: 'utf8' });
+      const help = spawnSync(bin.value, ['daemon', 'url', '--help'], {
+        env,
+        cwd,
+        encoding: 'utf8',
+      });
+      const storeHelp = spawnSync(bin.value, ['query', 'results', '--help'], {
+        env,
+        cwd,
+        encoding: 'utf8',
+      });
       // `datatug version` prints `datatug 0.102.1 (<commit>) <date>`.
-      const versionOut = spawnSync(bin.value, ['version'], { env, cwd, encoding: 'utf8' });
+      const versionOut = spawnSync(bin.value, ['version'], {
+        env,
+        cwd,
+        encoding: 'utf8',
+      });
       const cliVersion = /(\d+\.\d+\.\d+)/.exec(versionOut.stdout)?.[1] ?? '';
       const daemon: LinkDaemon = {
         port,
         cliVersion,
         cliAtLeast: (min) => versionAtLeast(cliVersion, min),
         supportsResults: `${help.stdout}${help.stderr}`.includes('--result'),
-        supportsPrompt: `${storeHelp.stdout}${storeHelp.stderr}`.includes('annotate'),
+        supportsPrompt: `${storeHelp.stdout}${storeHelp.stderr}`.includes(
+          'annotate',
+        ),
         annotate: (id, text) => {
           const r = spawnSync(
             bin.value,
@@ -198,10 +249,19 @@ export const test = base.extend<object, { linkDaemon: LinkDaemon }>({
             { env, cwd, input: text, encoding: 'utf8' },
           );
           // Neither the text nor the CLI's output is put in the message.
-          if (r.status !== 0) throw new Error(`annotating a result exited ${r.status}`);
+          if (r.status !== 0)
+            throw new Error(`annotating a result exited ${r.status}`);
         },
         writeResult: (id, args) => {
-          const out = run(['query', 'run', ...args, '--result-id', id, '--format', 'json']);
+          const out = run([
+            'query',
+            'run',
+            ...args,
+            '--result-id',
+            id,
+            '--format',
+            'json',
+          ]);
           expect(out['resultFiles']).toBeDefined();
         },
         resultLink: (id, view, row) => {
@@ -214,11 +274,18 @@ export const test = base.extend<object, { linkDaemon: LinkDaemon }>({
         },
         link: (req) => {
           const args = [
-            'daemon', 'url', '--format', 'json',
-            '--project', req.project ?? DEMO_PROJECT,
-            '--env', req.env ?? DEMO_ENV,
-            '--db', req.db ?? DEMO_DB,
-            '--table', req.table,
+            'daemon',
+            'url',
+            '--format',
+            'json',
+            '--project',
+            req.project ?? DEMO_PROJECT,
+            '--env',
+            req.env ?? DEMO_ENV,
+            '--db',
+            req.db ?? DEMO_DB,
+            '--table',
+            req.table,
           ];
           if (req.schema) args.push('--schema', req.schema);
           if (req.view) args.push('--view');
@@ -230,7 +297,10 @@ export const test = base.extend<object, { linkDaemon: LinkDaemon }>({
           if (req.missingTable) {
             const segment = `/table/${encodeURIComponent(req.table)}`;
             expect(url).toContain(segment);
-            url = url.replace(segment, `/table/${encodeURIComponent(req.missingTable)}`);
+            url = url.replace(
+              segment,
+              `/table/${encodeURIComponent(req.missingTable)}`,
+            );
           }
           return url.slice(baseURL.length);
         },

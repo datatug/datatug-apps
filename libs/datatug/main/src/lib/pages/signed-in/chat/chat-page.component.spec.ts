@@ -5,6 +5,7 @@ import { CUSTOM_ELEMENTS_SCHEMA, provideZonelessChangeDetection, signal } from '
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import type { SelectionChangedEvent } from 'ag-grid-community';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { IonModal } from '@ionic/angular';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { ChatInterpretService } from '../../../chat/chat-interpret.service';
@@ -14,7 +15,8 @@ import { ChatSessionService } from '../../../chat/chat-session.service';
 import { ChatTurn } from '../../../chat/chat.types';
 import { ChatWorkspaceAction, ChatWorkspaceState, emptyChatWorkspace } from '../../../chat/chat-workspace';
 import { ChinookChatDataService } from '../../../chat/chinook-chat-data.service';
-import { ChatPageComponent } from './chat-page.component';
+import { ChatPageComponent, providerPresetFromKey } from './chat-page.component';
+import { ChatSessionsNavService } from '../../../chat/chat-sessions-nav.service';
 import { ProjectAIEligibilityService } from '../../../services/project/project-ai-eligibility.service';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 
@@ -146,7 +148,8 @@ describe('ChatPageComponent failed turns', () => {
       ],
     }).overrideComponent(ChatPageComponent, {
       set: {
-        imports: [DecimalPipe, NgTemplateOutlet],
+        // IonModal renders Chat settings (keepContentsMounted) so its controls can be asserted.
+        imports: [DecimalPipe, NgTemplateOutlet, IonModal],
         schemas: [CUSTOM_ELEMENTS_SCHEMA],
       },
     });
@@ -156,6 +159,7 @@ describe('ChatPageComponent failed turns', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
     joiner.candidates.mockImplementation(() => []);
     eligibility.read.mockImplementation(() => of({ aiAllowed: true }));
     interpreter.interpret.mockImplementation(async () => ({
@@ -284,44 +288,267 @@ describe('ChatPageComponent failed turns', () => {
     expect(component.projectTitle()).toBe('datatug-demo-project');
   });
 
-  it('asks a signed-out visitor to sign in for Managed AI instead of reporting the allowance as unavailable', async () => {
+  it('asks a signed-out visitor to choose AI when they send, keeping the question', async () => {
     await render([]);
     const component = fixture.componentInstance;
+    const element = fixture.nativeElement as HTMLElement;
     component.managed.set(true);
     authState.next({ status: 'notAuthenticated' });
     await fixture.whenStable();
     expect(component.signedOut()).toBe(true);
-    const status = (fixture.nativeElement as HTMLElement).querySelector('[aria-label="Managed AI status"]');
-    expect(status?.textContent).toContain('Sign in to ask questions with Managed AI');
-    expect(status?.querySelector('ion-button')?.textContent).toContain('Sign in');
-    expect(text()).not.toContain('Allowance unavailable');
-    expect(text()).not.toContain('Refresh allowance');
-    authState.next({ status: 'authenticated', user: { uid: 'actor-1' } });
+    expect(element.querySelector('[data-testid="ai-setup-card"]')).toBeNull();
+    component.question.set('Which table has the most rows?');
     await fixture.whenStable();
-    expect(component.signedOut()).toBe(false);
-    expect(text()).toContain('Allowance unavailable');
+    expect(component.sendDisabled()).toBe(false);
+    await component.submit();
+    await fixture.whenStable();
+    expect(component.pendingQuestion()).toBe('Which table has the most rows?');
+    expect(component.question()).toBe('');
+    const card = element.querySelector('[data-testid="ai-setup-card"]');
+    expect(card?.querySelector('ion-item-divider')?.getAttribute('color')).toBe('warning');
+    expect(card?.querySelector('[aria-label="Managed AI status"]')?.textContent).toContain('Sign in for Managed AI');
+    expect(card?.querySelector('[aria-label="AI provider setup"]')?.textContent).toContain('Save and continue');
+    expect(text()).toContain('Which table has the most rows?');
+    expect((element.querySelector('ion-textarea.composer-question') as unknown as { disabled?: boolean } | null)?.disabled).toBe(true);
+    expect(text()).not.toContain('Allowance unavailable');
   });
 
-  it('explains why a fresh visitor cannot send and opens the existing provider flow', async () => {
+  it('runs a question saved before the sign-in redirect as soon as AI is ready', async () => {
+    sessionStorage.setItem('datatug.chat.pendingQuestion', JSON.stringify({ path: '/', question: 'Show customers', at: Date.now() }));
+    const submit = vi.spyOn(ChatPageComponent.prototype, 'submit').mockResolvedValue();
     await render([]);
     const component = fixture.componentInstance;
+    await vi.waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(component.question()).toBe('Show customers');
+    expect(component.pendingQuestion()).toBe('');
+    expect(sessionStorage.getItem('datatug.chat.pendingQuestion')).toBeNull();
+    submit.mockRestore();
+  });
+
+  it('holds a question until a provider is saved, then runs it', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
     component.providers.providers.set([]);
     component.providers.selectedId.set(undefined);
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    component.question.set('Show customers');
+    await component.submit();
+    expect(component.pendingQuestion()).toBe('Show customers');
+    expect(JSON.parse(sessionStorage.getItem('datatug.chat.pendingQuestion') || '{}').question).toBe('Show customers');
+    const submit = vi.spyOn(component, 'submit').mockResolvedValue();
+    component.providers.providers.set([{ id: 'p1', name: 'Test', protocol: 'openai-chat', baseUrl: 'https://ai.example.test', model: 'm', apiKey: 'k' }]);
+    component.providers.selectedId.set('p1');
+    await vi.waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(component.question()).toBe('Show customers');
+    expect(component.pendingQuestion()).toBe('');
+  });
+
+  it('shows the setup card when a signed-out visitor picks Managed AI, and starts over on a new chat', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.providers.select = vi.fn();
+    authState.next({ status: 'notAuthenticated' });
+    component.selectProvider('__managed__');
     await fixture.whenStable();
-    const setup = (fixture.nativeElement as HTMLElement).querySelector('[aria-label="AI provider setup"]');
-    expect(setup?.textContent).toContain('Add your own AI provider');
-    expect(setup?.textContent).toContain('provider API key');
-    expect(setup?.textContent).toContain('directly from this browser');
-    const add = setup?.querySelector('ion-button');
-    add?.dispatchEvent(new Event('click'));
+    expect(component.setupCardVisible()).toBe(true);
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    await component.newSession();
+    expect(component.setupCardVisible()).toBe(false);
+  });
+
+  it('never leaves the input locked once AI is set up, whatever the project context does', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
+    component.providers.providers.set([]);
+    component.providers.selectedId.set(undefined);
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    component.question.set('Show customers');
+    await component.submit();
+    expect(component.inputLocked()).toBe(true);
+    component.seedState.set('error');
+    component.providers.providers.set([{ id: 'p1', name: 'Test', protocol: 'openai-chat', baseUrl: 'https://ai.example.test', model: 'm', apiKey: 'k' }]);
+    component.providers.selectedId.set('p1');
     await fixture.whenStable();
+    expect(component.inputLocked()).toBe(false);
+    expect(component.question()).toBe('Show customers');
+    expect(component.pendingQuestion()).toBe('');
+  });
+
+  it('does not send a restored question the visitor has since edited', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
+    component.providers.providers.set([]);
+    component.providers.selectedId.set(undefined);
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    component.question.set('Show customers');
+    await component.submit();
+    component.seedState.set('loading');
+    const submit = vi.spyOn(component, 'submit').mockResolvedValue();
+    component.providers.providers.set([{ id: 'p1', name: 'Test', protocol: 'openai-chat', baseUrl: 'https://ai.example.test', model: 'm', apiKey: 'k' }]);
+    component.providers.selectedId.set('p1');
+    await fixture.whenStable();
+    expect(component.question()).toBe('Show customers');
+    component.question.set('Show customers and');
+    component.seedState.set('ready');
+    await fixture.whenStable();
+    expect(submit).not.toHaveBeenCalled();
+    expect(component.question()).toBe('Show customers and');
+  });
+
+  it('returns a parked question to the input when starting a new chat', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
+    component.providers.providers.set([]);
+    component.providers.selectedId.set(undefined);
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    component.question.set('Show customers');
+    await component.submit();
+    await component.newSession();
+    expect(component.pendingQuestion()).toBe('');
+    expect(component.question()).toBe('Show customers');
+  });
+
+  it('keeps a pasted key when the provider is chosen by hand', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.updateSetupKey('sk-abc');
+    component.chooseSetupPreset('OpenAI');
+    expect(component.presetName()).toBe('OpenAI');
+    expect(component.draft().apiKey).toBe('sk-abc');
+  });
+
+  it('offers neither sign-in nor Managed AI until auth has answered', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.providers.select = vi.fn();
+    authState.next({ status: 'authenticating' });
+    component.selectProvider('__managed__');
+    await fixture.whenStable();
+    const card = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="ai-setup-card"]');
+    expect(card()?.textContent).not.toContain('Sign in');
+    expect(card()?.textContent).not.toContain('Use Managed AI');
+    authState.next({ status: 'notAuthenticated' });
+    await fixture.whenStable();
+    expect(card()?.textContent).toContain('Sign in for Managed AI');
+  });
+
+  it('sends on Enter and leaves Shift+Enter to start a new line', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    const submit = vi.spyOn(component, 'submit').mockResolvedValue();
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    component.question.set('Show customers');
+    await fixture.whenStable();
+    const shift = { shiftKey: true, preventDefault: vi.fn() };
+    component.onQuestionEnter(shift as unknown as Event);
+    expect(shift.preventDefault).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    component.onQuestionEnter({ isComposing: true, preventDefault: vi.fn() } as unknown as Event);
+    expect(submit).not.toHaveBeenCalled();
+    const enter = { shiftKey: false, preventDefault: vi.fn() };
+    component.onQuestionEnter(enter as unknown as Event);
+    expect(enter.preventDefault).toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('says Attach is coming soon, and labels attachments by type with an icon', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    const element = fixture.nativeElement as HTMLElement;
+    element.querySelector('.composer-attach')?.dispatchEvent(new Event('click'));
+    await fixture.whenStable();
+    expect(component.attachNoticeOpen()).toBe(true);
+    expect(component.contextIcon('table')).toBe('grid-outline');
+    expect(component.contextIcon('view')).toBe('eye-outline');
+  });
+
+  it('returns the question to the input on Cancel', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
+    component.providers.providers.set([]);
+    component.providers.selectedId.set(undefined);
+    component.question.set('Show customers');
+    await component.submit();
+    component.cancelSetup();
+    expect(component.question()).toBe('Show customers');
+    expect(component.setupCardVisible()).toBe(false);
+    expect(component.inputLocked()).toBe(false);
+  });
+
+  it('drops a saved question that is too old to run by itself', async () => {
+    sessionStorage.setItem('datatug.chat.pendingQuestion', JSON.stringify({ path: '/', question: 'Old', at: Date.now() - 31 * 60 * 1000 }));
+    await render([]);
+    expect(fixture.componentInstance.pendingQuestion()).toBe('');
+    expect(fixture.componentInstance.question()).toBe('');
+  });
+
+  it('offers Managed AI, not sign-in, to a signed-in visitor without a provider', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
+    component.providers.providers.set([]);
+    component.providers.selectedId.set(undefined);
+    component.question.set('Show customers');
+    await component.submit();
+    await fixture.whenStable();
+    const card = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="ai-setup-card"]');
+    expect(card?.textContent).toContain('Use Managed AI');
+    expect(card?.textContent).not.toContain('Sign in');
+  });
+
+  it('resets the dropdown to the AI in use after its add or manage entry', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    const select = { value: '__manage_providers__' } as HTMLIonSelectElement;
+    component.managed.set(false);
+    component.onProviderChange({ target: select } as unknown as Event);
     expect(component.providerModalOpen()).toBe(true);
-    expect(component.providerChoice()).toBe('');
-    component.closeProviderModal();
-    await fixture.whenStable();
-    expect(component.providerModalOpen()).toBe(false);
-    expect(component.providers.providers()).toEqual([]);
-    expect(component.selectedProvider()).toBeUndefined();
+    expect(select.value).toBe('p1');
+  });
+
+  it('keeps an endpoint changed by hand when the key names another provider', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.updateDraft('baseUrl', 'https://proxy.example.test');
+    component.updateSetupKey('sk-ant-abc');
+    expect(component.presetName()).toBe('DeepSeek');
+    expect(component.draft().baseUrl).toBe('https://proxy.example.test');
+    expect(component.draft().apiKey).toBe('sk-ant-abc');
+  });
+
+  it('selects the provider a key names, and leaves an ambiguous key alone', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    expect(providerPresetFromKey('  sk-ant-abc')).toBe('Anthropic');
+    expect(providerPresetFromKey('sk-proj-abc')).toBe('OpenAI');
+    expect(providerPresetFromKey('sk-svcacct-abc')).toBe('OpenAI');
+    expect(providerPresetFromKey('sk-abc')).toBeUndefined();
+    component.updateSetupKey('sk-ant-abc');
+    expect(component.presetName()).toBe('Anthropic');
+    expect(component.draft().apiKey).toBe('sk-ant-abc');
+    component.updateSetupKey('sk-abc');
+    expect(component.presetName()).toBe('Anthropic');
+    expect(component.draft().apiKey).toBe('sk-abc');
+  });
+
+  it('acts on a chat chosen in the left panel', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    const nav = TestBed.inject(ChatSessionsNavService);
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    await vi.waitFor(() => expect(nav.sessions().length).toBeGreaterThan(0));
+    nav.request.set({ kind: 'new' });
+    await vi.waitFor(() => expect(store.create).toHaveBeenCalled());
+    await vi.waitFor(() => expect(nav.request()).toBeUndefined());
+    await vi.waitFor(() => expect(component.sessionBusy()).toBe(false));
+    nav.request.set({ kind: 'switch', id: 'other' });
+    await vi.waitFor(() => expect(store.load).toHaveBeenCalledWith(expect.anything(), 'other'));
+    expect(nav.request()).toBeUndefined();
   });
 
   it('hides provider setup when a provider is saved', async () => {
@@ -343,7 +570,7 @@ describe('ChatPageComponent failed turns', () => {
     expect(component.providerModalOpen()).toBe(false);
     expect(component.providerChoice()).toBe('saved');
     expect(component.selectedProvider()?.id).toBe('saved');
-    expect((fixture.nativeElement as HTMLElement).querySelector('[aria-label="AI provider setup"]')).toBeNull();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="ai-setup-card"]')).toBeNull();
   });
 
   it('shows a saved engine failure in plain language, with the engine text behind an expandable detail', async () => {

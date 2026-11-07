@@ -1,3 +1,4 @@
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import { SessionContextApiService } from '../session-context/session-context-api.service';
 import { MappedContextInputComponent } from './mapped-context-input.component';
 import { HostedIncidentConversationComponent } from './hosted-incident-conversation.component';
@@ -41,6 +42,7 @@ const caseRecord = {
 };
 
 describe('HostedIncidentsPageComponent', () => {
+  const manage = vi.fn().mockResolvedValue(undefined);
   const contextApi = { capabilities: vi.fn() };
   const client = {
     state: vi.fn(),
@@ -104,6 +106,7 @@ describe('HostedIncidentsPageComponent', () => {
     await TestBed.configureTestingModule({
       imports: [HostedIncidentsPageComponent],
       providers: [
+        { provide: ProjectLifecycleService, useValue: { manage } },
         { provide: DetectiveClientService, useValue: client },
         { provide: SessionContextApiService, useValue: contextApi },
         { provide: Router, useValue: router },
@@ -152,6 +155,98 @@ describe('HostedIncidentsPageComponent', () => {
     vi.restoreAllMocks();
   });
 
+  it('offers an exact saved row Manage action separately from navigation', async () => {
+    const f = await mount('list');
+    await f.whenStable();
+    const button = f.nativeElement.querySelector(
+      'ion-button[title="Manage Incident"]',
+    ) as HTMLElement;
+    expect(button).toBeTruthy();
+    expect(button.shadowRoot?.querySelector('button')?.getAttribute('aria-label')).toBe('Manage Incident');
+    expect(button.closest('a')).toBeNull();
+    const link = f.nativeElement.querySelector(
+      'ion-item a',
+    ) as HTMLAnchorElement;
+    expect(link).toBeTruthy();
+    button.click();
+    await f.whenStable();
+    expect(manage).toHaveBeenCalledWith(
+      ref,
+      {
+        kind: 'incident',
+        id: `${incident.ref.storeId}/${incident.ref.incidentId}`,
+      },
+      incident.title,
+      expect.objectContaining({
+        environment: 'demo',
+        unavailableReason: undefined,
+        scopeCurrent: expect.any(Function),
+      }),
+    );
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(client.incidentAction).not.toHaveBeenCalled();
+  });
+  it('offers detail Manage only for the exact loaded saved route and blocks busy/new drafts', async () => {
+    const f = await mount('detail');
+    await f.whenStable();
+    const page = f.componentInstance as unknown as {
+      manageIncident(item: typeof incident): Promise<void>;
+      busy: { set(value: boolean): void };
+    };
+    await page.manageIncident(incident);
+    expect(manage).toHaveBeenCalledOnce();
+    page.busy.set(true);
+    await page.manageIncident(incident);
+    expect(manage).toHaveBeenCalledOnce();
+    page.busy.set(false);
+    routeParams$.next(
+      convertToParamMap({
+        incidentStoreId: 'other-store',
+        incidentId: 'INC-1',
+      }),
+    );
+    await page.manageIncident(incident);
+    expect(manage).toHaveBeenCalledOnce();
+    f.destroy();
+    TestBed.resetTestingModule();
+    manage.mockClear();
+    const draft = await mount('new');
+    expect(
+      draft.nativeElement.querySelector(
+        'ion-button[title="Manage Incident"]',
+      ),
+    ).toBeNull();
+    await (
+      draft.componentInstance as unknown as {
+        manageIncident(item: typeof incident): Promise<void>;
+      }
+    ).manageIncident(incident);
+    expect(manage).not.toHaveBeenCalled();
+  });
+  it('routes a Work-backed Incident to canonical Work management after a fresh owning projection', async () => {
+    const f = await mount('detail'); await f.whenStable();
+    const saved = {...incident, workItemId: 'canonical-work', lastSeq: 2};
+    const page = f.componentInstance as unknown as {updateConversationIncident(item: typeof saved): void; manageIncident(item: typeof saved): Promise<void>; workHref(item: typeof saved): string};
+    page.updateConversationIncident(saved); await f.whenStable();
+    expect(f.nativeElement.textContent).toContain('Open work item');
+    expect(page.workHref(saved)).toBe('/space/private-space/store/firestore/project/private-project/work/canonical-work');
+    await page.manageIncident(saved);
+    expect(manage).toHaveBeenCalledWith(ref, {kind: 'work', id: saved.workItemId}, saved.title, expect.objectContaining({unavailableReason: undefined}));
+  });
+  it('reloads the normal hosted list after a verified visibility archive receipt', async () => {
+    const f = await mount('list');
+    await f.whenStable();
+    const reads = client.projectIncidents.mock.calls.length;
+    client.projectIncidents.mockReturnValueOnce(of({ incidents: [] }));
+    manage.mockResolvedValueOnce({ refresh: true, action: 'archive' });
+    await (f.componentInstance as unknown as {manageIncident(item: typeof incident): Promise<void>}).manageIncident(incident);
+    f.detectChanges();
+    await f.whenStable();
+    f.detectChanges();
+    expect(client.projectIncidents).toHaveBeenCalledTimes(reads + 1);
+    expect(f.nativeElement.textContent).not.toContain(incident.title);
+  });
   it('gates parent Case and environment mutations while the real child owns an unresolved operation', async () => {
     const f = await mount(
       'detail',

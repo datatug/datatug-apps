@@ -1,13 +1,15 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
   input,
   signal,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink, UrlTree } from '@angular/router';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {
   IonButton,
   IonCard,
@@ -18,7 +20,7 @@ import {
   IonLabel,
   IonList,
 } from '@ionic/angular';
-import { shieldCheckmarkOutline } from 'ionicons/icons';
+import { ellipsisVertical, shieldCheckmarkOutline } from 'ionicons/icons';
 import { ListCardComponent } from '../components/list-card/list-card.component';
 import { matchesListFilter } from '../components/list-card/list-filter';
 import {
@@ -30,7 +32,7 @@ import { NoticeCardComponent } from '../components/notice-card/notice-card.compo
 import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
 import { CheckSummary, summarizeCheck } from './check-summary';
 import { DemoNoticeComponent } from './demo-notice.component';
-import { IProjectRef } from '../core/project-context';
+import { equalProjectRef, IProjectRef } from '../core/project-context';
 import { projectPageHref } from '../nav/project-page-href';
 import { CheckDefinition, CheckRun } from './models';
 import {
@@ -71,6 +73,42 @@ export class PublicDemoChecksComponent {
   ]);
   protected readonly sortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
   protected readonly rowIcon = shieldCheckmarkOutline;
+  protected readonly manageIcon = ellipsisVertical;
+  protected readonly managing = signal(false);
+  private readonly lifecycle = inject(ProjectLifecycleService);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly loadedProject = signal<IProjectRef | undefined>(undefined);
+  protected async manageCheck(): Promise<void> {
+    const check = this.current(),
+      ref = this.project();
+    if (
+      !check ||
+      !equalProjectRef(this.loadedProject(), ref) ||
+      this.busy() ||
+      this.managing()
+    )
+      return;
+    const current = () =>
+      !this.destroyRef.destroyed &&
+      equalProjectRef(ref, this.project()) &&
+      equalProjectRef(this.loadedProject(), ref) &&
+      this.current()?.id === check.id;
+    this.managing.set(true);
+    try {
+      await this.lifecycle.manage(
+        ref,
+        { kind: 'check', id: check.id },
+        check.title,
+        { scopeCurrent: current },
+      );
+    } catch {
+      if (current())
+        this.error.set('Item management could not be opened. Try again.');
+    } finally {
+      this.managing.set(false);
+    }
+  }
   protected readonly filter = signal('');
   protected readonly sort = signal<string>(SORT_BY_NAME.id);
   protected readonly direction = signal<ListSortDirection>('asc');
@@ -121,6 +159,7 @@ export class PublicDemoChecksComponent {
   private readonly load = effect((onCleanup) => {
     const project = this.project();
     let active = true;
+    this.loadedProject.set(undefined);
     this.checks.set([]);
     this.runs.set([]);
     void this.loadChecks(project, () => active);
@@ -136,12 +175,17 @@ export class PublicDemoChecksComponent {
     this.error.set('');
     this.selectedRun.set(undefined);
   });
-  protected url(id?: string): string {
-    return projectPageHref(this.project(), id ? ['checks', id] : 'checks');
+  protected url(id?: string): UrlTree {
+    return this.router.parseUrl(
+      projectPageHref(this.project(), id ? ['checks', id] : 'checks'),
+    );
   }
-  protected queryUrl(id: string): string {
-    const url = projectPageHref(this.project(), ['query', id]);
-    return `${url}${url.includes('?') ? '&' : '?'}id=${encodeURIComponent(id)}`;
+  protected queryUrl(id: string): UrlTree {
+    const url = this.router.parseUrl(
+      projectPageHref(this.project(), ['query', id]),
+    );
+    url.queryParams = { ...url.queryParams, id };
+    return url;
   }
   protected expected(check: CheckDefinition): string {
     return check.steps
@@ -160,7 +204,10 @@ export class PublicDemoChecksComponent {
     this.error.set('');
     try {
       const checks = await this.service.load(project);
-      if (active()) this.checks.set(checks);
+      if (active() && equalProjectRef(project, this.project())) {
+        this.loadedProject.set(structuredClone(project));
+        this.checks.set(checks);
+      }
     } catch (error) {
       if (active())
         this.error.set(

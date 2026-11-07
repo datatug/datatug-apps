@@ -1,16 +1,9 @@
 name: Deploy Incidentius (Cloudflare)
 
+# On a merge this is the deploy-incidentius job of ci.yml; its path list is in .github/scripts/ci-path-lanes.py.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - landings/incidentius/**
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - nx.json
-      - .github/workflows/deploy-incidentius.yml
+  workflow_call:
 
 permissions:
   contents: read

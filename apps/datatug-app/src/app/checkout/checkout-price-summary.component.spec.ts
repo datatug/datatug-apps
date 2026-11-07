@@ -3,7 +3,7 @@ import { CheckoutPriceSummaryComponent } from './checkout-price-summary.componen
 
 it.each([
   ['DataTug Pro', 1900, '€19.00', '€13.30'],
-  ['DataTug Business', 9900, '€99.00', '€69.30'],
+  ['DataTug Business', 19900, '€199.00', '€139.30'],
 ])(
   'shows regular price and conditional discount while the quote is pending for %s',
   async (name, monthly, regular, estimate) => {
@@ -53,11 +53,11 @@ it.each([
 it('discloses base and first-month terms without implying automatic Pro cancellation', async () => {
   const fixture = TestBed.createComponent(CheckoutPriceSummaryComponent);
   fixture.componentRef.setInput('planName', 'Business');
-  fixture.componentRef.setInput('monthlyMinor', 9900);
+  fixture.componentRef.setInput('monthlyMinor', 19900);
   fixture.componentRef.setInput('business', true);
   fixture.componentRef.setInput('quote', {
-    list: '€99.00',
-    due: '€99.00',
+    list: '€199.00',
+    due: '€199.00',
     discountAmount: '€0.00',
   });
   await fixture.whenStable();
@@ -72,7 +72,7 @@ it('discloses base and first-month terms without implying automatic Pro cancella
 it('discloses invitation expiry separately from due today and preserves yearly units', async () => {
   const fixture = TestBed.createComponent(CheckoutPriceSummaryComponent);
   fixture.componentRef.setInput('planName', 'DataTug Business');
-  fixture.componentRef.setInput('monthlyMinor', 9900);
+  fixture.componentRef.setInput('monthlyMinor', 19900);
   fixture.componentRef.setInput('business', true);
   fixture.componentRef.setInput('yearly', true);
   fixture.componentRef.setInput('quote', {

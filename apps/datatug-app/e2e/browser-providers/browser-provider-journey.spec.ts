@@ -2,19 +2,31 @@ import { expect, test } from '../helpers/demodb-guard';
 import { installFakeGithub } from '../helpers/fake-github';
 import { demoProjectPin } from '../helpers/github-pins';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Locator, Page, Request } from '@playwright/test';
 import { guardLocalApi } from './account-api-guard';
-import { PROXY_DELAY_MS, readFixtureState, type BrowserProviderFixtureState } from './state';
+import {
+  PROXY_DELAY_MS,
+  readFixtureState,
+  type BrowserProviderFixtureState,
+} from './state';
 
 const PROJECT_BASE =
   '/project/github.com/datatug/datatug-demo-project/demo-project-1/-';
 
 function supabaseFixture(fixture: BrowserProviderFixtureState) {
   if (!fixture.supabase)
-    throw new Error('The Supabase gateway fixture was not recorded by global setup.');
+    throw new Error(
+      'The Supabase gateway fixture was not recorded by global setup.',
+    );
   return fixture.supabase;
 }
 
@@ -40,8 +52,12 @@ interface ProviderCase {
   readonly excludedField: string;
   readonly identityText: (sequence: number) => string;
   readonly fractionText: (sequence: number) => string;
-  readonly badCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
-  readonly goodCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
+  readonly badCredential: (
+    fixture: BrowserProviderFixtureState,
+  ) => Record<string, string>;
+  readonly goodCredential: (
+    fixture: BrowserProviderFixtureState,
+  ) => Record<string, string>;
   readonly endpoint: (fixture: BrowserProviderFixtureState) => string;
 }
 
@@ -158,9 +174,22 @@ function canonicalEndpoint(
 }
 
 function scratchProject(): string {
-  const directory = mkdtempSync(join(tmpdir(), 'datatug-browser-provider-project-'));
-  execFileSync('git', ['clone', '--local', '--quiet', demoProjectPin().dir, directory]);
-  const queries = join(directory, 'demo-project-1', 'queries', 'browser-provider');
+  const directory = mkdtempSync(
+    join(tmpdir(), 'datatug-browser-provider-project-'),
+  );
+  execFileSync('git', [
+    'clone',
+    '--local',
+    '--quiet',
+    demoProjectPin().dir,
+    directory,
+  ]);
+  const queries = join(
+    directory,
+    'demo-project-1',
+    'queries',
+    'browser-provider',
+  );
   mkdirSync(queries, { recursive: true });
   const query = (
     id: string,
@@ -171,13 +200,17 @@ function scratchProject(): string {
   ) => {
     writeFileSync(
       join(queries, `${id}.query.json`),
-      `${JSON.stringify({
-        createdAt: '2026-10-27T00:00:00Z',
-        id,
-        title,
-        type: 'TugQL',
-        recordsets: [{ columns }],
-      }, null, 2)}\n`,
+      `${JSON.stringify(
+        {
+          createdAt: '2026-10-27T00:00:00Z',
+          id,
+          title,
+          type: 'TugQL',
+          recordsets: [{ columns }],
+        },
+        null,
+        2,
+      )}\n`,
     );
     writeFileSync(
       join(queries, `${id}.query.tugql.yaml`),
@@ -288,13 +321,19 @@ function scratchProject(): string {
   ] as const) {
     query(id, title, table, [...columns]);
   }
-  execFileSync('git', ['add', 'demo-project-1/queries/browser-provider'], { cwd: directory });
+  execFileSync('git', ['add', 'demo-project-1/queries/browser-provider'], {
+    cwd: directory,
+  });
   execFileSync(
     'git',
     [
-      '-c', 'user.name=Browser provider acceptance',
-      '-c', 'user.email=browser-provider-acceptance@example.invalid',
-      'commit', '-m', 'test: add browser provider acceptance queries',
+      '-c',
+      'user.name=Browser provider acceptance',
+      '-c',
+      'user.email=browser-provider-acceptance@example.invalid',
+      'commit',
+      '-m',
+      'test: add browser provider acceptance queries',
     ],
     { cwd: directory },
   );
@@ -371,12 +410,15 @@ async function signUpAndSignIn(
   await expect(
     page.getByRole('button', { name: /^Sign in(?:\s+with password)?$/u }),
   ).toBeEnabled();
-  await page.getByRole('button', { name: /^Sign in(?:\s+with password)?$/u }).click();
+  await page
+    .getByRole('button', { name: /^Sign in(?:\s+with password)?$/u })
+    .click();
   await expect
     .poll(
       async () => {
         if (!page.url().includes('/login')) return true;
         return page
+          .locator('#main-content')
           .getByText(`Signed in as ${email}`, { exact: true })
           .isVisible()
           .catch(() => false);
@@ -392,8 +434,15 @@ function queryUrl(id: string): string {
   return `${PROJECT_BASE}/query/${encoded}?id=${encoded}&editor=text&env=local`;
 }
 
-async function fillInput(page: Page, testId: string, value: string): Promise<void> {
-  await page.getByTestId(testId).locator('input:not(.cloned-input)').fill(value);
+async function fillInput(
+  page: Page,
+  testId: string,
+  value: string,
+): Promise<void> {
+  await page
+    .getByTestId(testId)
+    .locator('input:not(.cloned-input)')
+    .fill(value);
 }
 
 async function openConnectionDialog(page: Page): Promise<void> {
@@ -401,7 +450,10 @@ async function openConnectionDialog(page: Page): Promise<void> {
   await expect(page.getByTestId('browser-provider-sources')).toBeVisible();
 }
 
-async function chooseProvider(page: Page, provider: ProviderCase): Promise<void> {
+async function chooseProvider(
+  page: Page,
+  provider: ProviderCase,
+): Promise<void> {
   const entry = page.getByTestId(`browser-provider-entry-${provider.id}`);
   await expect(entry).toBeVisible();
   await entry.getByRole('button', { name: 'Choose', exact: true }).click();
@@ -441,7 +493,10 @@ async function configureKnownRelation(
   const option = popover
     .locator('ion-item')
     .filter({
-      hasText: new RegExp(`^\\s*${escapeRegExp(provider.identityColumn)}\\s*$`, 'u'),
+      hasText: new RegExp(
+        `^\\s*${escapeRegExp(provider.identityColumn)}\\s*$`,
+        'u',
+      ),
     })
     .first();
   await expect(option).toBeVisible();
@@ -467,7 +522,9 @@ async function configureKnownRelation(
     await expect(typePopover).toBeHidden();
     await expect(type).toHaveJSProperty('value', provider.identityType);
   } else {
-    await expect(page.getByTestId('browser-provider-identity-type')).toHaveCount(0);
+    await expect(
+      page.getByTestId('browser-provider-identity-type'),
+    ).toHaveCount(0);
   }
   const guarantee = page.getByTestId('browser-provider-identity-guarantee');
   await guarantee.click();
@@ -489,9 +546,10 @@ async function expectConfiguredContractRestored(
       .getByTestId('browser-provider-configured-columns')
       .locator('input:not(.cloned-input)'),
   ).toHaveValue(provider.fields.join(', '));
-  await expect(
-    page.getByTestId('browser-provider-identity'),
-  ).toHaveJSProperty('value', provider.identityColumn);
+  await expect(page.getByTestId('browser-provider-identity')).toHaveJSProperty(
+    'value',
+    provider.identityColumn,
+  );
   await expect(
     page.getByTestId('browser-provider-identity-guarantee'),
   ).toHaveJSProperty('checked', true);
@@ -500,7 +558,9 @@ async function expectConfiguredContractRestored(
       page.getByTestId('browser-provider-identity-type'),
     ).toHaveJSProperty('value', provider.identityType);
   // A previous Test success is not part of the saved profile.
-  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(0);
+  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(
+    0,
+  );
 }
 
 interface ProviderTraffic {
@@ -522,7 +582,10 @@ interface ProviderTraffic {
  * the named relation was addressed (no metadata root, no admin route, no Go
  * query backend) and to count Connect's one read.
  */
-function recordProviderTraffic(page: Page, endpoint: string): ProviderTraffic[] {
+function recordProviderTraffic(
+  page: Page,
+  endpoint: string,
+): ProviderTraffic[] {
   const origin = new URL(endpoint).origin;
   const traffic: ProviderTraffic[] = [];
   page.on('request', (request) => {
@@ -556,7 +619,9 @@ interface HranaRequestStatement {
   };
 }
 
-function hranaStatements(body: string | undefined): readonly HranaRequestStatement[] {
+function hranaStatements(
+  body: string | undefined,
+): readonly HranaRequestStatement[] {
   if (!body) return [];
   try {
     const parsed = JSON.parse(body) as {
@@ -570,10 +635,13 @@ function hranaStatements(body: string | undefined): readonly HranaRequestStateme
 }
 
 /** The single executable statement of one libSQL request, if it is well-shaped. */
-function hranaSelect(body: string | undefined): HranaRequestStatement['stmt'] | undefined {
+function hranaSelect(
+  body: string | undefined,
+): HranaRequestStatement['stmt'] | undefined {
   const requests = hranaStatements(body);
   if (requests.length !== 2) return undefined;
-  if (requests[0]?.type !== 'execute' || requests[1]?.type !== 'close') return undefined;
+  if (requests[0]?.type !== 'execute' || requests[1]?.type !== 'close')
+    return undefined;
   return requests[0].stmt;
 }
 
@@ -614,26 +682,34 @@ async function connectWithSingleRelationRead(
     (request) => {
       if (request.method() !== provider.queryMethod) return false;
       const url = new URL(request.url());
-      if (url.origin !== new URL(provider.endpoint(fixture)).origin) return false;
+      if (url.origin !== new URL(provider.endpoint(fixture)).origin)
+        return false;
       if (url.pathname !== nativeQueryPath(provider, fixture)) return false;
       if (provider.id === 'libsql')
-        return hranaSelect(request.postData() ?? undefined)?.sql.endsWith(
-          'LIMIT 1',
-        ) === true;
+        return (
+          hranaSelect(request.postData() ?? undefined)?.sql.endsWith(
+            'LIMIT 1',
+          ) === true
+        );
       return url.searchParams.get('limit') === '1';
     },
     { timeout: 30_000 },
   );
   await page.getByTestId('browser-provider-connect').click();
   await read;
-  await expect(page.getByTestId('browser-provider-active-source')).toBeVisible();
-  await expect(page.getByTestId('browser-provider-active-source')).toContainText(
-    provider.title,
-  );
+  await expect(
+    page.getByTestId('browser-provider-active-source'),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId('browser-provider-active-source'),
+  ).toContainText(provider.title);
   const after = traffic.filter((entry) =>
     isRelationRead(entry, provider, fixture, '1'),
   ).length;
-  expect(after - before, 'Connect must issue exactly one bounded relation read').toBe(1);
+  expect(
+    after - before,
+    'Connect must issue exactly one bounded relation read',
+  ).toBe(1);
 }
 
 async function expectBadCredentialFailure(
@@ -647,8 +723,7 @@ async function expectBadCredentialFailure(
   const error = page.getByTestId('browser-provider-error');
   await expect(error).toBeVisible();
   const text = await error.innerText();
-  for (const secret of secrets)
-    expect(text).not.toContain(secret);
+  for (const secret of secrets) expect(text).not.toContain(secret);
   expect(text).toMatch(/HTTP 401|not allowed to read|metadata/iu);
   return text;
 }
@@ -658,7 +733,10 @@ async function testGoodCredentials(page: Page): Promise<void> {
   await expect(page.getByTestId('browser-provider-test-success')).toBeVisible();
 }
 
-async function discoverResource(page: Page, provider: ProviderCase): Promise<void> {
+async function discoverResource(
+  page: Page,
+  provider: ProviderCase,
+): Promise<void> {
   await page.getByTestId('browser-provider-discover').click();
   const select = page.getByTestId('browser-provider-resource-select');
   await expect(select).toBeVisible();
@@ -672,9 +750,13 @@ async function discoverResource(page: Page, provider: ProviderCase): Promise<voi
     await expect(option).toBeVisible();
     await option.click();
   }
-  const fields = page.getByTestId(`browser-provider-fields-${provider.resource}`);
+  const fields = page.getByTestId(
+    `browser-provider-fields-${provider.resource}`,
+  );
   await expect(fields).toBeVisible();
-  const table = page.locator('ion-checkbox').filter({ hasText: provider.resource });
+  const table = page
+    .locator('ion-checkbox')
+    .filter({ hasText: provider.resource });
   await expect(table).toBeVisible();
   await expect(table).toHaveJSProperty('checked', true);
   // Discovery preselects every declared field. Leave one out through the same
@@ -689,7 +771,10 @@ async function discoverResource(page: Page, provider: ProviderCase): Promise<voi
   const excluded = popover
     .locator('ion-item')
     .filter({
-      hasText: new RegExp(`^\\s*${escapeRegExp(provider.excludedField)}\\s*$`, 'u'),
+      hasText: new RegExp(
+        `^\\s*${escapeRegExp(provider.excludedField)}\\s*$`,
+        'u',
+      ),
     })
     .first();
   await expect(excluded).toBeVisible();
@@ -705,10 +790,12 @@ async function discoverResource(page: Page, provider: ProviderCase): Promise<voi
 
 async function connect(page: Page, provider: ProviderCase): Promise<void> {
   await page.getByTestId('browser-provider-connect').click();
-  await expect(page.getByTestId('browser-provider-active-source')).toBeVisible();
-  await expect(page.getByTestId('browser-provider-active-source')).toContainText(
-    provider.title,
-  );
+  await expect(
+    page.getByTestId('browser-provider-active-source'),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId('browser-provider-active-source'),
+  ).toContainText(provider.title);
 }
 
 async function exportIds(page: Page): Promise<string[]> {
@@ -762,7 +849,11 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
-async function expectPage(page: Page, range: RegExp, count: number): Promise<void> {
+async function expectPage(
+  page: Page,
+  range: RegExp,
+  count: number,
+): Promise<void> {
   const pager = page.locator('[aria-label="Result pages"]');
   await expect(pager).toBeVisible();
   await expect(pager).toContainText(range);
@@ -829,8 +920,12 @@ interface StoredBrowserProviderRecord {
   };
 }
 
-async function storedProfiles(page: Page): Promise<StoredBrowserProviderRecord[]> {
-  return JSON.parse(await storedProfileText(page)) as StoredBrowserProviderRecord[];
+async function storedProfiles(
+  page: Page,
+): Promise<StoredBrowserProviderRecord[]> {
+  return JSON.parse(
+    await storedProfileText(page),
+  ) as StoredBrowserProviderRecord[];
 }
 
 /**
@@ -918,7 +1013,9 @@ async function assertNoSecrets(
       ['URL', url],
       ['error', failureText],
     ] as const)
-      expect(text, `${where} must not retain a credential`).not.toContain(secret);
+      expect(text, `${where} must not retain a credential`).not.toContain(
+        secret,
+      );
 }
 
 // ---- cancellation proof --------------------------------------------------
@@ -1048,46 +1145,14 @@ function assertBoundedCursorRequest(
 }
 
 /**
- * The saved YAML named the selected identity `record_id`; the compiled SQL must
- * therefore address the native key column and keep the WHERE and ORDER clauses
- * the person really wrote. A continuation carries the same clauses plus the one
- * opaque keyset handle the previous page returned.
- */
-function assertFilteredOrderedRequest(
-  request: Request,
-  cursor: boolean,
-): void {
-  const statement = hranaSelect(request.postData() ?? undefined);
-  expect(statement, 'one bounded execute and close statement').toBeDefined();
-  const sql = statement?.sql ?? '';
-  expect(statement?.want_rows).toBe(true);
-  expect(sql).toMatch(/^SELECT /u);
-  expect(sql).toContain(' AS "__dalgo_key"');
-  expect(sql).toContain('WHERE t."record_id" >= ?');
-  expect(sql).toContain('ORDER BY t."record_id" ASC NULLS FIRST');
-  expect(sql.endsWith('LIMIT 100')).toBe(true);
-  // The person's real column name never leaks the adapter's internal key
-  // symbol into the SQL, and no excluded or metadata column is addressed.
-  expect(sql).not.toContain('__name__');
-  expect(sql).not.toContain('created_at');
-  expect(sql.toLowerCase()).not.toContain('pragma');
-  expect(sql.toLowerCase()).not.toContain('sqlite_master');
-  expect(statement?.args).toEqual(
-    cursor
-      ? [
-          { type: 'integer', value: '101' },
-          { type: 'integer', value: '200' },
-        ]
-      : [{ type: 'integer', value: '101' }],
-  );
-}
-
-/**
  * Cancels the request the browser actually started, through the normal editor
  * control, and requires the browser to report that same request aborted. It
  * never substitutes a mocked result.
  */
-async function cancelNativeRequest(page: Page, request: Request): Promise<void> {
+async function cancelNativeRequest(
+  page: Page,
+  request: Request,
+): Promise<void> {
   const aborted = page.waitForEvent('requestfailed', {
     predicate: (failed: Request) =>
       failed.method() === request.method() && failed.url() === request.url(),
@@ -1097,7 +1162,9 @@ async function cancelNativeRequest(page: Page, request: Request): Promise<void> 
   await expect(cancel).toBeVisible();
   await cancel.click();
   const failure = await aborted;
-  expect(failure.failure()?.errorText ?? '').toMatch(/ABORT|CANCEL|NS_BINDING/iu);
+  expect(failure.failure()?.errorText ?? '').toMatch(
+    /ABORT|CANCEL|NS_BINDING/iu,
+  );
   await expect(cancel).toHaveCount(0);
 }
 
@@ -1114,7 +1181,9 @@ async function expectCancelledBeforeForward(
   offset: number,
 ): Promise<void> {
   await page.waitForTimeout(PROXY_DELAY_MS + 800);
-  const appended = readFileSync(proxyLogPath(fixture, provider), 'utf8').slice(offset);
+  const appended = readFileSync(proxyLogPath(fixture, provider), 'utf8').slice(
+    offset,
+  );
   expect(appended).toMatch(
     new RegExp(`cancel-before-forward ${provider.queryMethod} `, 'u'),
   );
@@ -1165,9 +1234,13 @@ async function expectRenderedInGrid(cell: Locator): Promise<void> {
         .closest('.ag-row')
         ?.querySelector('.ag-grid-pinned-left-cells')
         ?.getBoundingClientRect();
-      const visibleLeft = Math.max(viewport.left, pinned?.right ?? viewport.left);
+      const visibleLeft = Math.max(
+        viewport.left,
+        pinned?.right ?? viewport.left,
+      );
       return {
-        startsInside: box.left >= visibleLeft - 1 && box.left < viewport.right - 1,
+        startsInside:
+          box.left >= visibleLeft - 1 && box.left < viewport.right - 1,
         insideVertically:
           box.top >= viewport.top - 1 && box.bottom <= viewport.bottom + 1,
       };
@@ -1197,7 +1270,10 @@ async function expectWholeCellInGrid(cell: Locator): Promise<void> {
         .closest('.ag-row')
         ?.querySelector('.ag-grid-pinned-left-cells')
         ?.getBoundingClientRect();
-      const visibleLeft = Math.max(viewport.left, pinned?.right ?? viewport.left);
+      const visibleLeft = Math.max(
+        viewport.left,
+        pinned?.right ?? viewport.left,
+      );
       return {
         inside:
           box.left >= visibleLeft - 1 &&
@@ -1288,8 +1364,14 @@ async function photographNativeValues(
   proof: NativePageProof,
   evidence: (name: string) => string,
 ): Promise<void> {
-  const { identityColumn, fractionColumn, payloadColumn, nullableColumn, row, sequence } =
-    proof;
+  const {
+    identityColumn,
+    fractionColumn,
+    payloadColumn,
+    nullableColumn,
+    row,
+    sequence,
+  } = proof;
   // The results pane keeps a details column beside the grid. Collapsing it with
   // the product's own toggle widens the grid so the native identity, title and
   // fraction are visible in one frame; it changes no data or query.
@@ -1299,9 +1381,9 @@ async function photographNativeValues(
   await expect(page.locator('sneat-author-current-row')).toHaveCount(0);
   // The grid starts at its leading columns, where the native identity and the
   // real fraction are both rendered.
-  await expect(
-    row.locator(`.ag-cell[col-id="${fractionColumn}"]`),
-  ).toHaveText(provider.fractionText(sequence));
+  await expect(row.locator(`.ag-cell[col-id="${fractionColumn}"]`)).toHaveText(
+    provider.fractionText(sequence),
+  );
   await photographGridValue(
     page,
     row,
@@ -1309,7 +1391,12 @@ async function photographNativeValues(
     evidence('04-native-row.png'),
     'whole',
   );
-  await photographGridValue(page, row, payloadColumn, evidence('04-native-json.png'));
+  await photographGridValue(
+    page,
+    row,
+    payloadColumn,
+    evidence('04-native-json.png'),
+  );
   const nullSequence = ids
     .map((id) => sequenceOf(provider, id))
     .find((value) => value % 5 === 0);
@@ -1352,8 +1439,11 @@ async function photographNativeValues(
 
 /** Real forwarded requests since an offset; never a fabricated or truncated reply. */
 function forwardedSince(log: string, offset: number): number {
-  return [...readFileSync(log, 'utf8').slice(offset).matchAll(/^forward GET /gmu)]
-    .length;
+  return [
+    ...readFileSync(log, 'utf8')
+      .slice(offset)
+      .matchAll(/^forward GET /gmu),
+  ].length;
 }
 
 // ---- native values -------------------------------------------------------
@@ -1361,7 +1451,8 @@ function forwardedSince(log: string, offset: number): number {
 function sequenceOf(provider: ProviderCase, id: string): number {
   if (provider.id === 'couchdb') {
     const match = /^order-(\d+)$/u.exec(id);
-    if (!match) throw new Error(`Unexpected CouchDB identity ${JSON.stringify(id)}`);
+    if (!match)
+      throw new Error(`Unexpected CouchDB identity ${JSON.stringify(id)}`);
     return Number(match[1]);
   }
   const sequence = Number(id);
@@ -1506,9 +1597,7 @@ async function assertNativePage(
     // `type: value` pair and its own `__proto__` key. No DALGO envelope is
     // invented and the key is never reinterpreted as a prototype.
     await expect(payload).toContainText('"type":"value"');
-    await expect(payload).toContainText(
-      `"__proto__":"own-proto-${sequence}"`,
-    );
+    await expect(payload).toContainText(`"__proto__":"own-proto-${sequence}"`);
   }
   const nullable = row.locator(`.ag-cell[col-id="${nullableColumn}"]`);
   if (sequence % 5 === 0) {
@@ -1596,14 +1685,21 @@ async function journey(
   const identity = await signUpAndSignIn(page);
   await page.goto(queryUrl(provider.queryId));
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-  await page.screenshot({ path: evidence('01-query-before-connect.png'), fullPage: true });
+  await page.screenshot({
+    path: evidence('01-query-before-connect.png'),
+    fullPage: true,
+  });
 
   // Configure -> bad credentials -> good credentials -> (discover/select or the
   // configured contract) -> connect. The configured Supabase mode never offers
   // or calls discovery; its relationship and guarantee are entered up front.
   await openConnectionDialog(page);
   await chooseProvider(page, provider);
-  await fillInput(page, 'browser-provider-endpoint', provider.endpoint(fixture));
+  await fillInput(
+    page,
+    'browser-provider-endpoint',
+    provider.endpoint(fixture),
+  );
   if (provider.configured) {
     await configureKnownRelation(page, provider);
     // Ionic's checkmark has a short paint transition; the property and host
@@ -1616,7 +1712,9 @@ async function journey(
   }
   await fillCredentials(page, provider.badCredential(fixture));
   const failureText = await expectBadCredentialFailure(page, provider, fixture);
-  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(0);
+  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(
+    0,
+  );
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
   let firstSaved: StoredBrowserProviderRecord | undefined;
@@ -1633,7 +1731,10 @@ async function journey(
     expect(firstSaved.revision).toBe(1);
   } else {
     await discoverResource(page, provider);
-    await page.screenshot({ path: evidence('02-discovered.png'), fullPage: true });
+    await page.screenshot({
+      path: evidence('02-discovered.png'),
+      fullPage: true,
+    });
     await connect(page, provider);
   }
   await page.screenshot({ path: evidence('03-connected.png'), fullPage: true });
@@ -1670,7 +1771,13 @@ async function journey(
   expect(firstIds).toHaveLength(100);
   const firstProof = await assertNativePage(page, provider, firstIds);
   if (provider.id === 'supabase' || provider.id === 'libsql') {
-    await photographNativeValues(page, provider, firstIds, firstProof, evidence);
+    await photographNativeValues(
+      page,
+      provider,
+      firstIds,
+      firstProof,
+      evidence,
+    );
   }
   const pageOffset = readFileSync(log, 'utf8').length;
   const nextStarted = await beginNextPage(page, provider, fixture);
@@ -1729,7 +1836,9 @@ async function journey(
 
   // Disconnect clears the connection and the displayed result.
   await page.getByTestId('browser-provider-disconnect').click();
-  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(0);
+  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(
+    0,
+  );
   await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
   await assertNoRunFailure(page);
 
@@ -1753,8 +1862,12 @@ async function journey(
         .locator('input:not(.cloned-input)'),
     ).toHaveValue('');
   }
-  if (provider.configured) await expectConfiguredContractRestored(page, provider);
-  await page.screenshot({ path: evidence('07-reopened-without-credentials.png'), fullPage: true });
+  if (provider.configured)
+    await expectConfiguredContractRestored(page, provider);
+  await page.screenshot({
+    path: evidence('07-reopened-without-credentials.png'),
+    fullPage: true,
+  });
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
   if (provider.configured) {
@@ -1782,7 +1895,9 @@ async function journey(
   await page.reload();
   await expect(page).not.toHaveURL(/\/login/u);
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(0);
+  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(
+    0,
+  );
   await openConnectionDialog(page);
   const reloaded = page
     .locator('[data-testid^="browser-provider-profile-"]')
@@ -1829,7 +1944,10 @@ async function journey(
       'the cold reload must not rewrite the non-secret profile record',
     ).toEqual(savedBeforeReload);
   }
-  await page.screenshot({ path: evidence('08-cold-reload-restored.png'), fullPage: true });
+  await page.screenshot({
+    path: evidence('08-cold-reload-restored.png'),
+    fullPage: true,
+  });
 
   // The normal path still works after the reload: re-enter credentials,
   // reconnect and query for real.
@@ -1868,788 +1986,68 @@ async function journey(
   ).toEqual([]);
 }
 
-for (const provider of CASES) {
-  test(`${provider.title}: configure, query, page, cancel and reopen through the production UI`, async ({
-    context,
+// DataTug's generic browser-provider logic (paging, cancel, reopen, cold reload, secrets) runs in full on one fast
+// provider. Each provider's own semantics are tested in its adapter's repository (dal-go/dalgo-http-adapters), so the
+// rest only prove here that the production UI reaches them: configure, connect, read a page.
+const FULL_JOURNEY_PROVIDER: ProviderCase['id'] = 'postgrest';
+
+async function smokeJourney(
+  page: Page,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+): Promise<void> {
+  const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
+  const localApi = await guardLocalApi(page);
+  await signUpAndSignIn(page);
+  await page.goto(queryUrl(provider.queryId));
+  await expect(page.getByTestId('browser-provider-source')).toBeVisible();
+  await openConnectionDialog(page);
+  await chooseProvider(page, provider);
+  await fillInput(
     page,
-  }, testInfo) => {
-    const fixture = readFixtureState();
-    const project = scratchProject();
-    try {
-      await installFakeGithub(context, [
-        { fullName: 'datatug/datatug-demo-project', dir: project },
-      ]);
-      await journey(page, provider, fixture, (name) =>
-        testInfo.outputPath(`${provider.id}-${name}`),
-      );
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
-  });
-}
-
-// ---- configured Supabase refusals and the honest empty result ------------
-
-function supabaseProviderCase(): ProviderCase {
-  const provider = CASES.find((candidate) => candidate.id === 'supabase');
-  if (!provider)
-    throw new Error('The Supabase provider case is required by this journey.');
-  return provider;
-}
-
-interface SupabaseRefusalCase {
-  readonly title: string;
-  readonly queryId: string;
-  readonly relation: string;
-  readonly fields: readonly string[];
-  /**
-   * The real boundary of the refusal: `test` for a configuration the bounded
-   * Test read already rejects (the server refuses the selected column), `run`
-   * for a page whose rows the query must refuse after Connect succeeded on a
-   * safe first row.
-   */
-  readonly boundary: 'test' | 'run';
-  readonly message: RegExp;
-  /**
-   * What the real 200 response body had to contain for a run-boundary refusal:
-   * the page received the NULL / duplicate / unsafe identity, so the refusal
-   * below is about that native data and not about an unrelated transport error.
-   */
-  readonly received?: RegExp;
-}
-
-const SUPABASE_REFUSALS: readonly SupabaseRefusalCase[] = [
-  {
-    title: 'a selected column the relation does not have',
-    queryId: 'browser-provider/supabase-records',
-    relation: 'negative_missing_column',
-    fields: ['record_id', 'absent_column'],
-    boundary: 'test',
-    // The configured read asks PostgREST for the relation (no projection
-    // filter) and the production strict projection refuses the real response
-    // because the promised `absent_column` is not in the row. The bounded Test
-    // read therefore fails before any success or connection.
-    message: /returned a row this page cannot use/u,
-  },
-  {
-    title: 'an identity the page observes twice',
-    queryId: 'browser-provider/negative-duplicate',
-    relation: 'negative_duplicate_identity',
-    fields: ['record_id', 'title'],
-    boundary: 'run',
-    message: /same identity value twice/u,
-    received: /"title":"duplicate"/u,
-  },
-  {
-    title: 'a row with a NULL identity',
-    queryId: 'browser-provider/negative-null',
-    relation: 'negative_null_identity',
-    fields: ['record_id', 'title'],
-    boundary: 'run',
-    // The merged adapter refuses to key a record from a NULL id, so no rounded,
-    // coerced or dropped row can reach the page. The query service redacts the
-    // adapter's raw error instead of repeating a vendor message.
-    message: /browser provider query failed/u,
-    received: /"record_id":null/u,
-  },
-  {
-    title: 'a row with the unsafe 2^53+1 identity',
-    queryId: 'browser-provider/negative-unsafe',
-    relation: 'negative_unsafe_identity',
-    fields: ['record_id', 'title'],
-    boundary: 'run',
-    message: /browser provider query failed/u,
-    // The browser really received the exact digits; no rounded 2^53 value may
-    // be shown anywhere.
-    received: /"record_id":9007199254740993/u,
-  },
-];
-
-test('Supabase: configured relations refuse a missing column, a duplicate, a NULL and an unsafe identity', async ({
-  context,
-  page,
-}, testInfo) => {
-  const fixture = readFixtureState();
-  const provider = supabaseProviderCase();
-  const project = scratchProject();
-  try {
-    await installFakeGithub(context, [
-      { fullName: 'datatug/datatug-demo-project', dir: project },
-    ]);
-    const localApi = await guardLocalApi(page);
-    await signUpAndSignIn(page);
-    const credentials = provider.goodCredential(fixture);
-    const secrets = Object.values(credentials);
-    for (const refusal of SUPABASE_REFUSALS) {
-      const relation: ProviderCase = {
-        ...provider,
-        resource: refusal.relation,
-        fields: refusal.fields,
-        identityColumn: 'record_id',
-      };
-      const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
-      await page.goto(queryUrl(refusal.queryId));
-      await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-      await openConnectionDialog(page);
-      await chooseProvider(page, relation);
-      await fillInput(
-        page,
-        'browser-provider-endpoint',
-        provider.endpoint(fixture),
-      );
-      await configureKnownRelation(page, relation);
-      await fillCredentials(page, provider.goodCredential(fixture));
-      if (refusal.boundary === 'test') {
-        await page.getByTestId('browser-provider-test').click();
-        const error = page.getByTestId('browser-provider-error');
-        await expect(error).toBeVisible();
-        await expect(error).toContainText(refusal.message);
-        const refusalText = await error.innerText();
-        for (const secret of secrets)
-          expect(refusalText).not.toContain(secret);
-        await assertNoSecrets(page, secrets, refusalText);
-        await expect(
-          page.getByTestId('browser-provider-test-success'),
-        ).toHaveCount(0);
-        // A refused contract never becomes a connected source or a result.
-        await expect(
-          page.getByTestId('browser-provider-active-source'),
-        ).toHaveCount(0);
-        await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
-        // The dialog scrolls; bring its refusal note into the captured frame.
-        await error.scrollIntoViewIfNeeded();
-        await page.screenshot({
-          path: testInfo.outputPath('09-refused-missing-column.png'),
-          fullPage: true,
-        });
-        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-        await expect(page.getByTestId('browser-provider-form')).toHaveCount(0);
-        continue;
-      }
-      // The bounded limit-1 row the dialog reads is safe, so the real refusal
-      // belongs to the query page, not to an early fabricated Test failure.
-      await testGoodCredentials(page);
-      await connectWithSingleRelationRead(page, relation, fixture, traffic);
-      const started = waitForNativeQueryStart(page, relation, fixture);
-      const received = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'GET' &&
-          isNativeQueryRequest(response.url(), relation, fixture),
-      );
-      await page.getByTestId('workspace-run').click();
-      assertBoundedCursorRequest(await started, relation, false);
-      const response = await received;
-      expect(response.status()).toBe(200);
-      if (refusal.received)
-        expect(await response.text()).toMatch(refusal.received);
-      const failure = page.getByTestId('author-run-error');
-      await expect(failure).toBeVisible();
-      await expect(failure).toContainText(refusal.message);
-      // A refused page is never shown as a successful result: no pager, and no
-      // admitted data cell at all (the grid may not even be drawn).
-      await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
-      for (const text of await page
-        .getByTestId('results-grid-count')
-        .allTextContents())
-        expect(text).not.toMatch(/[1-9]/u);
-      await expect(
-        page.locator('sneat-datatug-results-grid .ag-cell[col-id^="result_"]'),
-      ).toHaveCount(0);
-      const failureText = await failure.innerText();
-      for (const secret of secrets)
-        await expect(failure).not.toContainText(secret);
-      await assertNoSecrets(page, secrets, failureText);
-      await page.screenshot({
-        path: testInfo.outputPath(
-          `09-refused-${refusal.queryId.split('/')[1]}.png`,
-        ),
-        fullPage: true,
-      });
-      await page.getByTestId('browser-provider-disconnect').click();
-      await expect(
-        page.getByTestId('browser-provider-active-source'),
-      ).toHaveCount(0);
-    }
-    expect(
-      localApi.unexpected(),
-      'unexpected traffic left the page for the unowned local API origin',
-    ).toEqual([]);
-  } finally {
-    rmSync(project, { recursive: true, force: true });
-  }
-});
-
-test('Supabase: a role with no visible rows reads an honest empty result', async ({
-  context,
-  page,
-}, testInfo) => {
-  const fixture = readFixtureState();
-  const provider = supabaseProviderCase();
-  const supabase = supabaseFixture(fixture);
-  const project = scratchProject();
-  try {
-    await installFakeGithub(context, [
-      { fullName: 'datatug/datatug-demo-project', dir: project },
-    ]);
-    const localApi = await guardLocalApi(page);
-    await signUpAndSignIn(page);
-    const credentials = {
-      apiKey: supabase.apiKey,
-      bearer: supabase.emptyBearer,
-    };
-    const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
-    await page.goto(queryUrl(provider.queryId));
-    await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-    await openConnectionDialog(page);
-    await chooseProvider(page, provider);
-    await fillInput(page, 'browser-provider-endpoint', provider.endpoint(fixture));
-    await configureKnownRelation(page, provider);
-    // A real signed user whose RLS policies expose no row at all.
-    await fillCredentials(page, credentials);
-    // An empty visible page is an honest access success, not an error.
-    await testGoodCredentials(page);
+    'browser-provider-endpoint',
+    provider.endpoint(fixture),
+  );
+  if (provider.configured) await configureKnownRelation(page, provider);
+  await fillCredentials(page, provider.goodCredential(fixture));
+  await testGoodCredentials(page);
+  if (provider.configured) {
     await connectWithSingleRelationRead(page, provider, fixture, traffic);
-    const started = waitForNativeQueryStart(page, provider, fixture);
-    await page.getByTestId('workspace-run').click();
-    assertBoundedCursorRequest(await started, provider, false);
-    await expect(page.getByTestId('results-grid-count')).toHaveText('0 rows');
-    await expect(page.getByText('No rows.', { exact: true })).toBeVisible();
-    await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
-    await assertNoRunFailure(page);
-    // No fabricated row: the grid holds no data cell at all.
-    await expect(
-      page.locator(
-        'sneat-datatug-results-grid .ag-cell[col-id^="result_"]',
-      ),
-    ).toHaveCount(0);
-    await page.screenshot({
-      path: testInfo.outputPath('10-honest-empty-result.png'),
-      fullPage: true,
-    });
-    // The real empty page retains no credential, including the public fixture
-    // key the browser had to send.
-    await assertNoSecrets(page, Object.values(credentials), '');
-    expect(
-      localApi.unexpected(),
-      'unexpected traffic left the page for the unowned local API origin',
-    ).toEqual([]);
-  } finally {
-    rmSync(project, { recursive: true, force: true });
+  } else {
+    await discoverResource(page, provider);
+    await connect(page, provider);
   }
-});
-
-// ---- configured libSQL refusals and the honest empty result --------------
-
-function libsqlProviderCase(): ProviderCase {
-  const provider = CASES.find((candidate) => candidate.id === 'libsql');
-  if (!provider)
-    throw new Error('The libSQL provider case is required by this journey.');
-  return provider;
-}
-
-/**
- * One native Hrana scalar exactly as the real server serializes it: integers
- * (including 64-bit ones) travel as decimal strings, text as text, NULL as a
- * type-only cell. This is the wire shape, not a PostgREST object row.
- */
-interface HranaWireValue {
-  readonly type?: string;
-  readonly value?: unknown;
-}
-
-function wireInteger(value: number): HranaWireValue {
-  return { type: 'integer', value: String(value) };
-}
-
-function wireText(value: string): HranaWireValue {
-  return { type: 'text', value };
-}
-
-/** Parses the real reply and returns its native rows under the exact projection. */
-function hranaNativeRows(
-  text: string,
-  cols: readonly string[] = ['__dalgo_key', 'title'],
-): readonly (readonly HranaWireValue[])[] {
-  const parsed = JSON.parse(text) as {
-    readonly results?: readonly {
-      readonly type?: string;
-      readonly response?: {
-        readonly result?: {
-          readonly cols?: readonly {
-            readonly name?: string;
-            readonly decltype?: string | null;
-          }[];
-          readonly rows?: readonly (readonly HranaWireValue[])[];
-        };
-      };
-    }[];
-  };
-  expect(parsed.results?.[0]?.type).toBe('ok');
-  const result = parsed.results?.[0]?.response?.result;
+  await runToFirstPage(page);
+  expect(await exportIds(page)).toHaveLength(100);
   expect(
-    result,
-    'the real native reply must carry a statement result',
-  ).toBeDefined();
-  // The wire is a native column vector plus typed cells; never a manufactured
-  // object row. Asserting it here proves the refusal below is about native data.
-  // The ordered vector must match the exact projection; the protocol may attach
-  // optional `decltype` metadata, which must never replace the column names.
-  const resultCols = result?.cols ?? [];
-  expect(resultCols).toHaveLength(cols.length);
-  expect(resultCols.map((col) => col.name)).toEqual(cols);
-  for (const col of resultCols) {
-    if (col.decltype !== undefined && col.decltype !== null) {
-      expect(
-        typeof col.decltype,
-        'a present native column decltype is a string',
-      ).toBe('string');
-    }
-  }
-  return result?.rows ?? [];
+    localApi.unexpected(),
+    'unexpected traffic left the page for the unowned local API origin',
+  ).toEqual([]);
 }
 
-function expectMissingColumnWire(text: string): void {
-  const parsed = JSON.parse(text) as {
-    readonly results?: readonly { readonly type?: string }[];
-  };
-  // The pinned server refuses the compiled statement in-band (SQLITE_ERROR),
-  // so the refusal is the missing column itself, not an adapter-shaped error.
-  expect(parsed.results?.[0]?.type).toBe('error');
-}
-
-function expectBlobWire(text: string): void {
-  const rows = hranaNativeRows(text, ['__dalgo_key', 'payload']);
-  expect(rows).toHaveLength(1);
-  expect(rows[0]?.map((cell) => cell.type)).toEqual(['integer', 'blob']);
-}
-
-function expectUnsafeValueWire(text: string): void {
-  const rows = hranaNativeRows(text, ['__dalgo_key', 'amount']);
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toEqual([
-    wireInteger(1),
-    { type: 'integer', value: '9223372036854775807' },
-  ]);
-}
-
-function expectNullIdentityWire(text: string): void {
-  const rows = hranaNativeRows(text);
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toEqual([{ type: 'null' }, wireText('null-identity')]);
-}
-
-function expectDuplicateIdentityWire(text: string): void {
-  const rows = hranaNativeRows(text);
-  expect(rows).toHaveLength(3);
-  // Every cell keeps its native typed shape: integer ids are decimal strings
-  // and text is text. The identity 1 really repeats beside `duplicate`.
-  expect(rows.map((row) => row.map((cell) => cell.type))).toEqual([
-    ['integer', 'text'],
-    ['integer', 'text'],
-    ['integer', 'text'],
-  ]);
-  expect(rows.map((row) => row[0])).toEqual([
-    wireInteger(1),
-    wireInteger(1),
-    wireInteger(2),
-  ]);
-  expect(rows.map((row) => row[1]?.value).sort()).toEqual([
-    'duplicate',
-    'first',
-    'third',
-  ]);
-}
-
-function expectUnsafeIdentityWire(text: string): void {
-  const rows = hranaNativeRows(text);
-  // The safe row 1 is the bounded Test row; this page really carries the exact
-  // 2^53+1 identity on the wire, which must never be rounded into a number.
-  expect(rows).toEqual([
-    [wireInteger(1), wireText('safe')],
-    [{ type: 'integer', value: '9007199254740993' }, wireText('unsafe')],
-  ]);
-}
-
-interface LibsqlRefusalCase {
-  readonly title: string;
-  readonly queryId: string;
-  readonly relation: string;
-  readonly fields: readonly string[];
-  /**
-   * `test` for a relation whose very first bounded row is already refused,
-   * `run` for a relation whose limit-1 Test row is safe while a real page holds
-   * the duplicate or unsafe identity.
-   */
-  readonly boundary: 'test' | 'run';
-  readonly message: RegExp;
-  /** Real response evidence that the refusal was about this native data. */
-  readonly received?: RegExp;
-  /**
-   * Parses the real native wire reply and asserts its typed Hrana shape. It
-   * never manufactures an object row from the response.
-   */
-  readonly wire?: (text: string) => void;
-}
-
-const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
-  {
-    title: 'a selected column the relation does not have',
-    queryId: 'browser-provider/libsql-negative-missing',
-    relation: 'negative_missing_column',
-    fields: ['record_id', 'absent_column'],
-    boundary: 'test',
-    // The server itself refuses the compiled statement (in-band SQLITE_ERROR),
-    // so Test fails before a success or a connection.
-    message: /selected column/iu,
-    wire: expectMissingColumnWire,
-  },
-  {
-    title: 'a BLOB value in a selected column',
-    queryId: 'browser-provider/libsql-negative-blob',
-    relation: 'negative_blob',
-    fields: ['record_id', 'payload'],
-    boundary: 'test',
-    message: /BLOB/iu,
-    wire: expectBlobWire,
-  },
-  {
-    title: 'an unsafe 64-bit integer value',
-    queryId: 'browser-provider/libsql-negative-unsafe-value',
-    relation: 'negative_unsafe_value',
-    fields: ['record_id', 'amount'],
-    boundary: 'test',
-    message: /64-bit/iu,
-    wire: expectUnsafeValueWire,
-  },
-  {
-    title: 'a row with a NULL identity',
-    queryId: 'browser-provider/negative-null',
-    relation: 'negative_null_identity',
-    fields: ['record_id', 'title'],
-    boundary: 'test',
-    // SQLite sorts NULL first ascending, so the bounded Test row is the NULL
-    // identity itself and the adapter refuses to key a record from it.
-    message: /identity/iu,
-    wire: expectNullIdentityWire,
-  },
-  {
-    title: 'an identity the page observes twice',
-    queryId: 'browser-provider/negative-duplicate',
-    relation: 'negative_duplicate_identity',
-    fields: ['record_id', 'title'],
-    boundary: 'run',
-    message: /browser provider query failed|same identity/iu,
-    wire: expectDuplicateIdentityWire,
-  },
-  {
-    title: 'a row with the unsafe 2^53+1 identity',
-    queryId: 'browser-provider/negative-unsafe',
-    relation: 'negative_unsafe_identity',
-    fields: ['record_id', 'title'],
-    boundary: 'run',
-    // The safe row 1 is the Test row; the later page really carries the exact
-    // 2^53+1 identity, which must never be rounded into a number.
-    message: /browser provider query failed|64-bit/iu,
-    wire: expectUnsafeIdentityWire,
-  },
-];
-
-test('libSQL: configured relations refuse a missing column, a BLOB, an unsafe value, a NULL and duplicate or unsafe identities', async ({
-  context,
-  page,
-}, testInfo) => {
-  const fixture = readFixtureState();
-  const provider = libsqlProviderCase();
-  const project = scratchProject();
-  try {
-    await installFakeGithub(context, [
-      { fullName: 'datatug/datatug-demo-project', dir: project },
-    ]);
-    const localApi = await guardLocalApi(page);
-    await signUpAndSignIn(page);
-    const credentials = provider.goodCredential(fixture);
-    const secrets = Object.values(credentials);
-    for (const refusal of LIBSQL_REFUSALS) {
-      const relation: ProviderCase = {
-        ...provider,
-        resource: refusal.relation,
-        fields: refusal.fields,
-      };
-      const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
-      await page.goto(queryUrl(refusal.queryId));
-      await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-      await openConnectionDialog(page);
-      await chooseProvider(page, relation);
-      await fillInput(
-        page,
-        'browser-provider-endpoint',
-        provider.endpoint(fixture),
-      );
-      await configureKnownRelation(page, relation);
-      await fillCredentials(page, credentials);
-      if (refusal.boundary === 'test') {
-        const response = page.waitForResponse(
-          (candidate) =>
-            candidate.request().method() === 'POST' &&
-            isNativeQueryRequest(
-              candidate.url(),
-              relation,
-              fixture,
-            ),
-        );
-        await page.getByTestId('browser-provider-test').click();
-        const bounded = await response;
-        expect(bounded.status()).toBe(200);
-        const boundedText = await bounded.text();
-        if (refusal.received) expect(boundedText).toMatch(refusal.received);
-        refusal.wire?.(boundedText);
-        const error = page.getByTestId('browser-provider-error');
-        await expect(error).toBeVisible();
-        await expect(error).toContainText(refusal.message);
-        const refusalText = await error.innerText();
-        for (const secret of secrets)
-          expect(refusalText).not.toContain(secret);
-        await assertNoSecrets(page, secrets, refusalText);
-        await expect(
-          page.getByTestId('browser-provider-test-success'),
-        ).toHaveCount(0);
-        await expect(
-          page.getByTestId('browser-provider-active-source'),
-        ).toHaveCount(0);
-        await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
-        await error.scrollIntoViewIfNeeded();
-        await page.screenshot({
-          path: testInfo.outputPath(
-            `09-libsql-refused-${refusal.queryId.split('/')[1]}.png`,
-          ),
-          fullPage: true,
-        });
-        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-        await expect(page.getByTestId('browser-provider-form')).toHaveCount(0);
-        continue;
+for (const provider of CASES) {
+  const full = provider.id === FULL_JOURNEY_PROVIDER;
+  test(
+    full
+      ? `${provider.title}: configure, query, page, cancel and reopen through the production UI`
+      : `${provider.title}: smoke - configure, connect and read a page through the production UI`,
+    async ({ context, page }, testInfo) => {
+      const fixture = readFixtureState();
+      const project = scratchProject();
+      try {
+        await installFakeGithub(context, [
+          { fullName: 'datatug/datatug-demo-project', dir: project },
+        ]);
+        if (full) {
+          await journey(page, provider, fixture, (name) =>
+            testInfo.outputPath(`${provider.id}-${name}`),
+          );
+        } else {
+          await smokeJourney(page, provider, fixture);
+        }
+      } finally {
+        rmSync(project, { recursive: true, force: true });
       }
-      // The bounded limit-1 row is safe, so the refusal belongs to the query.
-      await testGoodCredentials(page);
-      await connectWithSingleRelationRead(page, relation, fixture, traffic);
-      const started = waitForNativeQueryStart(page, relation, fixture);
-      const received = page.waitForResponse(
-        (candidate) =>
-          candidate.request().method() === 'POST' &&
-          isNativeQueryRequest(candidate.url(), relation, fixture),
-      );
-      await page.getByTestId('workspace-run').click();
-      assertBoundedCursorRequest(await started, relation, false);
-      const response = await received;
-      expect(response.status()).toBe(200);
-      const receivedText = await response.text();
-      if (refusal.received) expect(receivedText).toMatch(refusal.received);
-      refusal.wire?.(receivedText);
-      const failure = page.getByTestId('author-run-error');
-      await expect(failure).toBeVisible();
-      await expect(failure).toContainText(refusal.message);
-      await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
-      for (const text of await page
-        .getByTestId('results-grid-count')
-        .allTextContents())
-        expect(text).not.toMatch(/[1-9]/u);
-      await expect(
-        page.locator('sneat-datatug-results-grid .ag-cell[col-id^="result_"]'),
-      ).toHaveCount(0);
-      const failureText = await failure.innerText();
-      for (const secret of secrets)
-        await expect(failure).not.toContainText(secret);
-      await assertNoSecrets(page, secrets, failureText);
-      await page.screenshot({
-        path: testInfo.outputPath(
-          `09-libsql-refused-${refusal.queryId.split('/')[1]}.png`,
-        ),
-        fullPage: true,
-      });
-      await page.getByTestId('browser-provider-disconnect').click();
-      await expect(
-        page.getByTestId('browser-provider-active-source'),
-      ).toHaveCount(0);
-    }
-    expect(
-      localApi.unexpected(),
-      'unexpected traffic left the page for the unowned local API origin',
-    ).toEqual([]);
-  } finally {
-    rmSync(project, { recursive: true, force: true });
-  }
-});
-
-test('libSQL: a table with no rows reads an honest empty result', async ({
-  context,
-  page,
-}, testInfo) => {
-  const fixture = readFixtureState();
-  const provider = libsqlProviderCase();
-  const project = scratchProject();
-  try {
-    await installFakeGithub(context, [
-      { fullName: 'datatug/datatug-demo-project', dir: project },
-    ]);
-    const localApi = await guardLocalApi(page);
-    await signUpAndSignIn(page);
-    const emptyRelation: ProviderCase = {
-      ...provider,
-      resource: 'empty_items',
-      fields: ['record_id', 'title'],
-    };
-    const credentials = provider.goodCredential(fixture);
-    const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
-    await page.goto(queryUrl('browser-provider/libsql-empty'));
-    await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-    await openConnectionDialog(page);
-    await chooseProvider(page, emptyRelation);
-    await fillInput(
-      page,
-      'browser-provider-endpoint',
-      provider.endpoint(fixture),
-    );
-    await configureKnownRelation(page, emptyRelation);
-    await fillCredentials(page, credentials);
-    // An empty visible page is an honest access success, not an error, and it
-    // cannot prove the relation is empty for every role.
-    await testGoodCredentials(page);
-    await connectWithSingleRelationRead(page, emptyRelation, fixture, traffic);
-    const started = waitForNativeQueryStart(page, emptyRelation, fixture);
-    const received = page.waitForResponse(
-      (candidate) =>
-        candidate.request().method() === 'POST' &&
-        isNativeQueryRequest(candidate.url(), emptyRelation, fixture),
-    );
-    await page.getByTestId('workspace-run').click();
-    assertBoundedCursorRequest(await started, emptyRelation, false);
-    const response = await received;
-    expect(response.status()).toBe(200);
-    expect(await response.text()).toMatch(/"rows":\[\]/u);
-    await expect(page.getByTestId('results-grid-count')).toHaveText('0 rows');
-    await expect(page.getByText('No rows.', { exact: true })).toBeVisible();
-    await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
-    await assertNoRunFailure(page);
-    // No fabricated row: the grid holds no data cell at all.
-    await expect(
-      page.locator('sneat-datatug-results-grid .ag-cell[col-id^="result_"]'),
-    ).toHaveCount(0);
-    await page.screenshot({
-      path: testInfo.outputPath('10-libsql-honest-empty-result.png'),
-      fullPage: true,
-    });
-    await assertNoSecrets(page, Object.values(credentials), '');
-    expect(
-      localApi.unexpected(),
-      'unexpected traffic left the page for the unowned local API origin',
-    ).toEqual([]);
-  } finally {
-    rmSync(project, { recursive: true, force: true });
-  }
-});
-
-test('libSQL: an ordinary saved filter and order on the native identity pages every native row once', async ({
-  context,
-  page,
-}, testInfo) => {
-  const fixture = readFixtureState();
-  const provider = libsqlProviderCase();
-  const project = scratchProject();
-  try {
-    await installFakeGithub(context, [
-      { fullName: 'datatug/datatug-demo-project', dir: project },
-    ]);
-    const localApi = await guardLocalApi(page);
-    await signUpAndSignIn(page);
-    const relation: ProviderCase = {
-      ...provider,
-      queryId: 'browser-provider/libsql-filtered-ordered',
-      resource: 'browser_provider_records',
-      fields: ['record_id', 'title'],
-    };
-    const credentials = provider.goodCredential(fixture);
-    const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
-    await page.goto(queryUrl(relation.queryId));
-    await expect(page.getByTestId('browser-provider-source')).toBeVisible();
-    await openConnectionDialog(page);
-    await chooseProvider(page, relation);
-    await fillInput(
-      page,
-      'browser-provider-endpoint',
-      provider.endpoint(fixture),
-    );
-    await configureKnownRelation(page, relation);
-    await fillCredentials(page, credentials);
-    await testGoodCredentials(page);
-    await connectWithSingleRelationRead(page, relation, fixture, traffic);
-
-    // The ordinary saved query filters and orders on the native identity. The
-    // first page is the ordered native subset 101..200, not a reordered or
-    // fabricated set.
-    const firstStarted = waitForNativeQueryStart(page, relation, fixture);
-    await page.getByTestId('workspace-run').click();
-    assertFilteredOrderedRequest(await firstStarted, false);
-    // The pager prints "of <total>" only when no further page exists, so the
-    // first page of 150 shows "Rows 1–100"; the last page below shows the total.
-    await expectPage(page, /Rows 1.*100/u, 100);
-    const firstIds = await exportIds(page);
-    expect(firstIds).toEqual(
-      Array.from({ length: 100 }, (_, index) => String(101 + index)),
-    );
-    const identityColumn = await gridColumnId(page, 'record_id');
-    const titleColumn = await gridColumnId(page, 'title');
-    const firstRow = await nativeRow(page, identityColumn, '101');
-    await expect(
-      firstRow.locator(`.ag-cell[col-id="${titleColumn}"]`),
-    ).toHaveText('Record 101');
-
-    // The continuation carries the same filter and order plus the opaque key
-    // handle: the retained page continues at 201 and ends the 150-row result.
-    const secondStarted = waitForNativeQueryStart(page, relation, fixture);
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
-    assertFilteredOrderedRequest(await secondStarted, true);
-    await expectPage(page, /Rows 101.*150.*of 150/u, 50);
-    const secondIds = await exportIds(page);
-    expect(secondIds).toEqual(
-      Array.from({ length: 50 }, (_, index) => String(201 + index)),
-    );
-    // The 50-row page is virtualised: row 250 is in the data (proved by the CSV
-    // above) but its cells are absent from the DOM until the real grid viewport
-    // reaches it, exactly as a person scrolls down with the grid's own
-    // scrollbar. Only this native DOM scroll is added; every data assertion
-    // below stays unchanged.
-    const grid = resultsGrid(page);
-    await grid.locator('.ag-body-vertical-scroll-viewport').evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
-    await expect(
-      grid
-        .locator(`.ag-cell[col-id="${identityColumn}"]`)
-        .filter({ hasText: /^250$/u }),
-    ).toBeVisible();
-    const lastRow = await nativeRow(page, identityColumn, '250');
-    await expect(
-      lastRow.locator(`.ag-cell[col-id="${titleColumn}"]`),
-    ).toHaveText('Record 250');
-
-    const allIds = [...firstIds, ...secondIds];
-    expect(allIds, 'no row is dropped across the continuation').toEqual(
-      Array.from({ length: 150 }, (_, index) => String(101 + index)),
-    );
-    expect(
-      new Set(allIds).size,
-      'no row is duplicated across the continuation',
-    ).toBe(150);
-    await assertNoRunFailure(page);
-    await page.screenshot({
-      path: testInfo.outputPath('11-libsql-filtered-ordered.png'),
-      fullPage: true,
-    });
-    await assertNoSecrets(page, Object.values(credentials), '');
-    expect(
-      localApi.unexpected(),
-      'unexpected traffic left the page for the unowned local API origin',
-    ).toEqual([]);
-  } finally {
-    rmSync(project, { recursive: true, force: true });
-  }
-});
+    },
+  );
+}

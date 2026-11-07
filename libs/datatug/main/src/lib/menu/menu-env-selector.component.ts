@@ -73,7 +73,7 @@ export class MenuEnvSelectorComponent implements OnChanges {
           if (!project?.ref.projectId) return of([] as IProjEnv[]);
           return this.environmentService.listEnvironments(project.ref).pipe(
             map((environments) =>
-              environments.map(({ id, title }) => ({ id, title })),
+              environments.filter(environment => !environment.archived).map(({ id, title }) => ({ id, title })),
             ),
             catchError((error: unknown) => {
               // A background sidebar read: the selector simply offers no environments, and the page in view shows its

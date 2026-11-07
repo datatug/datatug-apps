@@ -1,6 +1,23 @@
 import { IProjectRef, isSharedProjectRef } from '../core/project-context';
 import { ProjectPage, tryProjectUrl, parseProjectUrl } from './nav-models';
 
+/**
+ * The page a link to a project opens when it names none: a Space project's home is its Overview,
+ * `/space/{spaceID}/store/firestore/project/{projectID}/overview` (first-cloud-project-journey AC projects-listed), so
+ * every link to it lands on that one address. Other projects keep their bare project address.
+ */
+export function projectHomePage(
+  ref: IProjectRef,
+  page: ProjectPage | undefined,
+): ProjectPage | undefined {
+  return page === undefined &&
+    isSharedProjectRef(ref) &&
+    !ref.projectApi &&
+    !ref.branch
+    ? 'overview'
+    : page;
+}
+
 /** Preserve a session only where that project's session routes admit the destination. */
 export function projectPageInCurrentSession(
   ref: IProjectRef,
@@ -16,6 +33,8 @@ export function projectPageInCurrentSession(
     current.spaceID !== ref.spaceID
   )
     return page;
+  // The router reserves this namespace for public examples, not a saved Session named examples.
+  if (current.rest.startsWith('/sessions/examples/')) return page;
   const session = /^\/sessions\/([A-Za-z0-9_-]{1,128})(?:\/|$)/.exec(
     current.rest,
   )?.[1];
@@ -70,7 +89,7 @@ export function projectPageHref(
   }
   const url = tryProjectUrl(
     ref,
-    projectPageInCurrentSession(ref, page, currentUrl),
+    projectPageInCurrentSession(ref, projectHomePage(ref, page), currentUrl),
   );
   return typeof url === 'string' ? url : '/';
 }
@@ -101,9 +120,16 @@ export function projectRouterCommands(href: string): ProjectRouterCommand[] {
   const queryAt = bare.indexOf('?');
   const path = queryAt < 0 ? bare : bare.slice(0, queryAt);
   const ref =
-    queryAt < 0 ? null : new URLSearchParams(bare.slice(queryAt + 1)).get('ref');
+    queryAt < 0
+      ? null
+      : new URLSearchParams(bare.slice(queryAt + 1)).get('ref');
   const parts = path.split('/');
-  if (ref === null || parts[1] !== 'project' || parts[2] !== 'github.com' || parts.length < 5) {
+  if (
+    ref === null ||
+    parts[1] !== 'project' ||
+    parts[2] !== 'github.com' ||
+    parts.length < 5
+  ) {
     return [path];
   }
   const head = parts.slice(0, 5).join('/');

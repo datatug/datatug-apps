@@ -30,10 +30,14 @@ it('keeps registered private summaries separate, cancels revoked auth, and refus
     of({ id: 'public', title: 'Public', access: 'public' }),
   );
   const http = { get: vi.fn() };
+  const lifecycleCatalog = vi.fn(() => of({
+    revision: 'visibility', complete: false, archiveSupported: true,
+    items: [{ ref: { kind: 'environment', id: 'prod' }, archived: true }],
+  }));
   TestBed.configureTestingModule({
     providers: [
       ProjectService,
-      { provide: ProjectQueryApiService, useValue: { summary, environmentState, environmentReference: (ref: unknown) => ref } },
+      { provide: ProjectQueryApiService, useValue: { summary, environmentState, lifecycleCatalog, environmentReference: (ref: unknown) => ref } },
       { provide: SneatAuthStateService, useValue: { authState: auth } },
       { provide: PrivateTokenStoreService, useValue: {} },
       { provide: ErrorLogger, useValue: { logError: vi.fn() } },
@@ -69,6 +73,9 @@ it('keeps registered private summaries separate, cancels revoked auth, and refus
   };
   environmentRead.next(state);
   expect((values.at(-1) as { environments: { id: string }[] }).environments.map(e => e.id)).toEqual(['prod', 'local']);
+  expect(lifecycleCatalog).toHaveBeenCalledWith(ref, true);
+  expect((values.at(-1) as { environments: { id: string; archived: boolean }[] }).environments[0]).toMatchObject({ id: 'prod', archived: true });
+  expect(state.environments[1]).not.toHaveProperty('archived');
   environmentRead.error({ status: 403 });
   expect(values.at(-1)).toMatchObject({ title: 'Private' });
   expect((values.at(-1) as { environments?: unknown }).environments).toBeUndefined();

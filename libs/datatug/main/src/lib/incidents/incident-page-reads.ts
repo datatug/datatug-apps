@@ -22,7 +22,10 @@ import {
   type IncidentProjectTarget,
 } from './incident-evidence-targets';
 import { IncidentClientService } from './incident-client.service';
-import { resolveIncidentRouteScope } from './incident-route-context';
+import {
+  resolveIncidentRouteScope,
+  sameIncidentRequestContext,
+} from './incident-route-context';
 import {
   incidentStatusProjection,
   type IncidentStatusSentence,
@@ -40,9 +43,7 @@ export interface IncidentPageReads {
   readonly incidentId: Signal<string | undefined>;
   readonly requestContext: Signal<IncidentRequestContext | undefined>;
   readonly incident: ReturnType<typeof signal<IncidentDetail | undefined>>;
-  readonly events: ReturnType<
-    typeof signal<IncidentStreamItem[] | undefined>
-  >;
+  readonly events: ReturnType<typeof signal<IncidentStreamItem[] | undefined>>;
   readonly isLoading: ReturnType<typeof signal<boolean>>;
   readonly isTimelineLoading: ReturnType<typeof signal<boolean>>;
   readonly unavailableMessage: ReturnType<typeof signal<string | undefined>>;
@@ -62,6 +63,8 @@ export interface IncidentPageReads {
  */
 export function useIncidentPageReads(options?: {
   readonly onTargetChange?: () => void;
+  readonly onReadStart?: () => void;
+  readonly onIncidentLoaded?: (item: IncidentDetail) => void;
 }): IncidentPageReads {
   const route = inject(ActivatedRoute);
   const navContext = inject(DatatugNavContextService);
@@ -88,38 +91,43 @@ export function useIncidentPageReads(options?: {
   const incidentId = computed(
     () => routeParams().get(routingParamIncidentId) || undefined,
   );
-  const requestContext = computed<IncidentRequestContext | undefined>(() => {
-    const query = queryParams();
-    const storeId = routeParams().get(routingParamStoreId) || undefined;
-    const routeScope = resolveIncidentRouteScope(
-      query,
-      {
-        agentStoreId: navAgentStoreId(),
-        project: navProject(),
-        environment: navEnvironment()?.id,
-      },
-      storeId,
-    );
-    if (!routeScope) {
-      return undefined;
-    }
-    const { agentStoreId, project, environment } = routeScope;
-    const securityContextId = agentStoreId
-      ? agentContext.contextFor(agentBaseUrl(agentStoreId)).securityContextId()
-      : undefined;
-    if (!securityContextId) {
-      return undefined;
-    }
-    return {
-      agentStoreId,
-      scope: {
-        storeId: routeScope.storeId,
-        project,
-        environment,
-        securityContextId,
-      },
-    };
-  });
+  const requestContext = computed<IncidentRequestContext | undefined>(
+    () => {
+      const query = queryParams();
+      const storeId = routeParams().get(routingParamStoreId) || undefined;
+      const routeScope = resolveIncidentRouteScope(
+        query,
+        {
+          agentStoreId: navAgentStoreId(),
+          project: navProject(),
+          environment: navEnvironment()?.id,
+        },
+        storeId,
+      );
+      if (!routeScope) {
+        return undefined;
+      }
+      const { agentStoreId, project, environment } = routeScope;
+      const securityContextId = agentStoreId
+        ? agentContext
+            .contextFor(agentBaseUrl(agentStoreId))
+            .securityContextId()
+        : undefined;
+      if (!securityContextId) {
+        return undefined;
+      }
+      return {
+        agentStoreId,
+        scope: {
+          storeId: routeScope.storeId,
+          project,
+          environment,
+          securityContextId,
+        },
+      };
+    },
+    { equal: sameIncidentRequestContext },
+  );
 
   const incident = signal<IncidentDetail | undefined>(undefined);
   const events = signal<IncidentStreamItem[] | undefined>(undefined);
@@ -261,6 +269,7 @@ export function useIncidentPageReads(options?: {
         });
       return true;
     };
+    options?.onReadStart?.();
     const incidentSubscription = incidentClient
       .get(context, currentIncidentId, at)
       .subscribe((result) => {
@@ -274,6 +283,7 @@ export function useIncidentPageReads(options?: {
         isLoading.set(false);
         if (result.kind === 'ok') {
           incident.set(result.data);
+          options?.onIncidentLoaded?.(result.data);
         } else {
           unavailableMessage.set(result.message);
         }

@@ -11,6 +11,7 @@ import {
   Router,
   Routes,
   UrlSegment,
+  UrlSegmentGroup,
 } from '@angular/router';
 import { PRODUCT_PROFILE, PRODUCT_PROFILES } from '@datatug/product-profiles';
 import { filter, firstValueFrom, of, throwError } from 'rxjs';
@@ -188,12 +189,15 @@ describe('the routes as registered', () => {
     expect(old?.redirectTo).toBeUndefined();
   });
 
-  it('guards the shared project route and exposes Meanings, Shipping, Boards, Watch, Incident, query, Check, Detective and session children', () => {
+  it('guards the shared project route and exposes Access, Meanings, Shipping, Boards, Watch, Incident, query, Check, Detective and session children', () => {
     const shared = datatugRoutes.find(
       (r) => r.path === 'space/:spaceId/store/:storeId/project/:projectId',
     );
     expect(shared?.canMatch).toHaveLength(1);
     expect(shared?.children?.map((r) => r.path)).toEqual([
+      'access/new',
+      'access/:accessGrantId',
+      'access',
       'watch/new',
       'watch/:watchId',
       'watch',
@@ -205,9 +209,18 @@ describe('the routes as registered', () => {
       'meanings/entity',
       'meanings/new-field',
       'meanings/field',
+      'items',
+      'archived',
       '',
       'overview',
       'environments',
+      'teams/access',
+      'teams',
+      'settings/teams/access',
+      'menu/teams/access',
+      'menu',
+      'settings',
+      'share',
       'sources/:sourceId',
       'shipping',
       'boards/new',
@@ -218,6 +231,9 @@ describe('the routes as registered', () => {
       'card',
       'cards',
       'boards',
+      'browser-db/:connectionId/table/:table',
+      'browser-db/:connectionId',
+      'chat',
       'walkthrough/:walkthroughId',
       'walkthrough/:walkthroughId/:chapterId',
       'sessions',
@@ -249,11 +265,36 @@ describe('the routes as registered', () => {
       pathMatch: 'full',
       redirectTo: 'sources/shipping-working-copy',
     });
+    const queryChildren = shared?.children?.find(
+      (route) => route.path === 'query',
+    )?.children;
+    expect(queryChildren).toHaveLength(2);
+    expect(queryChildren?.[0].path).toBe('');
+    const savedQueryRoute = queryChildren?.[1];
+    if (!savedQueryRoute?.matcher)
+      throw new Error('The saved-query UrlMatcher is required.');
+    expect(savedQueryRoute.path).toBeUndefined();
+    const nested = [
+      new UrlSegment('artists', {}),
+      new UrlSegment('artists_with_albums', {}),
+    ];
+    const matched = savedQueryRoute.matcher(
+      nested,
+      new UrlSegmentGroup(nested, {}),
+      savedQueryRoute,
+    );
+    expect(matched?.consumed).toEqual(nested);
+    expect(matched?.posParams?.['queryId'].path).toBe(
+      'artists/artists_with_albums',
+    );
+    const invalid = [new UrlSegment('..', {})];
     expect(
-      shared?.children
-        ?.find((route) => route.path === 'query')
-        ?.children?.map((r) => r.path),
-    ).toEqual([':queryId']);
+      savedQueryRoute.matcher(
+        invalid,
+        new UrlSegmentGroup(invalid, {}),
+        savedQueryRoute,
+      ),
+    ).toBeNull();
     expect(shared?.loadChildren).toBeUndefined();
     expect(shared?.redirectTo).toBeUndefined();
   });
@@ -267,6 +308,10 @@ describe('the routes as registered', () => {
       'postmortems/shared',
       'native-check-status/:recoveryId',
       'store/:storeId/native-check-status/:recoveryId',
+      'graph-return/:returnId',
+      'team/:teamId',
+      'teams',
+      'settings',
       'stories/:storyId/v/:revision/cases/:chapter',
       'my/work',
       'new-project',
@@ -673,7 +718,14 @@ describe('navigating to a short address', () => {
       expect(branch).not.toHaveBeenCalled();
     });
     it('retains q and required queryType at the exact unsaved editor through real route normalization', async () => {
-      const address = '/project/github.com/acme/demo/sql-lessons/-/query?' + new URLSearchParams({ q: "SELECT '+ & # %';", queryType: 'sql', connection: 'teaching', run: '1' });
+      const address =
+        '/project/github.com/acme/demo/sql-lessons/-/query?' +
+        new URLSearchParams({
+          q: "SELECT '+ & # %';",
+          queryType: 'sql',
+          connection: 'teaching',
+          run: '1',
+        });
       const result = await visit(address);
       const router = TestBed.inject(Router);
       const parsed = router.parseUrl(result.url);
@@ -1248,7 +1300,14 @@ describe('the retired raw space explorer', () => {
     const strip = (table: Routes): Routes =>
       table.map((route) => {
         const stripped: Record<string, unknown> = { ...route };
-        for (const key of ['canActivate', 'canActivateChild', 'canMatch', 'resolve', 'loadComponent', 'loadChildren'])
+        for (const key of [
+          'canActivate',
+          'canActivateChild',
+          'canMatch',
+          'resolve',
+          'loadComponent',
+          'loadChildren',
+        ])
           delete stripped[key];
         return {
           ...stripped,

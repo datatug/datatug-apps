@@ -18,11 +18,12 @@
       "automerge": true
     },
     {
-      "description": "pnpm-workspace.yaml defaults minimumReleaseAge to 1 day (1440 min) and pnpm install fails on younger @sneat/* versions; wait 2 days so Renovate never proposes a version pnpm will reject.",
+      "description": "One pull request for all @sneat/* bumps, so they share one CI run. pnpm-workspace.yaml defaults minimumReleaseAge to 1 day (1440 min) and pnpm install fails on younger @sneat/* versions; wait 2 days so Renovate never proposes a version pnpm will reject.",
       "matchPackageNames": [
         "@sneat/**"
       ],
-      "minimumReleaseAge": "2 days"
+      "minimumReleaseAge": "2 days",
+      "groupName": "sneat packages"
     }
   ]
 }

@@ -124,7 +124,7 @@ export class ProjectDatabaseServersPreviewComponent implements OnDestroy {
     this.serversHref.set(ref ? projectPageHref(ref, 'servers') : undefined);
     this.state.set('loading');
     if (!ref) return;
-    this.load = this.service.getDbServers(ref).subscribe({
+    this.load = this.service.listActiveDbServers(ref).subscribe({
       next: (items) => {
         this.servers.set(
           (items ?? []).map(({ dbServer, databasesCount }) => {

@@ -1,7 +1,10 @@
+import { contextualEnvironmentReadRef } from './contextual-environments';
+import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
+import { annotateProjectSummaryDiscovery } from '../../project/lifecycle/project-summary-discovery';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
 import { ProjectQueryApiService } from './project-query-api.service';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { of, switchMap, startWith } from 'rxjs';
+import { of, switchMap, startWith, combineLatest, catchError } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, Injector, inject } from '@angular/core';
 import { ISneatApiService } from '@sneat/api';
@@ -31,9 +34,13 @@ import { IProjectFull, IProjectSummary } from '../../models/definition/project';
 import { buildAgentUrl } from '../repo/agent-url';
 import {
   formatGithubProjectId,
+  formatGithubProjectApiKey,
   readGithubProjectId,
 } from '@datatug/project-address';
-import { SharedProjectSummaryService } from './shared-project-summary.service';
+import {
+  ProjectSummaryStatus,
+  SharedProjectSummaryService,
+} from './shared-project-summary.service';
 import { DatatugStoreServiceFactory } from '../repo/datatug-store-service-factory.service';
 import type { ProjectBillingIntent } from './project-query-api.service';
 
@@ -84,12 +91,25 @@ export class ProjectService {
   public watchProjectSummary(
     projectRef: IProjectRef,
   ): Observable<IProjectSummary | undefined> {
-    return this.rawProjectSummary(projectRef).pipe(
-      switchMap((summary) => {
-        if (!summary) return of(undefined);
+    return this.watchProjectSummaryStatus(projectRef).pipe(
+      map((state) => (state.status === 'ready' ? state.summary : undefined)),
+    );
+  }
+
+  /**
+   * The project summary with its status, so a page can tell "not here yet" from "will not come". Only a shared
+   * (Space) project reports `failed`; every other kind is `pending` until its summary arrives.
+   */
+  public watchProjectSummaryStatus(
+    projectRef: IProjectRef,
+  ): Observable<ProjectSummaryStatus> {
+    return this.rawProjectSummaryStatus(projectRef).pipe(
+      switchMap((state): Observable<ProjectSummaryStatus> => {
+        if (state.status !== 'ready') return of(state);
+        const summary = state.summary;
         // Metadata authority does not authorize an environment inventory.
         const metadata = { ...summary, environments: undefined };
-        return this.environmentState
+        const environmentSummary = this.environmentState
           .watchResult(projectRef, () =>
             of(
               (summary.environments || []).map((environment) => ({
@@ -99,12 +119,91 @@ export class ProjectService {
             ),
           )
           .pipe(
-            map((result) =>
-              result.status === 'ready'
-                ? { ...metadata, environments: result.view.items }
-                : metadata,
+            map((result): ProjectSummaryStatus => ({
+              status: 'ready',
+              summary:
+                result.status === 'ready'
+                  ? { ...metadata, environments: result.view.items }
+                  : metadata,
+            })),
+          );
+        if (
+          !['github', 'github.com'].includes(projectRef.storeId) ||
+          projectRef.projectApi === 'cloud'
+        )
+          return environmentSummary;
+        const archive = this.injector
+          .get(ProjectItemVisibilityService)
+          .archived(projectRef)
+          .pipe(
+            map((archived) => ({ archived, status: 'ready' as const })),
+            startWith({ archived: undefined, status: 'pending' as const }),
+            catchError(() =>
+              of({ archived: undefined, status: 'unavailable' as const }),
             ),
           );
+        return combineLatest([environmentSummary, archive]).pipe(
+          map(([result, visibility]): ProjectSummaryStatus =>
+            result.status === 'ready'
+              ? {
+                  ...result,
+                  summary: annotateProjectSummaryDiscovery(
+                    result.summary,
+                    visibility.archived,
+                    visibility.status,
+                  ),
+                }
+              : result,
+          ),
+        );
+      }),
+    );
+  }
+
+  private rawProjectSummaryStatus(
+    projectRef: IProjectRef,
+  ): Observable<ProjectSummaryStatus> {
+    if (
+      projectRef.projectApi !== 'cloud' &&
+      projectRef.spaceID !== undefined &&
+      isValidProjectRef(projectRef)
+    )
+      return this.injector
+        .get(SharedProjectSummaryService)
+        .watchStatus(projectRef);
+    return this.rawProjectSummary(projectRef).pipe(
+      map((summary): ProjectSummaryStatus =>
+        summary ? { status: 'ready', summary } : { status: 'pending' },
+      ),
+      catchError((error) => {
+        if (error?.status !== 403 || !contextualEnvironmentReadRef(projectRef))
+          return throwError(() => error);
+        const selected = { ...projectRef };
+        return new Observable<ProjectSummaryStatus>((subscriber) => {
+          const subscription = this.injector
+            .get(ProjectQueryApiService)
+            .watchContextualEnvironments(
+              selected,
+              () =>
+                projectRef.storeId === selected.storeId &&
+                projectRef.projectId === selected.projectId &&
+                projectRef.spaceID === selected.spaceID &&
+                projectRef.projectApi === selected.projectApi &&
+                projectRef.branch === selected.branch,
+              () => subscriber.next({ status: 'pending' }),
+            )
+            .subscribe({
+              next: (view) =>
+                subscriber.next({
+                  status: 'contextual',
+                  projectId: selected.projectId,
+                  view,
+                }),
+              error: (failure) => subscriber.error(failure),
+              complete: () => subscriber.complete(),
+            });
+          return () => subscription.unsubscribe();
+        });
       }),
     );
   }
@@ -227,7 +326,21 @@ export class ProjectService {
   /** One-shot read of the same cached summary watchProjectSummary() serves. */
   public getSummary(
     projectRef: IProjectRef,
+    forceReload = false,
   ): Observable<IProjectSummary | undefined> {
+    if (forceReload) {
+      if (!isValidProjectRef(projectRef))
+        return throwError(
+          () => new Error('Open a valid project before loading its summary.'),
+        );
+      if (projectRef.spaceID !== undefined || projectRef.projectApi === 'cloud')
+        return this.injector.get(ProjectQueryApiService).summary(projectRef);
+      if (projectRef.storeId === 'firestore')
+        return this.datatugStoreServiceFactory
+          .getDatatugStoreService(projectRef.storeId)
+          .getProjectSummary(projectRef.projectId);
+      return this.getProjectSummaryRequest(projectRef);
+    }
     return this.watchProjectSummary(projectRef).pipe(take(1));
   }
 
@@ -307,6 +420,67 @@ export class ProjectService {
         },
       )
       .pipe(map((response) => response.id));
+  }
+
+  /**
+   * Permanently deletes an empty personal DataTug cloud project. The API refuses a project that holds queries or
+   * environments with 409 `project_not_empty`; archive that one instead.
+   */
+  public deleteCloudProject(projectId: string): Observable<void> {
+    return this.sneatApiService
+      .post<{ project: string }, unknown>(
+        'datatug/projects/delete_project?store=firestore',
+        { project: projectId },
+      )
+      .pipe(map(() => undefined));
+  }
+
+  /** Archives (sets aside in lists, keeps everything) or restores a personal DataTug cloud project. */
+  public setCloudProjectArchived(
+    projectId: string,
+    archived: boolean,
+  ): Observable<void> {
+    return this.sneatApiService
+      .post<{ project: string; archived: boolean }, unknown>(
+        'datatug/projects/archive_project?store=firestore',
+        { project: projectId, archived },
+      )
+      .pipe(map(() => undefined));
+  }
+
+  /** Archives (hides from every member's lists, keeps everything and everyone) or restores a Space project. Owner only. */
+  public setSpaceProjectArchived(
+    spaceID: string,
+    projectID: string,
+    archived: boolean,
+  ): Observable<void> {
+    return this.sneatApiService
+      .post<{ spaceID: string; project: string; archived: boolean }, unknown>(
+        'datatug/projects/archive_project?store=firestore',
+        { spaceID, project: projectID, archived },
+      )
+      .pipe(map(() => undefined));
+  }
+
+  /** Hides/restores the actor's DataTug project-list entry; never archives its GitHub repository. */
+  public setGithubProjectArchived(
+    ref: IProjectRef,
+    archived: boolean,
+  ): Observable<void> {
+    const address = readGithubProjectId(ref.projectId);
+    if (!['github', 'github.com'].includes(ref.storeId) || !address.ok)
+      return throwError(() => new Error('Choose a registered GitHub project.'));
+    const project = formatGithubProjectApiKey({
+      repo: address.id.repo,
+      org: address.id.org,
+      folder: address.id.folder,
+    });
+    return this.sneatApiService
+      .post<{ project: string; archived: boolean }, unknown>(
+        'datatug/projects/archive_project?store=github.com',
+        { project, archived },
+      )
+      .pipe(map(() => undefined));
   }
 }
 

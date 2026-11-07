@@ -1,6 +1,6 @@
 import { test as base, expect } from '../../helpers/demodb-guard';
 import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as os from 'node:os';
@@ -33,6 +33,8 @@ export interface AgentServer {
    * form of earlier agents no longer authenticates. */
   readonly storeId: string;
   readonly demoDir: string;
+  /** Only the local-creation fixture advertises an operator-owned creation root. */
+  readonly projectsRoot?: string;
   /** Absolute path to the captured stdout+stderr log file (kept as a CI artifact). */
   readonly logFile: string;
   /** In-memory snapshot of everything the agent has printed so far. */
@@ -95,11 +97,17 @@ function seedPersonalQuery(
 }
 
 interface JourneyWorkerFixtures {
+  mutationAgentServer: AgentServer;
+  localCreationAgentServer: AgentServer;
   agentServer: AgentServer;
   /** An admin agent whose project repository is a worker-owned temporary
    * copy. Incident journeys may persist and restart it without changing the
    * shared datatug-demo-projects checkout. */
   incidentAgentServer: AgentServer;
+  /** Readonly-management cases must not seed the empty-state Incident journey's repository. */
+  incidentManagementAgentServer: AgentServer;
+  /** Authentic project owner; isolated from all other append-only Incident journeys. */
+  incidentLifecycleAgentServer: AgentServer;
   supportAgentServer: AgentServer;
   /** Phase 1 Task 14 (J2b) — an admin agent started with `--http-offline`, so every
    * HTTP-typed saved query's live fetch fails `SOURCE_UNAVAILABLE` deterministically in
@@ -363,6 +371,12 @@ interface StartAgentOptions {
    * The copy excludes source `.git` metadata and any source `incidents/`
    * directory, making persisted incident assertions deterministic. */
   readonly isolateProject?: boolean;
+  /** Opt in only for local-project creation acceptance; all data remains worker-owned. */
+  readonly createProjects?: boolean;
+  /** Initialize only the worker-owned copy for branch-aware mutation tests. */
+  readonly initializeGit?: boolean;
+  /** Keep a new owning Incident fixture's private history outside its Git checkout. */
+  readonly privateEvidence?: boolean;
   /** S174 — when set, `startAgent()` creates a fresh `t.TempDir()`-equivalent
    * directory, seeds it with one `<id>.query.json` for the demo project (via
    * {@link seedPersonalQuery}), and starts the child process with
@@ -392,7 +406,10 @@ interface StartedAgent {
 async function startAgent(
   opts: StartAgentOptions,
 ): Promise<Resolved<StartedAgent>> {
-  const demoDirResult = resolveDemoDirCached();
+  // Root-only creation does not require or inherit a policy-bearing demo.
+  const demoDirResult: Resolved<string> = opts.createProjects
+    ? {ok: true, value: ''}
+    : resolveDemoDirCached();
   if (!demoDirResult.ok) {
     return demoDirResult;
   }
@@ -407,13 +424,67 @@ async function startAgent(
     isolatedProjectRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), 'datatug-journey-project-'),
     );
-    demoDir = path.join(isolatedProjectRoot, 'demo-project-1');
-    const sourceIncidentsDir = path.join(demoDirResult.value, 'incidents');
-    fs.cpSync(demoDirResult.value, demoDir, {
-      recursive: true,
-      filter: (source) =>
-        path.basename(source) !== '.git' && source !== sourceIncidentsDir,
-    });
+    if (opts.createProjects) {
+      demoDir = isolatedProjectRoot;
+    } else {
+      demoDir = path.join(isolatedProjectRoot, 'demo-project-1');
+      const sourceIncidentsDir = path.join(demoDirResult.value, 'incidents');
+      fs.cpSync(demoDirResult.value, demoDir, {
+        recursive: true,
+        filter: (source) =>
+          path.basename(source) !== '.git' && source !== sourceIncidentsDir,
+      });
+      if (opts.initializeGit) {
+        // This acceptance repository represents an operator-owned project with
+        // no policy set. The original policy-protected demo stays untouched.
+        fs.rmSync(path.join(demoDir, 'policies'), {recursive: true, force: true});
+      }
+    }
+  }
+
+  let projectsRoot: string | undefined;
+  let evidenceDir: string | undefined;
+  let creationConfig: string | undefined;
+  let creationEnvironment: NodeJS.ProcessEnv | undefined;
+  if (opts.createProjects) {
+    if (!isolatedProjectRoot) throw new Error('Local creation requires a worker-owned scratch parent.');
+    projectsRoot = path.join(isolatedProjectRoot, 'created-projects');
+    evidenceDir = path.join(isolatedProjectRoot, 'private-evidence');
+    fs.mkdirSync(projectsRoot, {recursive: true});
+    fs.mkdirSync(evidenceDir, {recursive: true, mode: 0o700});
+    const policiesDir = path.join(isolatedProjectRoot, 'empty-policies');
+    const stateDir = path.join(isolatedProjectRoot, 'private-agent-state');
+    fs.mkdirSync(policiesDir, {recursive: true, mode: 0o700});
+    fs.mkdirSync(stateDir, {recursive: true, mode: 0o700});
+    creationConfig = path.join(isolatedProjectRoot, 'settings.yaml');
+    fs.writeFileSync(creationConfig, '{}\n', {mode: 0o600});
+    creationEnvironment = {DATATUG_POLICIES_DIR: policiesDir, DATATUG_DAEMON_DIR: stateDir};
+  }
+  if (opts.privateEvidence) {
+    if (!isolatedProjectRoot) throw new Error('Private evidence requires a worker-owned project.');
+    evidenceDir = path.join(isolatedProjectRoot, 'private-evidence');
+    fs.mkdirSync(evidenceDir, {recursive: true, mode: 0o700});
+    // `serve` chooses its unrestricted owner profile when no policy set exists;
+    // --no-policies is a query-run flag, not a serve flag in CLI v0.133.0.
+    const policiesDir = path.join(isolatedProjectRoot, 'empty-policies');
+    const stateDir = path.join(isolatedProjectRoot, 'private-agent-state');
+    fs.mkdirSync(policiesDir, {recursive: true, mode: 0o700});
+    fs.mkdirSync(stateDir, {recursive: true, mode: 0o700});
+    creationConfig = path.join(isolatedProjectRoot, 'settings.yaml');
+    fs.writeFileSync(creationConfig, '{}\n', {mode: 0o600});
+    creationEnvironment = {DATATUG_POLICIES_DIR: policiesDir, DATATUG_DAEMON_DIR: stateDir};
+  }
+
+  if (opts.initializeGit) {
+    if (!isolatedProjectRoot) throw new Error('Mutation Git setup requires a worker-owned temporary project.');
+    try {
+      for (const args of [['init', '-b', 'main'], ['config', 'user.name', 'DataTug mutation acceptance'], ['config', 'user.email', 'mutation-acceptance@datatug.test'], ['add', 'datatug-project.json'], ['commit', '-m', 'Initial acceptance fixture']]) {
+        execFileSync('git', args, {cwd: demoDir, stdio: 'ignore'});
+      }
+    } catch (error) {
+      fs.rmSync(isolatedProjectRoot, {recursive: true, force: true});
+      throw error;
+    }
   }
 
   // S174: seed `$DATATUG_PERSONAL_DIR` BEFORE spawning — the env var is read
@@ -462,8 +533,7 @@ async function startAgent(
 
   const args = [
     'serve',
-    '--project',
-    demoDir,
+    ...(opts.createProjects ? [] : ['--project', demoDir]),
     '--host',
     host,
     '--port',
@@ -488,6 +558,8 @@ async function startAgent(
     '--role',
     opts.role,
     ...(opts.extraArgs ?? []),
+    ...(projectsRoot && evidenceDir && creationConfig ? ['--projects-root', projectsRoot, '--evidence-dir', evidenceDir, '--config', creationConfig] : []),
+    ...(opts.privateEvidence && evidenceDir && creationConfig ? ['--evidence-dir', evidenceDir, '--config', creationConfig] : []),
   ];
   let exited:
     | { code: number | null; signal: NodeJS.Signals | null }
@@ -551,9 +623,10 @@ async function startAgent(
       // Omitting `env` entirely (the pre-S174 behavior for every other agent)
       // inherits the parent process's full environment, unchanged. Only when
       // `personalDir` was seeded above do we need to layer `DATATUG_PERSONAL_DIR`
-      // on top of that same inherited environment, not replace it.
-      ...(personalDir
-        ? { env: { ...process.env, DATATUG_PERSONAL_DIR: personalDir } }
+      // on top of that same inherited environment, not replace it. The new
+      // root-only creation fixture also owns its policies/config/state paths.
+      ...(personalDir || creationEnvironment
+        ? { env: { ...process.env, ...creationEnvironment, ...(personalDir ? {DATATUG_PERSONAL_DIR: personalDir} : {}) } }
         : {}),
     });
     child = launched;
@@ -661,6 +734,7 @@ async function startAgent(
     port,
     storeId: `http-${host}:${port}`,
     demoDir,
+    projectsRoot,
     logFile,
     readLog: () => logBuffer,
     sessionToken: () => sessionToken,
@@ -772,6 +846,48 @@ export const test = base.extend<{}, JourneyWorkerFixtures>({
       await started.value.stop();
     },
     { scope: 'worker' },
+  ],
+  incidentManagementAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({
+        as: 'admin', role: 'admin', label: 'incident-management',
+        workerIndex: workerInfo.workerIndex, isolateProject: true,
+        extraArgs: ['--allow-writes'],
+      });
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
+  ],
+  incidentLifecycleAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({
+        as: 'admin', role: 'admin', label: 'incident-lifecycle', workerIndex: workerInfo.workerIndex,
+        isolateProject: true, initializeGit: true, privateEvidence: true,
+        extraArgs: ['--allow-writes'],
+      });
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
+  ],
+  localCreationAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({as: 'admin', role: 'admin', label: 'local-creation', workerIndex: workerInfo.workerIndex,
+        isolateProject: true, createProjects: true, extraArgs: ['--allow-writes']});
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
+  ],
+  mutationAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({as: 'admin', role: 'admin', label: 'mutation', workerIndex: workerInfo.workerIndex,
+        isolateProject: true, initializeGit: true, extraArgs: ['--allow-writes']});
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
   ],
   // S100 (J4, Feature core-investigation-loop "Restricted investigator") — its own
   // agent, restarted with `--as support --role support` rather than reusing

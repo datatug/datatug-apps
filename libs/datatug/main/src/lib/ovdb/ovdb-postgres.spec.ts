@@ -1,6 +1,6 @@
 // The native PostgreSQL mount of cloud.openvaultdb.com: opaque collection ids named by `source`, reads by TugQL,
 // nothing writable (descriptor `query: false`, `read: false`, `write: false`).
-import { OpenVaultDbHttpError } from '@dalgo/ovdb/client';
+import { OpenVaultDbHttpError } from '@openvaultdb/client';
 import { describe, expect, it } from 'vitest';
 import {
   ALBUM_ID,

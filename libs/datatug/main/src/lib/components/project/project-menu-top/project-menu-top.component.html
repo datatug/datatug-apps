@@ -19,6 +19,8 @@
     (!metadataOnly() ||
       [
         'overview',
+        'items',
+        'archived',
         'incidents',
         'quick-search',
         'queries',
@@ -82,4 +84,19 @@
       </ion-item>
     </ion-menu-toggle>
   }
+}
+<!-- The Overview video panel's way back once hidden (first-cloud-project-journey REQ video-panel). -->
+@if (showIntroPanelItem()) {
+  <ion-menu-toggle autoHide="false">
+    <ion-item
+      button
+      data-testid="project-menu-show-intro"
+      [routerLink]="projectPageRoute('overview')"
+      routerDirection="root"
+      (click)="showIntroPanel()"
+    >
+      <ion-icon slot="start" name="play-circle-outline" />
+      <ion-label>Show getting started</ion-label>
+    </ion-item>
+  </ion-menu-toggle>
 }

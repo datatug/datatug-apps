@@ -23,6 +23,10 @@ export type QueryDockWorkerRequest =
   | { readonly op: 'cancel'; readonly generation: number };
 export type QueryDockWorkerReply =
   | {
+      readonly op: 'executing';
+      readonly generation: number;
+    }
+  | {
       readonly op: 'initialized';
       readonly generation: number;
       readonly engine: QueryDockEngine;

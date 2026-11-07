@@ -4,7 +4,7 @@
       <ion-menu-button />
       <ion-back-button [defaultHref]="backUrl()" />
     </ion-buttons>
-    @if (mode === "new") {
+    @if (mode === 'new') {
       <ion-title>
         New entity
         @if (project()?.brief) {
@@ -19,29 +19,60 @@
 </ion-header>
 
 <ion-content>
+  @if (unavailableReason(); as message) {
+    <p
+      class="ion-padding-horizontal"
+      role="status"
+      data-testid="entity-create-unavailable"
+    >
+      {{ message }}
+    </p>
+  }
   <ion-card>
+    <ion-item-divider color="light">
+      <ion-label>Entity</ion-label>
+    </ion-item-divider>
     <ion-item>
-      <ion-label position="floating">Name</ion-label>
       <ion-input
         #nameInput
+        label="Name"
+        labelPlacement="stacked"
         autofocus="autofocus"
+        maxlength="128"
+        [disabled]="inputsDisabled()"
         [ngModel]="entity().title"
         (ngModelChange)="updateEntityTitle($event)"
+        (ionBlur)="nameTouched.set(true)"
       />
     </ion-item>
+    @if (nameError(); as message) {
+      <ion-item lines="none">
+        <ion-label color="danger" role="alert" data-testid="name-error">{{
+          message
+        }}</ion-label>
+      </ion-item>
+    } @else if (entityId()) {
+      <ion-item lines="none">
+        <ion-note data-testid="entity-id">ID: {{ entityId() }}</ion-note>
+      </ion-item>
+    }
   </ion-card>
 
   <ion-card>
+    <ion-item-divider color="light">
+      <ion-label>Properties</ion-label>
+      <ion-button
+        slot="end"
+        fill="clear"
+        size="small"
+        [disabled]="inputsDisabled()"
+        (click)="addProperty($event)"
+      >
+        <ion-icon name="add" slot="start" />
+        Add
+      </ion-button>
+    </ion-item-divider>
     <ion-list class="last-child-no-border">
-      <ion-item>
-        <ion-label color="medium">Properties</ion-label>
-        <ion-buttons slot="end">
-          <ion-button (click)="addProperty($event)">
-            <ion-icon name="add" slot="start" />
-            <ion-label>Add</ion-label>
-          </ion-button>
-        </ion-buttons>
-      </ion-item>
       @if (entity() && !entity().fields.length) {
         <ion-item>
           <ion-label color="medium">No properties defined yet</ion-label>
@@ -60,7 +91,11 @@
               <ion-text color="medium">{{ field.type }}</ion-text>
             </ion-badge>
             <ion-buttons slot="end">
-              <ion-button (click)="deleteField(field.id)">
+              <ion-button
+                [attr.aria-label]="'Remove property ' + field.id"
+                (click)="deleteField(field.id)"
+                [disabled]="inputsDisabled()"
+              >
                 <ion-icon name="close-outline" color="medium" />
               </ion-button>
             </ion-buttons>
@@ -70,17 +105,37 @@
     </ion-list>
   </ion-card>
 
-  @switch (mode) {
-    @case ("new") {
-      <ion-button class="ion-margin" (click)="createEntity()">
-        <ion-label>Create entity</ion-label>
+  @if (!unavailableReason() && draftMetadataError(); as message) {
+    <p
+      class="ion-padding-horizontal"
+      role="alert"
+      data-testid="entity-metadata-unavailable"
+    >
+      {{ message }}
+    </p>
+  }
+  <!-- Only creating is implemented: there is no route that edits an existing entity, so no edit-mode Save is shown. -->
+  @if (mode === 'new') {
+    <div class="ion-padding-horizontal">
+      <ion-button
+        expand="block"
+        data-testid="create-entity"
+        [disabled]="!canCreate()"
+        (click)="createEntity()"
+      >
+        @if (creating()) {
+          <ion-spinner name="lines-small" slot="start" />
+          Creating…
+        } @else {
+          Create entity
+        }
       </ion-button>
-    }
-    @case ("edit") {
-      <ion-button class="ion-margin" (click)="saveEntityChanges()">
-        <ion-label>Save changes</ion-label>
-      </ion-button>
-    }
+      @if (createError(); as message) {
+        <ion-label color="danger" role="alert" data-testid="create-error">{{
+          message
+        }}</ion-label>
+      }
+    </div>
   }
   @if (error) {
     <sneat-datatug-error-card />

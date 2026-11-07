@@ -11,6 +11,13 @@
         ></ion-buttons
       >
     }
+    <ion-buttons slot="end"
+      ><sneat-datatug-demo-mutation-actions
+        [projectRef]="ref()"
+        [primary]="mode() === 'list' ? 'New entity' : 'New field'"
+        [edit]="mode() === 'list' ? '' : 'Edit definition'"
+        [remove]="mode() === 'list' ? '' : 'Delete definition'"
+    /></ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">
@@ -36,6 +43,16 @@
         (retry)="retry()"
       />
     }
+    @if (archiveVisibilityError()) {
+      <sneat-datatug-error-state
+        what="active meanings"
+        title="Active meanings could not be verified"
+        [hint]="archiveVisibilityError()"
+        [retryable]="!pending()"
+        (retry)="retry()"
+        data-testid="meanings-visibility-error"
+      />
+    }
     @if (catalog(); as catalog) {
       @if (!catalog.writable) {
         <sneat-datatug-notice-card
@@ -46,14 +63,14 @@
           This project is read-only. Open an editable project copy to add or
           remove meaning definitions.
           @if (canCopyDemo()) {
+            <sneat-datatug-copy-to-cloud-button noticeActions />
             <ion-button
+              fill="clear"
               noticeActions
               [disabled]="pending()"
               (click)="copyDemoProject()"
               >{{
-                pending()
-                  ? 'Verifying source…'
-                  : 'Copy this demo project to GitHub'
+                pending() ? 'Verifying source…' : 'Fork project on GitHub'
               }}</ion-button
             >
           }
@@ -84,6 +101,7 @@
       mode() === 'list' &&
       !creating() &&
       !listLoading() &&
+      !archiveVisibilityError() &&
       (catalog() || (error() && rows().length))
     ) {
       <sneat-datatug-list-card
@@ -124,6 +142,11 @@
                 } @else if (row.description) {
                   <p class="clamp">{{ row.description }}</p>
                 }
+                @if (row.meaning; as meaning) {
+                  <p data-testid="meaning-row-source">
+                    {{ sourceLabel(meaning, false) }}
+                  </p>
+                }
               </ion-label>
             </ion-item>
           } @empty {
@@ -160,33 +183,47 @@
                   placeholder="customer-id"
                   helperText="Lowercase letters and numbers, separated by hyphens. IDs stay stable."
                 />
+                @if (fieldError('conceptId'); as message) {
+                  <ion-label color="danger" role="alert">{{
+                    message
+                  }}</ion-label>
+                }
                 <ion-input
                   label="Name"
                   labelPlacement="stacked"
                   formControlName="name"
                 />
+                @if (fieldError('name'); as message) {
+                  <ion-label color="danger" role="alert">{{
+                    message
+                  }}</ion-label>
+                }
                 <ion-textarea
                   label="Description"
                   labelPlacement="stacked"
                   formControlName="description"
                   [autoGrow]="true"
                 />
-                @if (submitted() && form.invalid) {
-                  <p role="alert">
-                    Enter an ID, name and description. Use lowercase letters,
-                    numbers and hyphens for the ID.
-                  </p>
+                @if (fieldError('description'); as message) {
+                  <ion-label color="danger" role="alert">{{
+                    message
+                  }}</ion-label>
                 }
-                <div class="actions">
-                  <ion-button
-                    fill="clear"
-                    [routerLink]="link(backHref())"
-                    [disabled]="pending()"
-                    >Cancel</ion-button
-                  ><ion-button type="submit" [disabled]="pending()">{{
-                    pending() ? 'Saving…' : 'Create'
-                  }}</ion-button>
-                </div>
+                <ion-button
+                  type="submit"
+                  expand="block"
+                  class="ion-margin-top"
+                  [disabled]="pending() || form.invalid"
+                  >{{ pending() ? 'Saving…' : 'Create' }}</ion-button
+                >
+                <ion-button
+                  expand="block"
+                  fill="clear"
+                  color="medium"
+                  [routerLink]="link(backHref())"
+                  [disabled]="pending()"
+                  >Cancel</ion-button
+                >
               </fieldset>
             </form>
           </ion-card>
@@ -285,7 +322,7 @@
               </ion-item-divider>
               <ion-list>
                 @for (
-                  field of entity.fields;
+                  field of activeEntityFields();
                   track field.documentId + ':' + field.conceptId
                 ) {
                   <ion-item
@@ -301,9 +338,13 @@
                   >
                 } @empty {
                   <ion-item
-                    ><ion-label color="medium"
-                      >No fields defined.</ion-label
-                    ></ion-item
+                    ><ion-label color="medium">{{
+                      archiveVisibilityLoading()
+                        ? 'Loading active fields…'
+                        : archiveVisibilityError()
+                          ? 'Active fields are unavailable. Reload to retry.'
+                          : 'No active fields.'
+                    }}</ion-label></ion-item
                   >
                 }
               </ion-list>
@@ -347,11 +388,14 @@
                 >
               }
             </ion-list>
-            @if (!catalog.referencesComplete) {
+            @if (
+              !catalog.referencesComplete || catalog.lifecycleComplete !== true
+            ) {
               <ion-card-content
                 ><ion-note
                   >Reference discovery is incomplete. Deletion is unavailable
-                  until the project can check all references.</ion-note
+                  until the project can check all retained references, including
+                  execution history.</ion-note
                 ></ion-card-content
               >
             }
@@ -369,9 +413,7 @@
                 @if (confirmDelete()) {
                   <p>
                     Delete this
-                    {{
-                      mode() === 'field' ? 'field' : 'entity and its fields'
-                    }}?
+                    {{ mode() === 'field' ? 'field' : 'entity' }}?
                   </p>
                   <ion-button
                     fill="clear"
@@ -395,10 +437,23 @@
                   >
                   @if (!canDelete()) {
                     <p>
-                      <ion-note
-                        >Remove all references before deleting. Entity deletion
-                        also checks its fields.</ion-note
-                      >
+                      <ion-note>
+                        @if (
+                          catalog.lifecycleComplete !== true ||
+                          !catalog.referencesComplete
+                        ) {
+                          All retained usage, including execution history, must
+                          be verified before deleting.
+                        } @else if (
+                          mode() === 'entity' && entity.fields.length
+                        ) {
+                          Remove fields individually before deleting their
+                          entity.
+                        } @else {
+                          This meaning has linked resources. Deletion is
+                          unavailable while those references remain.
+                        }
+                      </ion-note>
                     </p>
                   }
                 }

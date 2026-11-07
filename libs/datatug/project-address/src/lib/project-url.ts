@@ -73,10 +73,40 @@ export const MY_DATA_PROJECT_REF: IProjectRef = {
 
 const PROJECT_FILE_NAME = 'datatug-project.json';
 
+/**
+ * A table name of a DataTug Cloud project's database browser, decoded: the one pattern the Space route's matcher and
+ * this address writer both use (`browser-db/<connection>/table/<name>`).
+ */
+export const BROWSER_DB_TABLE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_ $-]{0,127}$/;
+export const BROWSER_DB_CONNECTION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+function sharedBrowserDbPage(rest: string): boolean {
+  const match = /^\/browser-db\/([^/]+)(?:\/table\/([^/]+))?$/.exec(rest);
+  if (!match || !BROWSER_DB_CONNECTION_ID.test(match[1])) return false;
+  if (match[2] === undefined) return true;
+  try {
+    const table = decodeURIComponent(match[2]);
+    return (
+      BROWSER_DB_TABLE_NAME.test(table) &&
+      encodeURIComponent(table) === match[2]
+    );
+  } catch {
+    return false;
+  }
+}
+
 function sharedQueryPage(rest: string): boolean {
   return (
     rest === '' ||
+    rest === '/teams' ||
+    rest === '/teams/access' ||
+    rest === '/menu' ||
+    rest === '/menu/teams/access' ||
+    rest === '/settings' ||
+    rest === '/settings/teams/access' ||
     rest === '/overview' ||
+    rest === '/archived' ||
+    rest === '/items' ||
     rest === '/quick-search' ||
     rest === '/tags' ||
     /^\/search-schema\/[A-Za-z0-9_-]+$/.test(rest) ||
@@ -97,13 +127,21 @@ function sharedQueryPage(rest: string): boolean {
     rest === '/watch' ||
     /^\/watch\/[A-Za-z0-9_-]{1,128}$/.test(rest) ||
     rest === '/detective' ||
+    /^\/access(?:\/[A-Za-z0-9_-]{1,128})?$/.test(rest) ||
     /^\/work(?:\/[A-Za-z0-9_-]{1,128})?$/.test(rest) ||
     rest === '/incidents' ||
     rest === '/incidents/new' ||
     /^\/incidents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/(?:checks|detective)\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/detective\/scenario\/[A-Za-z0-9_-]+$/.test(rest) ||
-    /^\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*$/.test(rest) ||
+    // The router accepts the same logical ID after a browser decodes its folder separators.
+    /^\/query\/[A-Za-z0-9_-]+(?:(?:%2F|\/)[A-Za-z0-9_-]+)*$/.test(rest) ||
+    // A DataTug Cloud project's own database browser, chat and unsaved query editor (first-cloud-project-journey).
+    rest === '/chat' ||
+    rest === '/query' ||
+    sharedBrowserDbPage(rest) ||
+    // first-cloud-project-journey REQ share-with-a-friend: the owner's Share view.
+    rest === '/share' ||
     rest === '/sessions' ||
     /^\/sessions\/[A-Za-z0-9_-]{1,128}(?:\/(?:overview|queries|invoice-overview|invoice-explorer|composer)|\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*)?$/.test(
       rest,
@@ -253,6 +291,7 @@ function pageSegmentsOf(
  * The datatug-main route table is checked against this list by a spec, so a new page cannot be missed.
  */
 export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
+  'archived',
   'board',
   'boards',
   'browser-db',
@@ -273,10 +312,13 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'entity',
   'env',
   'environments',
+  'graph-source',
   'incidents',
   'invoice-explorer',
   'invoice-overview',
+  'items',
   'meanings',
+  'menu',
   'new-entity',
   'overview',
   'project',
@@ -288,11 +330,13 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'search-schema',
   'server',
   'servers',
+  'settings',
   'sessions',
   'shipping',
   'sources',
   'start-chat',
   'tags',
+  'teams',
   'variables',
   'walkthrough',
   'watch',

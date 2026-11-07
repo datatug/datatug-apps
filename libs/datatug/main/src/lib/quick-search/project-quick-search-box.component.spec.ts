@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { onTestFinished } from 'vitest';
 import { Router, provideRouter } from '@angular/router';
 import { BehaviorSubject, ReplaySubject } from 'rxjs';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -291,5 +292,80 @@ describe('ProjectQuickSearchBoxComponent', () => {
     expect(el.querySelector('.warning')?.textContent).toContain(
       'GitHub is limiting',
     );
+  });
+});
+
+describe('ProjectQuickSearchBoxComponent compact mode', () => {
+  const press = (
+    target: EventTarget = document,
+    init: KeyboardEventInit = {},
+  ) => {
+    const event = new KeyboardEvent('keydown', {
+      key: '/',
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+      ...init,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+
+  const create = async (compact: boolean) => {
+    TestBed.configureTestingModule({
+      imports: [ProjectQuickSearchBoxComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: ProjectMetadataSearchService,
+          useValue: {
+            metadata: vi.fn(() => new ReplaySubject(1)),
+            forget: vi.fn(),
+            includeColumns: vi.fn(),
+          },
+        },
+        {
+          provide: SneatAuthStateService,
+          useValue: {
+            authState: new BehaviorSubject({ status: 'notAuthenticated' }),
+          },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(ProjectQuickSearchBoxComponent);
+    fixture.componentRef.setInput('compact', compact);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    return { root, input: root.querySelector('input') as HTMLInputElement };
+  };
+
+  it('focuses the field on / and shows the hint', async () => {
+    const { root, input } = await create(true);
+    expect(root.classList.contains('compact')).toBe(true);
+    expect(root.querySelector('.shortcut')?.textContent).toBe('/');
+    expect(input.getAttribute('aria-keyshortcuts')).toBe('/');
+    const event = press();
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('leaves / alone while typing elsewhere, with a modifier, or on a background page', async () => {
+    const { root, input } = await create(true);
+    const other = document.createElement('textarea');
+    document.body.append(other);
+    onTestFinished(() => other.remove());
+    expect(press(other).defaultPrevented).toBe(false);
+    expect(press(document, { metaKey: true }).defaultPrevented).toBe(false);
+    root.classList.add('ion-page-hidden');
+    expect(press().defaultPrevented).toBe(false);
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  it('keeps the visible title and no shortcut when not compact', async () => {
+    const { root, input } = await create(false);
+    expect(root.querySelector('.shortcut')).toBeNull();
+    expect(press().defaultPrevented).toBe(false);
+    expect(document.activeElement).not.toBe(input);
   });
 });

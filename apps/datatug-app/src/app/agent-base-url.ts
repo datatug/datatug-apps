@@ -1,4 +1,5 @@
 import { getStoreUrl } from '@sneat/api';
+import { isLocalAgentOrigin, localAgentBaseUrl } from './local-runtime';
 
 /**
  * The two ids of the GitHub store in an address (`GITHUB_STORE_ID` of `@datatug/project-address`, and the bare store
@@ -54,10 +55,27 @@ export function agentBaseUrlOfPath(pathname: string): string {
   if (firstSegmentOf(pathname) === 'project') {
     return NO_AGENT_BASE_URL;
   }
-  const storeId = storeIdOfStorePath(pathname) ?? DEFAULT_AGENT_STORE_ID;
+  const explicitStoreId = storeIdOfStorePath(pathname);
+  // Local mode (`datatug serve --web-ui`): the agent that served the page is the default agent.
+  const local = localAgentBaseUrl();
+  if (local && explicitStoreId === undefined) return local;
+  const storeId = explicitStoreId ?? DEFAULT_AGENT_STORE_ID;
   return GITHUB_STORE_IDS.includes(storeId)
     ? NO_AGENT_BASE_URL
     : `${getStoreUrl(storeId)}/datatug`;
+}
+
+/**
+ * Whether the page at `pathname` can be served by the default local agent, so the agent context may probe its
+ * `agent-info` there (`DATATUG_AGENT_PROBE_ALLOWED`). A Space project's pages (`/space/<id>/…`: DataTug Cloud and
+ * Detective projects) are served by datatug-cloud and a GitHub project's by GitHub, never by a local agent. Asked
+ * with the address current at the time of the read, unlike {@link agentBaseUrlOfPath} (read once at start-up).
+ */
+export function agentProbeAllowedOnPath(pathname: string): boolean {
+  return (
+    firstSegmentOf(pathname) !== 'space' &&
+    agentBaseUrlOfPath(pathname) !== NO_AGENT_BASE_URL
+  );
 }
 
 /**
@@ -82,8 +100,21 @@ export function explicitAgentOriginOfPath(
   pathname: string,
   search = '',
 ): string | undefined {
-  const storeId =
-    storeIdOfStorePath(pathname) ?? storeIdOfIncidentAddress(pathname, search);
+  const creationPage = /^\/new-project\/?$/.test(pathname);
+  const params = new URLSearchParams(search);
+  // A creation form explicitly selects its destination. Ambiguous or incomplete
+  // addresses must never select one of the browser's stored agent credentials.
+  if (
+    creationPage &&
+    (params.getAll('store').length !== 1 ||
+      params.get('store') !== 'local' ||
+      params.getAll('agentStore').length !== 1)
+  )
+    return undefined;
+  const storeId = creationPage
+    ? params.get('agentStore')
+    : (storeIdOfStorePath(pathname) ??
+      storeIdOfIncidentAddress(pathname, search));
   if (!storeId || GITHUB_STORE_IDS.includes(storeId)) return undefined;
   let url: URL;
   try {
@@ -91,11 +122,14 @@ export function explicitAgentOriginOfPath(
   } catch {
     return undefined;
   }
+  if (creationPage && (url.pathname !== '/' || url.search || url.hash))
+    return undefined;
   if (
     (url.protocol === 'http:' || url.protocol === 'https:') &&
     !url.username &&
     !url.password &&
-    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      isLocalAgentOrigin(url.origin))
   ) {
     return url.origin;
   }

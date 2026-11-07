@@ -64,22 +64,22 @@ test('startup target builds first and starts only the owned preview within exist
   assert.deepEqual(config.use, { trace: 'off', screenshot: 'off', video: 'off' });
 
   const workflow = YAML.parse(read('.github/workflows/ci.yml'));
-  const job = workflow.jobs['e2e-app'];
+  const job = workflow.jobs['e2e-app-gates'];
   assert.equal(job['timeout-minutes'], 30);
   const setupIndex = job.steps.findIndex((step) => step.id === 'startup-preview-build');
   const diagnosticIndex = job.steps.findIndex((step) => step.name === 'Bounded development startup CPU evidence');
   assert.ok(setupIndex >= 0 && diagnosticIndex > setupIndex);
   const setup = job.steps[setupIndex];
   const diagnostic = job.steps[diagnosticIndex];
-  assert.equal(setup['timeout-minutes'], 5);
-  assert.equal(setup.run, 'pnpm nx run datatug-app:e2e-startup-preview-build');
+  assert.equal(setup.uses, 'actions/download-artifact@v7');
+  assert.equal(setup.with.name, 'datatug-app-e2e-optimized');
   assert.equal(diagnostic['timeout-minutes'], 2);
   assert.equal(diagnostic.run, 'pnpm nx run datatug-app:e2e-startup-cpu --skip-nx-cache --excludeTaskDependencies');
   const expression = diagnostic.if.match(/^\$\{\{([\s\S]*)\}\}$/)?.[1];
   assert.ok(expression);
   for (const outcome of ['success', 'failure', 'skipped', 'cancelled']) {
-    const admitted = vm.runInNewContext(expression.replaceAll('steps.startup-preview-build', "steps['startup-preview-build']"), {
-      needs: { preflight: { result: 'success', outputs: { mode: 'full' } }, build: { result: 'success' } },
+    const admitted = vm.runInNewContext(expression.replaceAll('steps.startup-preview-build', "steps['startup-preview-build']").replaceAll('needs.app-bundle-e2e-optimized', "needs['app-bundle-e2e-optimized']"), {
+      needs: { preflight: { result: 'success', outputs: { mode: 'full' } }, 'app-bundle-e2e-optimized': { result: 'success' } },
       steps: { 'startup-preview-build': { outcome } },
       cancelled: () => false,
     }, { timeout: 100 });
@@ -89,9 +89,9 @@ test('startup target builds first and starts only the owned preview within exist
 
 test('production payload runs independently after unrelated failure but never cancellation or failed prerequisites', () => {
   const workflow = YAML.parse(read('.github/workflows/ci.yml'));
-  const step = workflow.jobs['e2e-app'].steps.find((candidate) => candidate.name === 'Production public-route payload gate');
+  const step = workflow.jobs['e2e-app-gates'].steps.find((candidate) => candidate.name === 'Production public-route payload gate');
   assert.ok(step, 'the actual required app job must retain its production gate');
-  assert.equal(step.run, 'pnpm nx run datatug-app:e2e-public-payload --skip-nx-cache');
+  assert.equal(step.run, 'pnpm nx run datatug-app:e2e-public-payload --skip-nx-cache --excludeTaskDependencies');
   const expression = step.if.match(/^\$\{\{([\s\S]*)\}\}$/)?.[1];
   assert.ok(expression);
   // GitHub adds success() implicitly when no explicit status-check function is present.
@@ -106,8 +106,8 @@ test('production payload runs independently after unrelated failure but never ca
     ['success', 'skipped', 'full', false, true, false],
     ['success', 'success', 'fast', false, true, false],
   ]) {
-    const admitted = (explicitStatus || previousSuccess) && vm.runInNewContext(expression, {
-      needs: { preflight: { result: preflight, outputs: { mode } }, build: { result: build } },
+    const admitted = (explicitStatus || previousSuccess) && vm.runInNewContext(expression.replaceAll('needs.app-bundle-production', "needs['app-bundle-production']"), {
+      needs: { preflight: { result: preflight, outputs: { mode } }, 'app-bundle-production': { result: build } },
       cancelled: () => cancelled,
       success: () => previousSuccess,
       failure: () => !previousSuccess,

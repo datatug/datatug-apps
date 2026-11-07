@@ -41,7 +41,9 @@ import { IDatatugNavContext } from '../../nav/nav-models';
 // What follows the project in its address (`parseProjectUrl().rest`: `/env/<env>/db/<db>/table/<table>`, as typed).
 const reEnv = /^(?:\/sessions\/[A-Za-z0-9_-]+)?\/env\/(.+?)(?:\/|$)/,
   reEnvDb = /^(?:\/sessions\/[A-Za-z0-9_-]+)?\/env\/\w+\/db\/(.+?)(?:\/|$)/,
-  reTable = /\/table\/(.+?)(?:\/|$)/;
+  // Configured /database/:id/table and /browser-db/:id/table pages own their
+  // connection context; only this environment-qualified route uses env metadata.
+  reTable = /^(?:\/sessions\/[A-Za-z0-9_-]+)?\/env\/[^/]+\/db\/[^/]+\/table\/(.+?)(?:\/|$)/;
 
 /** What an address names: the store, and (when it is a project address) the project and what follows it. */
 interface IAddressedLocation {
@@ -249,11 +251,17 @@ export class DatatugNavContextService {
     }
     if (projectContext?.ref?.projectId) {
       this.projectSummarySubscription = this.projectService
-        .watchProjectSummary(projRef)
+        .watchProjectSummaryStatus(projRef)
         .subscribe({
-          next: (summary) => this.onProjectSummaryChanged(projRef, summary),
+          // `pending` (auth not settled, read in flight) leaves the summary empty; only `failed` is reported.
+          next: (state) =>
+            this.onProjectSummaryChanged(
+              projRef,
+              state.status === 'ready' ? state.summary : undefined,
+              state.status === 'failed',
+            ),
           error: (err) => {
-            this.onProjectSummaryChanged(projRef, undefined);
+            this.onProjectSummaryChanged(projRef, undefined, true);
             this.errorLogger.logError(
               err,
               'Navigation context failed to get project summary',
@@ -267,6 +275,7 @@ export class DatatugNavContextService {
   private onProjectSummaryChanged(
     projRef: IProjectRef,
     summary?: IProjectSummary,
+    failed = false,
   ): void {
     const currentProj = this.$currentProj.value;
     if (!currentProj || !equalProjectRef(currentProj.ref, projRef)) return;
@@ -274,6 +283,7 @@ export class DatatugNavContextService {
       this.$currentProj.next({
         ref: currentProj.ref,
         store: currentProj.store,
+        ...(failed ? { summaryFailed: true } : {}),
       });
       return;
     }
@@ -282,6 +292,7 @@ export class DatatugNavContextService {
       ...currentProj,
       ...(projRef.spaceID !== undefined ? { brief: undefined } : {}),
       summary,
+      summaryFailed: undefined,
     });
   }
 
