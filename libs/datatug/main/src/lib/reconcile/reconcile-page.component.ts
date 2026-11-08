@@ -624,9 +624,7 @@ export class ReconcilePageComponent {
           ? { profileId: this.profileId() }
           : {
               queryId,
-              instances: this.selection().selected.map((c) => ({
-                environment: c.environment,
-              })),
+              instances: this.selector(),
               rules: this.rules(),
             },
       )

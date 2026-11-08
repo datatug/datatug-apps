@@ -140,11 +140,8 @@ describe('ReconcilePageComponent', () => {
       },
       {
         queryId: 'reference/countries',
-        instances: [
-          { environment: 'factory-a-prod' },
-          { environment: 'factory-b-prod' },
-          { environment: 'factory-c-prod' },
-        ],
+        // The agent's reconcile.InstanceSelector object, never a list (datatug-cli reconcileapi).
+        instances: { family: 'factory' },
         rules: { key: ['code'], mode: 'consensus' },
       },
     );
@@ -173,6 +170,31 @@ describe('ReconcilePageComponent', () => {
     const html = el.innerHTML;
     expect(html).toContain('Choose the saved query');
     expect(html).toContain('Name the columns that identify');
+  });
+
+  it('sends the remaining environments when an instance is left out', async () => {
+    const { fixture, el, reconcile } = await setup({
+      family: 'factory',
+      query: 'reference/countries',
+      key: 'code',
+    });
+    (
+      fixture.componentInstance as unknown as {
+        setIncluded(environment: string, included: boolean): void;
+      }
+    ).setIncluded('factory-b-prod', false);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    el.querySelector<HTMLElement>('[data-testid=reconcile-run]')?.click();
+    expect(reconcile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        instances: {
+          family: 'factory',
+          environments: ['factory-a-prod', 'factory-c-prod'],
+        },
+      }),
+    );
   });
 
   it('runs a saved profile by id', async () => {

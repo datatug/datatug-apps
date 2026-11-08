@@ -224,7 +224,7 @@ export interface ReconcileRequest {
   readonly storeId: string;
   readonly queryId?: string;
   readonly profileId?: string;
-  readonly instances?: readonly { readonly environment: string }[];
+  readonly instances?: InstanceSelector;
   readonly rules?: ReconcileRules;
 }
 

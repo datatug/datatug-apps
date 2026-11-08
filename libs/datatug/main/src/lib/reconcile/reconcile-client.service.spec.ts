@@ -40,7 +40,7 @@ describe('ReconcileClientService', () => {
     const response = firstValueFrom(
       client.reconcile(context, {
         queryId: 'reference/countries',
-        instances: [{ environment: 'a' }, { environment: 'b' }],
+        instances: { family: 'factory', environments: ['a', 'b'] },
         rules: { key: ['code'], mode: 'consensus' },
       }),
     );
@@ -51,7 +51,7 @@ describe('ReconcileClientService', () => {
       project: 'factories',
       storeId: 'localhost:8989',
       queryId: 'reference/countries',
-      instances: [{ environment: 'a' }, { environment: 'b' }],
+      instances: { family: 'factory', environments: ['a', 'b'] },
       rules: { key: ['code'], mode: 'consensus' },
     });
     request.flush(RECONCILE_FIXTURES['five-factories']);
