@@ -197,6 +197,44 @@ describe('ReconcilePageComponent', () => {
     );
   });
 
+  it('refuses to run when every instance is unticked', async () => {
+    const { fixture, el, reconcile } = await setup({
+      family: 'factory',
+      query: 'reference/countries',
+      key: 'code',
+    });
+    const page = fixture.componentInstance as unknown as {
+      setIncluded(environment: string, included: boolean): void;
+    };
+    for (const id of ['factory-a-prod', 'factory-b-prod', 'factory-c-prod'])
+      page.setIncluded(id, false);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    el.querySelector<HTMLElement>('[data-testid=reconcile-run]')?.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(el.innerHTML).toContain('Tick at least two instances to compare.');
+  });
+
+  it('refuses to run when every requested environment is unticked', async () => {
+    const { fixture, el, reconcile } = await setup({
+      family: 'factory',
+      env: 'factory-a-prod,factory-b-prod',
+      query: 'reference/countries',
+      key: 'code',
+    });
+    const page = fixture.componentInstance as unknown as {
+      setIncluded(environment: string, included: boolean): void;
+    };
+    page.setIncluded('factory-a-prod', false);
+    page.setIncluded('factory-b-prod', false);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    el.querySelector<HTMLElement>('[data-testid=reconcile-run]')?.click();
+    expect(reconcile).not.toHaveBeenCalled();
+  });
+
   it('runs a saved profile by id', async () => {
     const { el, reconcile } = await setup({ profile: 'reference-countries' });
     el.querySelector<HTMLElement>('[data-testid=reconcile-run]')?.click();
