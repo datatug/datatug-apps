@@ -1,0 +1,228 @@
+{
+  "result": {
+    "mode": "consensus",
+    "key": ["sku"],
+    "presence": "required",
+    "disclosure": "values",
+    "status": "discrepancies",
+    "instances": [
+      {
+        "instance": {
+          "id": "factory-a-prod",
+          "tenant": "factory-a",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:05:00Z",
+        "rowCount": 3,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-b-prod",
+          "tenant": "factory-b",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:05:00Z",
+        "rowCount": 3,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 1,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-c-prod",
+          "tenant": "factory-c",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "discrepancies",
+        "readAt": "2026-11-07T09:05:00Z",
+        "rowCount": 3,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 1,
+        "expected": 0,
+        "inconclusive": 0
+      },
+      {
+        "instance": {
+          "id": "factory-d-prod",
+          "tenant": "factory-d",
+          "environment": "production",
+          "family": "factory"
+        },
+        "status": "consistent",
+        "readAt": "2026-11-07T09:05:00Z",
+        "rowCount": 3,
+        "missing": 0,
+        "extra": 0,
+        "conflicts": 0,
+        "expected": 0,
+        "inconclusive": 0
+      }
+    ],
+    "columns": [],
+    "summary": {
+      "instances": 4,
+      "comparedInstances": 4,
+      "records": 3,
+      "consistent": 1,
+      "withUnexpected": 1,
+      "withExpectedOnly": 1,
+      "withInconclusive": 0,
+      "missingRecords": 0,
+      "extraRecords": 0,
+      "conflictingRecords": 1,
+      "expectedDifferences": 1
+    },
+    "unexpected": [
+      {
+        "ordinal": 3,
+        "key": [
+          {
+            "type": "string",
+            "value": "WASHER-6"
+          }
+        ],
+        "present": [
+          "factory-a-prod",
+          "factory-b-prod",
+          "factory-c-prod",
+          "factory-d-prod"
+        ],
+        "fields": [
+          {
+            "column": "description",
+            "policy": "identical",
+            "expected": false,
+            "groups": [
+              {
+                "value": {
+                  "type": "string",
+                  "value": "Flat washer 6 mm"
+                },
+                "instances": [
+                  "factory-a-prod",
+                  "factory-b-prod",
+                  "factory-d-prod"
+                ]
+              },
+              {
+                "value": {
+                  "type": "string",
+                  "value": "Flat washer, 6mm"
+                },
+                "instances": ["factory-c-prod"]
+              }
+            ],
+            "deviating": ["factory-c-prod"]
+          }
+        ]
+      }
+    ],
+    "expected": [
+      {
+        "ordinal": 1,
+        "key": [
+          {
+            "type": "string",
+            "value": "BOLT-M6"
+          }
+        ],
+        "present": [
+          "factory-a-prod",
+          "factory-b-prod",
+          "factory-c-prod",
+          "factory-d-prod"
+        ],
+        "fields": [
+          {
+            "column": "price",
+            "policy": "instance-specific",
+            "expected": true,
+            "groups": [
+              {
+                "value": {
+                  "type": "decimal",
+                  "value": "0.12"
+                },
+                "instances": [
+                  "factory-a-prod",
+                  "factory-c-prod",
+                  "factory-d-prod"
+                ]
+              },
+              {
+                "value": {
+                  "type": "decimal",
+                  "value": "0.14"
+                },
+                "instances": ["factory-b-prod"]
+              }
+            ],
+            "deviating": ["factory-b-prod"]
+          }
+        ]
+      }
+    ],
+    "inconclusive": [],
+    "truncated": false,
+    "caveats": []
+  },
+  "receipts": {
+    "factory-a-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-expected-price-01"
+      },
+      "executedAt": "2026-11-07T09:05:00Z",
+      "rowCount": 3,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-b-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-expected-price-02"
+      },
+      "executedAt": "2026-11-07T09:05:00Z",
+      "rowCount": 3,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-c-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-expected-price-03"
+      },
+      "executedAt": "2026-11-07T09:05:00Z",
+      "rowCount": 3,
+      "limitations": [],
+      "reproducible": true
+    },
+    "factory-d-prod": {
+      "execution": {
+        "storeId": "localhost:8989",
+        "projectId": "factories",
+        "executionId": "exec-expected-price-04"
+      },
+      "executedAt": "2026-11-07T09:05:00Z",
+      "rowCount": 3,
+      "limitations": [],
+      "reproducible": true
+    }
+  }
+}

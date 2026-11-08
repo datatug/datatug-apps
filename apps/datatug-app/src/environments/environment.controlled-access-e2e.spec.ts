@@ -99,7 +99,9 @@ describe('test-only controlled browser composition', () => {
     });
     expect(
       variant.fileReplacements.some((item: { replace: string }) =>
-        /main|fixture-routes|datatug-app-routes/.test(item.replace),
+        // The app entry point and route tables only: libs/datatug/main/... is a
+        // library path, not the app's main.ts.
+        /src\/main\.ts$|fixture-routes|datatug-app-routes/.test(item.replace),
       ),
     ).toBe(false);
     expect(

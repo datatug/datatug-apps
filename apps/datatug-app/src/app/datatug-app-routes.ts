@@ -491,6 +491,15 @@ export const routes: Routes = [
       ),
   },
   {
+    // tugql.org "Try in DataTug.app": `/try#tugql=<base64url gzip TugQL text>` (pages/try-tugql). DataTug profile only.
+    path: 'try',
+    canMatch: [checkoutOrRoot],
+    loadComponent: () =>
+      import('@sneat/datatug-main/app-runtime').then((m) =>
+        m.loadTryTugqlPage(),
+      ),
+  },
+  {
     path: 'demo/logs',
     canMatch: [checkoutOrRoot],
     loadComponent: () =>

@@ -191,6 +191,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ],
           "outputHashing": "all",
@@ -229,6 +233,10 @@
             {
               "replace": "libs/datatug/ag-grid/src/lib/ag-grid-enterprise-loader.ts",
               "with": "libs/datatug/ag-grid/src/lib/ag-grid-enterprise-loader.distribution.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ],
           "outputHashing": "all",
@@ -257,6 +265,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -293,6 +305,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -313,6 +329,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -333,6 +353,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -353,6 +377,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -373,6 +401,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -394,6 +426,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -418,6 +454,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -438,6 +478,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         },
@@ -458,6 +502,10 @@
             {
               "replace": "apps/datatug-app/src/ag-grid-license.ts",
               "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            },
+            {
+              "replace": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.ts",
+              "with": "libs/datatug/main/src/lib/reconcile/reconcile-dev-harness.prod.ts"
             }
           ]
         }

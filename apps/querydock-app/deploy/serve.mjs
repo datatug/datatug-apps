@@ -104,7 +104,9 @@ export function createHandler(scriptHashes = []) {
           /\/embed\/?$/.test(new URL(request.url).pathname),
           website,
         );
-        if (hashEmbed) response.headers.set('X-Robots-Tag', 'noindex');
+        // Shareable user queries are not curated catalog pages. /sql/example stays indexable.
+        if (hashEmbed || publicRoute)
+          response.headers.set('X-Robots-Tag', 'noindex');
         return response;
       }
       if (!url.pathname.startsWith('/_querydock/'))

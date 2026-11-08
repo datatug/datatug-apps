@@ -274,31 +274,31 @@ importers:
         version: 6.43.15
       '@dalgo/adapter-runtime':
         specifier: 0.1.2
-        version: 0.1.2(@dalgo/core@0.8.1)
+        version: 0.1.2(@dalgo/core@0.9.0)
       '@dalgo/core':
-        specifier: 0.8.1
-        version: 0.8.1
+        specifier: 0.9.0
+        version: 0.9.0
       '@dalgo/dalgo2couchdb':
         specifier: 0.2.1
-        version: 0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.8.1))(@dalgo/core@0.8.1)
+        version: 0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.9.0))(@dalgo/core@0.9.0)
       '@dalgo/dalgo2libsql':
         specifier: 0.2.1
-        version: 0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.8.1))(@dalgo/core@0.8.1)
+        version: 0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.9.0))(@dalgo/core@0.9.0)
       '@dalgo/dalgo2postgrest':
         specifier: 0.2.1
-        version: 0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.8.1))(@dalgo/core@0.8.1)
+        version: 0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.9.0))(@dalgo/core@0.9.0)
       '@dalgo/firestore':
         specifier: 0.4.2
-        version: 0.4.2(@dalgo/core@0.8.1)(firebase@13.1.0)
+        version: 0.4.2(@dalgo/core@0.9.0)(firebase@13.1.0)
       '@dalgo/indexeddb':
         specifier: 0.4.1
-        version: 0.4.1(@dalgo/core@0.8.1)
+        version: 0.4.1(@dalgo/core@0.9.0)
       '@dalgo/sqlite-sql':
         specifier: 0.1.0
-        version: 0.1.0(@dalgo/core@0.8.1)
+        version: 0.1.0(@dalgo/core@0.9.0)
       '@dalgo/sqlite-wasm':
         specifier: 0.1.0
-        version: 0.1.0(@dalgo/core@0.8.1)(@dalgo/sqlite-sql@0.1.0(@dalgo/core@0.8.1))(@sqlite.org/sqlite-wasm@3.54.1-build1)
+        version: 0.1.0(@dalgo/core@0.9.0)(@dalgo/sqlite-sql@0.1.0(@dalgo/core@0.9.0))(@sqlite.org/sqlite-wasm@3.54.1-build1)
       '@duckdb/duckdb-wasm':
         specifier: 1.33.1-dev57.0
         version: 1.33.1-dev57.0
@@ -343,10 +343,10 @@ importers:
         version: 1.2.5
       '@openvaultdb/client':
         specifier: 0.1.0
-        version: 0.1.0(@dalgo/core@0.8.1)
+        version: 0.1.0(@dalgo/core@0.9.0)
       '@openvaultdb/inprocess':
         specifier: 0.1.0
-        version: 0.1.0(@dalgo/core@0.8.1)
+        version: 0.1.0(@dalgo/core@0.9.0)
       '@pgsql/parser':
         specifier: 1.6.2
         version: 1.6.2
@@ -2391,8 +2391,8 @@ packages:
     peerDependencies:
       '@dalgo/core': '>=0.7.4 <0.9.0'
 
-  '@dalgo/core@0.8.1':
-    resolution: {integrity: sha512-stXi8PPeR3G7AxCairfJEMDGd4KuiU5eyipPDgibCEVlRD435t2FvfQQj3mp+FgZEVzcdel4Z4Iwq3xm9URRSA==}
+  '@dalgo/core@0.9.0':
+    resolution: {integrity: sha512-51ou9Vb04H6mIgYVahIEvmTfJ2C6A0wJxuiI1h3rWFLqT0zz1gAbyU51V1z+0XwH9rr1bFy+XNg/UduzJGDZbA==}
     engines: {node: '>=20'}
 
   '@dalgo/dalgo2couchdb@0.2.1':
@@ -13803,46 +13803,46 @@ snapshots:
       enabled: 2.0.0
       kuler: 2.0.0
 
-  '@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.8.1)':
+  '@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.9.0)':
     dependencies:
-      '@dalgo/core': 0.8.1
+      '@dalgo/core': 0.9.0
 
-  '@dalgo/core@0.8.1':
+  '@dalgo/core@0.9.0':
     dependencies:
       yaml: 2.9.1
 
-  '@dalgo/dalgo2couchdb@0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.8.1))(@dalgo/core@0.8.1)':
+  '@dalgo/dalgo2couchdb@0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.9.0))(@dalgo/core@0.9.0)':
     dependencies:
-      '@dalgo/adapter-runtime': 0.1.2(@dalgo/core@0.8.1)
-      '@dalgo/core': 0.8.1
+      '@dalgo/adapter-runtime': 0.1.2(@dalgo/core@0.9.0)
+      '@dalgo/core': 0.9.0
 
-  '@dalgo/dalgo2libsql@0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.8.1))(@dalgo/core@0.8.1)':
+  '@dalgo/dalgo2libsql@0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.9.0))(@dalgo/core@0.9.0)':
     dependencies:
-      '@dalgo/adapter-runtime': 0.1.2(@dalgo/core@0.8.1)
-      '@dalgo/core': 0.8.1
+      '@dalgo/adapter-runtime': 0.1.2(@dalgo/core@0.9.0)
+      '@dalgo/core': 0.9.0
 
-  '@dalgo/dalgo2postgrest@0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.8.1))(@dalgo/core@0.8.1)':
+  '@dalgo/dalgo2postgrest@0.2.1(@dalgo/adapter-runtime@0.1.2(@dalgo/core@0.9.0))(@dalgo/core@0.9.0)':
     dependencies:
-      '@dalgo/adapter-runtime': 0.1.2(@dalgo/core@0.8.1)
-      '@dalgo/core': 0.8.1
+      '@dalgo/adapter-runtime': 0.1.2(@dalgo/core@0.9.0)
+      '@dalgo/core': 0.9.0
 
-  '@dalgo/firestore@0.4.2(@dalgo/core@0.8.1)(firebase@13.1.0)':
+  '@dalgo/firestore@0.4.2(@dalgo/core@0.9.0)(firebase@13.1.0)':
     dependencies:
-      '@dalgo/core': 0.8.1
+      '@dalgo/core': 0.9.0
       firebase: 13.1.0
 
-  '@dalgo/indexeddb@0.4.1(@dalgo/core@0.8.1)':
+  '@dalgo/indexeddb@0.4.1(@dalgo/core@0.9.0)':
     dependencies:
-      '@dalgo/core': 0.8.1
+      '@dalgo/core': 0.9.0
 
-  '@dalgo/sqlite-sql@0.1.0(@dalgo/core@0.8.1)':
+  '@dalgo/sqlite-sql@0.1.0(@dalgo/core@0.9.0)':
     dependencies:
-      '@dalgo/core': 0.8.1
+      '@dalgo/core': 0.9.0
 
-  '@dalgo/sqlite-wasm@0.1.0(@dalgo/core@0.8.1)(@dalgo/sqlite-sql@0.1.0(@dalgo/core@0.8.1))(@sqlite.org/sqlite-wasm@3.54.1-build1)':
+  '@dalgo/sqlite-wasm@0.1.0(@dalgo/core@0.9.0)(@dalgo/sqlite-sql@0.1.0(@dalgo/core@0.9.0))(@sqlite.org/sqlite-wasm@3.54.1-build1)':
     dependencies:
-      '@dalgo/core': 0.8.1
-      '@dalgo/sqlite-sql': 0.1.0(@dalgo/core@0.8.1)
+      '@dalgo/core': 0.9.0
+      '@dalgo/sqlite-sql': 0.1.0(@dalgo/core@0.9.0)
     optionalDependencies:
       '@sqlite.org/sqlite-wasm': 3.54.1-build1
 
@@ -15596,13 +15596,13 @@ snapshots:
 
   '@opentelemetry/semantic-conventions@1.39.0': {}
 
-  '@openvaultdb/client@0.1.0(@dalgo/core@0.8.1)':
+  '@openvaultdb/client@0.1.0(@dalgo/core@0.9.0)':
     dependencies:
-      '@dalgo/core': 0.8.1
+      '@dalgo/core': 0.9.0
 
-  '@openvaultdb/inprocess@0.1.0(@dalgo/core@0.8.1)':
+  '@openvaultdb/inprocess@0.1.0(@dalgo/core@0.9.0)':
     dependencies:
-      '@dalgo/core': 0.8.1
+      '@dalgo/core': 0.9.0
       yaml: 2.9.1
 
   '@oslojs/encoding@1.1.0': {}

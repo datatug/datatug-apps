@@ -85,9 +85,15 @@ async function startServer(): Promise<void> {
     );
     const onData = (chunk: Buffer): void => {
       out += chunk.toString();
-      const primary = /DataTug web UI for this agent: (\S+)/.exec(out);
+      // The banner of datatug-cli >= the serve-banner change ("➜  Web UI  <link>"), or the
+      // labelled lines of older CLIs.
+      const primary = /(?:Web UI|DataTug web UI for this agent:) +(\S+)/.exec(
+        out,
+      );
       const fallback =
-        /If that name does not open in your browser, use: (\S+)/.exec(out);
+        /(?:Fallback|If that name does not open in your browser, use:) +(\S+)/.exec(
+          out,
+        );
       if (primary && fallback) {
         link = primary[1];
         fallbackLink = fallback[1];

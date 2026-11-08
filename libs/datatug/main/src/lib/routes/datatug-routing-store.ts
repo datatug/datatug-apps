@@ -6,14 +6,14 @@ import {
   routingParamResultId,
 } from '../core/datatug-routing-params';
 
-// Diff is one of the empty-shell pages — see `ENABLE_EMPTY_SHELL_PAGES`.
+// Diff was one of the empty-shell pages — see `ENABLE_EMPTY_SHELL_PAGES`. Comparing databases is
+// Reconcile, a project page (`project/:projectId/reconcile`); a store has no project to compare in, so
+// the store-level address opens the store's project list.
 const emptyShellStoreRoutes: Routes = [
   {
     path: 'diff',
-    loadComponent: () =>
-      import('../pages/signed-in/diff/diff-page.component').then(
-        (m) => m.DiffPageComponent,
-      ),
+    pathMatch: 'full',
+    redirectTo: '',
   },
 ];
 

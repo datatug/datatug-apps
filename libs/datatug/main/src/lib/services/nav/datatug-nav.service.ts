@@ -52,6 +52,7 @@ export type ProjectTopLevelPage =
   | 'queries'
   | 'public-data'
   | 'query'
+  | 'reconcile'
   | 'tags'
   | 'variables'
   | 'widgets';

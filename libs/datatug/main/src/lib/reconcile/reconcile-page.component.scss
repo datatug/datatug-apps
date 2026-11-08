@@ -1,0 +1,82 @@
+ion-card {
+  margin-inline: var(--datatug-card-inset, 16px);
+}
+
+ion-segment {
+  width: 100%;
+  margin-block: 8px;
+}
+
+ion-note code,
+.hint code {
+  font-size: 0.85em;
+}
+
+.group-divider {
+  margin-top: 4px;
+}
+
+.instance-id {
+  display: block;
+  font-weight: 600;
+}
+
+.instance-meta {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--ion-color-medium);
+}
+
+.field-row ion-input {
+  flex: 1 1 50%;
+}
+
+.field-row ion-select {
+  flex: 1 1 40%;
+  max-width: 50%;
+}
+
+.submit {
+  padding-top: 12px;
+}
+
+.hint {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  color: var(--ion-color-medium);
+}
+
+.run-error {
+  margin: 8px 0 0;
+  color: var(--ion-color-danger);
+}
+
+h3 {
+  margin: 12px 0 4px;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.command {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+  margin-top: 8px;
+  padding: 6px 4px 6px 10px;
+  border-radius: 6px;
+  background: var(--ion-color-step-50, rgba(127, 127, 127, 0.08));
+
+  code {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    padding-top: 6px;
+  }
+
+  ion-button {
+    flex: none;
+    margin: 0;
+  }
+}

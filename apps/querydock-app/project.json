@@ -31,9 +31,14 @@
             "output": "."
           },
           {
-            "glob": "*.png",
+            "glob": "icon-*.png",
             "input": "dist/querydock-pwa-icons",
             "output": "icons"
+          },
+          {
+            "glob": "og.png",
+            "input": "dist/querydock-pwa-icons",
+            "output": "."
           }
         ],
         "styles": ["apps/querydock-app/src/styles.scss"],
@@ -142,7 +147,7 @@
       "executor": "nx:run-commands",
       "cache": false,
       "options": {
-        "command": "node --test apps/querydock-app/deploy/package.test.mjs apps/querydock-app/deploy/worker.test.mjs apps/querydock-app/deploy/pwa-probe.test.mjs"
+        "command": "node --test apps/querydock-app/deploy/package.test.mjs apps/querydock-app/deploy/worker.test.mjs apps/querydock-app/deploy/pwa-probe.test.mjs apps/querydock-app/deploy/documents.test.mjs"
       },
       "dependsOn": ["package-deploy"]
     },
