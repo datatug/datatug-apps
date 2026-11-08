@@ -449,9 +449,11 @@ test.describe('GitHub-store project — every side-menu page loads without error
       })
       .click();
     // The Queries page opens on the flat list; the folder tree is under "By folder".
-    await activePage(page)
-      .locator('ion-segment-button[value="folders"]')
-      .click();
+    const byFolderSegment = activePage(page).locator(
+      'ion-segment-button[value="folders"]',
+    );
+    await expect(byFolderSegment).toBeVisible({ timeout: 15_000 });
+    await byFolderSegment.click();
     for (const folder of [
       'albums',
       'artists',
