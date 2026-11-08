@@ -29,7 +29,7 @@ export async function* files(root, prefix = '') {
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const OMIT = 'engines/duckdb/1.33.1-dev57.0/duckdb-eh.wasm';
 const PIN = '3abdec74989dcc54d2f2ea5621f611f3c45db1e7dff2f408476014d82beb2029';
-function* inlineScriptBodies(node) {
+export function* inlineScriptBodies(node) {
   if (
     node.tagName === 'script' &&
     !node.attrs.some((attribute) => attribute.name === 'src')
@@ -97,9 +97,18 @@ export async function packageApp(input, output) {
       );
     }
   }
-  const scriptHashes = [...inlineScriptBodies(parse(html))].map(
-    (body) => `sha256-${createHash('sha256').update(body).digest('base64')}`,
-  );
+  const scriptHashes = [];
+  const rememberScripts = (markup) => {
+    for (const body of inlineScriptBodies(parse(markup))) {
+      const digest = `sha256-${createHash('sha256').update(body).digest('base64')}`;
+      if (!scriptHashes.includes(digest)) scriptHashes.push(digest);
+    }
+  };
+  // Home JSON-LD is an inline data block. Authorize its exact bytes so a
+  // hash-based script policy cannot hide it from a rendering crawler.
+  rememberScripts(html);
+  rememberScripts(await readFile(join(output, 'assets/index.html'), 'utf8'));
+  rememberScripts(await readFile(join(output, 'assets/ru/index.html'), 'utf8'));
   await writeFile(
     join(output, 'worker.mjs'),
     `import { createHandler } from './serve.mjs';\nexport default createHandler(${JSON.stringify(scriptHashes)});\n`,
