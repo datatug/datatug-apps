@@ -113,6 +113,13 @@
       "sha": "28cd85774c2b6823ba4ebaec101666903739bf38",
       "refs": [],
       "why": "Real demo-to-Cloud copy acceptance: declared content version 0.1.0 and complete project source; selected per test without changing legacy branch defaults."
+    },
+    {
+      "id": "try-tugql-geo",
+      "repo": "datatug/datatug-demo-project",
+      "sha": "50ed33afd0aee803588b186a2a09b36760a7c99e",
+      "refs": [],
+      "why": "The geo-ingitdb OVDB descriptor the /try route binds for the tugql.org hero query (try-tugql-sources.ts); no branch refs, so it never answers main."
     }
   ]
 }
