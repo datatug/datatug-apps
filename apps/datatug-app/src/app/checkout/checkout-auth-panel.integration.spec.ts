@@ -141,6 +141,8 @@ async function render(
     // The shared login panel follows a pending provider link (an email
     // that already has an account); none in these checkout journeys.
     pendingCredentialLinkChanges: of(undefined),
+    signInFailureChanges: of(undefined),
+    dismissSignInFailure: vi.fn(),
     signInWith: vi.fn().mockResolvedValue(undefined),
     signOut: vi.fn().mockResolvedValue(undefined),
   };
