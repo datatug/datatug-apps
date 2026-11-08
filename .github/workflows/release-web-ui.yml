@@ -57,7 +57,7 @@ jobs:
           DATATUG_WEB_UI_SIGNING_KEY: ${{ secrets.DATATUG_WEB_UI_SIGNING_KEY }}
         run: node tools/package-web-ui/package-web-ui.mjs --version "$VERSION" --out dist/web-ui-release --require-signature
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
 
