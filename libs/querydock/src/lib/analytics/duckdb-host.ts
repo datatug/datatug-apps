@@ -1,18 +1,43 @@
 import { QUERYDOCK_ENGINE_VERSIONS } from '../engine-versions';
-import type { Table, RecordBatch, Schema } from 'apache-arrow';
+import type { Schema } from 'apache-arrow';
 import type { DuckDBConfig, ScriptTokens } from '@duckdb/duckdb-wasm';
 
 type Awaitable<T> = T | Promise<T>;
-export interface DuckDbReader extends AsyncIterable<RecordBatch> {
+
+export interface DuckDbVector {
+  readonly type: {
+    readonly typeId: number;
+    readonly scale?: number;
+    readonly unit?: number;
+    readonly timezone?: string;
+  };
+  readonly data?: ReadonlyArray<any> | ReadonlyArray<ArrayLike<any>>;
+  get(row: number): unknown;
+}
+
+export interface DuckDbTable {
+  readonly numRows: number;
+  readonly schema: any;
+  get(index: number): any;
+  getChildAt(column: number): DuckDbVector | null;
+}
+
+export interface DuckDbRecordBatch {
+  readonly numRows: number;
+  readonly schema: any;
+  getChildAt(column: number): DuckDbVector | null;
+}
+
+export interface DuckDbReader extends AsyncIterable<DuckDbRecordBatch> {
   readonly schema: Schema;
 }
 export interface DuckDbStatement {
-  query(...values: unknown[]): Awaitable<Table>;
-  send(...values: unknown[]): Awaitable<DuckDbReader | Iterable<RecordBatch>>;
+  query(...values: unknown[]): Awaitable<DuckDbTable>;
+  send(...values: unknown[]): Awaitable<DuckDbReader | Iterable<DuckDbRecordBatch>>;
   close(): Awaitable<void>;
 }
 export interface DuckDbConnection {
-  query(sql: string): Awaitable<Table>;
+  query(sql: string): Awaitable<DuckDbTable>;
   prepare(sql: string): Awaitable<DuckDbStatement>;
   cancelSent(): Awaitable<boolean>;
   close(): Awaitable<void>;
