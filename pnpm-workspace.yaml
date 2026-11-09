@@ -1,4 +1,7 @@
 overrides:
+  # @emnapi 2.0 pre-releases crash astro check (bridge.deleteEnv is not a function); stay on stable 1.x.
+  '@emnapi/runtime': ^1.11.3
+  '@emnapi/core': ^1.11.3
   # CodeMirror facets are module singletons: basicSetup and editor wrappers must share this view.
   '@codemirror/view': 6.43.15
   # Security overrides: transitive deps whose parent has no fixed release yet.
