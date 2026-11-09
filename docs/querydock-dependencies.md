@@ -11,7 +11,7 @@ and repeat the engine and application checks when updating them.
 | Ionic | 9.0.9 |
 | Nx | 24.0.2 |
 | CodeMirror SQL / view | 6.10.0 / 6.43.15 |
-| PGlite / PostgreSQL | 0.5.15 / 18.6 |
+| PGlite / PostgreSQL | 0.5.12 / 18.6 |
 | SQLite WASM | 3.54.1-build1 |
 | DuckDB WASM package | 1.33.1-dev57.0 |
 | Shared Sneat packages | 0.27.44 |

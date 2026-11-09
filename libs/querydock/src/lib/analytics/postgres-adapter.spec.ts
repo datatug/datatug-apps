@@ -338,7 +338,7 @@ describe('real pinned PostgreSQL PGlite WASM', () => {
       await expect(run(db, 'SELECT unknown_column')).rejects.toThrow(
         'does not exist',
       );
-      await expect(createPostgresAdapter('0.5.15', { parse })).rejects.toThrow(
+      await expect(createPostgresAdapter('0.5.12', { parse })).rejects.toThrow(
         'Unsupported',
       );
     }));

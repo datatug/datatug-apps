@@ -17,7 +17,7 @@ const packages = [
   },
   {
     name: '@electric-sql/pglite',
-    pin: '0.5.15',
+    pin: '0.5.12',
     entry: '.',
     dir: 'pglite',
     files: ['pglite.wasm', 'initdb.wasm', 'pglite.data'],
@@ -61,8 +61,8 @@ for (const pkg of packages) {
     const parserManifest = JSON.parse(
       await readFile(join(dirname(parserRoot), 'package.json'), 'utf8'),
     );
-    if (parserManifest.version !== '1.6.3')
-      throw new Error('PostgreSQL parser must be exactly 1.6.3');
+    if (parserManifest.version !== '1.6.2')
+      throw new Error('PostgreSQL parser must be exactly 1.6.2');
     await build({
       entryPoints: [join(parserRoot, 'v18/index.js')],
       plugins: [
