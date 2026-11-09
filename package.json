@@ -69,7 +69,7 @@
     "@ionic/core": "9.0.10",
     "@lezer/highlight": "1.2.5",
     "@openvaultdb/inprocess": "0.1.0",
-    "@pgsql/parser": "1.6.3",
+    "@pgsql/parser": "1.6.2",
     "@sentry/angular": "11.11.0",
     "@sentry/browser": "11.11.0",
     "@sneat/api": "0.27.51",

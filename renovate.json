@@ -27,9 +27,10 @@
       "groupName": "sneat packages"
     },
     {
-      "description": "PGlite is pinned with its engine assets (prepare-assets.mjs, PGLITE_PACKAGE_VERSION, /_querydock/engines/pglite/<ver>/). 0.5.15 imports node:module and breaks the browser bundle. Bump it deliberately together with those pins.",
+      "description": "PGlite and @pgsql/parser are pinned with the QueryDock engine assets (prepare-assets.mjs, PGLITE_PACKAGE_VERSION, /_querydock/engines/pglite/<ver>/). pglite 0.5.15 imports node:module and breaks the browser bundle. Bump them deliberately together with those pins.",
       "matchPackageNames": [
-        "@electric-sql/pglite"
+        "@electric-sql/pglite",
+        "@pgsql/parser"
       ],
       "enabled": false
     }
