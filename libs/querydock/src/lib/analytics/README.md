@@ -5,10 +5,10 @@ Pins are separate from the actual engine versions:
 | Dependency             | Exact package    | Actual engine                |
 | ---------------------- | ---------------- | ---------------------------- |
 | `@duckdb/duckdb-wasm`  | `1.33.1-dev57.0` | DuckDB `1.5.4`               |
-| `@electric-sql/pglite` | `0.5.12`         | PostgreSQL `18.6`            |
-| `@pgsql/parser`        | `1.6.2`          | PostgreSQL 18 native grammar |
+| `@electric-sql/pglite` | `0.5.15`         | PostgreSQL `18.6`            |
+| `@pgsql/parser`        | `1.6.3`          | PostgreSQL 18 native grammar |
 
-PGlite 0.5.12 satisfies the existing dependency release-age policy. No policy
+PGlite 0.5.15 satisfies the existing dependency release-age policy. No policy
 exclusion was added. Both adapters check actual engine versions and reject
 unsupported snapshots instead of silently selecting another engine.
 
@@ -28,7 +28,7 @@ entry with input `dist/querydock-engine-assets`, glob `**/*`, output `.`. Existi
 Angular deployment must expose this output beneath `/_querydock/`.
 
 That produces `/_querydock/engines/duckdb/1.33.1-dev57.0/` and
-`/_querydock/engines/pglite/0.5.12/`. Do not use unpinned/CDN URLs or copy arbitrary
+`/_querydock/engines/pglite/0.5.15/`. Do not use unpinned/CDN URLs or copy arbitrary
 extension tarballs. Configure JavaScript/WASM MIME types and CSP for first-party
 module workers, dynamic module import and WASM compilation; preserve licenses.
 
