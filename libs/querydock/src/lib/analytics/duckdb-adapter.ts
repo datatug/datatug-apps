@@ -1,6 +1,7 @@
 import { BoundedAnalyticsSchema } from './schema-bounds';
-import { Type, type RecordBatch, type Schema, type Table } from 'apache-arrow';
+import { Type, type Schema } from 'apache-arrow';
 import type { QueryDockCell } from '../execution';
+import type { DuckDbRecordBatch, DuckDbTable } from './duckdb-host';
 import { QUERYDOCK_RUN_LIMITS } from '../execution';
 import { QueryDockRuntimeError } from '../execution-errors';
 import type { QueryDockBoundQuery } from '../parameters';
@@ -61,7 +62,7 @@ async function harden(connection: DuckDbConnection): Promise<void> {
   );
   const observed = new Map<string, string>();
   for (let i = 0; i < settings.numRows; i++) {
-    const row = settings.get(i);
+    const row = settings.get(i) as Record<string, unknown> | null;
     observed.set(String(row?.['name']), String(row?.['value']));
   }
   for (const [name, expected] of Object.entries(securitySettings))
@@ -106,7 +107,7 @@ function cell(value: unknown): QueryDockCell {
   );
 }
 function nativeCell(
-  batch: RecordBatch | Table,
+  batch: DuckDbRecordBatch | DuckDbTable,
   column: number,
   row: number,
 ): QueryDockCell {
@@ -130,14 +131,17 @@ function nativeCell(
   if (type.typeId === Type.Date && typeof value === 'number')
     return new Date(value).toISOString().slice(0, 10);
   if (type.typeId === Type.Timestamp) {
+    const dataChunks = vector.data ?? [];
     let offset = row;
-    for (const data of vector.data) {
-      if (offset >= data.length) {
-        offset -= data.length;
+    for (const chunk of dataChunks) {
+      const values = (chunk as { values?: BigInt64Array; length?: number }).values;
+      const length = (chunk as { length?: number }).length ?? values?.length ?? 0;
+      if (offset >= length) {
+        offset -= length;
         continue;
       }
-      if (data.values instanceof BigInt64Array) {
-        const raw = data.values[data.offset + offset];
+      if (values instanceof BigInt64Array) {
+        const raw = values[(chunk as { offset?: number }).offset ?? 0 + offset];
         const unit = (type as { unit: number }).unit;
         const precision = [0, 3, 6, 9][unit],
           factor = 10n ** BigInt(precision);
@@ -170,11 +174,11 @@ function columns(schema: Schema): { name: string; type: string }[] {
   }));
 }
 function emitBatch(
-  batch: RecordBatch | Table,
+  batch: DuckDbRecordBatch | DuckDbTable,
   sink: QueryDockResultSink,
 ): boolean {
   for (let i = 0; i < batch.numRows; i++) {
-    const values = batch.schema.fields.map((_field, index) =>
+    const values = batch.schema.fields.map((_: unknown, index: number) =>
       index < QUERYDOCK_RUN_LIMITS.columns ? nativeCell(batch, index, i) : null,
     );
     if (!sink.row(values)) return false;
@@ -208,7 +212,7 @@ async function schemaMetadata(
     ORDER BY t.table_schema, t.table_name, c.ordinal_position LIMIT 10001`);
   const bounded = new BoundedAnalyticsSchema(table.numRows > 10000);
   for (let i = 0; i < Math.min(table.numRows, 10000); i++) {
-    const row = table.get(i);
+    const row = table.get(i) as Record<string, unknown> | null;
     bounded.add(
       String(row?.['table_schema']),
       String(row?.['table_name']),
