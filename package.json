@@ -55,7 +55,7 @@
     "@dalgo/sqlite-sql": "0.1.0",
     "@dalgo/sqlite-wasm": "0.1.0",
     "@duckdb/duckdb-wasm": "1.33.1-dev57.0",
-    "@electric-sql/pglite": "0.5.15",
+    "@electric-sql/pglite": "0.5.12",
     "@firebase/auth": "1.13.9",
     "@firebase/firestore": "4.19.1",
     "@firebase/firestore-types": "3.0.5",

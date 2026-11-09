@@ -25,6 +25,13 @@
       ],
       "minimumReleaseAge": "2 days",
       "groupName": "sneat packages"
+    },
+    {
+      "description": "PGlite is pinned with its engine assets (prepare-assets.mjs, PGLITE_PACKAGE_VERSION, /_querydock/engines/pglite/<ver>/). 0.5.15 imports node:module and breaks the browser bundle. Bump it deliberately together with those pins.",
+      "matchPackageNames": [
+        "@electric-sql/pglite"
+      ],
+      "enabled": false
     }
   ]
 }
