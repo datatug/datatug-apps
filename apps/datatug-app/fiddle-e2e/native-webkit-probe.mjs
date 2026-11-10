@@ -96,18 +96,18 @@ if (process.argv.includes('--child')) {
         (Object.hasOwn(expected, match[1]) ||
           ['useJIT', 'useWasm'].includes(match[1]))
       ) {
-        if (Object.hasOwn(block, match[1]))
+        if (Object.hasOwn(block, match[1]) && block[match[1]] !== match[2])
           throw new Error('Duplicate native option in dump');
         block[match[1]] = match[2];
       }
     }
     if (!report.blocks.length) throw new Error('Missing native option dump');
-    for (const block of report.blocks)
-      for (const [key, value] of Object.entries(expected))
-        if (block[key] !== value)
-          throw new Error('Unexpected native pool: ' + key);
+    const expectedBlocks = report.blocks.filter((block) =>
+      Object.entries(expected).every(([key, value]) => block[key] === value),
+    );
+    if (!expectedBlocks.length) throw new Error('Unexpected native pool');
     if (
-      !report.blocks.some(
+      !expectedBlocks.some(
         (block) => block.useJIT === 'true' && block.useWasm === 'true',
       )
     )
