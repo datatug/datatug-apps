@@ -81,4 +81,5 @@ export function agentBaseUrl(storeId: string): string {
  * | `/exec/select`                       | `GET /exec/select`                      | `agent.service.ts` (`AgentService.select`) |
  * | `/compare`                           | `POST /compare`                         | `incident-client.service.ts` (`IncidentClientService.compare`) |
  * | `/compare/rows`                      | `GET /compare/rows`                     | `incident-client.service.ts` (`IncidentClientService.compareRows`) |
+ * | `/reconcile`                          | `POST /reconcile` (REQ:agent-endpoint; datatug-cli `reconcileapi`) | `reconcile-client.service.ts` (`ReconcileClientService.reconcile`) |
  */

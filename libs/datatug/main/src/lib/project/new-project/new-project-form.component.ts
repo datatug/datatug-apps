@@ -176,6 +176,23 @@ function newCloudCommandID(): string {
 }
 
 const NEW_PROJECT_DRAFT_KEY = 'datatug:new-project:draft';
+const BRANCH_SELECTION_ERROR = 'Choose a repository and a valid relative folder.';
+const BRANCH_LOAD_ERROR =
+  'Branches could not be loaded. Check your repository access and retry.';
+const BRANCH_VERIFY_ERROR =
+  'The repository branch could not be verified. Refresh branches and try again.';
+const BRANCH_ACCESS_ERROR =
+  'Branches could not be loaded. Check GitHub access and retry.';
+const REPOSITORY_RESOLVE_ERROR =
+  'This GitHub repository could not be resolved for your account. Check the owner and repository name, then retry.';
+/** Errors a successful branch list answers, so it may clear them; any other error must stay visible. */
+const ERRORS_SETTLED_BY_BRANCH_LIST: ReadonlySet<string | undefined> = new Set([
+  BRANCH_SELECTION_ERROR,
+  BRANCH_LOAD_ERROR,
+  BRANCH_VERIFY_ERROR,
+  BRANCH_ACCESS_ERROR,
+  REPOSITORY_RESOLVE_ERROR,
+]);
 
 addIcons({ addOutline });
 
@@ -397,7 +414,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.isCreatingSpace.set(true);
     this.injector
       .get(SpaceService)
-      .createSpace({ type: 'group', title })
+      .createSpace({
+        type: this.billingIntent() === 'space_business' ? 'company' : 'group',
+        title,
+      })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (space) => {
@@ -913,7 +933,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const folder = readNewProjectFolder(this.githubFolder());
     this.branches.set([]);
     if (!repo || !folder.ok) {
-      this.formError.set('Choose a repository and a valid relative folder.');
+      this.formError.set(BRANCH_SELECTION_ERROR);
       return;
     }
     let projectId: string;
@@ -924,7 +944,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         folder: folder.folder,
       });
     } catch {
-      this.formError.set('Choose a repository and a valid relative folder.');
+      this.formError.set(BRANCH_SELECTION_ERROR);
       return;
     }
     this.queryApi.branches({ storeId: 'github.com', projectId }).subscribe({
@@ -939,13 +959,13 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             : '',
         );
         this.restoredDraft.set(undefined);
-        // A branch list clears only its own errors, never a create or storage error shown meanwhile.
-        if (BRANCH_SELECTION_ERRORS.includes(this.formError() ?? ''))
+        // A late branch list settles only its own errors: a submit or redirect failure must stay visible.
+        if (ERRORS_SETTLED_BY_BRANCH_LIST.has(this.formError()))
           this.formError.set(undefined);
       },
       error: () => {
         if (generation === this.selectionGeneration)
-          this.formError.set(BRANCHES_UNAVAILABLE);
+          this.formError.set(BRANCH_LOAD_ERROR);
       },
     });
   }
@@ -1123,9 +1143,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
                 );
                 if (!branch?.head) {
                   this.isCreating.set(false);
-                  this.formError.set(
-                    'The repository branch could not be verified. Refresh branches and try again.',
-                  );
+                  this.formError.set(BRANCH_VERIFY_ERROR);
                   return;
                 }
                 const fields = {
@@ -1168,9 +1186,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
                   return;
                 }
                 this.isCreating.set(false);
-                this.formError.set(
-                  'Branches could not be loaded. Check GitHub access and retry.',
-                );
+                this.formError.set(BRANCH_ACCESS_ERROR);
               },
             });
         },
@@ -1188,9 +1204,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             return;
           }
           this.isCreating.set(false);
-          this.formError.set(
-            'This GitHub repository could not be resolved for your account. Check the owner and repository name, then retry.',
-          );
+          this.formError.set(REPOSITORY_RESOLVE_ERROR);
         },
       });
   }

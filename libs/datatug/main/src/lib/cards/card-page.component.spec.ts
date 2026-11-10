@@ -860,10 +860,16 @@ describe('CardPageComponent', () => {
             harness.route.paramMap.value as { get(name: string): string | null }
           ).get('cardId'),
         ).toBeNull();
-        const view = fixture.debugElement.query(
-          By.directive(ProjectCardViewComponent),
-        ).componentInstance as ProjectCardViewComponent;
-        expect(view.card().id).toBe('unsaved-preview');
+        // The preview follows the draft after a debounce; under full-suite load
+        // one settleTimers() pass is not always enough, so wait for it.
+        const previewView = () =>
+          fixture.debugElement.query(By.directive(ProjectCardViewComponent))
+            .componentInstance as ProjectCardViewComponent;
+        await vi.waitFor(() => {
+          fixture.detectChanges();
+          expect(previewView().card().id).toBe('unsaved-preview');
+        });
+        const view = previewView();
         const renderer = () =>
           fixture.debugElement.query(By.directive(BoardRendererStub));
         expect(renderer()).toBeNull();

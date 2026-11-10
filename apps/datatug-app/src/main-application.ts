@@ -124,6 +124,7 @@ import {
   withPosthogLinkPrivacy,
 } from './app/telemetry/link-telemetry-privacy';
 import { withSentryLinkPrivacy } from './app/telemetry/sentry-privacy';
+import { testProjectPreviewInterceptor } from './app/test-project-preview.interceptor';
 import { forgetLegacyPosthogStore } from './app/telemetry/usage-privacy';
 
 function renderLocalApiMismatch(message: string): void {
@@ -200,7 +201,11 @@ if (localMismatch) {
         datatugBusinessCheckoutLiveEnabled,
       ),
       provideHttpClient(
-        withInterceptors([agentAccessInterceptor, cliChatProjectInterceptor]),
+        withInterceptors([
+          testProjectPreviewInterceptor,
+          agentAccessInterceptor,
+          cliChatProjectInterceptor,
+        ]),
       ),
       provideAgentLinkCode(agentLinkCode),
       {

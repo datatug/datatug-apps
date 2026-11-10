@@ -11,6 +11,7 @@ const { evaluated, targets } = vi.hoisted(() => ({
     sqlite: class Sqlite {},
     ovdb: class Ovdb {},
     logs: class Logs {},
+    tryTugql: class TryTugql {},
     notFound: class NotFound {},
   },
 }));
@@ -48,6 +49,10 @@ vi.mock('../lib/pages/demo-logs/demo-logs-page.component', () => {
   evaluated.push('logs');
   return { DemoLogsPageComponent: targets.logs };
 });
+vi.mock('../lib/pages/try-tugql/try-tugql-page.component', () => {
+  evaluated.push('tryTugql');
+  return { TryTugqlPageComponent: targets.tryTugql };
+});
 vi.mock('../lib/routes/project-not-found-page.component', () => {
   evaluated.push('notFound');
   return { ProjectNotFoundPageComponent: targets.notFound };
@@ -70,6 +75,7 @@ describe('app runtime public entrypoint', () => {
       ['sqlite', runtime.loadDemoSqlitePage],
       ['ovdb', runtime.loadDemoOvdbPage],
       ['logs', runtime.loadDemoLogsPage],
+      ['tryTugql', runtime.loadTryTugqlPage],
       ['notFound', runtime.loadNotFoundPage],
     ] as const;
     const admitted: string[] = [];

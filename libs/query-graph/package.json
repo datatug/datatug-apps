@@ -6,13 +6,13 @@
   "main": "./index.js",
   "types": "./index.d.ts",
   "dependencies": {
-    "@dalgo/core": "0.8.1",
+    "@dalgo/core": "0.9.0",
     "node-sql-parser": "5.4.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "vite": "8.3.5",
-    "vitest": "5.0.5"
+    "vite": "8.3.6",
+    "vitest": "5.1.0"
   },
   "exports": {
     ".": {
