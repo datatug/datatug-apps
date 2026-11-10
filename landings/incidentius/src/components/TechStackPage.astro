@@ -1,0 +1,71 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { pageUrl, type Locale } from '../copy';
+
+const { locale } = Astro.props as { locale: Locale };
+const ru = locale === 'ru';
+const url = `https://incidentius.com${pageUrl(locale, 'about/tech-stack')}`;
+const home = locale === 'en' ? 'https://incidentius.com/' : 'https://incidentius.com/ru/';
+const c = ru ? {
+  title: 'Технологии Incidentius',
+  description: 'Как устроен сайт Incidentius на Astro и Cloudflare и как планируемый процесс расследований связан с рабочей средой DataTug.',
+  home: 'Главная',
+  crumb: 'Технологии',
+  status: 'Продукт в разработке',
+  h1: 'На чём строится Incidentius',
+  intro: 'Технологический стек — это языки, библиотеки и сервисы, на которых построен продукт. Incidentius пока представляет направление для расследований: сайт описывает метод, а отдельный продуктовый процесс ещё разрабатывается.',
+  website: 'Этот сайт',
+  websiteText: 'Публичные страницы созданы на Astro с библиотекой @sneat/astro и опубликованы как статические ресурсы Cloudflare Worker. Они объясняют, как связать наблюдения, запросы, гипотезы и проверки до появления самостоятельного приложения Incidentius.',
+  product: 'Продукт',
+  productText: 'Планируемый процесс опирается на DataTug: там уже можно исследовать источники данных и выполнять запросы. Собственная среда Incidentius для ведения расследования ещё не выпущена, поэтому схема на сайте показывает направление разработки, а не готовую функцию.',
+  tools: 'Наши инструменты',
+  toolsText: 'Для сайта используется @sneat/astro: общие компоненты отвечают за навигацию, языки и поисковые метаданные. Инструменты DataTug для работы с данными относятся к основе будущего продукта; эта статическая страница не запускает запросы и не хранит материалы расследований.',
+  related: 'Связанные проекты',
+  relatedText: 'Подробнее об основе читайте на страницах DataTug.app и DataTug.io. DALgo обеспечивает доступ к данным в Go-сервисах DataTug, а MeaningGraph помогает описывать смысл данных.',
+} : {
+  title: 'How Incidentius is built',
+  description: 'How the Incidentius Astro and Cloudflare website is built, and how its planned investigation workflow relates to the DataTug workbench.',
+  home: 'Home',
+  crumb: 'Tech stack',
+  status: 'Product in development',
+  h1: 'The technology behind Incidentius',
+  intro: 'A tech stack is the languages, libraries and services used to build a product. Incidentius is still an investigation product direction: this site describes the method while its dedicated workflow is being developed.',
+  website: 'This website',
+  websiteText: 'The public pages use Astro with @sneat/astro and are published as static assets on a Cloudflare Worker. They explain how observations, queries, hypotheses and checks could connect before there is a standalone Incidentius application.',
+  product: 'The product',
+  productText: 'The planned workflow builds on DataTug, where people can already explore data sources and run queries. A dedicated Incidentius investigation workspace has not shipped, so the site diagrams describe a direction rather than a finished feature.',
+  tools: 'Our tools used here',
+  toolsText: '@sneat/astro supplies shared navigation, language handling and search metadata for this site. DataTug’s data tools form the intended product foundation; this static page does not run queries or store investigation evidence.',
+  related: 'Related projects',
+  relatedText: 'Explore the foundation at DataTug.app and DataTug.io. DALgo supports data access in DataTug’s Go services, while MeaningGraph helps describe what data means.',
+};
+const jsonld = [
+  { '@type': 'AboutPage', name: c.title, description: c.description, url, inLanguage: locale },
+  { '@type': 'BreadcrumbList', itemListElement: [
+    { '@type': 'ListItem', position: 1, name: c.home, item: home },
+    { '@type': 'ListItem', position: 2, name: c.crumb, item: url },
+  ] },
+];
+const datatugApp = ru ? 'https://datatug.app/ru/about/tech-stack/' : 'https://datatug.app/en/about/tech-stack/';
+const datatugIo = ru ? 'https://datatug.io/ru/about/tech-stack/' : 'https://datatug.io/en/about/tech-stack/';
+---
+
+<BaseLayout locale={locale} title={c.title} description={c.description} jsonld={jsonld}>
+  <section class="page-hero"><div class="container page-hero-inner">
+    <nav aria-label="Breadcrumb"><a href={locale === 'en' ? '/' : '/ru/'}>{c.home}</a> / {c.crumb}</nav>
+    <span class="kicker" style="display:block;margin-top:1.5rem"><i aria-hidden="true"></i> {c.status}</span>
+    <h1>{c.h1}</h1><p class="lede">{c.intro}</p>
+  </div></section>
+  <section class="page-content"><div class="container" style="max-width:840px">
+    <h2>{c.website}</h2><p>{c.websiteText}</p>
+    <h2>{c.product}</h2><p>{c.productText} <a href={datatugApp}>DataTug.app</a></p>
+    <h2>{c.tools}</h2><p>{c.toolsText} <a href="https://github.com/sneat-co/sneat-astro">@sneat/astro</a></p>
+    <h2>{c.related}</h2><p>{c.relatedText} <a href={datatugApp}>DataTug.app</a> · <a href={datatugIo}>DataTug.io</a> · <a href="https://dalgo.io/">DALgo</a> · <a href="https://meaninggraph.io/">MeaningGraph</a></p>
+  </div></section>
+</BaseLayout>
+
+<style>
+  .page-hero nav a { color: #f7f3ea; }
+  .page-content h2 { margin-top: 2.2rem; }
+  .page-content p { max-width: 68ch; line-height: 1.7; }
+</style>

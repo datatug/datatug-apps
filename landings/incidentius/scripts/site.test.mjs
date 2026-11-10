@@ -262,6 +262,32 @@ test('all eight interior routes localize navigation, metadata, and product copy'
   }
 });
 
+test('tech stack pages explain the site and planned product in both languages', async () => {
+  for (const [locale, heading, status, footerLabel] of [
+    ['en', 'The technology behind Incidentius', 'Product in development', 'Tech stack'],
+    ['ru', 'На чём строится Incidentius', 'Продукт в разработке', 'Технологии'],
+  ]) {
+    const path = `../dist/${locale}/about/tech-stack/index.html`;
+    const html = await read(path);
+    const canonical = `https://incidentius.com/${locale}/about/tech-stack/`;
+    const alternate = locale === 'en' ? 'ru' : 'en';
+    assert.ok(html.includes(`<link rel="canonical" href="${canonical}"`));
+    assert.ok(html.includes(`href="/${alternate}/about/tech-stack/"`));
+    assert.match(html, new RegExp(`<html[^>]+lang="${locale}"`));
+    assert.ok(html.includes(heading));
+    assert.ok(html.includes(status));
+    assert.ok(html.includes('Astro'));
+    assert.ok(html.includes('Cloudflare'));
+    assert.ok(html.includes('DataTug'));
+    assert.ok(html.includes('"@type":"AboutPage"'));
+    assert.ok(html.includes('"@type":"BreadcrumbList"'));
+    const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0];
+    assert.ok(footer?.includes(`href="/${locale}/about/tech-stack/"`));
+    assert.ok(footer.includes(footerLabel));
+    assert.doesNotMatch(html, /app\.incidentius\.com|Open Incidentius|Start using Incidentius/i);
+  }
+});
+
 test('Russian analytics consent uses Russian controls and copy', async () => {
   const page = await consentPage(undefined, false, 'ru');
   assert.equal(page.requests.length, 0);

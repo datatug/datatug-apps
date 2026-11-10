@@ -20,6 +20,7 @@ export const copy = {
               { href: '/investigations/', label: 'Investigation method' },
               { href: '/context/', label: 'Context & evidence' },
               { href: '/checks/', label: 'Checks & validators' },
+              { href: '/about/tech-stack/', label: 'Tech stack' },
             ],
           },
           {
@@ -263,6 +264,7 @@ export const copy = {
               { href: '/investigations/', label: 'Метод расследования' },
               { href: '/context/', label: 'Контекст и доказательства' },
               { href: '/checks/', label: 'Проверки и валидаторы' },
+              { href: '/about/tech-stack/', label: 'Технологии' },
             ],
           },
           {

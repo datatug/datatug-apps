@@ -12,6 +12,7 @@ interface Props {
   noindex?: boolean;
   localeIndependent?: boolean;
   langSwitcher?: boolean;
+  jsonld?: Record<string, unknown>[];
 }
 
 const locale: Locale = Astro.props.locale ?? (i18n.localeFromPath(Astro.url.pathname) as Locale);
@@ -22,6 +23,7 @@ const {
   noindex = false,
   localeIndependent = false,
   langSwitcher = true,
+  jsonld = [],
 } = Astro.props;
 const siteDescription = localized.siteDescription;
 
@@ -59,6 +61,7 @@ const chrome: SiteChrome = {
   noindex={noindex}
   localeIndependent={localeIndependent}
   langSwitcher={langSwitcher}
+  jsonld={jsonld}
   langLabel={localized.chrome.a11y.languageMenu}
 >
   <Fragment slot="head">
