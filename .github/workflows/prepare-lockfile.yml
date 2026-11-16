@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     container:
-      image: node:26.13.0-bookworm@sha256:a546d3f8acd2af4382668a7e6acd3bc4418e6a27478373e3246f8162f5181509
+      image: node:26.13.1-bookworm@sha256:b7087bc4d973034b30854b378ba107f9fab622b47514cb7e2592e41b8bab8d49
       options: --memory=8g --memory-swap=8g --cpus=2 --pids-limit=128
     env:
       NODE_OPTIONS: --max-old-space-size=2048
@@ -26,10 +26,10 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.18.0
+          version: 12.20.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '26.13.0'
+          node-version: '26.13.1'
       # The required CI job still installs the checked-in lockfile frozen.
       # This read-only helper produces a reviewable artifact, never a commit.
       - run: pnpm install --lockfile-only --ignore-scripts
