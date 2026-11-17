@@ -436,13 +436,13 @@ it.each([
   {
     mode: 'test',
     query: { plan: 'pro', period: 'monthly', checkout: 'test' },
-    origin: 'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app',
+    origin: 'https://datatug-checkout-test-588648831063.europe-west1.run.app',
     failedStage: 'config',
   },
   {
     mode: 'test',
     query: { plan: 'pro', period: 'monthly', checkout: 'test' },
-    origin: 'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app',
+    origin: 'https://datatug-checkout-test-588648831063.europe-west1.run.app',
     failedStage: 'session',
   },
 ])(
@@ -759,7 +759,7 @@ describe('checkout page rail with the preview flag', () => {
     expect(fetcher.mock.calls.length).toBeGreaterThan(0);
     for (const [url] of fetcher.mock.calls) {
       expect(new URL(String(url)).origin).toBe(
-        'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app',
+        'https://datatug-checkout-test-588648831063.europe-west1.run.app',
       );
     }
   });

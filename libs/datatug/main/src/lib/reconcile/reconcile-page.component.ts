@@ -321,8 +321,28 @@ export class ReconcilePageComponent {
     };
   });
 
+  /**
+   * Every listed instance is unticked. The selector then carries no environments, which
+   * would read as "the whole family": refuse it instead of running what no box shows.
+   */
+  private readonly noneTicked = computed(() => {
+    const excluded = this.excluded();
+    if (!excluded.size) return false;
+    const requested = this.requestedEnvironments();
+    const listed = requested.length
+      ? requested
+      : this.matched().map((c) => c.environment);
+    return listed.length > 0 && listed.every((id) => excluded.has(id));
+  });
+
   protected readonly selection = computed(() =>
-    selectCandidates(this.selector(), this.candidates() ?? []),
+    this.noneTicked()
+      ? {
+          ok: false as const,
+          selected: [] as readonly ReconcileCandidate[],
+          error: 'Tick at least two instances to compare.',
+        }
+      : selectCandidates(this.selector(), this.candidates() ?? []),
   );
 
   protected readonly keyColumns = computed(() => csv(this.keyText()));
