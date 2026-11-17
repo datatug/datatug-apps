@@ -964,7 +964,7 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
   await page.route('**/v0/checkout/subscription**', async (route) => {
     const url = new URL(route.request().url());
     expect(url.origin).toBe(
-      'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app',
+      'https://datatug-checkout-test-588648831063.europe-west1.run.app',
     );
     expect(!!route.request().headers()['authorization']).toBe(true);
     let data: unknown;

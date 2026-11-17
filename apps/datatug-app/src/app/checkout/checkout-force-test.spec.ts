@@ -11,7 +11,8 @@ import { DATATUG_CHECKOUT_FORCE_TEST } from './checkout-force-test';
 import { provideCheckoutPurchaseRecovery } from './checkout-purchase-recovery';
 import { provideSubscriptionSettings } from './subscription-settings-provider';
 
-const TEST_ORIGIN = 'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app';
+const TEST_ORIGIN =
+  'https://datatug-checkout-test-588648831063.europe-west1.run.app';
 const NORMAL_BASE = 'https://api.example.invalid/v0/';
 
 const mocks = vi.hoisted(() => ({

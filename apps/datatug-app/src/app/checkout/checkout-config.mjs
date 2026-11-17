@@ -114,14 +114,11 @@ export function pricingReturnUrl(period, mode) {
 }
 
 export const TEST_CHECKOUT_ORIGIN =
-  'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app';
+  'https://datatug-checkout-test-588648831063.europe-west1.run.app';
 // The datatug-cloud-preview bare origin (no `/v0/`) that the Business project
 // preview serve configuration sends DataTug API calls to. It is not checkout:
 // business-checkout-config.ts never trusts it, so checkout stays on
-// TEST_CHECKOUT_ORIGIN. Verify after the service is created.
-// europe-west1 (Belgium), where datatug-cloud deploys it. TEST_CHECKOUT_ORIGIN
-// above stays on europe-west3: datatug-checkout-test is hand-deployed and is not
-// recreated in Belgium.
+// TEST_CHECKOUT_ORIGIN. Each service has its own Belgium origin.
 export const TEST_PREVIEW_PROJECT_ORIGIN =
   'https://datatug-cloud-preview-354fvnqbaa-ew.a.run.app';
 // `forceTest` is true only in the Business project preview build

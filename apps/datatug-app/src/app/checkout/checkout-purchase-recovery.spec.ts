@@ -36,7 +36,8 @@ it('lists authenticated purchases from the fixed TEST rail and returns only navi
   const result = await port().load('test', 'billing_previous');
   expect(mocks.api.mock.calls[0][0]).toMatchObject({
     mode: 'test',
-    apiOrigin: 'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app',
+    apiOrigin:
+      'https://datatug-checkout-test-588648831063.europe-west1.run.app',
   });
   expect(mocks.purchases).toHaveBeenCalledWith('billing_previous');
   expect(result).toEqual({
