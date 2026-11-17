@@ -52,7 +52,7 @@ describe('testProjectPreviewUrl', () => {
     }).subscribe();
 
     expect(dispatched?.url).toBe(
-      'https://sneat-app-354fvnqbaa-ey.a.run.app/v0/spaces/create_space?source=local-preview',
+      'https://sneat-app-354fvnqbaa-ew.a.run.app/v0/spaces/create_space?source=local-preview',
     );
     expect(dispatched?.body).toBe(body);
     expect(dispatched?.headers.get('X-Setup-Intent')).toBe('private-test');
@@ -108,7 +108,7 @@ describe('testProjectPreviewUrl', () => {
   });
 
   it('routes only local repository lookup, resolution, and Space creation to the existing API host', () => {
-    const localProjectApi = 'https://sneat-app-354fvnqbaa-ey.a.run.app';
+    const localProjectApi = 'https://sneat-app-354fvnqbaa-ew.a.run.app';
     expect(
       testProjectPreviewUrl(
         `${productionApi}/v0/datatug/github/oauth/repositories?provider=github`,
@@ -216,7 +216,7 @@ describe('testProjectPreviewUrl', () => {
     [
       'different source origin for fallback path',
       localPreview,
-      'https://sneat-app-354fvnqbaa-ey.a.run.app/v0/spaces/create_space',
+      'https://sneat-app-354fvnqbaa-ew.a.run.app/v0/spaces/create_space',
       'POST',
     ],
     [

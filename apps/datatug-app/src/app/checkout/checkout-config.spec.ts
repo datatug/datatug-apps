@@ -1,5 +1,6 @@
 import { checkoutRail, checkoutSelection } from './checkout-config.mjs';
-const TEST_ORIGIN = 'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app';
+const TEST_ORIGIN =
+  'https://datatug-checkout-test-588648831063.europe-west1.run.app';
 const normal = 'https://api.sneat.cloud/v0/';
 
 describe('checkout rails', () => {
@@ -14,7 +15,8 @@ describe('checkout rails', () => {
     ).toEqual({
       chosen: { plan: 'datatug-pro-annual', period: 'yearly' },
       mode: 'test',
-      apiOrigin: 'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app',
+      apiOrigin:
+        'https://datatug-checkout-test-588648831063.europe-west1.run.app',
     });
   });
   it.each(['monthly', 'yearly'])(
@@ -152,7 +154,8 @@ it('preserves Business purchase identity, destination and mode independently of 
     ),
   ).toMatchObject({
     mode: 'test',
-    apiOrigin: 'https://datatug-checkout-test-354fvnqbaa-ey.a.run.app',
+    apiOrigin:
+      'https://datatug-checkout-test-588648831063.europe-west1.run.app',
   });
   for (const suffix of [
     '&spaceID=bad/space',
