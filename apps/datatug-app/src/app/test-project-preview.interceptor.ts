@@ -3,7 +3,7 @@ import { TEST_CHECKOUT_ORIGIN } from './checkout/checkout-config.mjs';
 
 const LOCAL_PREVIEW_ORIGIN = 'http://localhost:18782';
 const PRODUCTION_API_ORIGIN = 'https://api.sneat.cloud';
-const LOCAL_PROJECT_API_ORIGIN = 'https://sneat-app-354fvnqbaa-ey.a.run.app';
+const LOCAL_PROJECT_API_ORIGIN = 'https://sneat-app-354fvnqbaa-ew.a.run.app';
 
 const TEST_PROJECT_PREVIEW_METHODS: Readonly<Record<string, string>> = {
   '/v0/datatug/github/repositories': 'GET',
