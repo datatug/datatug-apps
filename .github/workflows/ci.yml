@@ -912,6 +912,7 @@ jobs:
           name: checkout-journey-e2e-results
           path: coverage/apps/datatug-checkout/results
           if-no-files-found: ignore
+          retention-days: 7
 
   # A focused authenticated journey against Firebase Auth and Firestore
   # emulators. The dedicated config starts both emulators and the SSO-e2e app.
@@ -1516,6 +1517,7 @@ jobs:
             coverage/apps/datatug-app-e2e/report
             coverage/apps/datatug-app-e2e/results
           if-no-files-found: ignore
+          retention-days: 7
 
   # The single-instance gates of the app lane: independent showcase pin, startup CPU evidence, production payload.
   e2e-app-gates:
@@ -1623,6 +1625,7 @@ jobs:
           name: datatug-startup-cpu-numeric
           path: coverage/apps/datatug-startup-cpu/numeric.json
           if-no-files-found: warn
+          retention-days: 7
 
       # PRODUCTION public-route transfer gate: the prebuilt production bundle served through the owned loopback preview.
       - name: Swap to the prebuilt production bundle
@@ -1669,6 +1672,7 @@ jobs:
             coverage/apps/datatug-app-e2e/report
             coverage/apps/datatug-app-e2e/results
           if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload app E2E bundle composition
         if: ${{ always() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -2028,6 +2032,7 @@ jobs:
             coverage/apps/datatug-query-mobile/report
             coverage/apps/datatug-query-mobile/results
           if-no-files-found: ignore
+          retention-days: 7
 
   e2e-demo-sqlite:
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
@@ -2150,6 +2155,7 @@ jobs:
             coverage/apps/datatug-app-demo-sqlite-e2e/report
             coverage/apps/datatug-app-demo-sqlite-e2e/results
           if-no-files-found: ignore
+          retention-days: 7
 
   e2e-challenges:
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
@@ -2270,6 +2276,7 @@ jobs:
             coverage/apps/datatug-app-challenges-e2e/report.json
             coverage/apps/datatug-app-challenges-e2e/preflight.json
           if-no-files-found: ignore
+          retention-days: 7
 
   e2e-demo-handoff:
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
@@ -2363,6 +2370,7 @@ jobs:
           name: demo-handoff-e2e-playwright-report
           path: coverage/apps/datatug-app-demo-handoff-e2e/report
           if-no-files-found: ignore
+          retention-days: 7
 
   # Real CouchDB 3.5 and PostgreSQL 17 + PostgREST 16.5 behind the production
   # web UI's CouchDB/PostgREST provider journeys, plus a Supabase-style Kong
@@ -2468,6 +2476,7 @@ jobs:
           name: browser-providers-e2e-screenshots
           path: coverage/apps/datatug-browser-providers-e2e/results/**/*.png
           if-no-files-found: ignore
+          retention-days: 7
 
   # Production deploy gate (deploy-app and deploy-querydock below require this job's
   # conclusion to be `success`; also safe to make a required check).
@@ -3040,6 +3049,7 @@ jobs:
             coverage/apps/datatug-app-demo-postgresql-e2e/report
             coverage/apps/datatug-app-demo-postgresql-e2e/results
           if-no-files-found: ignore
+          retention-days: 7
 
   # The ONE e2e lane that talks to the real GitHub (api.github.com, raw.githubusercontent.com, cdn.jsdelivr.net). Every other
   # lane answers GitHub from shallow checkouts of the commits in apps/datatug-app/e2e/github-pins.json and fails a test whose
@@ -3136,3 +3146,4 @@ jobs:
           name: github-live-smoke-playwright-report
           path: coverage/apps/datatug-app-e2e/report
           if-no-files-found: ignore
+          retention-days: 7
