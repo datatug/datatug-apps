@@ -74,3 +74,4 @@ jobs:
             coverage/apps/datatug-app-demo-sqlite-e2e/report
             coverage/apps/datatug-app-demo-sqlite-e2e/results
           if-no-files-found: ignore
+          retention-days: 7
