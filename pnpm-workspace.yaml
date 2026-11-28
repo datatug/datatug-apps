@@ -15,6 +15,18 @@ overrides:
   # Dependabot #136 (high), #133 #138 #140 #141: @angular/build 22.2.3 and 22.2.4 pin vite 8.3.0
   # exactly; these GHSAs now also cover 8.3.0-8.3.2 (fixed in 8.3.3).
   'vite@>=8.0.0 <8.3.3': 8.3.8
+  # Dependabot GHSA-8988-4f7v-96qf: firebase-tools 15.36.0 still depends on @google-cloud/pubsub ^5.2.0,
+  # which pulls @opentelemetry/core ^1.24.0.
+  '@opentelemetry/core@<2.8.0': 2.10.0
+  # Dependabot GHSA-3g3m-2fjr-6pw4 & GHSA-g3hv-75wg-m249: firebase-tools 15.36.0 and its transitive deps
+  # (archiver-utils, exegesis, rimraf) still depend on glob ^10.x (which also pulls minimatch 9.x).
+  'glob@>=9.0.0 <=14.0.1': 14.0.6
+  # Dependabot GHSA-g3hv-75wg-m249: eslint 10.14.0, @eslint/config-array 0.23.5,
+  # @typescript-eslint/typescript-estree 8.72.x, and nx/@nx/devkit 24.0.6 still pull minimatch 10.x.
+  'minimatch@>=7.0.0 <11.0.1': 11.0.9
+  # Dependabot GHSA-w5hq-g745-h8pq: firebase-tools 15.36.0 still depends on gaxios ^6.7.0 and
+  # google-auth-library ^9.11.0, which pull uuid ^9.0.0; pin 11.1.1 (last CJS+ESM release).
+  'uuid@<11.1.1': 11.1.1
 packages:
   - '.'
   - 'landings/incidentius'
