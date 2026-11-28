@@ -970,7 +970,7 @@ export async function feedbackAcceptance(
       else {
         expect(c.sdk?.status).toBe(200);
         expect(c.sdk?.sha256).toBe(
-          '05688a2ffab48fa2fb5691bd230be474c72c7cf4c84ca56765b59d9180586076',
+          '4e28e9ab0d206eb45e964406d625c8d7a2a477a23e51a2970da937502d5605c6',
         );
       }
       const wire = JSON.stringify(c.wire),
