@@ -719,7 +719,7 @@ async function setup(): Promise<void> {
   // this fixture depends on, still bounded and still fatal after the bound.
   await waitFor('PostgREST seeded relation', 120_000, async () => {
     const root = await fetch(`${postgrestDirect}/`);
-    if (root.headers.get('server')?.startsWith('postgrest/16.5') !== true)
+    if (root.headers.get('server')?.startsWith('postgrest/16.6') !== true)
       return false;
     const response = await fetch(
       `${postgrestDirect}/orders?select=id&limit=1`,
