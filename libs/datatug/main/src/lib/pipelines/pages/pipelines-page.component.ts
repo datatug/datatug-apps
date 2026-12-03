@@ -28,7 +28,13 @@ import {
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
-import { Subscription, concatMap, firstValueFrom } from 'rxjs';
+import {
+  Subscription,
+  catchError,
+  concatMap,
+  firstValueFrom,
+  throwError,
+} from 'rxjs';
 import { NoticeCardComponent } from '../../components/notice-card/notice-card.component';
 import { PageContentComponent } from '../../components/page-content/page-content.component';
 import {
@@ -82,6 +88,10 @@ interface Row {
   ],
   templateUrl: './pipelines-page.component.html',
   styles: `
+    .form-error {
+      margin: 4px 16px 8px;
+      font-size: 13px;
+    }
     .actions {
       display: flex;
       flex-wrap: wrap;
@@ -203,13 +213,23 @@ export class PipelinesPageComponent {
     try {
       // A new pipeline has no node yet, so it starts as a draft.
       await firstValueFrom(
-        this.api.save(context, id, { document: { nodes: [] }, draft: true }),
+        // `ifHash: ""`: only if no pipeline has this name yet (the list may be older than the folder).
+        this.api.save(context, id, {
+          document: { nodes: [] },
+          draft: true,
+          ifHash: '',
+        }),
       );
       await this.router.navigateByUrl(this.page.pipelineUrl(id));
     } catch (error) {
       const failure = toPipelineApiError(error);
       if (failure.writeRefused) this.readOnly.set(true);
-      this.createError.set(failure.message);
+      if (failure.conflict) {
+        this.createError.set(
+          `A pipeline named ${id} already exists. Open it from the list, or choose another name.`,
+        );
+        this.reload();
+      } else this.createError.set(failure.message);
     } finally {
       this.creating.set(false);
     }
@@ -223,8 +243,9 @@ export class PipelinesPageComponent {
   }
 
   /**
-   * The agent has no rename: the pipeline is written under the new name, then the old one is removed. If the
-   * second step fails both exist, and the list says so.
+   * The agent has no rename: the pipeline is written under the new name (only if that name is free), then the old
+   * one is removed (only if it did not change meanwhile). If a step does not hold, nothing is overwritten or lost:
+   * both may exist, and the list says so.
    */
   protected rename(): void {
     const context = this.page.context();
@@ -241,15 +262,38 @@ export class PipelinesPageComponent {
       .get(context, from)
       .pipe(
         concatMap((pipeline) =>
-          this.api.save(context, to, {
-            yaml: pipeline.yaml,
-            ...(pipeline.manifest ? { manifest: pipeline.manifest } : {}),
-            ...(pipeline.layout ? { layout: pipeline.layout } : {}),
-            // A pipeline that was ready stays ready; a draft stays a draft.
-            ...(pipeline.draft ? { draft: true } : {}),
-          }),
+          this.api
+            .save(context, to, {
+              yaml: pipeline.yaml,
+              ...(pipeline.manifest ? { manifest: pipeline.manifest } : {}),
+              ...(pipeline.layout ? { layout: pipeline.layout } : {}),
+              // A pipeline that was ready stays ready; a draft stays a draft.
+              ...(pipeline.draft ? { draft: true } : {}),
+              ifHash: '',
+            })
+            .pipe(
+              catchError((error: unknown) =>
+                throwError(() =>
+                  toPipelineApiError(error).conflict
+                    ? new Error(
+                        `A pipeline named ${to} already exists; nothing was renamed.`,
+                      )
+                    : error,
+                ),
+              ),
+              concatMap(() => this.api.get(context, from)),
+              concatMap((now) =>
+                now.hash === pipeline.hash
+                  ? this.api.delete(context, from)
+                  : throwError(
+                      () =>
+                        new Error(
+                          `${from} was changed while it was renamed, so it was kept: ${to} has the version before the change.`,
+                        ),
+                    ),
+              ),
+            ),
         ),
-        concatMap(() => this.api.delete(context, from)),
       )
       .subscribe({
         next: () => {
@@ -259,6 +303,8 @@ export class PipelinesPageComponent {
         },
         error: (error) => {
           this.busy.set(undefined);
+          // Back to the row, where the reason shows.
+          this.renaming.set(undefined);
           this.fail(from, error);
           this.reload();
         },

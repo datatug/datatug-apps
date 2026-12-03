@@ -178,6 +178,11 @@
             (keydown.enter)="create()"
             data-testid="new-pipeline-name"
           />
+          @if (touched() && (newIdError() || createError()); as error) {
+            <p class="form-error" role="alert" data-testid="create-error">
+              <ion-note color="danger">{{ newIdError() || createError() }}</ion-note>
+            </p>
+          }
           <ion-button
             type="submit"
             expand="block"
