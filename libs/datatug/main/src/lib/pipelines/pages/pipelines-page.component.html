@@ -1,0 +1,194 @@
+<ion-header>
+  <ion-toolbar color="light">
+    <ion-buttons slot="start">
+      <ion-menu-button />
+      <ion-back-button [defaultHref]="page.overviewHref()" />
+    </ion-buttons>
+    <ion-title>Pipelines</ion-title>
+    <ion-buttons slot="end">
+      <ion-button [routerLink]="page.datasetsLink()" queryParamsHandling="preserve" data-testid="open-datasets">
+        Datasets
+      </ion-button>
+    </ion-buttons>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content color="light">
+  <sneat-datatug-page-content>
+    @if (!page.supported()) {
+      <sneat-datatug-notice-card
+        cardTitle="Pipelines run on the local agent"
+        icon="git-network-outline"
+        testId="pipelines-unsupported"
+      >
+        A pipeline reads this project's databases through <code>datatug serve</code>, under its policies. Open
+        the project from its local agent, or run <code>datatug pipeline run</code> in a terminal.
+      </sneat-datatug-notice-card>
+    } @else {
+      @if (readOnly()) {
+        <sneat-datatug-notice-card
+          tone="warning"
+          cardTitle="This agent is read-only"
+          icon="lock-closed-outline"
+          testId="pipelines-read-only"
+        >
+          You can open and run pipelines. To create, rename or delete one, restart the agent with
+          <code>datatug serve --allow-writes</code>.
+        </sneat-datatug-notice-card>
+      }
+      <ion-card data-testid="pipelines-list">
+        <ion-item-divider color="light">
+          <ion-label><h2>Pipelines of this project</h2></ion-label>
+          @if (pipelines(); as all) {
+            <ion-note slot="end">{{ all.length }}</ion-note>
+          }
+        </ion-item-divider>
+        @if (loadError()) {
+          <ion-card-content>
+            <p role="alert" data-testid="pipelines-error">{{ loadError() }}</p>
+            <ion-button fill="outline" size="small" (click)="reload()">Retry</ion-button>
+          </ion-card-content>
+        } @else if (!pipelines()) {
+          <ion-card-content data-testid="pipelines-loading">
+            <ion-spinner name="dots" aria-label="Reading the pipelines" />
+          </ion-card-content>
+        } @else if (!rows().length) {
+          <ion-card-content class="empty" data-testid="pipelines-empty">
+            <p><b>No pipelines yet.</b></p>
+            <p>
+              A pipeline takes rows from a query, passes them through pipes (filter, map, mask, your own scripts)
+              and keeps or returns the result. Name one below to start drawing it.
+            </p>
+          </ion-card-content>
+        } @else {
+          <ion-list lines="full">
+            @for (row of rows(); track row.pipeline.id) {
+              <ion-item
+                [attr.data-testid]="'pipeline-row-' + row.pipeline.id"
+                [routerLink]="renaming() === row.pipeline.id ? null : row.href"
+                queryParamsHandling="preserve"
+                [detail]="false"
+                [button]="renaming() !== row.pipeline.id"
+              >
+                @if (renaming() === row.pipeline.id) {
+                  <ion-input
+                    label="New name"
+                    labelPlacement="stacked"
+                    [value]="renameTo()"
+                    [errorText]="renameError()"
+                    [class.ion-invalid]="!!renameError()"
+                    class="ion-touched"
+                    (ionInput)="renameTo.set(text($event))"
+                    (keydown.enter)="rename()"
+                    (keydown.escape)="renaming.set(undefined)"
+                    data-testid="rename-input"
+                  />
+                } @else {
+                  <ion-label>
+                    <h3>{{ row.pipeline.title || row.pipeline.id }}</h3>
+                    <p>
+                      @if (row.pipeline.title) {
+                        <code>{{ row.pipeline.id }}</code> ·
+                      }
+                      {{ nodesText(row) }}
+                    </p>
+                    @if (rowError()?.id === row.pipeline.id) {
+                      <p role="alert"><ion-note color="danger">{{ rowError()?.message }}</ion-note></p>
+                    }
+                  </ion-label>
+                  @switch (row.validity) {
+                    @case ('draft') {
+                      <ion-badge slot="end" color="warning" data-testid="validity">Draft</ion-badge>
+                    }
+                    @case ('unreadable') {
+                      <ion-badge slot="end" color="danger" data-testid="validity">Unreadable</ion-badge>
+                    }
+                    @default {
+                      <ion-badge slot="end" color="success" data-testid="validity">Ready</ion-badge>
+                    }
+                  }
+                }
+                <div slot="end" class="actions">
+                  @if (renaming() === row.pipeline.id) {
+                    <ion-button
+                      fill="solid"
+                      size="small"
+                      [disabled]="!!renameError() || busy() === row.pipeline.id"
+                      (click)="stop($event); rename()"
+                      data-testid="rename-confirm"
+                    >
+                      Rename
+                    </ion-button>
+                    <ion-button fill="clear" size="small" (click)="stop($event); renaming.set(undefined)">Cancel</ion-button>
+                  } @else if (deleting() === row.pipeline.id) {
+                    <ion-button
+                      color="danger"
+                      fill="solid"
+                      size="small"
+                      [disabled]="busy() === row.pipeline.id"
+                      (click)="stop($event); remove(row.pipeline.id)"
+                      data-testid="delete-confirm"
+                    >
+                      Delete {{ row.pipeline.id }}
+                    </ion-button>
+                    <ion-button fill="clear" size="small" (click)="stop($event); deleting.set(undefined)">Keep</ion-button>
+                  } @else {
+                    <ion-button
+                      fill="clear"
+                      size="small"
+                      (click)="stop($event); startRename(row.pipeline.id)"
+                      [attr.aria-label]="'Rename ' + row.pipeline.id"
+                      data-testid="rename"
+                    >
+                      Rename
+                    </ion-button>
+                    <ion-button
+                      fill="clear"
+                      size="small"
+                      color="danger"
+                      (click)="stop($event); deleting.set(row.pipeline.id); renaming.set(undefined)"
+                      [attr.aria-label]="'Delete ' + row.pipeline.id"
+                      data-testid="delete"
+                    >
+                      Delete
+                    </ion-button>
+                  }
+                </div>
+              </ion-item>
+            }
+          </ion-list>
+        }
+      </ion-card>
+
+      <ion-card data-testid="pipeline-create">
+        <ion-item-divider color="light">
+          <ion-label><h2>New pipeline</h2></ion-label>
+        </ion-item-divider>
+        <form (submit)="$event.preventDefault(); create()">
+          <ion-input
+            label="Name"
+            labelPlacement="stacked"
+            placeholder="customer-emails"
+            helperText="Lowercase letters, digits and dashes. It becomes the folder pipelines/<name> of the project."
+            [value]="newId()"
+            [errorText]="newIdError() || createError()"
+            [class.ion-invalid]="!!(newIdError() || createError())"
+            [class.ion-touched]="touched()"
+            (ionInput)="newId.set(text($event)); createError.set('')"
+            (keydown.enter)="create()"
+            data-testid="new-pipeline-name"
+          />
+          <ion-button
+            type="submit"
+            expand="block"
+            fill="solid"
+            [disabled]="creating()"
+            data-testid="create-pipeline"
+          >
+            {{ creating() ? 'Creating…' : 'Create and open the designer' }}
+          </ion-button>
+        </form>
+      </ion-card>
+    }
+  </sneat-datatug-page-content>
+</ion-content>

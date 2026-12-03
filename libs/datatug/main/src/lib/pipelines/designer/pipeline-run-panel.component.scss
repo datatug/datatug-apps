@@ -1,0 +1,176 @@
+:host {
+  display: block;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 12px;
+  color: var(--pl-text);
+  font-size: 13px;
+}
+.start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.field {
+  flex: 0 1 220px;
+  margin: 0;
+}
+label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+select,
+input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--pl-line-strong);
+  border-radius: 6px;
+  background: var(--pl-node);
+  color: inherit;
+  font: inherit;
+}
+.go {
+  display: flex;
+  flex: 1 1 240px;
+  align-items: center;
+  gap: 12px;
+}
+.run,
+.stop {
+  flex: none;
+  min-width: 96px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--ion-color-primary);
+  border-radius: 6px;
+  background: var(--ion-color-primary);
+  color: var(--ion-color-primary-contrast);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.run:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.stop {
+  border-color: var(--ion-color-danger);
+  background: none;
+  color: var(--pl-danger-text);
+}
+:focus-visible {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: 2px;
+}
+p {
+  margin: 0;
+}
+.why,
+.idle,
+.hint {
+  color: var(--pl-muted);
+}
+.hint {
+  display: block;
+  margin-top: 2px;
+}
+.fail {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--ion-color-danger);
+  border-radius: 4px;
+  background: var(--pl-fail);
+  overflow-wrap: anywhere;
+}
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 10px;
+  color: var(--pl-muted);
+}
+.chip {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--pl-chip);
+  color: var(--pl-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+[data-state='running'] .chip {
+  background: var(--ion-color-primary);
+  color: var(--ion-color-primary-contrast);
+}
+[data-state='completed'] .chip {
+  background: var(--ion-color-success);
+  color: var(--ion-color-success-contrast);
+}
+[data-state='failed'] .chip {
+  background: var(--ion-color-danger);
+  color: var(--ion-color-danger-contrast);
+}
+.made {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--pl-line);
+  text-align: left;
+  font-weight: 400;
+  white-space: nowrap;
+}
+thead th {
+  color: var(--pl-muted);
+  font-size: 11px;
+}
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  white-space: normal;
+}
+.errrow td {
+  background: var(--pl-fail);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ion-color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.warn {
+  color: var(--pl-text);
+}

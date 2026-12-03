@@ -40,6 +40,7 @@ export type ProjectTopLevelPage =
   | 'detective'
   | 'demo-db-sandbox'
   | 'overview'
+  | 'pipelines'
   | 'boards'
   | 'cards'
   | 'dbmodels'
