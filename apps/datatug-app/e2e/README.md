@@ -515,6 +515,34 @@ git ls-remote --tags https://github.com/datatug/datatug-cli.git \
 Update `DATATUG_CLI_REF` to that tag and re-run the `journey` job. The tag
 named in these READMEs and in the `playwright.config.ts` note is documentation only.
 
+## Pipelines (real `datatug serve`, not in CI yet)
+
+`pipelines-real.spec.ts` (target `e2e-pipelines`, its own config
+`playwright.pipelines.config.ts`, excluded from the default e2e config)
+starts its own `datatug serve` on a temporary copy of
+`fixtures/pipelines-project`, then drives the designer: create, add pipes,
+connect, a refused strict save fixed by a hint, run, previews, datasets,
+rename and delete, create/rename that must not overwrite, and an edit kept
+when the designer is left at once. With `PIPELINES_SCREENSHOTS=<dir>` it
+also records every screen (desktop and mobile, light and dark).
+
+```sh
+# DATATUG_BIN: a datatug built with pipelines (cgo, for the SQLite source).
+# DATATUG_E2E_BASE_URL: an app already served; without it the config builds and serves one.
+DATATUG_BIN=/path/to/datatug DATATUG_E2E_BASE_URL=http://datatug.localhost:4300 \
+  pnpm exec playwright test -c apps/datatug-app/playwright.pipelines.config.ts
+```
+
+**Why no CI job runs it (2026-12-03):** every real-agent lane downloads the
+pinned release `DATATUG_CLI_REF` (`ci.yml`), and no datatug-cli release has
+pipelines: the API is in datatug-cli#657 (branch `openflange-pipelines`),
+not merged; v0.160.14, the latest release, has no `pkg/pipelines`. Building
+the CLI from an unmerged branch in CI would make this repository's checks
+depend on a moving branch, which the pin exists to prevent. Once #657 is
+released: bump `DATATUG_CLI_REF` to that release (see "Bumping the pinned
+CLI tag") and add a job like `journey` that runs `nx run datatug-app:e2e-pipelines`
+with `DATATUG_BIN` pointing at the downloaded binary.
+
 ## Known gap this harness works around (not this stream's to fix)
 
 RESOLVED 2026-09-10 (Task 17 item B.2, S121b): J1–J4 in `journey.spec.ts` now

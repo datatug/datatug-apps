@@ -395,6 +395,47 @@ test.describe.serial('pipelines through a real local agent', () => {
       await expect(renamed).toHaveCount(0);
       await expect(page.getByTestId(`pipeline-row-${PIPELINE}`)).toBeVisible();
     });
+
+    const putEmpty = (id: string) =>
+      fetch(`http://localhost:${current.port}/datatug/pipelines/${id}?project=${PROJECT}`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${current.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draft: true, document: { nodes: [] } }),
+      });
+
+    await test.step('create and rename never overwrite a pipeline the list did not know of', async () => {
+      // Another client writes these after the list was read.
+      expect((await putEmpty('taken')).status).toBe(200);
+      await page.getByTestId('new-pipeline-name').locator('input').fill('taken');
+      await page.getByTestId('create-pipeline').click();
+      await expect(page.getByTestId('create-error')).toContainText(/A pipeline named "?taken"? already exists/);
+      await expect(page).toHaveURL(/\/pipelines\?/);
+      const taken = page.getByTestId('pipeline-row-taken');
+      await expect(taken).toBeVisible();
+      expect((await putEmpty('other')).status).toBe(200);
+      await taken.getByTestId('rename').click();
+      await taken.getByTestId('rename-input').locator('input').fill('other');
+      await taken.getByTestId('rename-confirm').click();
+      await expect(taken).toContainText('A pipeline named other already exists; nothing was renamed.');
+      await expect(taken).toBeVisible();
+    });
+
+    await test.step('an edit made just before leaving the designer is kept', async () => {
+      await page.goto(`${root}/pipeline/${PIPELINE}${QUERY}`);
+      const node = canvas.getByTestId('pipeline-node-mask-email');
+      await expect(node).toBeVisible({ timeout: 30_000 });
+      await node.focus();
+      await page.keyboard.press('Enter');
+      await param('character').fill('#');
+      // Back to the list at once, well inside the autosave's debounce.
+      await designer.locator('ion-back-button').click();
+      await expect(page).toHaveURL(/\/pipelines\?/);
+      const kept = await fetch(
+        `http://localhost:${current.port}/datatug/pipelines/${PIPELINE}?project=${PROJECT}`,
+        { headers: { Authorization: `Bearer ${current.token}` } },
+      ).then((response) => response.json() as Promise<{ yaml: string }>);
+      expect(kept.yaml).toMatch(/character: ["']?#/);
+    });
   });
 
   test('screens in light and dark, desktop and mobile', async ({ browser }) => {
