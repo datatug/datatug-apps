@@ -32,7 +32,7 @@ export const GRID = 8;
 export const NODE_W = { lr: 216, tb: 184 } as const;
 export const HEADER_H = 44;
 export const PORT_ROW_H = 24;
-export const TB_PORT_BAND_H = 22;
+export const TB_PORT_BAND_H = 24;
 const GAP = { lr: { main: 88, cross: 28 }, tb: { main: 56, cross: 24 } };
 
 export interface PortCounts {
@@ -278,9 +278,44 @@ export function clampZoom(zoom: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 }
 
-/** The viewport that shows `bounds` whole and centred in a `w` × `h` canvas; never zooms in past 100 %. */
-/** Below this a node's text cannot be read: the designer's "Fit" stops here and shows the start of the graph. */
-export const READABLE_ZOOM = 0.6;
+/**
+ * Below this a node's text is too small to read: the designer's "Fit" stops here and shows the start of the graph,
+ * which then scrolls. Node text is sized so that at this zoom port names and node titles are at least 12px.
+ */
+export const READABLE_ZOOM = 0.9;
+
+/** The zoom that would show `bounds` whole in a `w` × `h` canvas, before any clamping; 0 when there is no room. */
+export function zoomToShow(
+  bounds: Bounds | undefined,
+  w: number,
+  h: number,
+  padding = 32,
+): number {
+  if (!bounds) return 1;
+  return Math.max(
+    0,
+    Math.min(
+      (w - padding * 2) / Math.max(bounds.w, 1),
+      (h - padding * 2) / Math.max(bounds.h, 1),
+    ),
+  );
+}
+
+/**
+ * Which way the graph should run in a `w` × `h` canvas: left to right while that shows all of it at a readable
+ * zoom, else whichever of the two shows more of it (left to right on a tie).
+ */
+export function chooseOrientation(
+  bounds: (orientation: Orientation) => Bounds | undefined,
+  w: number,
+  h: number,
+  padding = 32,
+  readable = READABLE_ZOOM,
+): Orientation {
+  const lr = zoomToShow(bounds('lr'), w, h, padding);
+  if (lr >= readable) return 'lr';
+  return zoomToShow(bounds('tb'), w, h, padding) > lr ? 'tb' : 'lr';
+}
 
 /**
  * The view that shows the whole pipeline, centred, never zoomed in past 100% nor out past `readable`. When even

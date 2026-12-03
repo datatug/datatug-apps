@@ -1,4 +1,6 @@
-// Geometry here mirrors graph/pipeline-layout.ts: header 44px, a port row 24px, a top/bottom port band 22px.
+// Text sizes: at the designer's readable zoom (0.9, graph/pipeline-layout.ts) port names (14px) and node titles
+// (15px) are still at least 12px on screen.
+// Geometry here mirrors graph/pipeline-layout.ts: header 44px, a port row 24px, a top/bottom port band 24px.
 :host {
   position: absolute;
   left: 0;
@@ -13,7 +15,7 @@
   cursor: grab;
   user-select: none;
   touch-action: none;
-  font-size: 12px;
+  font-size: 14px;
   outline: none;
 }
 :host(:focus-visible) {
@@ -81,11 +83,11 @@ small {
   white-space: nowrap;
 }
 b {
-  font-size: 13px;
+  font-size: 15px;
 }
 small {
   color: var(--pl-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .badge {
   flex: none;
@@ -169,7 +171,7 @@ small {
 .n {
   flex: none;
   color: var(--pl-muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 .n {
   padding: 0 5px;
@@ -191,7 +193,7 @@ small {
   border-radius: 4px;
   background: var(--pl-canvas);
   color: var(--pl-muted);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 16px;
   white-space: nowrap;
   pointer-events: none;
@@ -224,6 +226,7 @@ small {
 }
 // Small screens: inputs along the top edge, outputs along the bottom one.
 :host(.tb) {
+  // The title sits between the band of inputs (top) and the band of outputs (bottom), never under their names.
   .head {
     position: absolute;
     inset: 0;
@@ -263,4 +266,10 @@ small {
   .out .tag {
     top: 36px;
   }
+}
+:host(.tb.has-in) .head {
+  top: 24px;
+}
+:host(.tb.has-out) .head {
+  bottom: 24px;
 }

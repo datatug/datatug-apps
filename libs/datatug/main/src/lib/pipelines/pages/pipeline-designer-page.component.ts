@@ -2,6 +2,8 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -51,6 +53,29 @@ export function flattenQueryIds(folder: IQueryFolder | null | undefined): string
 }
 
 const SMALL_SCREEN = '(max-width: 767px)';
+/**
+ * Below this width of the designer itself (the window less the app's menu) the library and the inspector start
+ * collapsed, so the canvas has the room: with both open a canvas narrower than ~650px shows little of a pipeline.
+ */
+const ROOMY_DESIGNER = 1200;
+const PANELS_KEY = 'datatug.pipelines.designer.panels';
+
+interface Panels {
+  readonly library: boolean;
+  readonly inspector: boolean;
+}
+
+/** The side panels as the user last left them; `undefined` until they first choose. */
+function storedPanels(): Panels | undefined {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PANELS_KEY) ?? 'null') as Partial<Panels> | null;
+    if (saved && typeof saved.library === 'boolean' && typeof saved.inspector === 'boolean')
+      return { library: saved.library, inspector: saved.inspector };
+  } catch {
+    // No storage, or not ours: the default.
+  }
+  return undefined;
+}
 
 /**
  * The pipeline designer: the library on one side, the canvas in the middle, the inspector on the other side,
@@ -104,6 +129,10 @@ export class PipelineDesignerPageComponent {
     undefined,
   );
   protected readonly small = signal(false);
+  /** Wide screens: which side panels are shown next to the canvas (remembered). */
+  protected readonly panels = signal<Panels>(
+    storedPanels() ?? { library: true, inspector: true },
+  );
   protected readonly queryIds = signal<readonly string[]>([]);
 
   protected readonly tabs: readonly { id: DockTab; title: string }[] = [
@@ -156,10 +185,20 @@ export class PipelineDesignerPageComponent {
     const destroyRef = inject(DestroyRef);
     destroyRef.onDestroy(() => this.store.destroy());
 
+    // Until the user chooses, the panels are open only where the canvas keeps room beside them.
+    if (!storedPanels()) {
+      const host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
+      afterNextRender(() => {
+        const roomy = (host.clientWidth || innerWidth) >= ROOMY_DESIGNER;
+        this.panels.set({ library: roomy, inspector: roomy });
+      });
+    }
+
     if (typeof matchMedia === 'function') {
       const media = matchMedia(SMALL_SCREEN);
       const apply = () => {
         this.small.set(media.matches);
+        this.store.compact.set(media.matches);
         this.store.orientation.set(media.matches ? 'tb' : 'lr');
         // A phone has no room for the canvas and an open panel at once.
         if (media.matches) this.dockOpen.set(false);
@@ -185,6 +224,18 @@ export class PipelineDesignerPageComponent {
       onCleanup(() => folder.unsubscribe());
     });
 
+    // A pipeline that opens with nothing to report gives the dock's height to the canvas; one with findings shows
+    // them. Decided once per pipeline: after that the dock stays as the user leaves it.
+    let dockDecidedFor = '';
+    effect(() => {
+      if (this.store.phase() !== 'ready') return;
+      const id = this.store.pipelineId();
+      if (id === dockDecidedFor) return;
+      dockDecidedFor = id;
+      const findings = untracked(() => this.problemCount());
+      untracked(() => this.dockOpen.set(findings > 0 && !this.small()));
+    });
+
     // A run that fails brings its findings forward; a run that starts shows itself.
     effect(() => {
       const state = this.store.run()?.state;
@@ -205,6 +256,31 @@ export class PipelineDesignerPageComponent {
 
   protected toggleDrawer(which: 'library' | 'inspector'): void {
     this.drawer.update((open) => (open === which ? undefined : which));
+  }
+
+  /** The panel's button: a drawer over the canvas on a phone, a collapsible column on a wide screen. */
+  protected togglePanel(which: 'library' | 'inspector'): void {
+    if (this.small()) {
+      this.toggleDrawer(which);
+      return;
+    }
+    const next = { ...this.panels(), [which]: !this.panels()[which] };
+    this.panels.set(next);
+    try {
+      localStorage.setItem(PANELS_KEY, JSON.stringify(next));
+    } catch {
+      // Not remembered: still applies to this page.
+    }
+  }
+
+  protected panelShown(which: 'library' | 'inspector'): boolean {
+    return this.small() ? this.drawer() === which : this.panels()[which];
+  }
+
+  protected arrange(): void {
+    const canvas = this.canvas();
+    if (canvas) canvas.arrange();
+    else this.store.autoLayout();
   }
 
   protected add(contract: PipeContract): void {

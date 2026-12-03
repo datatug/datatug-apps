@@ -122,7 +122,7 @@ small.desc {
 }
 .flag {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   max-width: 100%;
   margin-top: 4px;
@@ -135,11 +135,20 @@ small.desc {
   cursor: pointer;
 }
 .flag code {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  // The whole flag: it is what the operator types, so it wraps rather than being cut.
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.flag code span {
+  // Lines end only after `=`, `:` or `/` (a <wbr> in the template), never at a dash inside a name.
+  color: inherit;
+  margin: 0;
   white-space: nowrap;
 }
-.flag span {
+.flag > span {
+  flex: none;
+  margin-left: auto;
   color: var(--ion-color-primary);
 }
 .reg {

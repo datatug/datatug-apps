@@ -31,17 +31,17 @@
       </div>
     } @else {
       <div class="bar" role="toolbar" aria-label="Pipeline">
-        @if (small()) {
-          <button
-            type="button"
-            class="btn ghost"
-            [attr.aria-pressed]="drawer() === 'library'"
-            (click)="toggleDrawer('library')"
-            data-testid="toggle-library"
-          >
-            Pipes
-          </button>
-        }
+        <button
+          type="button"
+          class="btn ghost"
+          [attr.aria-pressed]="panelShown('library')"
+          aria-controls="pl-library"
+          (click)="togglePanel('library')"
+          [title]="small() ? 'Show the pipes' : panelShown('library') ? 'Hide the pipe library' : 'Show the pipe library'"
+          data-testid="toggle-library"
+        >
+          Pipes
+        </button>
         <span class="status" [attr.data-tone]="status().tone" role="status" data-testid="save-status">
           {{ status().text }}
         </span>
@@ -72,23 +72,23 @@
           type="button"
           class="btn ghost"
           [disabled]="!store.document().nodes.length"
-          (click)="store.autoLayout()"
+          (click)="arrange()"
           title="Arrange the nodes automatically"
           data-testid="auto-layout"
         >
           Arrange
         </button>
-        @if (small()) {
-          <button
-            type="button"
-            class="btn ghost"
-            [attr.aria-pressed]="drawer() === 'inspector'"
-            (click)="toggleDrawer('inspector')"
-            data-testid="toggle-inspector"
-          >
-            Inspect
-          </button>
-        }
+        <button
+          type="button"
+          class="btn ghost"
+          [attr.aria-pressed]="panelShown('inspector')"
+          aria-controls="pl-inspector"
+          (click)="togglePanel('inspector')"
+          [title]="small() ? 'Show the inspector' : panelShown('inspector') ? 'Hide the inspector' : 'Show the inspector'"
+          data-testid="toggle-inspector"
+        >
+          Inspect
+        </button>
         <button
           type="button"
           class="btn ghost"
@@ -140,7 +140,13 @@
       }
 
       <div class="main">
-        <aside class="side lib" [class.open]="drawer() === 'library'" aria-label="Pipe library">
+        <aside
+          id="pl-library"
+          class="side lib"
+          [class.open]="drawer() === 'library'"
+          [class.collapsed]="!small() && !panels().library"
+          aria-label="Pipe library"
+        >
           <sneat-datatug-pipe-library
             [library]="store.library()"
             [error]="store.libraryError()"
@@ -157,7 +163,13 @@
             <p class="muted">Opening the pipeline…</p>
           </div>
         }
-        <aside class="side insp" [class.open]="drawer() === 'inspector'" aria-label="Inspector">
+        <aside
+          id="pl-inspector"
+          class="side insp"
+          [class.open]="drawer() === 'inspector'"
+          [class.collapsed]="!small() && !panels().inspector"
+          aria-label="Inspector"
+        >
           <sneat-datatug-pipeline-inspector [queryIds]="queryIds()" (reveal)="reveal($event)" />
         </aside>
         @if (drawer()) {

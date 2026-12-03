@@ -1,4 +1,6 @@
 import {
+  chooseOrientation,
+  zoomToShow,
   autoLayout,
   boundsOf,
   clampZoom,
@@ -13,6 +15,7 @@ import {
   withPositions,
   zoomAt,
   HEADER_H,
+  TB_PORT_BAND_H,
   MAX_ZOOM,
   MIN_ZOOM,
   NODE_W,
@@ -28,8 +31,8 @@ describe('pipeline layout: geometry', () => {
     expect(portCounts(undefined)).toEqual({ inputs: 0, outputs: 0 });
     expect(nodeSize({ inputs: 1, outputs: 2 }, 'lr')).toEqual({ w: NODE_W.lr, h: HEADER_H + 2 * PORT_ROW_H + 8 });
     expect(nodeSize({ inputs: 0, outputs: 0 }, 'lr').h).toBe(HEADER_H + PORT_ROW_H + 8);
-    expect(nodeSize({ inputs: 0, outputs: 1 }, 'tb')).toEqual({ w: NODE_W.tb, h: HEADER_H + 22 });
-    expect(nodeSize({ inputs: 2, outputs: 1 }, 'tb').h).toBe(HEADER_H + 44);
+    expect(nodeSize({ inputs: 0, outputs: 1 }, 'tb')).toEqual({ w: NODE_W.tb, h: HEADER_H + TB_PORT_BAND_H });
+    expect(nodeSize({ inputs: 2, outputs: 1 }, 'tb').h).toBe(HEADER_H + 2 * TB_PORT_BAND_H);
   });
 
   it('puts inputs on the left and outputs on the right on wide screens', () => {
@@ -159,8 +162,26 @@ describe('pipeline layout: viewport', () => {
     // The other axis still fits, so it stays centred.
     expect(wide.y).toBe(Math.round((300 - 100 * READABLE_ZOOM) / 2 - 80 * READABLE_ZOOM));
     // A graph that fits above the readable zoom is fitted as before.
-    expect(fitViewport({ x: 0, y: 0, w: 500, h: 100 }, 400, 300, 32, READABLE_ZOOM).zoom).toBeCloseTo(336 / 500);
+    expect(fitViewport({ x: 0, y: 0, w: 360, h: 100 }, 400, 300, 32, READABLE_ZOOM).zoom).toBeCloseTo(336 / 360);
     expect(fitViewport({ x: 0, y: 0, w: 300, h: 100 }, 400, 300, 32, READABLE_ZOOM).zoom).toBe(1);
+  });
+
+  it('runs the graph left to right while that is readable, else the way that shows more of it', () => {
+    const wideAndFlat = { x: 0, y: 0, w: 1400, h: 120 };
+    const tallAndNarrow = { x: 0, y: 0, w: 200, h: 600 };
+    const short = { x: 0, y: 0, w: 600, h: 120 };
+    // Fits left to right at a readable zoom: kept.
+    expect(chooseOrientation(() => short, 1000, 700, 48)).toBe('lr');
+    // Too wide for the canvas, and top to bottom fits: switched.
+    expect(
+      chooseOrientation((o) => (o === 'lr' ? wideAndFlat : tallAndNarrow), 1000, 700, 48),
+    ).toBe('tb');
+    // Top to bottom would show even less: left to right stays, and the canvas scrolls.
+    expect(
+      chooseOrientation((o) => (o === 'lr' ? wideAndFlat : { x: 0, y: 0, w: 200, h: 4000 }), 1000, 700, 48),
+    ).toBe('lr');
+    expect(zoomToShow(undefined, 100, 100)).toBe(1);
+    expect(zoomToShow(short, 10, 10)).toBe(0);
   });
 
   it('keeps the point under the cursor in place while zooming, inside the limits', () => {

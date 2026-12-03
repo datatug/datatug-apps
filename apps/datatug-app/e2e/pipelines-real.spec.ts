@@ -167,6 +167,21 @@ async function openTab(designer: Locator, id: string): Promise<void> {
   if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
 }
 
+/** Shows a side panel of the designer (collapsed by default where the canvas needs the room). */
+async function showPanel(designer: Locator, which: 'library' | 'inspector'): Promise<void> {
+  const toggle = designer.getByTestId(`toggle-${which}`);
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+}
+
+/** The canvas never fits below a readable zoom (90%). */
+async function expectReadableZoom(designer: Locator): Promise<void> {
+  const label = designer.getByTestId('canvas-zoom');
+  await expect(async () => {
+    expect(parseInt((await label.textContent()) ?? '0', 10)).toBeGreaterThanOrEqual(90);
+  }).toPass({ timeout: 5_000 });
+}
+
 async function shot(page: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
@@ -233,6 +248,8 @@ test.describe.serial('pipelines through a real local agent', () => {
 
     await test.step('a pipe that needs a permission says why and how to allow it', async () => {
       await expect(canvas).toBeVisible({ timeout: 30_000 });
+      await showPanel(designer, 'library');
+      await showPanel(designer, 'inspector');
       await designer.getByTestId('pipe-search').fill('domain');
       const row = designer
         .getByTestId('pipe-../../pipes/email-domain')
@@ -258,6 +275,7 @@ test.describe.serial('pipelines through a real local agent', () => {
 
     await test.step('connect output to input', async () => {
       await canvas.getByTestId('canvas-fit').click();
+      await expectReadableZoom(designer);
       await shot(page, 'journey-designer-added');
       await connect('query-outputs-records', 'map-inputs-in');
       await connect('map-outputs-out', 'lowercase-inputs-text');
@@ -288,7 +306,15 @@ test.describe.serial('pipelines through a real local agent', () => {
       await expect(designer.getByTestId('no-problems')).toBeVisible({ timeout: 15_000 });
       await designer.getByTestId('save').click();
       await expect(status).toHaveText('Saved', { timeout: 15_000 });
-      await canvas.getByTestId('pipeline-node-mask-email').click();
+      // The panels stay as the user left them (open), though this narrow designer would start without them.
+      await page.reload();
+      await expect(canvas.getByTestId('pipeline-node-mask-email')).toBeVisible({ timeout: 30_000 });
+      await expect(designer.getByTestId('toggle-library')).toHaveAttribute('aria-pressed', 'true');
+      await expect(designer.getByTestId('toggle-inspector')).toHaveAttribute('aria-pressed', 'true');
+      await expectReadableZoom(designer);
+      // Where the graph does not fit at a readable zoom it scrolls: focus brings the node into view.
+      await canvas.getByTestId('pipeline-node-mask-email').focus();
+      await page.keyboard.press('Enter');
       await shot(page, 'journey-designer');
     });
 
@@ -427,6 +453,7 @@ test.describe.serial('pipelines through a real local agent', () => {
         await expect(canvas.getByTestId('pipeline-node-mask-email')).toBeVisible({
           timeout: 30_000,
         });
+        await expectReadableZoom(designer);
         await shot(page, name('designer'));
         // Select with the keyboard: focus pans the canvas to the node, Enter selects it.
         await canvas.getByTestId('pipeline-node-mask-email').focus();
@@ -434,19 +461,15 @@ test.describe.serial('pipelines through a real local agent', () => {
         // A drawer has slid in when it no longer carries a transform.
         const settled = (side: 'lib' | 'insp') =>
           expect(designer.locator(`aside.${side}`)).toHaveCSS('transform', 'none');
-        if (device === 'mobile') {
-          await designer.getByTestId('toggle-inspector').click();
-          await settled('insp');
-        }
+        await designer.getByTestId('toggle-inspector').click();
+        if (device === 'mobile') await settled('insp');
         await shot(page, name('inspector'));
-        if (device === 'mobile') {
-          await designer.getByTestId('toggle-inspector').click();
-          await designer.getByTestId('toggle-library').click();
-          await settled('lib');
-          await designer.getByTestId('pipe-search').fill('mask');
-          await shot(page, name('library'));
-          await designer.getByTestId('toggle-library').click();
-        }
+        await designer.getByTestId('toggle-inspector').click();
+        await designer.getByTestId('toggle-library').click();
+        if (device === 'mobile') await settled('lib');
+        await designer.getByTestId('pipe-search').fill('domain');
+        await shot(page, name('library'));
+        await designer.getByTestId('toggle-library').click();
         await openTab(designer, 'yaml');
         await shot(page, name('yaml'));
 

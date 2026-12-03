@@ -156,6 +156,10 @@
 .side > * {
   flex: 1;
 }
+// A wide screen: a panel the user collapsed gives its width to the canvas.
+.side.collapsed {
+  display: none;
+}
 .insp {
   width: 300px;
   border-right: 0;

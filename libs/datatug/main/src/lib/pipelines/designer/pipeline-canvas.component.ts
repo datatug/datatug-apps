@@ -12,8 +12,11 @@ import {
   untracked,
 } from '@angular/core';
 import type { PipeContract } from '../pipelines.models';
+
+const FIT_PADDING = 48;
 import {
   boundsOf,
+  chooseOrientation,
   edgePath,
   fitViewport,
   READABLE_ZOOM,
@@ -143,7 +146,7 @@ const CLICK_SLOP = 4;
     }
     <div class="controls" role="toolbar" aria-label="Canvas view">
       <button type="button" (click)="zoomBy(1.25)" aria-label="Zoom in" title="Zoom in (+)">+</button>
-      <button type="button" class="pct" (click)="resetZoom()" aria-label="Reset zoom to 100%" title="Reset zoom (0)">
+      <button type="button" class="pct" (click)="resetZoom()" data-testid="canvas-zoom" aria-label="Reset zoom to 100%" title="Reset zoom (0)">
         {{ zoomPercent() }}%
       </button>
       <button type="button" (click)="zoomBy(0.8)" aria-label="Zoom out" title="Zoom out (-)">−</button>
@@ -474,7 +477,7 @@ export class PipelineCanvasComponent {
       }
       if (this.fitted || !w || !h) return;
       this.fitted = true;
-      untracked(() => this.fit());
+      untracked(() => this.fit(true));
     });
   }
 
@@ -487,14 +490,33 @@ export class PipelineCanvasComponent {
 
   // ---------------------------------------------------------------- view
 
-  fit(): void {
+  /**
+   * Shows the whole pipeline, never below a readable zoom. With `choose` (first open) a wide screen also picks the
+   * way the graph runs: left to right while that is readable, else top to bottom when that shows more of it.
+   */
+  fit(choose = false): void {
     const { w, h } = this.size();
+    if (choose && !this.store.compact() && w && h)
+      this.store.orientation.set(
+        chooseOrientation((o) => this.store.boundsFor(o), w, h, FIT_PADDING),
+      );
     const sizes = this.store.sizes();
     const bounds = boundsOf(
       this.store.positions(),
       (id) => sizes.get(id) ?? { w: 0, h: 0 },
     );
-    this.viewport.set(fitViewport(bounds, w, h, 48, READABLE_ZOOM));
+    this.viewport.set(fitViewport(bounds, w, h, FIT_PADDING, READABLE_ZOOM));
+  }
+
+  /** Arrange: lays the nodes out the way that reads best in this canvas, then shows them. */
+  arrange(): void {
+    const { w, h } = this.size();
+    if (!this.store.compact() && w && h)
+      this.store.orientation.set(
+        chooseOrientation((o) => this.store.boundsFor(o, true), w, h, FIT_PADDING),
+      );
+    this.store.autoLayout();
+    this.fit();
   }
 
   zoomBy(factor: number): void {

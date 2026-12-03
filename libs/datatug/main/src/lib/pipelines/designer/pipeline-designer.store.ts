@@ -46,10 +46,12 @@ import {
 import { History } from '../graph/pipeline-history';
 import {
   autoLayout,
+  boundsOf,
   nodeSize,
   resolvePositions,
   snap,
   withPositions,
+  type Bounds,
   type Orientation,
   type Point,
   type Size,
@@ -180,6 +182,8 @@ export class PipelineDesignerStore {
   readonly unparsable = signal(false);
   readonly hash = signal('');
   readonly orientation = signal<Orientation>('lr');
+  /** A phone: the graph always runs top to bottom, the designer does not choose. */
+  readonly compact = signal(false);
   readonly selectedNodes = signal<ReadonlySet<string>>(new Set());
   readonly selectedEdge = signal<string | undefined>(undefined);
   readonly validation = signal<Validation | undefined>(undefined);
@@ -655,6 +659,21 @@ export class PipelineDesignerStore {
       withPositions(this.layout(), positions, this.orientation()),
       mergeKey,
     );
+  }
+
+  /** Where the nodes are (or would be) in one orientation, as placed now or as Arrange would place them. */
+  boundsFor(orientation: Orientation, arranged = false): Bounds | undefined {
+    const ports = this.portsByNode();
+    const positions = arranged
+      ? autoLayout(this.document(), this.contractOf, orientation)
+      : resolvePositions(this.document(), this.layout(), this.contractOf, orientation);
+    return boundsOf(positions, (id) => {
+      const node = ports.get(id);
+      return nodeSize(
+        { inputs: node?.inputs.length ?? 0, outputs: node?.outputs.length ?? 0 },
+        orientation,
+      );
+    });
   }
 
   autoLayout(): void {

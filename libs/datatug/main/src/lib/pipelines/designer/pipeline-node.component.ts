@@ -66,6 +66,8 @@ const KIND_SHORT: Readonly<Record<string, string>> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[class.tb]': "orientation() === 'tb'",
+    '[class.has-in]': 'view().inputs.length > 0',
+    '[class.has-out]': 'view().outputs.length > 0',
     '[class.sel]': 'view().selected',
     '[class.err]': "view().marker?.severity === 'error'",
     '[class.warn]': "view().marker?.severity === 'warning'",

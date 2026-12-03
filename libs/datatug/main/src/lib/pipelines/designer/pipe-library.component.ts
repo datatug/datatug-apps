@@ -124,10 +124,10 @@ function portsSummary(pipe: PipeContract): string {
                       type="button"
                       class="flag"
                       [attr.aria-label]="'Copy ' + flag"
-                      title="Copy this flag; restart the agent with it to allow the pipe"
+                      [title]="flag + ' — copy this flag; restart the agent with it to allow the pipe'"
                       (click)="copy(flag)"
                     >
-                      <code>{{ flag }}</code>
+                      <code>@for (part of flagParts(flag); track $index) {<span>{{ part }}</span><wbr />}</code>
                       <span>{{ copied() === flag ? 'Copied' : 'Copy' }}</span>
                     </button>
                   }
@@ -222,6 +222,11 @@ export class PipeLibraryComponent {
   private searchTimer: ReturnType<typeof setTimeout> | undefined;
   private search$?: Subscription;
   private import$?: Subscription;
+
+  /** A flag in pieces that may each end a line: after `=`, `:`, `/` and `,`, never inside a name. */
+  protected flagParts(flag: string): readonly string[] {
+    return flag.split(/(?<=[=:/,])/);
+  }
 
   protected readonly groups = computed<readonly LibraryGroup[]>(() => {
     const library = this.library();
