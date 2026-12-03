@@ -1,5 +1,11 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Observable, Subject, firstValueFrom, takeUntil } from 'rxjs';
+import {
+  EmptyError,
+  Observable,
+  Subject,
+  firstValueFrom,
+  takeUntil,
+} from 'rxjs';
 import {
   PipelineApiError,
   PipelinesApiService,
@@ -162,6 +168,8 @@ export class PipelineDesignerStore {
   });
   private validateTimer: ReturnType<typeof setTimeout> | undefined;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private destroyed = false;
+  private openSeq = 0;
   private layoutTimer: ReturnType<typeof setTimeout> | undefined;
   private validateSeq = 0;
   private saveQueue: Promise<unknown> = Promise.resolve();
@@ -205,6 +213,8 @@ export class PipelineDesignerStore {
   readonly run = signal<RunStatus | undefined>(undefined);
   readonly runStarting = signal(false);
   readonly runError = signal<PipelineApiError | undefined>(undefined);
+  /** The run was started but could not be followed (the agent stopped answering): why, until checked again. */
+  readonly runLost = signal('');
   readonly logs = signal<readonly LogEntry[]>([]);
   readonly logsDropped = signal(false);
   private logsNext = 0;
@@ -320,6 +330,9 @@ export class PipelineDesignerStore {
     ),
   );
 
+  /** Edits on the canvas that the agent does not hold yet (whether or not a save is on its way). */
+  readonly unsavedEdits = computed(() => this.dirtyDocument());
+
   readonly saveState = computed<SaveState>(() => {
     if (this.conflict()) return 'conflict';
     if (this.saving()) return 'saving';
@@ -343,28 +356,81 @@ export class PipelineDesignerStore {
 
   readonly running = computed(() => {
     const run = this.run();
-    return this.runStarting() || (!!run && !isTerminal(run.state));
+    return (
+      this.runStarting() ||
+      (!!run && !isTerminal(run.state) && !this.runLost())
+    );
   });
 
   // ---------------------------------------------------------------- lifecycle
 
+  /**
+   * The designer is left. Reads and runs being followed stop; edits that were waiting for their autosave are sent
+   * now (a save already on its way completes): leaving never drops work the agent could still take.
+   */
   destroy(): void {
+    this.destroyed = true;
     this.gone$.next();
-    this.gone$.complete();
     this.runToken++;
     clearTimeout(this.validateTimer);
-    clearTimeout(this.saveTimer);
-    clearTimeout(this.layoutTimer);
+    if (this.context && this.unsavedWork()) void this.flush();
+    else {
+      clearTimeout(this.saveTimer);
+      clearTimeout(this.layoutTimer);
+    }
   }
 
+  /**
+   * Work the agent does not hold: edits not saved yet (or being saved), a save that failed, edits held back by a
+   * conflict or a read-only agent, positions not kept yet.
+   */
+  unsavedWork(): boolean {
+    return (
+      this.dirtyDocument() ||
+      this.saving() ||
+      this.conflict() ||
+      !!this.saveError() ||
+      !sameJson(this.layout(), this.savedLayout)
+    );
+  }
+
+  /**
+   * Sends what is waiting now instead of after the debounce: the document as a draft, then the positions. True
+   * when nothing is left unsaved; false when the agent cannot take it (a conflict, a read-only agent, a failure).
+   */
+  async flush(): Promise<boolean> {
+    clearTimeout(this.saveTimer);
+    clearTimeout(this.layoutTimer);
+    if (this.conflict() || this.readOnly()) return !this.unsavedWork();
+    if (this.dirtyDocument() || this.saveError()) await this.saveDraft();
+    await this.saveQueue;
+    if (!this.dirtyDocument() && !this.conflict()) await this.saveLayoutNow();
+    return !this.unsavedWork();
+  }
+
+  /** A read for the screen: dropped when the designer is left (it resolves as "gone"). */
   private call<T>(request: Observable<T>): Promise<T> {
+    if (this.destroyed) return Promise.reject(new EmptyError());
     return firstValueFrom(request.pipe(takeUntil(this.gone$)));
+  }
+
+  /** A write: it completes even when the designer is left meanwhile, so the edits it carries are kept. */
+  private persist<T>(request: Observable<T>): Promise<T> {
+    return firstValueFrom(request);
   }
 
   /** Opens a pipeline: the library and the pipeline are read together; either failing is shown. */
   async open(context: PipelinesContext, pipelineId: string): Promise<void> {
+    // Another pipeline in the same designer: what is waiting for the one on screen is sent to it first.
+    if (this.context && this.pipelineId() && this.pipelineId() !== pipelineId && this.unsavedWork())
+      await this.flush();
+    clearTimeout(this.saveTimer);
+    clearTimeout(this.layoutTimer);
+    clearTimeout(this.validateTimer);
+    const seq = ++this.openSeq;
     this.context = context;
     this.pipelineId.set(pipelineId);
+    this.runLost.set('');
     this.phase.set('loading');
     this.loadError.set(undefined);
     this.run.set(undefined);
@@ -372,10 +438,12 @@ export class PipelineDesignerStore {
     void this.loadLibrary();
     try {
       const pipeline = await this.call(this.api.get(context, pipelineId));
+      // A later open (another pipeline) wins: this answer is for a pipeline no longer on screen.
+      if (seq !== this.openSeq) return;
       this.adopt(pipeline);
       this.phase.set('ready');
     } catch (error) {
-      if (this.isGone(error)) return;
+      if (this.isGone(error) || seq !== this.openSeq) return;
       this.loadError.set(toPipelineApiError(error));
       this.phase.set('error');
     }
@@ -774,7 +842,7 @@ export class PipelineDesignerStore {
     const layout = this.layout();
     if (sameJson(layout, this.savedLayout)) return;
     try {
-      await this.call(this.api.saveLayout(context, this.pipelineId(), layout));
+      await this.persist(this.api.saveLayout(context, this.pipelineId(), layout));
       this.savedLayout = layout;
     } catch (error) {
       if (this.isGone(error)) return;
@@ -822,7 +890,7 @@ export class PipelineDesignerStore {
     this.saving.set(true);
     this.saveError.set('');
     try {
-      const pipeline = await this.call(
+      const pipeline = await this.persist(
         this.api.save(context, this.pipelineId(), {
           document,
           layout,
@@ -870,8 +938,9 @@ export class PipelineDesignerStore {
         this.announcement.set(
           `Not saved as final: ${failure.validation.errors.length} problem(s) to fix. Your edits are kept as a draft.`,
         );
-        // The edits must not be lost: keep them as the draft.
-        return this.saveNow(true, overwrite, true).then(() => false);
+        // The edits must not be lost: keep them as the draft (the indicator stays on until that is done).
+        await this.saveNow(true, overwrite, true);
+        return false;
       } else {
         this.saveError.set(failure.message);
       }
@@ -910,6 +979,7 @@ export class PipelineDesignerStore {
     if (!context || this.running()) return false;
     this.runStarting.set(true);
     this.runError.set(undefined);
+    this.runLost.set('');
     const token = ++this.runToken;
     try {
       if (!this.readOnly() && (this.dirtyDocument() || this.persistedDraft())) {
@@ -959,6 +1029,16 @@ export class PipelineDesignerStore {
     }
   }
 
+  /** After the agent stopped answering about a run: asks again, and follows it if it is still going. */
+  async checkRun(): Promise<void> {
+    const context = this.context;
+    const run = this.run();
+    if (!context || !run) return;
+    this.runLost.set('');
+    const token = ++this.runToken;
+    await this.follow(context, run, token);
+  }
+
   private async follow(
     context: PipelinesContext,
     first: RunStatus,
@@ -978,7 +1058,11 @@ export class PipelineDesignerStore {
       } catch (error) {
         if (this.isGone(error) || token !== this.runToken) return;
         if (++failures >= 3) {
-          this.runError.set(toPipelineApiError(error));
+          // The run is not known to have ended: Run is usable again, and it can be checked again.
+          this.runLost.set(
+            `Lost track of this run: ${toPipelineApiError(error).message}`,
+          );
+          this.announcement.set('Lost track of the run. Check it again, or run again.');
           return;
         }
         await new Promise((resolve) => setTimeout(resolve, 500 * failures));

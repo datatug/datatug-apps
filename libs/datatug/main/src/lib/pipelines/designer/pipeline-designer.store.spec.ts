@@ -23,6 +23,7 @@ import {
 } from './pipeline-designer.store';
 
 const context = { agentStoreId: 'localhost:8989', project: 'demo' };
+const MASK_ONLY = { nodes: [{ id: 'mask', pipe: './pipes/mask-email' }] };
 
 /** The document as Go writes it back: every map with its keys in alphabetical order. */
 const echo = <T>(value: T): T => JSON.parse(canonicalJson(value)) as T;
@@ -438,7 +439,13 @@ describe('PipelineDesignerStore', () => {
     await store.startRun({ environment: 'local', securityContextId: 'sc' });
     await tick(5000);
     expect(api.run).toHaveBeenCalledTimes(4);
-    expect(store.runError()?.message).toBe('unreachable');
+    expect(store.runLost()).toBe('Lost track of this run: unreachable');
+    // The run is not known to go on: Run is usable again, and the run can be checked again.
+    expect(store.running()).toBe(false);
+    api.run.mockReturnValue(of(runOf('completed', 2)) as never);
+    await store.checkRun();
+    expect(store.runLost()).toBe('');
+    expect(store.run()?.state).toBe('completed');
   });
 
   it('cancels a run that is going', async () => {
@@ -469,14 +476,87 @@ describe('PipelineDesignerStore', () => {
     expect(store.preview()).toBeUndefined();
   });
 
-  it('asks nothing more of the agent once destroyed', async () => {
+  it('sends an edit still waiting for its autosave when the designer is left, and validates no more', async () => {
     const { store, api } = setup();
     await store.open(context, 'p');
     store.setParameter('mask', 'character', '#');
+    expect(store.unsavedWork()).toBe(true);
     store.destroy();
+    await tick(0);
+    expect(api.save).toHaveBeenCalledTimes(1);
+    expect(api.save.mock.calls[0][2]).toMatchObject({ draft: true, ifHash: 'sha256-1' });
+    expect(api.save.mock.calls[0][2].document!.nodes.find((n) => n.id === 'mask')?.parameters).toMatchObject({
+      character: '#',
+    });
     await tick(AUTOSAVE_DEBOUNCE_MS * 2);
-    expect(api.save).not.toHaveBeenCalled();
+    expect(api.save).toHaveBeenCalledTimes(1);
     expect(api.validate).not.toHaveBeenCalled();
+  });
+
+  it('lets a save on its way finish after the designer is left, and keeps moved nodes too', async () => {
+    const { store, api } = setup();
+    await store.open(context, 'p');
+    const pending = new Subject<Pipeline>();
+    api.save.mockReturnValueOnce(pending as never);
+    store.setParameter('mask', 'character', '#');
+    await tick(AUTOSAVE_DEBOUNCE_MS);
+    store.destroy();
+    pending.next(pipelineOf(EMAILS, { hash: 'sha256-9', draft: true }));
+    pending.complete();
+    await tick(0);
+    expect(store.unsavedWork()).toBe(false);
+  });
+
+  it('keeps nodes moved just before the designer is left', async () => {
+    const { store, api } = setup();
+    await store.open(context, 'p');
+    store.moveNodes(['mask'], 16, 8);
+    store.destroy();
+    await tick(0);
+    expect(api.saveLayout).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts edits held back by a conflict as unsaved work, which a flush cannot send', async () => {
+    const { store, api } = setup();
+    await store.open(context, 'p');
+    api.save.mockReturnValueOnce(refuse(409, 'REVISION_CONFLICT', 'changed') as never);
+    store.setParameter('mask', 'character', '#');
+    await tick(AUTOSAVE_DEBOUNCE_MS);
+    expect(store.saveState()).toBe('conflict');
+    expect(await store.flush()).toBe(false);
+    expect(store.unsavedWork()).toBe(true);
+  });
+
+  it('keeps a failed save as unsaved work until the agent takes it', async () => {
+    const { store, api } = setup();
+    await store.open(context, 'p');
+    api.save.mockReturnValueOnce(refuse(500, 'INTERNAL', 'disk full') as never);
+    store.setParameter('mask', 'character', '#');
+    expect(await store.flush()).toBe(false);
+    expect(store.saveState()).toBe('failed');
+    expect(store.unsavedWork()).toBe(true);
+    expect(await store.flush()).toBe(true);
+    expect(store.unsavedWork()).toBe(false);
+  });
+
+  it('sends what waits for one pipeline before opening another, and drops the answer of an older open', async () => {
+    const { store, api } = setup();
+    await store.open(context, 'a');
+    store.setParameter('mask', 'character', '#');
+    await store.open(context, 'b');
+    expect(api.save).toHaveBeenCalledTimes(1);
+    expect(api.save.mock.calls[0][1]).toBe('a');
+
+    const slow = new Subject<Pipeline>();
+    api.get.mockReturnValueOnce(slow as never);
+    const first = store.open(context, 'c');
+    api.get.mockReturnValueOnce(of(pipelineOf(MASK_ONLY, { hash: 'sha256-d' })) as never);
+    await store.open(context, 'd');
+    slow.next(pipelineOf(EMAILS, { hash: 'sha256-c' }));
+    slow.complete();
+    await first;
+    expect(store.pipelineId()).toBe('d');
+    expect(store.hash()).toBe('sha256-d');
   });
 });
 

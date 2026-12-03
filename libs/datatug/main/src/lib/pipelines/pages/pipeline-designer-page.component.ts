@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   afterNextRender,
   computed,
   effect,
@@ -14,6 +15,7 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
+  AlertController,
   IonBackButton,
   IonButtons,
   IonContent,
@@ -113,6 +115,7 @@ export class PipelineDesignerPageComponent {
   protected readonly page = usePipelinesPageContext();
   private readonly route = inject(ActivatedRoute);
   private readonly queries = inject(QueriesService);
+  private readonly injector = inject(Injector);
 
   private readonly canvas = viewChild(PipelineCanvasComponent);
   private readonly yamlView = viewChild(PipelineYamlViewComponent);
@@ -185,6 +188,16 @@ export class PipelineDesignerPageComponent {
     const destroyRef = inject(DestroyRef);
     destroyRef.onDestroy(() => this.store.destroy());
 
+    // Closing or reloading the tab while the agent does not hold every edit: the browser asks first.
+    const warn = (event: BeforeUnloadEvent): void => {
+      if (!this.store.unsavedWork()) return;
+      void this.store.flush();
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    destroyRef.onDestroy(() => window.removeEventListener('beforeunload', warn));
+
     // Until the user chooses, the panels are open only where the canvas keeps room beside them.
     if (!storedPanels()) {
       const host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
@@ -242,6 +255,32 @@ export class PipelineDesignerPageComponent {
       if (state === 'running' || state === 'pending')
         untracked(() => this.show('run'));
     });
+  }
+
+  /**
+   * The route guard: leaving sends what is waiting first. Only when the agent cannot take it (a conflict, a
+   * read-only agent, a failed save) does the user choose between staying and dropping those edits.
+   */
+  async canLeave(): Promise<boolean> {
+    if (!this.store.unsavedWork()) return true;
+    if (await this.store.flush()) return true;
+    const why =
+      this.store.saveState() === 'conflict'
+        ? 'This pipeline was changed elsewhere, so your edits were not saved.'
+        : this.store.saveState() === 'read-only'
+          ? 'This agent is read-only, so your edits were not saved.'
+          : `Your edits could not be saved${this.store.saveError() ? `: ${this.store.saveError()}` : '.'}`;
+    const alert = await this.injector.get(AlertController).create({
+      header: 'Leave without your edits?',
+      message: `${why} If you leave now they are lost.`,
+      buttons: [
+        { text: 'Stay', role: 'cancel' },
+        { text: 'Leave and lose them', role: 'destructive' },
+      ],
+    });
+    await alert.present();
+    const { role } = await alert.onDidDismiss();
+    return role === 'destructive';
   }
 
   protected show(tab: DockTab): void {

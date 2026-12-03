@@ -43,8 +43,21 @@
     @if (blocked() && !store.running()) {
       <p class="why" data-testid="run-blocked">{{ blocked() }}</p>
     }
+    @if (store.readOnly() && store.unsavedEdits()) {
+      <p class="why" data-testid="run-read-only">
+        This agent is read-only: a run uses the pipeline as saved, without the edits on the canvas.
+      </p>
+    }
   </div>
 </form>
+
+@if (store.runLost(); as lost) {
+  <div class="fail" role="alert" data-testid="run-lost">
+    <b>Not known whether the run is still going</b>
+    <p>{{ lost }}</p>
+    <button type="button" class="link" (click)="store.checkRun()" data-testid="run-check">Check again</button>
+  </div>
+}
 
 @if (store.runError(); as error) {
   <div class="fail" role="alert" data-testid="run-error">
