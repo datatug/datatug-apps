@@ -39,6 +39,8 @@ export default defineConfig({
   // those emulators and serves the SSO E2E app.
   testIgnore: [
     'project-meanings-real.spec.ts',
+    // Real agent with pipelines (DATATUG_BIN): its own e2e-pipelines target.
+    'pipelines-real.spec.ts',
     'checkout-journey.spec.ts',
     'hosted-incidents.spec.ts',
     // Real Auth/Firestore + paired Backend prerequisites: dedicated e2e-work profile.
@@ -163,6 +165,7 @@ export default defineConfig({
       // under this default project.
       testIgnore: [
         'project-meanings-real.spec.ts',
+        'pipelines-real.spec.ts',
         // Project-level ignores replace the top-level list; these need their owned fixtures.
         'space-access-real.spec.ts',
         'teams.spec.ts',
