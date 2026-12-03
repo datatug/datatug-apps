@@ -408,6 +408,17 @@ export interface PipeAvailability {
   readonly allowWith?: string;
 }
 
+/**
+ * The server's `allowWith`, when it is the flag it is meant to be: `--allow-pipes=` and an entry of plain
+ * characters. It is offered to copy into a shell, and its path comes from the project, so anything else (quotes,
+ * spaces, `;`, `$`, a newline) is not offered.
+ */
+export function safeAllowFlag(flag: string | undefined): string | undefined {
+  return flag && /^--allow-pipes=[A-Za-z0-9._/:,@+-]{1,200}$/.test(flag)
+    ? flag
+    : undefined;
+}
+
 /** What the library says about one pipe on this host, in one place for the palette, the canvas and the inspector. */
 export function pipeAvailability(pipe: PipeContract): PipeAvailability {
   if (!pipe.supported)
@@ -416,17 +427,19 @@ export function pipeAvailability(pipe: PipeContract): PipeAvailability {
       runnable: false,
       reason: pipe.unsupported || 'This host cannot run this pipe.',
     };
-  if (pipe.runnable === false)
+  if (pipe.runnable === false) {
+    const allowWith = safeAllowFlag(pipe.allowWith);
     return {
       usable: true,
       runnable: false,
-      reason: pipe.allowWith
+      reason: allowWith
         ? pipe.notRunnable ||
           'The operator of this agent has not allowed this pipe to run.'
         : // No server entry names its runtime (a host pipe that declares a permission): only a run on the
           // command line can grant it.
           `${pipe.notRunnable || 'This agent cannot run this pipe.'} Run it on the command line with \`datatug pipeline run --grant …\`.`,
-      ...(pipe.allowWith ? { allowWith: pipe.allowWith } : {}),
+      ...(allowWith ? { allowWith } : {}),
     };
+  }
   return { usable: true, runnable: true };
 }

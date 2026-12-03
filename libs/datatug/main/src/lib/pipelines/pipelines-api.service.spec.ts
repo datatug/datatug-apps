@@ -13,7 +13,7 @@ import {
   normalizeRun,
   toPipelineApiError,
 } from './pipelines-api.service';
-import { pipeAvailability, isBinding, isTerminal } from './pipelines.models';
+import { pipeAvailability, isBinding, isTerminal, safeAllowFlag } from './pipelines.models';
 import type { PipeLibrary, Pipeline, RunStatus } from './pipelines.models';
 import { BROKEN, EMAILS, MASK, PYTHON, R_PIPE, pipelineOf, runOf } from './testing/pipelines-fixtures';
 
@@ -22,6 +22,27 @@ const base = '//localhost:8989/datatug';
 const envelope = (code: string, message: string, details?: unknown) => ({
   error: { code, message, requestId: 'r1' },
   ...(details ? { details } : {}),
+});
+
+describe('safeAllowFlag', () => {
+  it('offers to copy only a plain --allow-pipes flag', () => {
+    expect(safeAllowFlag('--allow-pipes=python:pipes/email-domain')).toBe('--allow-pipes=python:pipes/email-domain');
+    expect(safeAllowFlag('--allow-pipes=r,python')).toBe('--allow-pipes=r,python');
+    for (const unsafe of [
+      undefined,
+      '',
+      '--allow-pipes=python:pipes/x; rm -rf ~',
+      '--allow-pipes=python:$(id)',
+      "--allow-pipes='x'",
+      '--allow-pipes=a b',
+      '--allow-pipes=a\nb',
+      '--grant=network',
+    ])
+      expect(safeAllowFlag(unsafe)).toBeUndefined();
+    expect(
+      pipeAvailability({ ...MASK, supported: true, runnable: false, allowWith: '--allow-pipes=`id`' }).allowWith,
+    ).toBeUndefined();
+  });
 });
 
 describe('pipeAvailability without a server flag', () => {
