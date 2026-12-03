@@ -1,0 +1,320 @@
+// The palette of the designer (`--pl-*`), read by every part of it. Light here, dark below.
+:host {
+  --pl-canvas: #f4f6f9;
+  --pl-grid: #cfd6e0;
+  --pl-panel: #fff;
+  --pl-node: #fff;
+  --pl-line: #dfe4ec;
+  --pl-line-strong: #b6c0ce;
+  --pl-text: #17213a;
+  --pl-muted: #5b5e66;
+  --pl-chip: #e9edf3;
+  --pl-edge: #6f7d90;
+  --pl-fail: #fdecea;
+  --pl-danger-text: #a61b1b;
+  --pl-source: #1b7f5c;
+  --pl-sink: #8a4fbf;
+  --pl-k-records: #2f6fb7;
+  --pl-k-values: #0b7f74;
+  --pl-k-text: #a8601c;
+  --pl-k-batches: #7a4fc0;
+  --pl-k-windows: #b03f7c;
+  --pl-k-binary: #5f6368;
+}
+:host-context(.ion-palette-dark) {
+  --pl-canvas: #14171c;
+  --pl-grid: #2b313b;
+  --pl-panel: #1b1f25;
+  --pl-node: #232830;
+  --pl-line: #333a45;
+  --pl-line-strong: #4d5766;
+  --pl-text: #e8eaf0;
+  --pl-muted: #b8bac2;
+  --pl-chip: #2e3540;
+  --pl-edge: #8f9bad;
+  --pl-fail: #3d1a17;
+  --pl-danger-text: #ffb4ab;
+  --pl-source: #4cc79c;
+  --pl-sink: #c39bf0;
+  --pl-k-records: #6aa9ef;
+  --pl-k-values: #45c4b7;
+  --pl-k-text: #e0a05a;
+  --pl-k-batches: #b08cf0;
+  --pl-k-windows: #ea7fb6;
+  --pl-k-binary: #a0a4ab;
+}
+.designer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  // Nothing focused inside may scroll the designer out of its frame (see the canvas).
+  overflow: clip;
+  background: var(--pl-panel);
+  color: var(--pl-text);
+  font-size: 13px;
+}
+.bar,
+.banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--pl-line);
+}
+.bar {
+  overflow-x: auto;
+}
+.grow {
+  flex: 1;
+}
+.btn {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ion-color-primary);
+  border-radius: 6px;
+  background: var(--ion-color-primary);
+  color: var(--ion-color-primary-contrast);
+  font: inherit;
+  font-weight: 600;
+  line-height: 30px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.btn.ghost {
+  border-color: var(--pl-line-strong);
+  background: none;
+  color: var(--pl-text);
+  font-weight: 400;
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.btn[aria-pressed='true'] {
+  background: var(--pl-chip);
+}
+:focus-visible {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: 2px;
+}
+.status {
+  flex: none;
+  padding: 2px 10px;
+  border-radius: 12px;
+  background: var(--pl-chip);
+  white-space: nowrap;
+}
+.status[data-tone='ok']::before,
+.status[data-tone='warn']::before,
+.status[data-tone='bad']::before {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--ion-color-success);
+  content: '';
+}
+.status[data-tone='warn']::before {
+  background: var(--ion-color-warning);
+}
+.status[data-tone='bad']::before {
+  background: var(--ion-color-danger);
+}
+.banner {
+  flex-wrap: wrap;
+  border-left: 3px solid var(--ion-color-warning);
+  background: var(--pl-chip);
+}
+.banner.bad {
+  border-left-color: var(--ion-color-danger);
+  background: var(--pl-fail);
+}
+.banner p {
+  flex: 1 1 280px;
+  margin: 0;
+}
+.main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+}
+.side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 248px;
+  min-height: 0;
+  border-right: 1px solid var(--pl-line);
+  background: var(--pl-panel);
+}
+.side > * {
+  flex: 1;
+}
+// A wide screen: a panel the user collapsed gives its width to the canvas.
+.side.collapsed {
+  display: none;
+}
+.insp {
+  width: 300px;
+  border-right: 0;
+  border-left: 1px solid var(--pl-line);
+}
+.canvas {
+  flex: 1;
+  min-width: 0;
+}
+// A laptop next to the app menu: narrower side panels leave the canvas the room it needs.
+@media (max-width: 1365px) {
+  .side {
+    width: 216px;
+  }
+  .insp {
+    width: 264px;
+  }
+}
+.center {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  padding: 24px;
+  text-align: center;
+}
+.center h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.center p {
+  max-width: 420px;
+  margin: 0 auto 12px;
+}
+.muted {
+  color: var(--pl-muted);
+}
+.scrim {
+  display: none;
+}
+.dock {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  // A third of the designer, so the canvas keeps the larger part on a laptop screen.
+  height: clamp(150px, 32%, 320px);
+  border-top: 1px solid var(--pl-line-strong);
+  background: var(--pl-panel);
+}
+.dock.closed {
+  height: auto;
+}
+.tabs {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--pl-line);
+}
+.tabs button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--pl-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tabs [aria-selected='true'] {
+  border-bottom-color: var(--ion-color-primary);
+  color: var(--pl-text);
+  font-weight: 600;
+}
+.count {
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--pl-chip);
+  color: var(--pl-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.count.err,
+.count[data-state='failed'] {
+  background: var(--ion-color-danger);
+  color: var(--ion-color-danger-contrast);
+}
+.count[data-state='completed'] {
+  background: var(--ion-color-success);
+  color: var(--ion-color-success-contrast);
+}
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.panel > * {
+  flex: 1;
+}
+[hidden] {
+  display: none !important;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.small {
+  // A phone: the bar wraps to a second row rather than hiding Save and Run off-screen.
+  .bar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    row-gap: 4px;
+  }
+  .side {
+    position: absolute;
+    z-index: 4;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(86vw, 320px);
+    transform: translateX(-102%);
+    transition: transform 0.18s ease;
+    visibility: hidden;
+  }
+  .insp {
+    right: 0;
+    left: auto;
+    transform: translateX(102%);
+  }
+  .side.open {
+    transform: none;
+    visibility: visible;
+    box-shadow: 0 0 24px rgb(0 0 0 / 0.35);
+  }
+  .scrim {
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    display: block;
+    border: 0;
+    background: rgb(0 0 0 / 0.35);
+  }
+  .dock {
+    height: 44%;
+  }
+  .dock.closed {
+    height: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .small .side {
+    transition: none;
+  }
+}

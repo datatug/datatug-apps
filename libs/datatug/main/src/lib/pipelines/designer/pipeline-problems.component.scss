@@ -1,0 +1,123 @@
+:host {
+  display: block;
+  overflow-y: auto;
+  min-height: 0;
+  color: var(--pl-text);
+  font-size: 13px;
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--pl-line);
+}
+.sev {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ion-color-danger);
+  color: var(--ion-color-danger-contrast);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+[data-severity='warning'] .sev {
+  background: var(--ion-color-warning);
+  color: var(--ion-color-warning-contrast);
+}
+.body {
+  min-width: 0;
+  flex: 1;
+}
+p {
+  margin: 0;
+}
+.msg {
+  overflow-wrap: anywhere;
+}
+.meta,
+.hint {
+  margin-top: 2px;
+  color: var(--pl-muted);
+  font-size: 12px;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ion-color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.fixes {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 45%;
+}
+
+.fix {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--ion-color-primary);
+  border-radius: 6px;
+  background: var(--ion-color-primary);
+  color: var(--ion-color-primary-contrast);
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: 2px;
+}
+.none,
+.state {
+  padding: 12px;
+  color: var(--pl-muted);
+}
+.state {
+  margin: 0;
+  border-bottom: 1px solid var(--pl-line);
+}
+.state.err {
+  color: var(--pl-danger-text);
+}
+.state.warn {
+  color: var(--pl-text);
+  border-left: 3px solid var(--ion-color-warning);
+}
+
+.fix.alt {
+  background: transparent;
+  color: var(--ion-color-primary);
+}
+
+// A phone: the fixes go under the finding, so its words keep the width.
+@media (max-width: 600px) {
+  li {
+    flex-wrap: wrap;
+  }
+  .fixes {
+    max-width: none;
+    flex-basis: 100%;
+    justify-content: flex-start;
+    padding-left: 30px;
+  }
+}

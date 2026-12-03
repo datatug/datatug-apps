@@ -1,4 +1,5 @@
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
+import { projectPipelinesRoutes } from '../pipelines/pipelines-routes';
 import { ChallengePageCoordinator } from '../challenges/challenge-page-coordinator';
 import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
 import { RouterModule, Routes } from '@angular/router';
@@ -131,6 +132,7 @@ export const datatugProjectRoutes: Routes = [
       ),
   },
   ...projectMeaningsRoutes,
+  ...projectPipelinesRoutes,
   {
     path: 'data-models',
     loadComponent: () =>

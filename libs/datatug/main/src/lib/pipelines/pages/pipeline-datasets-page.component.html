@@ -1,0 +1,199 @@
+<ion-header>
+  <ion-toolbar color="light">
+    <ion-buttons slot="start">
+      <ion-menu-button />
+      <ion-back-button [defaultHref]="page.listHref()" />
+    </ion-buttons>
+    <ion-title>Pipeline datasets</ion-title>
+    <ion-buttons slot="end">
+      <ion-button [routerLink]="page.listLink()" queryParamsHandling="preserve">Pipelines</ion-button>
+    </ion-buttons>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content color="light">
+  <sneat-datatug-page-content>
+    @if (!page.supported()) {
+      <sneat-datatug-notice-card
+        cardTitle="Pipeline datasets live on the local agent"
+        icon="git-network-outline"
+        testId="datasets-unsupported"
+      >
+        Open this project from its local agent (<code>datatug serve</code>) to see what its pipelines keep.
+      </sneat-datatug-notice-card>
+    } @else {
+      @if (state() && !state()!.available) {
+        <sneat-datatug-notice-card
+          tone="warning"
+          cardTitle="This agent cannot keep pipeline datasets"
+          icon="alert-circle-outline"
+          testId="datasets-unavailable"
+        >
+          {{ state()!.unavailable || 'This build of the DataTug CLI has no dataset store.' }}
+        </sneat-datatug-notice-card>
+      }
+      <ion-card data-testid="datasets-list">
+        <ion-item-divider color="light">
+          <ion-label><h2>Datasets kept by this project's pipelines</h2></ion-label>
+          @if (state()) {
+            <ion-note slot="end">{{ datasets().length }}</ion-note>
+          }
+        </ion-item-divider>
+        @if (loadError()) {
+          <ion-card-content>
+            <p role="alert" data-testid="datasets-error">{{ loadError() }}</p>
+            <ion-button fill="outline" size="small" (click)="reload()">Retry</ion-button>
+          </ion-card-content>
+        } @else if (!state()) {
+          <ion-card-content data-testid="datasets-loading">
+            <ion-spinner name="dots" aria-label="Reading the datasets" />
+          </ion-card-content>
+        } @else if (!datasets().length) {
+          <ion-card-content class="empty" data-testid="datasets-empty">
+            <p><b>No datasets yet.</b></p>
+            <p>
+              Add a <b>Dataset</b> node (<code>builtin:datatug/dataset</code>) to a pipeline and run it: what
+              reaches that node is kept here under the name you give it, for other pipelines and for SQL across
+              datasets.
+            </p>
+          </ion-card-content>
+        } @else {
+          @if (notice()) {
+            <ion-card-content>
+              <ion-note role="status" data-testid="datasets-notice">{{ notice() }}</ion-note>
+            </ion-card-content>
+          }
+          <ion-list lines="full">
+            @for (dataset of datasets(); track dataset.name) {
+              <ion-item [attr.data-testid]="'dataset-' + dataset.name">
+                <div class="dataset">
+                <ion-label class="ion-text-wrap">
+                  <h3 class="name">
+                    {{ dataset.name }}
+                    @if (dataset.freshness?.stale) {
+                      <ion-badge color="warning">Stale</ion-badge>
+                    } @else {
+                      <ion-badge color="success">Fresh</ion-badge>
+                    }
+                  </h3>
+                  <p>
+                    {{ rowsText(dataset) }}
+                    @if (dataset.freshness; as freshness) {
+                      · written {{ age(freshness.ageSeconds) }}
+                    }
+                  </p>
+                  <p data-testid="provenance">
+                    From pipeline
+                    @if (dataset.pipelineId; as id) {
+                      <a [routerLink]="page.pipelineLink(id)" queryParamsHandling="preserve">{{ id }}</a>
+                    }
+                    @if (dataset.node) {
+                      , node {{ dataset.node }}
+                    }
+                    @if (sources(dataset); as from) {
+                      · read from {{ from }}
+                    }
+                  </p>
+                  @if (dataset.freshness?.stale) {
+                    <p data-testid="stale">Stale: {{ stale(dataset.freshness.reason) }}.</p>
+                  }
+                  @if (dataset.readable === false) {
+                    <p>{{ dataset.unreadable || 'This session cannot read its rows.' }}</p>
+                  }
+                  @if (rowError()?.name === dataset.name) {
+                    <p role="alert"><ion-note color="danger">{{ rowError()?.message }}</ion-note></p>
+                  }
+                </ion-label>
+                <div class="actions">
+                  @if (deleting() === dataset.name) {
+                    <ion-button
+                      color="danger"
+                      fill="solid"
+                      size="small"
+                      [disabled]="busy() === dataset.name"
+                      (click)="remove(dataset.name)"
+                      data-testid="dataset-delete-confirm"
+                    >
+                      Delete {{ dataset.name }}
+                    </ion-button>
+                    <ion-button fill="clear" size="small" (click)="deleting.set(undefined)">Keep</ion-button>
+                  } @else {
+                    <ion-button
+                      fill="clear"
+                      size="small"
+                      [disabled]="dataset.readable === false"
+                      (click)="showRows(dataset.name)"
+                      data-testid="dataset-rows"
+                    >
+                      Rows
+                    </ion-button>
+                    <ion-button
+                      fill="clear"
+                      size="small"
+                      [disabled]="!!refreshing() || !page.securityContextId()"
+                      (click)="refresh(dataset)"
+                      data-testid="dataset-refresh"
+                    >
+                      {{ refreshing() === dataset.name ? 'Refreshing…' : 'Refresh' }}
+                    </ion-button>
+                    <ion-button
+                      fill="clear"
+                      size="small"
+                      color="danger"
+                      (click)="deleting.set(dataset.name)"
+                      [attr.aria-label]="'Delete ' + dataset.name"
+                      data-testid="dataset-delete"
+                    >
+                      Delete
+                    </ion-button>
+                  }
+                </div>
+                </div>
+              </ion-item>
+            }
+          </ion-list>
+        }
+      </ion-card>
+
+      @if (rows(); as shown) {
+        <ion-card data-testid="dataset-rows-card">
+          <ion-item-divider color="light">
+            <ion-label>
+              <h2>{{ shown.name }}</h2>
+            </ion-label>
+            @if (shown.rows; as rows) {
+              <ion-note slot="end" data-testid="dataset-rows-count">{{ shownText(rows) }}</ion-note>
+            }
+            <ion-button slot="end" fill="clear" size="small" (click)="rows.set(undefined)">Close</ion-button>
+          </ion-item-divider>
+          @if (shown.loading) {
+            <ion-card-content><ion-spinner name="dots" aria-label="Reading the rows" /></ion-card-content>
+          } @else if (shown.refused) {
+            <ion-card-content data-testid="dataset-rows-refused">
+              <p><b>Rows are not shown to an agent.</b></p>
+              <p>
+                This session acts as an AI agent, and the local agent never sends rows to one. Open the project as
+                a person to see them.
+              </p>
+            </ion-card-content>
+          } @else if (shown.error) {
+            <ion-card-content><p role="alert">{{ shown.error }}</p></ion-card-content>
+          } @else if (shown.rows; as rows) {
+            @if (rows.items?.length) {
+              <div class="grid">
+                <sneat-datatug-pipeline-rows-grid
+                  [columns]="rows.columns ?? []"
+                  [items]="rows.items"
+                  [exportName]="shown.name"
+                  [snapshotKey]="shown.name"
+                />
+              </div>
+            } @else {
+              <ion-card-content><p>This dataset has no rows.</p></ion-card-content>
+            }
+          }
+        </ion-card>
+      }
+    }
+  </sneat-datatug-page-content>
+</ion-content>

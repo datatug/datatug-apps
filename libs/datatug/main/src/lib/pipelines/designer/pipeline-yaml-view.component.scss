@@ -1,0 +1,52 @@
+:host {
+  display: block;
+  overflow: auto;
+  min-height: 0;
+  color: var(--pl-text);
+  font-size: 12px;
+}
+ol {
+  margin: 0;
+  padding: 8px 0;
+  list-style: none;
+  font-family: var(--ion-font-family-mono, ui-monospace, monospace);
+}
+li {
+  display: flex;
+  gap: 12px;
+  padding: 0 12px 0 0;
+  line-height: 20px;
+  white-space: pre;
+}
+.no {
+  flex: none;
+  width: 40px;
+  color: var(--pl-muted);
+  text-align: right;
+  user-select: none;
+}
+code {
+  font: inherit;
+}
+[data-severity] {
+  background: rgb(var(--ion-color-danger-rgb) / 0.14);
+  box-shadow: inset 3px 0 0 var(--ion-color-danger);
+}
+[data-severity='warning'] {
+  background: rgb(var(--ion-color-warning-rgb) / 0.16);
+  box-shadow: inset 3px 0 0 var(--ion-color-warning);
+}
+.note {
+  color: var(--pl-danger-text);
+  font-family: var(--ion-font-family, inherit);
+  white-space: normal;
+}
+[data-severity='warning'] .note {
+  color: var(--pl-text);
+}
+.state {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--pl-muted);
+  font-size: 13px;
+}

@@ -1,0 +1,166 @@
+:host {
+  position: relative;
+  display: block;
+  // `clip`, not `hidden`: a focused node (Tab, or a click) must never scroll the canvas box itself, which
+  // would shift the controls and the world out of place. Panning to a focused node is done by the viewport.
+  overflow: clip;
+  min-height: 0;
+  background-color: var(--pl-canvas);
+  background-image: radial-gradient(var(--pl-grid) 1px, transparent 1px);
+  background-size: 16px 16px;
+  cursor: default;
+  touch-action: none;
+  outline: none;
+}
+:host(.panning) {
+  cursor: grabbing;
+}
+:host(:focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--ion-color-primary);
+}
+.world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+.edge {
+  fill: none;
+  stroke: var(--pl-edge);
+  stroke-width: 2;
+  pointer-events: none;
+}
+.hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  cursor: pointer;
+  pointer-events: stroke;
+}
+.hit:hover + .edge {
+  stroke: var(--ion-color-primary);
+}
+.edge.sel {
+  stroke: var(--ion-color-primary);
+  stroke-width: 3;
+}
+.edge[data-severity='warning'] {
+  stroke: var(--ion-color-warning);
+}
+.edge[data-severity='error'],
+.edge.broken {
+  stroke: var(--ion-color-danger);
+  stroke-dasharray: 6 4;
+}
+.edge.active {
+  stroke: var(--ion-color-primary);
+  stroke-dasharray: 8 6;
+  animation: flow 0.6s linear infinite;
+}
+.edge.rubber {
+  stroke: var(--ion-color-primary);
+  stroke-dasharray: 4 4;
+}
+.edge.rubber.no {
+  stroke: var(--ion-color-danger);
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge.active {
+    animation: none;
+  }
+}
+sneat-datatug-pipeline-node.moving {
+  z-index: 2;
+  cursor: grabbing;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.25);
+}
+.marquee {
+  position: absolute;
+  border: 1px solid var(--ion-color-primary);
+  background: rgb(var(--ion-color-primary-rgb) / 0.12);
+  pointer-events: none;
+}
+.hint {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  max-width: min(90%, 560px);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--ion-color-primary);
+  color: var(--ion-color-primary-contrast);
+  font-size: 13px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.hint.no {
+  background: var(--ion-color-danger);
+  color: var(--ion-color-danger-contrast);
+}
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 24px;
+  color: var(--pl-muted);
+  text-align: center;
+  pointer-events: none;
+}
+.empty h2 {
+  margin: 0 0 8px;
+  color: var(--pl-text);
+  font-size: 18px;
+}
+.empty p {
+  max-width: 340px;
+  margin: 0;
+}
+.controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--pl-line);
+  border-radius: 8px;
+  background: var(--pl-node);
+}
+.controls button {
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-right: 1px solid var(--pl-line);
+  background: none;
+  color: var(--pl-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.controls button:last-child {
+  border-right: 0;
+}
+.controls button:hover,
+.controls button:focus-visible {
+  background: var(--pl-chip);
+}
+.controls .pct {
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,240 @@
+<ion-header>
+  <ion-toolbar color="light">
+    <ion-buttons slot="start">
+      <ion-menu-button />
+      <ion-back-button [defaultHref]="page.listHref()" />
+    </ion-buttons>
+    <ion-title>{{ pipelineId() }}</ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content [scrollY]="false">
+  <div class="designer" [class.small]="small()">
+    @if (!page.supported()) {
+      <div class="center" data-testid="designer-unsupported">
+        <h2>Pipelines run on the local agent</h2>
+        <p>
+          Open this project from its local agent (<code>datatug serve</code>) to design and run pipelines.
+        </p>
+      </div>
+    } @else if (store.phase() === 'error') {
+      <div class="center" role="alert" data-testid="designer-error">
+        <h2>{{ store.loadError()?.status === 404 ? 'No such pipeline' : 'Could not open this pipeline' }}</h2>
+        <p>{{ store.loadError()?.message }}</p>
+        @if (store.loadError()?.hint; as hint) {
+          <p class="muted">{{ hint }}</p>
+        }
+        <p>
+          <button type="button" class="btn" (click)="store.reloadTheirs()">Retry</button>
+          <a class="btn ghost" [routerLink]="page.listLink()" queryParamsHandling="preserve">All pipelines</a>
+        </p>
+      </div>
+    } @else {
+      <div class="bar" role="toolbar" aria-label="Pipeline">
+        <button
+          type="button"
+          class="btn ghost"
+          [attr.aria-pressed]="panelShown('library')"
+          aria-controls="pl-library"
+          (click)="togglePanel('library')"
+          [title]="small() ? 'Show the pipes' : panelShown('library') ? 'Hide the pipe library' : 'Show the pipe library'"
+          data-testid="toggle-library"
+        >
+          Pipes
+        </button>
+        <span class="status" [attr.data-tone]="status().tone" role="status" data-testid="save-status">
+          {{ status().text }}
+        </span>
+        <span class="grow"></span>
+        <button
+          type="button"
+          class="btn ghost"
+          [disabled]="!store.canUndo()"
+          (click)="store.undo()"
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+          data-testid="undo"
+        >
+          {{ small() ? '↶' : 'Undo' }}
+        </button>
+        <button
+          type="button"
+          class="btn ghost"
+          [disabled]="!store.canRedo()"
+          (click)="store.redo()"
+          title="Redo (Ctrl+Shift+Z)"
+          aria-label="Redo"
+          data-testid="redo"
+        >
+          {{ small() ? '↷' : 'Redo' }}
+        </button>
+        <button
+          type="button"
+          class="btn ghost"
+          [disabled]="!store.document().nodes.length"
+          (click)="arrange()"
+          title="Arrange the nodes automatically"
+          data-testid="auto-layout"
+        >
+          Arrange
+        </button>
+        <button
+          type="button"
+          class="btn ghost"
+          [attr.aria-pressed]="panelShown('inspector')"
+          aria-controls="pl-inspector"
+          (click)="togglePanel('inspector')"
+          [title]="small() ? 'Show the inspector' : panelShown('inspector') ? 'Hide the inspector' : 'Show the inspector'"
+          data-testid="toggle-inspector"
+        >
+          Inspect
+        </button>
+        <button
+          type="button"
+          class="btn ghost"
+          [disabled]="!canSave()"
+          (click)="save()"
+          title="Save (Ctrl+S). Succeeds once the pipeline has no errors; until then your edits are kept as a draft."
+          data-testid="save"
+        >
+          Save
+        </button>
+        <button type="button" class="btn" (click)="show('run')" data-testid="open-run">Run…</button>
+      </div>
+
+      @if (store.conflict()) {
+        <div class="banner bad" role="alert" data-testid="conflict">
+          <p>
+            <b>This pipeline was changed elsewhere</b> since you opened it. Your edits are still here and have not
+            been saved.
+          </p>
+          <button type="button" class="btn" (click)="store.overwriteWithMine()" data-testid="conflict-mine">
+            Keep mine and overwrite
+          </button>
+          <button type="button" class="btn ghost" (click)="store.reloadTheirs()" data-testid="conflict-theirs">
+            Discard mine and reload
+          </button>
+        </div>
+      }
+      @if (store.readOnly()) {
+        <div class="banner warn" role="status" data-testid="read-only">
+          <p>
+            <b>This agent is read-only.</b> You can explore, validate and run, but edits are not saved. Restart it
+            with <code>datatug serve --allow-writes</code> to save.
+          </p>
+        </div>
+      }
+      @if (store.saveError()) {
+        <div class="banner bad" role="alert" data-testid="save-error">
+          <p><b>Not saved.</b> {{ store.saveError() }} Your edits are still here.</p>
+          <button type="button" class="btn" (click)="store.saveDraft()">Try again</button>
+        </div>
+      }
+      @if (store.unparsable()) {
+        <div class="banner bad" role="alert">
+          <p>
+            <b>The saved YAML cannot be read</b>, so there is nothing to draw. See the Problems and YAML tabs; fix
+            the file in an editor, then reload.
+          </p>
+        </div>
+      }
+
+      <div class="main">
+        <aside
+          id="pl-library"
+          class="side lib"
+          [class.open]="drawer() === 'library'"
+          [class.collapsed]="!small() && !panels().library"
+          aria-label="Pipe library"
+        >
+          <sneat-datatug-pipe-library
+            [library]="store.library()"
+            [error]="store.libraryError()"
+            [context]="page.context()"
+            (add)="add($event)"
+            (retry)="store.loadLibrary()"
+            (imported)="store.loadLibrary()"
+          />
+        </aside>
+        @if (store.phase() === 'ready') {
+          <sneat-datatug-pipeline-canvas class="canvas" (previewOpened)="show('preview')" />
+        } @else {
+          <div class="canvas center" aria-busy="true" data-testid="designer-loading">
+            <p class="muted">Opening the pipeline…</p>
+          </div>
+        }
+        <aside
+          id="pl-inspector"
+          class="side insp"
+          [class.open]="drawer() === 'inspector'"
+          [class.collapsed]="!small() && !panels().inspector"
+          aria-label="Inspector"
+        >
+          <sneat-datatug-pipeline-inspector [queryIds]="queryIds()" (reveal)="reveal($event)" />
+        </aside>
+        @if (drawer()) {
+          <button type="button" class="scrim" aria-label="Close the panel" (click)="drawer.set(undefined)"></button>
+        }
+      </div>
+
+      <section class="dock" [class.closed]="!dockOpen()" aria-label="Problems, run and YAML">
+        <div class="tabs" role="tablist">
+          @for (item of tabs; track item.id) {
+            <button
+              type="button"
+              role="tab"
+              [id]="'pl-tab-' + item.id"
+              [attr.aria-selected]="dockOpen() && tab() === item.id"
+              [attr.aria-controls]="'pl-panel-' + item.id"
+              [attr.data-testid]="'tab-' + item.id"
+              (click)="toggleTab(item.id)"
+            >
+              {{ item.title }}
+              @if (item.id === 'problems' && problemCount()) {
+                <span class="count" [class.err]="store.errorCount() > 0" data-testid="problem-count">{{ problemCount() }}</span>
+              }
+              @if (item.id === 'logs' && store.logs().length) {
+                <span class="count">{{ store.logs().length }}</span>
+              }
+              @if (item.id === 'run' && store.run(); as run) {
+                <span class="count" [attr.data-state]="run.state">{{ run.state }}</span>
+              }
+            </button>
+          }
+          <span class="grow"></span>
+          <button
+            type="button"
+            class="fold"
+            [attr.aria-expanded]="dockOpen()"
+            [attr.aria-label]="dockOpen() ? 'Hide the panel' : 'Show the panel'"
+            (click)="dockOpen.set(!dockOpen())"
+          >
+            {{ dockOpen() ? '▾' : '▴' }}
+          </button>
+        </div>
+        <div class="panel" role="tabpanel" [id]="'pl-panel-' + tab()" [attr.aria-labelledby]="'pl-tab-' + tab()" [hidden]="!dockOpen()">
+          <sneat-datatug-pipeline-problems
+            [hidden]="tab() !== 'problems'"
+            (reveal)="reveal($event)"
+            (showLine)="showLine($event)"
+          />
+          <sneat-datatug-pipeline-run-panel
+            [hidden]="tab() !== 'run'"
+            [environments]="page.environments()"
+            [defaultEnvironment]="page.currentEnvironment()"
+            [securityContextId]="page.securityContextId()"
+            [datasetsLink]="page.datasetsLink()"
+            (reveal)="reveal($event)"
+            (previewOpened)="show('preview')"
+          />
+          <sneat-datatug-pipeline-logs [hidden]="tab() !== 'logs'" (reveal)="reveal($event)" />
+          @if (tab() === 'preview') {
+            <sneat-datatug-port-preview />
+          }
+          <sneat-datatug-pipeline-yaml-view [hidden]="tab() !== 'yaml'" />
+        </div>
+      </section>
+      <p class="sr" role="status" aria-live="polite" data-testid="announcement">{{ store.announcement() }}</p>
+    }
+  </div>
+</ion-content>
