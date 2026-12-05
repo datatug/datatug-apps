@@ -687,7 +687,24 @@ test('Business recovery: delayed reconciliation and permission retry never repay
   ).toHaveLength(2);
 });
 
-for (const plan of ['pro', 'business']) {
+// Business is Coming soon (datatug-apps#740): no payment form to fail.
+test('business: Coming soon badge shown and payment cannot be started', async ({
+  page,
+}) => {
+  const fake = await paymentFake(page);
+  const email = await seed(page, false);
+  await page.goto(
+    '/business/checkout?planID=datatug-business-usage-monthly&checkout=test',
+  );
+  await signIn(page, email);
+  await expect(page.locator('.coming-soon-badge')).toHaveText('Coming soon');
+  await expect(
+    page.getByRole('button', { name: 'Continue to payment', exact: true }),
+  ).toBeDisabled();
+  expect(fake.seen.some((x) => x.path.endsWith('/purchase-setup'))).toBe(false);
+});
+
+for (const plan of ['pro']) {
   test(`${plan}: payment form failure remains retryable and keeps the TEST selection`, async ({
     page,
   }) => {

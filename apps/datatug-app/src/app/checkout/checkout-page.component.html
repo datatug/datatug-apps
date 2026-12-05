@@ -64,6 +64,7 @@
       <datatug-checkout-price-summary
         [planName]="business() ? 'DataTug Business' : 'DataTug Pro'"
         [business]="business()"
+        [comingSoon]="comingSoon()"
         [monthlyMinor]="business() ? 19900 : 1900"
         [yearly]="period() === 'yearly'"
         [quote]="state().quote"
@@ -82,6 +83,9 @@
               >
                 <h3 id="early-access-heading">Early access</h3>
                 <p class="early-access-copy">
+                  @if (comingSoon()) {
+                    DataTug Business is coming soon and cannot be purchased yet.
+                  }
                   DataTug {{ business() ? 'Business' : 'Pro' }} is in early
                   access. Your subscription starts now, and some paid features
                   are still being completed.
@@ -90,6 +94,7 @@
               <label class="consent">
                 <input
                   type="checkbox"
+                  [disabled]="comingSoon()"
                   [checked]="accepted()"
                   (change)="accepted.set($any($event.target).checked)"
                 />
@@ -100,7 +105,7 @@
                 <button
                   class="primary-action"
                   type="button"
-                  [disabled]="!accepted()"
+                  [disabled]="!accepted() || comingSoon()"
                   (click)="pay()"
                 >
                   Continue to payment

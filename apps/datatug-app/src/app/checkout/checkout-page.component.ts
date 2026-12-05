@@ -106,6 +106,10 @@ export class CheckoutPageComponent implements OnDestroy {
   private identityGeneration = 0;
   private lastIdentity?: string;
   protected readonly business = signal(false);
+  /** Business is not on sale yet: datatug/datatug-apps#740. */
+  protected readonly comingSoon = computed(
+    () => this.business() && !this.returning(),
+  );
   protected readonly destination = signal('');
   protected readonly spaceName = signal('');
   protected readonly setupBusy = signal(false);
@@ -148,8 +152,7 @@ export class CheckoutPageComponent implements OnDestroy {
   @ViewChild('embedded', { static: true })
   private embedded?: ElementRef<HTMLElement>;
   private flow?:
-    | ReturnType<typeof createCheckoutFlow>
-    | ReturnType<typeof createReturnFlow>;
+    ReturnType<typeof createCheckoutFlow> | ReturnType<typeof createReturnFlow>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private leftPage = false;
   private readonly subscription: Subscription;
@@ -552,6 +555,7 @@ export class CheckoutPageComponent implements OnDestroy {
 
   protected pay(): void {
     if (
+      !this.comingSoon() &&
       this.accepted() &&
       this.embedded &&
       this.flow &&

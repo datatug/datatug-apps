@@ -769,3 +769,74 @@ describe('checkout page rail with the preview flag', () => {
     expect(modeOf()).toBe('live');
   });
 });
+
+describe('Business is coming soon (datatug-apps#740)', () => {
+  const payButton = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Continue to payment'),
+    );
+
+  it('badges Business and disables its payment action', async () => {
+    fetcher.mockImplementation(async (url: URL) => ({
+      ok: true,
+      headers: new Headers(),
+      json: async () =>
+        url.pathname.endsWith('/config')
+          ? {
+              site: 'datatug',
+              mode: 'test',
+              publishableKey: 'pk_test_fixture',
+              plans: [
+                {
+                  id: businessPlan,
+                  accountRequired: true,
+                  accountKind: 'organisation',
+                  taxIncluded: true,
+                },
+              ],
+            }
+          : {
+              ...quote(),
+              accountKind: 'organisation',
+              accountId: 'billing-a',
+              amount: {
+                currency: 'eur',
+                list: 19900,
+                due: 13930,
+                taxIncluded: true,
+              },
+            },
+    }));
+    const root = await render(
+      { planID: businessPlan, checkout: 'test', purchaseId: 'purchase-a' },
+      false,
+      authenticated,
+    );
+    expect(root.querySelector('.coming-soon-badge')?.textContent).toContain(
+      'Coming soon',
+    );
+    const pay = payButton(root);
+    expect(pay?.disabled).toBe(true);
+    pay?.click();
+    await fixture.whenStable();
+    expect(mount).not.toHaveBeenCalled();
+  });
+
+  it('keeps Pro unbadged with an action that enables after consent', async () => {
+    const root = await render(
+      { plan: 'pro', period: 'monthly', checkout: 'test' },
+      false,
+      { status: 'authenticating' },
+    );
+    states.next(authenticated);
+    await fixture.whenStable();
+    expect(root.querySelector('.coming-soon-badge')).toBeNull();
+    expect(payButton(root)?.disabled).toBe(true);
+    const ack = root.querySelector('input');
+    if (!ack) throw new Error('Missing quote acknowledgement');
+    ack.checked = true;
+    ack.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    expect(payButton(root)?.disabled).toBe(false);
+  });
+});

@@ -88,3 +88,17 @@ it('discloses invitation expiry separately from due today and preserves yearly u
   expect(text).toContain('€693.00 per year');
   expect(text).toContain('does not postpone billing');
 });
+
+it('shows a Coming soon badge only when the plan is not yet on sale', async () => {
+  const fixture = TestBed.createComponent(CheckoutPriceSummaryComponent);
+  fixture.componentRef.setInput('planName', 'DataTug Business');
+  fixture.componentRef.setInput('monthlyMinor', 19900);
+  await fixture.whenStable();
+  const root: HTMLElement = fixture.nativeElement;
+  expect(root.querySelector('.coming-soon-badge')).toBeNull();
+  fixture.componentRef.setInput('comingSoon', true);
+  await fixture.whenStable();
+  expect(root.querySelector('.coming-soon-badge')?.textContent).toContain(
+    'Coming soon',
+  );
+});

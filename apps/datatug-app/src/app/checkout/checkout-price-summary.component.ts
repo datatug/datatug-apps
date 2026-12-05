@@ -7,17 +7,25 @@ import {
 } from '@angular/core';
 import { IonCard } from '@ionic/angular/ion-card';
 import { IonCardContent } from '@ionic/angular/ion-card-content';
+import { IonChip } from '@ionic/angular/ion-chip';
 import type { CheckoutState } from './checkout-contracts';
 
 /** Shared presentation only. Eligibility and amounts remain server-authoritative. */
 @Component({
   selector: 'datatug-checkout-price-summary',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonCard, IonCardContent],
+  imports: [IonCard, IonCardContent, IonChip],
   template: `
     <ion-card aria-label="Subscription price"
       ><ion-card-content>
-        <h2>{{ planName() }}</h2>
+        <h2 class="plan-heading">
+          {{ planName() }}
+          @if (comingSoon()) {
+            <ion-chip class="coming-soon-badge" color="warning" outline
+              >Coming soon</ion-chip
+            >
+          }
+        </h2>
         <div class="billing-line">
           <div
             class="period-tabs"
@@ -162,6 +170,27 @@ import type { CheckoutState } from './checkout-contracts';
         font-size: 1.25rem;
         font-weight: 650;
       }
+      .plan-heading {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .coming-soon-badge {
+        margin: 0;
+        animation: coming-soon-in 0.3s ease-out;
+      }
+      @keyframes coming-soon-in {
+        from {
+          opacity: 0;
+          transform: translateY(-2px);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .coming-soon-badge {
+          animation: none;
+        }
+      }
       p {
         line-height: 1.5;
         margin: 0.75rem 0 0;
@@ -258,6 +287,8 @@ export class CheckoutPriceSummaryComponent {
   readonly monthlyMinor = input.required<number>();
   readonly yearly = input(false);
   readonly business = input(false);
+  /** Plan is shown but not yet on sale (founder 2026-12-05, issue #740). */
+  readonly comingSoon = input(false);
   readonly quote = input<CheckoutState['quote']>();
   readonly allowPeriodChange = input(false);
   readonly periodSelected = output<'monthly' | 'yearly'>();

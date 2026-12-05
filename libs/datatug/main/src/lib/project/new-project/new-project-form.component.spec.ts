@@ -621,6 +621,22 @@ describe('setup visit authorization scope', () => {
 });
 
 describe('New project through authenticated common API', () => {
+  it('marks the Space Business plan Coming soon and keeps Personal Pro selectable', async () => {
+    const h = await harness(false, { store: 'github' });
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const options = Array.from(
+      h.fixture.nativeElement.querySelectorAll(
+        'ion-select[aria-label="Project plan"] ion-select-option',
+      ),
+    ) as (HTMLElement & { disabled?: boolean })[];
+    const business = options.find((o) => o.textContent?.includes('Business'));
+    const pro = options.find((o) => o.textContent?.includes('Pro'));
+    expect(business?.textContent).toContain('Coming soon');
+    expect(business?.disabled).toBe(true);
+    expect(pro?.disabled).toBeFalsy();
+  });
+
   it('offers an explicit plan choice without changing the personal default', async () => {
     const h = await harness(false, { store: 'github' });
     h.fixture.detectChanges();
@@ -2224,17 +2240,27 @@ describe('New project through authenticated common API', () => {
   it('keeps a submit error when a branch list arrives afterwards, and clears its own errors', async () => {
     const h = await harness();
     h.select();
-    h.component['formError'].set('Project details could not be saved for the GitHub redirect.');
+    h.component['formError'].set(
+      'Project details could not be saved for the GitHub redirect.',
+    );
     h.component.loadBranches();
-    expect(h.component['formError']()).toContain('could not be saved for the GitHub redirect');
+    expect(h.component['formError']()).toContain(
+      'could not be saved for the GitHub redirect',
+    );
 
-    h.branches.mockReturnValueOnce(throwError(() => new Error('offline')) as never);
+    h.branches.mockReturnValueOnce(
+      throwError(() => new Error('offline')) as never,
+    );
     h.component.loadBranches();
-    expect(h.component['formError']()).toContain('Branches could not be loaded');
+    expect(h.component['formError']()).toContain(
+      'Branches could not be loaded',
+    );
     h.component.loadBranches();
     expect(h.component['formError']()).toBeUndefined();
 
-    h.component['formError'].set('The repository branch could not be verified. Refresh branches and try again.');
+    h.component['formError'].set(
+      'The repository branch could not be verified. Refresh branches and try again.',
+    );
     h.component.loadBranches();
     expect(h.component['formError']()).toBeUndefined();
   });
@@ -2249,19 +2275,23 @@ describe('New project through authenticated common API', () => {
       })),
     );
     const originalSetItem = sessionStorage.setItem.bind(sessionStorage);
-    const setItem = vi.spyOn(sessionStorage, 'setItem').mockImplementation((key, value) => {
-      // Fail the draft write that carries the returned OAuth state hash, whichever
-      // earlier storage write happened to come before it in this process.
-      if (
-        key === 'datatug:new-project:draft' &&
-        typeof value === 'string' &&
-        value.includes('"oauthStateHash"')
-      ) {
-        throw new DOMException('storage blocked', 'SecurityError');
-      }
-      originalSetItem(key, value);
-    });
-    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    const setItem = vi
+      .spyOn(sessionStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        // Fail the draft write that carries the returned OAuth state hash, whichever
+        // earlier storage write happened to come before it in this process.
+        if (
+          key === 'datatug:new-project:draft' &&
+          typeof value === 'string' &&
+          value.includes('"oauthStateHash"')
+        ) {
+          throw new DOMException('storage blocked', 'SecurityError');
+        }
+        originalSetItem(key, value);
+      });
+    const assign = vi
+      .spyOn(window.location, 'assign')
+      .mockImplementation(() => undefined);
     h.component.create();
     h.startResult.next({
       authorizationURL:
@@ -2269,12 +2299,16 @@ describe('New project through authenticated common API', () => {
     });
 
     await vi.waitFor(() =>
-      expect(h.component['formError']()).toContain('could not be saved for the GitHub redirect'),
+      expect(h.component['formError']()).toContain(
+        'could not be saved for the GitHub redirect',
+      ),
     );
     expect(h.component['isCreating']()).toBe(false);
     expect(h.component['oauthStateHash']()).toBeUndefined();
     expect(assign).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem('datatug:new-project:draft') ?? '').not.toContain('secure-state');
+    expect(
+      sessionStorage.getItem('datatug:new-project:draft') ?? '',
+    ).not.toContain('secure-state');
     setItem.mockRestore();
     assign.mockRestore();
   });
