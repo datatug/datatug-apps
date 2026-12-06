@@ -17,13 +17,13 @@ import {
   SneatUserService,
 } from '@sneat/auth-core';
 import { BehaviorSubject, of } from 'rxjs';
-import { CheckoutPageComponent } from './checkout-page.component';
+import {
+  CheckoutPageComponent,
+  DATATUG_CHECKOUT_REDIRECT,
+} from './checkout-page.component';
 import { DATATUG_CHECKOUT_FORCE_TEST } from './checkout-force-test';
 
-const mount = vi.fn().mockResolvedValue({ destroy: vi.fn() });
-vi.mock('./checkout-provider.mjs', () => ({
-  stripeCheckoutAdapter: async () => ({ mount }),
-}));
+const redirect = vi.fn();
 const quote = (
   mode: 'test' | 'live' = 'test',
   plan = 'datatug-pro-monthly',
@@ -33,7 +33,7 @@ const quote = (
   const due = annual ? 13300 : 1330;
   return {
     sessionId: `cs_${mode}_fixture`,
-    clientSecret: `cs_${mode}_fixture_secret_memory`,
+    url: `https://checkout.stripe.com/c/setup/cs_${mode}_fixture`,
     mode,
     accountId: 'buyer',
     accountKind: 'personal',
@@ -58,36 +58,6 @@ let queries: BehaviorSubject<ParamMap>;
 let fixture: ComponentFixture<CheckoutPageComponent>;
 let fetcher: ReturnType<typeof vi.fn>;
 
-it('does not label an opaque payment return as Pro before its plan is known', async () => {
-  const root = await render(
-    { mode: 'test', session_id: 'cs_test_unknown_plan' },
-    false,
-    { status: 'notAuthenticated' },
-    'buyer',
-    {},
-    true,
-  );
-  expect(root.querySelector('h1')?.textContent?.trim()).toBe(
-    'Complete your DataTug subscription',
-  );
-  expect(document.title).toBe('Complete your DataTug subscription');
-  expect(root.querySelector('ion-title')?.textContent).not.toContain('Pro');
-  expect(fetcher).not.toHaveBeenCalled();
-
-  queries.next(
-    convertToParamMap({
-      planID: 'datatug-business-usage-annual',
-      purchaseId: 'purchase_1',
-      checkout: 'test',
-    }),
-  );
-  await fixture.whenStable();
-  expect(root.querySelector('h1')?.textContent?.trim()).toBe(
-    'Complete your DataTug Business subscription',
-  );
-  expect(document.title).toBe('Complete your DataTug Business subscription');
-});
-
 async function render(
   query: Record<string, string>,
   returning = false,
@@ -96,6 +66,7 @@ async function render(
   spaces = {},
   authOnly = false,
   extraProviders: Provider[] = [],
+  routeData: Record<string, unknown> = {},
 ) {
   states = new BehaviorSubject(initial);
   queries = new BehaviorSubject(convertToParamMap(query));
@@ -104,6 +75,7 @@ async function render(
     providers: [
       provideRouter([]),
       { provide: SneatApiBaseUrl, useValue: 'https://api.sneat.cloud/v0/' },
+      { provide: DATATUG_CHECKOUT_REDIRECT, useValue: redirect },
       {
         provide: SneatAuthStateService,
         useValue: {
@@ -134,7 +106,11 @@ async function render(
         useValue: {
           queryParamMap: queries,
           snapshot: {
-            data: { checkoutReturn: returning, checkoutAuth: authOnly },
+            data: {
+              checkoutReturn: returning,
+              checkoutAuth: authOnly,
+              ...routeData,
+            },
             queryParamMap: convertToParamMap(query),
           },
         },
@@ -159,7 +135,7 @@ async function render(
 }
 
 beforeEach(() => {
-  mount.mockClear();
+  redirect.mockReset();
   fetcher = vi.fn(async (url: URL, options?: RequestInit) => {
     const requestMode =
       new URLSearchParams(url.search).get('mode') ??
@@ -171,7 +147,6 @@ beforeEach(() => {
       ? {
           site: 'datatug',
           mode,
-          publishableKey: `pk_${mode}_fixture`,
           plans: ['datatug-pro-monthly', 'datatug-pro-annual'].map((id) => ({
             id,
             accountRequired: true,
@@ -187,6 +162,39 @@ beforeEach(() => {
 afterEach(() => {
   fixture?.destroy();
   vi.unstubAllGlobals();
+  TestBed.resetTestingModule();
+});
+
+it('does not label an opaque payment return as Pro before its plan is known and marks Business as coming soon', async () => {
+  const root = await render(
+    { mode: 'test', session_id: 'cs_test_unknown_plan' },
+    false,
+    { status: 'notAuthenticated' },
+    'buyer',
+    {},
+    true,
+  );
+  expect(root.querySelector('h1')?.textContent?.trim()).toBe(
+    'Complete your DataTug subscription',
+  );
+  expect(document.title).toBe('Complete your DataTug subscription');
+  expect(root.querySelector('ion-title')?.textContent).not.toContain('Pro');
+  expect(fetcher).not.toHaveBeenCalled();
+
+  queries.next(
+    convertToParamMap({
+      planID: 'datatug-business-usage-annual',
+      purchaseId: 'purchase_1',
+      checkout: 'test',
+    }),
+  );
+  await fixture.whenStable();
+  expect(root.querySelector('h1')?.textContent?.trim()).toBe(
+    'DataTug Business',
+  );
+  expect(document.title).toBe('DataTug Business — Coming soon');
+  expect(root.textContent).toContain('Coming soon');
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -214,8 +222,6 @@ it.each([
 
     expect(root.textContent?.replace(/\s+/g, ' ')).toContain(copy);
     expect(root.querySelector('sneat-auth-panel')).toBeTruthy();
-    // New purchasers open on Sign up; a visitor returning from payment already
-    // has an account and keeps the default Sign in tab.
     expect(
       (
         root.querySelector('sneat-auth-panel') as HTMLElement & {
@@ -235,7 +241,7 @@ it.each([
   },
 );
 
-it('cold auth waits, then renders the quote and mounts only after acknowledgement', async () => {
+it('cold auth waits, renders the Pro quote, and redirects to hosted Stripe Checkout only after acknowledgement', async () => {
   const root = await render(
     { plan: 'pro', period: 'monthly', checkout: 'test' },
     false,
@@ -252,8 +258,7 @@ it('cold auth waits, then renders the quote and mounts only after acknowledgemen
   expect(quoteCopy).toContain(
     'I understand this is early access and my subscription starts now.',
   );
-  expect(quoteCopy).not.toContain('plan limits are not yet enforced');
-  expect(mount).not.toHaveBeenCalled();
+  expect(redirect).not.toHaveBeenCalled();
   const ack = root.querySelector('input');
   if (!ack) throw new Error('Missing quote acknowledgement');
   ack.checked = true;
@@ -265,9 +270,52 @@ it('cold auth waits, then renders the quote and mounts only after acknowledgemen
   if (!pay) throw new Error('Missing payment button');
   pay.click();
   await fixture.whenStable();
-  expect(mount).toHaveBeenCalledOnce();
-  expect(mount.mock.calls[0][0].clientSecret).toBe(quote().clientSecret);
-  expect(root.innerHTML).not.toContain(quote().clientSecret);
+  expect(redirect).toHaveBeenCalledOnce();
+  expect(redirect).toHaveBeenCalledWith(
+    'https://checkout.stripe.com/c/setup/cs_test_fixture',
+  );
+  expect(root.textContent).toContain('Redirecting to secure Stripe checkout');
+  expect(root.innerHTML).not.toContain('checkout.stripe.com');
+});
+
+it('accepts checkoutUrl alias from backend session response for hosted Stripe redirect', async () => {
+  fetcher.mockImplementation(async (url: URL) => ({
+    ok: true,
+    headers: new Headers(),
+    json: async () =>
+      url.pathname.endsWith('/config')
+        ? {
+            site: 'datatug',
+            mode: 'live',
+            plans: [
+              {
+                id: 'datatug-pro-monthly',
+                accountRequired: true,
+                accountKind: 'personal',
+                taxIncluded: true,
+              },
+            ],
+          }
+        : {
+            ...quote('live'),
+            url: undefined,
+            checkoutUrl: 'https://checkout.stripe.com/c/setup/cs_live_alias',
+          },
+  }));
+  const root = await render({ plan: 'pro', period: 'monthly' });
+  const ack = root.querySelector('input');
+  if (!ack) throw new Error('Missing quote acknowledgement');
+  ack.checked = true;
+  ack.dispatchEvent(new Event('change'));
+  await fixture.whenStable();
+  const pay = Array.from(root.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes('Continue to payment'),
+  );
+  pay?.click();
+  await fixture.whenStable();
+  expect(redirect).toHaveBeenCalledWith(
+    'https://checkout.stripe.com/c/setup/cs_live_alias',
+  );
 });
 
 it.each([
@@ -297,7 +345,7 @@ it.each([
       { queryParams: { plan: 'pro', period: 'monthly' }, replaceUrl: true },
     );
     expect(fetcher).not.toHaveBeenCalled();
-    expect(mount).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   },
 );
 
@@ -349,7 +397,7 @@ it('default LIVE checkout uses authenticated normal API config and session for t
   expect(root.textContent).toContain(
     'Please review these policies before continuing to payment.',
   );
-  expect(mount).not.toHaveBeenCalled();
+  expect(redirect).not.toHaveBeenCalled();
 });
 
 it.each(['test', 'live'])(
@@ -376,7 +424,7 @@ it.each(['test', 'live'])(
     expect(options.headers.Authorization).toBe('Bearer token-only-header');
     expect(root.textContent).toContain('Continue to DataTug');
     expect(document.title).toBe('Complete your DataTug Pro subscription');
-    expect(mount).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   },
 );
 
@@ -389,7 +437,6 @@ it('already subscribed exposes the existing return and never offers another purc
           json: async () => ({
             site: 'datatug',
             mode: 'test',
-            publishableKey: 'pk_test_fixture',
             plans: [
               {
                 id: 'datatug-pro-monthly',
@@ -417,7 +464,7 @@ it('already subscribed exposes the existing return and never offers another purc
   });
   expect(root.textContent).toContain('Check existing purchase');
   expect(root.textContent).not.toContain('Retry this selection');
-  expect(mount).not.toHaveBeenCalled();
+  expect(redirect).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -464,7 +511,6 @@ it.each([
         json: async () => ({
           site: 'datatug',
           mode: selectedMode,
-          publishableKey: `pk_${selectedMode}_fixture`,
           plans: [
             {
               id: 'datatug-pro-monthly',
@@ -487,9 +533,45 @@ it.each([
       new URL(String(fetcher.mock.calls[0][0])).searchParams.get('mode'),
     ).toBe(mode);
     expect(root.textContent).toContain('Checkout is unavailable right now');
-    expect(mount).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   },
 );
+
+it('renders a clean Coming soon card for 503 coming_soon without a broken error or retry button', async () => {
+  fetcher.mockImplementation(async (url: URL) =>
+    url.pathname.endsWith('/config')
+      ? {
+          ok: true,
+          headers: new Headers(),
+          json: async () => ({
+            site: 'datatug',
+            mode: 'live',
+            plans: [
+              {
+                id: 'datatug-pro-monthly',
+                accountRequired: true,
+                accountKind: 'personal',
+                taxIncluded: true,
+              },
+            ],
+          }),
+        }
+      : {
+          ok: false,
+          status: 503,
+          headers: new Headers(),
+          json: async () => ({
+            code: 'coming_soon',
+            message: 'DataTug Business is coming soon.',
+          }),
+        },
+  );
+  const root = await render({ plan: 'pro', period: 'monthly' });
+  expect(root.textContent).toContain('Coming soon');
+  expect(root.textContent).toContain('DataTug Business is coming soon.');
+  expect(root.textContent).not.toContain('Checkout is unavailable right now');
+  expect(root.textContent).not.toContain('Retry this selection');
+});
 
 it('uses emitted query context when the cached route snapshot still has the previous period', async () => {
   const root = await render({
@@ -517,74 +599,42 @@ it('uses emitted query context when the cached route snapshot still has the prev
 });
 
 const businessPlan = 'datatug-business-usage-monthly';
-const startingSituations = [
-  [
-    'project and company',
-    { company_a: { title: 'Acme', type: 'company', roles: ['owner'] } },
-  ],
-  [
-    'company without project',
-    { company_a: { title: 'Acme', type: 'company', roles: ['owner'] } },
-  ],
-  [
-    'project without company',
-    { personal_a: { title: 'Personal', type: 'personal', roles: ['owner'] } },
-  ],
-  ['neither project nor company', {}],
-] as const;
 
-it.each(startingSituations)(
-  'Business pays before space selection: %s',
-  async (_name, spaces) => {
-    fetcher.mockImplementation(async (url: URL) => ({
-      ok: true,
-      headers: new Headers(),
-      json: async () =>
-        url.pathname.endsWith('/config')
-          ? {
-              site: 'datatug',
-              mode: 'test',
-              publishableKey: 'pk_test_fixture',
-              plans: [
-                {
-                  id: businessPlan,
-                  accountRequired: true,
-                  accountKind: 'organisation',
-                  taxIncluded: true,
-                },
-              ],
-            }
-          : {
-              ...quote(),
-              accountKind: 'organisation',
-              accountId: 'billing-a',
-              amount: {
-                currency: 'eur',
-                list: 19900,
-                due: 13930,
-                taxIncluded: true,
-              },
-            },
-    }));
+it.each([
+  {
+    name: 'bare /business/checkout route',
+    query: {},
+    routeData: { businessCheckoutReturn: false },
+  },
+  {
+    name: '/business/checkout with planID',
+    query: { planID: businessPlan, checkout: 'test' },
+    routeData: { businessCheckoutReturn: false },
+  },
+  {
+    name: '/subscribe?plan=business&period=monthly',
+    query: { plan: 'business', period: 'monthly' },
+    routeData: {},
+  },
+])(
+  'shows DataTug Business as Coming soon without calling checkout APIs ($name)',
+  async ({ query, routeData }) => {
     const html = await render(
-      { planID: businessPlan, checkout: 'test', purchaseId: 'purchase-a' },
+      query,
       false,
-      authenticated,
+      { status: 'notAuthenticated' },
       'buyer',
-      spaces,
+      {},
+      false,
+      [],
+      routeData,
     );
-    expect(html.textContent).toContain('€199.00');
-    expect(html.textContent).toContain('€139.30');
-    expect(html.textContent).toContain('2 months free');
-    expect(html.querySelector('select')).toBeNull();
-    const session = fetcher.mock.calls.find(([url]) =>
-      url.pathname.endsWith('/session'),
-    );
-    expect(JSON.parse(String(session?.[1]?.body))).toMatchObject({
-      plan: businessPlan,
-      purchaseId: 'purchase-a',
-      mode: 'test',
-    });
+    expect(html.textContent).toContain('DataTug Business');
+    expect(html.textContent).toContain('Coming soon');
+    expect(html.textContent).toContain('Subscribe to DataTug Pro');
+    expect(html.textContent).not.toContain('Checkout is unavailable right now');
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   },
 );
 
@@ -662,43 +712,25 @@ it('paid Business return creates a space once, then keeps Pro unless explicitly 
   expect(html.textContent).toContain('Pro renewal cancellation is scheduled');
 });
 
-it.each([
-  {
-    query: { plan: 'pro', period: 'yearly', checkout: 'test' },
-    destination: '/subscribe?plan=pro&period=yearly&checkout=test',
-  },
-  {
-    query: {
-      planID: 'datatug-business-usage-annual',
-      spaceID: 'company_1',
-      purchaseId: 'purchase_1',
-      checkout: 'test',
-    },
-    destination:
-      '/business/checkout?planID=datatug-business-usage-annual&checkout=test&spaceID=company_1&purchaseId=purchase_1',
-  },
-])(
-  'auth page resumes the exact selected checkout without requesting a quote',
-  async ({ query, destination }) => {
-    const root = await render(
-      query,
-      false,
-      { status: 'notAuthenticated' },
-      'buyer',
-      {},
-      true,
-    );
-    expect(root.textContent).toContain('Complete your DataTug');
-    expect(root.querySelector('datatug-checkout-price-summary')).toBeNull();
-    states.next(authenticated);
-    await fixture.whenStable();
-    expect(TestBed.inject(Router).navigateByUrl).toHaveBeenCalledWith(
-      destination,
-      { replaceUrl: true },
-    );
-    expect(fetcher).not.toHaveBeenCalled();
-  },
-);
+it('auth page resumes the exact selected Pro checkout without requesting a quote', async () => {
+  const root = await render(
+    { plan: 'pro', period: 'yearly', checkout: 'test' },
+    false,
+    { status: 'notAuthenticated' },
+    'buyer',
+    {},
+    true,
+  );
+  expect(root.textContent).toContain('Complete your DataTug');
+  expect(root.querySelector('datatug-checkout-price-summary')).toBeNull();
+  states.next(authenticated);
+  await fixture.whenStable();
+  expect(TestBed.inject(Router).navigateByUrl).toHaveBeenCalledWith(
+    '/subscribe?plan=pro&period=yearly&checkout=test',
+    { replaceUrl: true },
+  );
+  expect(fetcher).not.toHaveBeenCalled();
+});
 
 it('reused auth page switches from a selection to a purchase return', async () => {
   const root = await render(

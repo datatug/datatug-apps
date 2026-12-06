@@ -25,9 +25,11 @@
       <div>
         <h1>
           {{
-            returning() && !authOnly
-              ? 'Check your purchase'
-              : 'Complete your ' + subscriptionLabel() + ' subscription'
+            state().stage === 'coming-soon'
+              ? 'DataTug Business'
+              : returning() && !authOnly
+                ? 'Check your purchase'
+                : 'Complete your ' + subscriptionLabel() + ' subscription'
           }}
         </h1>
       </div>
@@ -60,7 +62,13 @@
         >. Please review these policies before continuing to payment.
       </p>
     }
-    @if (!authOnly && state().user && !returning() && enabled()) {
+    @if (
+      !authOnly &&
+      state().user &&
+      !returning() &&
+      enabled() &&
+      state().stage !== 'coming-soon'
+    ) {
       <datatug-checkout-price-summary
         [planName]="business() ? 'DataTug Business' : 'DataTug Pro'"
         [business]="business()"
@@ -118,7 +126,9 @@
       <button type="button" (click)="signOut()">Use another account</button>
     }
     @if (
-      (!authOnly && state().stage !== 'quote') ||
+      (!authOnly &&
+        state().stage !== 'quote' &&
+        state().stage !== 'coming-soon') ||
       state().stage === 'unavailable'
     ) {
       <p class="checkout-status" role="status" aria-live="polite">
@@ -129,11 +139,8 @@
           @case ('quote') {
             Review your quote and early-access terms.
           }
-          @case ('mounting') {
-            Loading the secure payment form…
-          }
-          @case ('payment') {
-            Enter payment details in the secure form.
+          @case ('redirecting') {
+            Redirecting to secure Stripe checkout…
           }
           @case ('checking') {
             Checking payment and plan status…
@@ -149,6 +156,35 @@
           }
         }
       </p>
+    }
+    @if (state().stage === 'coming-soon') {
+      <ion-card aria-labelledby="business-coming-soon-heading">
+        <ion-item-divider color="light">
+          <ion-label id="business-coming-soon-heading"
+            >DataTug Business</ion-label
+          >
+          <ion-chip slot="end" color="warning">Coming soon</ion-chip>
+        </ion-item-divider>
+        <ion-card-content>
+          <p role="status" aria-live="polite">
+            {{ state().message || 'DataTug Business is coming soon.' }}
+          </p>
+          <p>
+            Business checkout is not open yet. DataTug Pro is available now for
+            your personal space.
+          </p>
+          <ion-button
+            expand="block"
+            routerLink="/subscribe"
+            [queryParams]="
+              mode() === 'test'
+                ? { plan: 'pro', period: 'monthly', checkout: 'test' }
+                : { plan: 'pro', period: 'monthly' }
+            "
+            >Subscribe to DataTug Pro</ion-button
+          >
+        </ion-card-content>
+      </ion-card>
     }
     @if (authOnly && state().stage === 'sign-in') {
       <section class="checkout-auth" aria-labelledby="checkout-auth-heading">
@@ -174,12 +210,6 @@
         />
       </section>
     }
-    <section
-      [hidden]="state().stage !== 'payment' && state().stage !== 'mounting'"
-      aria-label="Payment"
-    >
-      <div #embedded></div>
-    </section>
     @if (
       state().stage === 'error' ||
       state().stage === 'pending' ||
@@ -200,18 +230,14 @@
       @if (state().code === 'already_subscribed' && !existingPurchase()) {
         <a routerLink="/my">Check your account</a>
       }
-      @if (state().supportReference) {
-        <p>Test checkout reference: {{ state().supportReference }}</p>
-      }
     }
     @if (state().stage === 'setup') {
       <ion-card aria-labelledby="space-setup-heading">
-        <ion-card-header
-          ><ion-card-title id="space-setup-heading"
-            >Your Business subscription is paid. Choose its
-            space.</ion-card-title
-          ></ion-card-header
-        >
+        <ion-item-divider color="light">
+          <ion-label id="space-setup-heading"
+            >Your Business subscription is paid. Choose its space.</ion-label
+          >
+        </ion-item-divider>
         <ion-card-content>
           <p>
             Your paid term has started. Choose a space now or finish from your
@@ -279,11 +305,9 @@
     }
     @if (state().stage === 'business-active') {
       <ion-card aria-label="Business purchase confirmed">
-        <ion-card-header
-          ><ion-card-title
-            >Your Business space is ready</ion-card-title
-          ></ion-card-header
-        >
+        <ion-item-divider color="light">
+          <ion-label>Your Business space is ready</ion-label>
+        </ion-item-divider>
         <ion-card-content
           ><p>
             Your subscription is linked. Open the space to use an existing
@@ -298,11 +322,9 @@
     @if (state().purchase?.paid) {
       @if (options()?.canCancelPersonal) {
         <ion-card aria-label="Optional Pro renewal choice">
-          <ion-card-header
-            ><ion-card-title
-              >Your Pro subscription</ion-card-title
-            ></ion-card-header
-          >
+          <ion-item-divider color="light">
+            <ion-label>Your Pro subscription</ion-label>
+          </ion-item-divider>
           <ion-card-content>
             <p>
               Keep Pro alongside Business, or stop its renewal. Your paid Pro

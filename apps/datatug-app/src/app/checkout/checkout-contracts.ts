@@ -37,13 +37,7 @@ export interface SpaceServiceSelection {
   planID: 'datatug-business-usage-monthly' | 'datatug-business-usage-annual';
   mode?: 'test' | 'live';
 }
-export interface CheckoutProvider {
-  mount(options: {
-    publishableKey: string;
-    clientSecret: string;
-    element: HTMLElement;
-  }): Promise<{ destroy(): void }>;
-}
+export type CheckoutRedirect = (url: string) => void | Promise<void>;
 export interface PurchaseSetup {
   accountId: string;
   spaceID?: string;
@@ -66,7 +60,6 @@ export interface CheckoutState {
   status?: number;
   retryAfter?: number;
   existingSession?: string | null;
-  supportReference?: string | null;
   quote?: {
     renewal?: string;
     invitationMonths?: number;
