@@ -2,18 +2,9 @@ import {
   CheckoutError,
   checkoutApi,
   validSpaceServiceQuote,
-  validSpaceServiceSession,
   validSpaceServiceStatus,
 } from './checkout-api.mjs';
-import {
-  createReturnFlow,
-  createSpaceServiceCheckoutFlow,
-} from './checkout-flow.mjs';
-import { stripeCheckoutAdapter } from './checkout-provider.mjs';
-
-vi.mock('@stripe/stripe-js', () => {
-  throw new Error('private module load details must not escape');
-});
+import { createReturnFlow } from './checkout-flow.mjs';
 
 const selection = {
   spaceID: 'space_1',
@@ -32,17 +23,6 @@ const quote = (claimed = false) => ({
   appliedDiscount: { kind: 'none', percentOff: 0 },
   expiresAtUTC: new Date(Date.now() + 60_000).toISOString(),
   claimed,
-});
-const session = (providerAmountTotal: number | null = null) => ({
-  quoteID: 'quote_1',
-  spaceID: selection.spaceID,
-  serviceID: 'datatug',
-  planID: selection.planID,
-  mode: 'test',
-  sessionID: 'cs_test_123',
-  clientSecret: 'cs_test_123_secret_memory',
-  publishableKey: 'pk_test_memory',
-  providerAmountTotal,
 });
 const user = { id: 'buyer', email: 'buyer@example.invalid' };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -78,26 +58,12 @@ it('validates the fixed Business quote and lets claimed frozen quotes resume aft
       selection,
     ),
   ).toBe(false);
-  expect(
-    validSpaceServiceQuote(
-      {
-        ...quote(),
-        amount: {
-          currency: 'eur',
-          list: 12_345,
-          due: 12_345,
-          taxIncluded: true,
-        },
-      },
-      selection,
-    ),
-  ).toBe(true);
   expect(validSpaceServiceQuote({ ...quote(), mode: 'live' }, selection)).toBe(
     false,
   );
 });
 
-it('validates only the server quoted LIVE 30 percent launch amount and rail keys', () => {
+it('validates only the server quoted LIVE 30 percent launch amount', () => {
   const liveSelection = { ...selection, mode: 'live' as const };
   const liveQuote = {
     ...quote(),
@@ -118,299 +84,67 @@ it('validates only the server quoted LIVE 30 percent launch amount and rail keys
       liveSelection,
     ),
   ).toBe(false);
-  expect(
-    validSpaceServiceSession(
-      {
-        ...session(13930),
-        mode: 'live',
-        sessionID: 'cs_live_123',
-        clientSecret: 'cs_live_123_secret_memory',
-        publishableKey: 'pk_live_memory',
-      },
-      {
-        ...liveSelection,
-        quoteID: 'quote_1',
-        quotedDueMinor: 13930,
-      },
-    ),
-  ).toBe(true);
-  expect(
-    validSpaceServiceSession(
-      { ...session(), mode: 'test' },
-      { ...liveSelection, quoteID: 'quote_1', quotedDueMinor: 13930 },
-    ),
-  ).toBe(false);
 });
 
-it('uses the shared bearer/no-store request boundary with exact Space-service payloads', async () => {
+it('uses the shared bearer/no-store request boundary and surfaces 503 coming_soon cleanly', async () => {
   const fetcher = vi.fn(async (url: URL, options?: RequestInit) => {
     void url;
     void options;
-    return { ok: true, headers: new Headers(), json: async () => ({}) };
+    return {
+      ok: false,
+      status: 503,
+      headers: new Headers(),
+      json: async () => ({
+        code: 'coming_soon',
+        message: 'DataTug Business is coming soon.',
+      }),
+    };
   });
   const api = checkoutApi(
     { apiOrigin: 'https://test.invalid', mode: 'test' },
     { token: async () => 'token' } as never,
-    fetcher,
+    fetcher as never,
   );
-  await api.serviceQuote(selection.spaceID, selection.planID);
-  await api.serviceSession(selection.spaceID, 'quote_1');
-  await api.serviceStatus(selection.spaceID, 'cs_test_123');
-  expect(
-    fetcher.mock.calls.map(([url, options]) => [
-      String(url),
-      options?.method,
-      options?.body,
-    ]),
-  ).toEqual([
-    [
-      'https://test.invalid/v0/checkout/space-service/quote',
-      'POST',
-      JSON.stringify(selection),
-    ],
-    [
-      'https://test.invalid/v0/checkout/space-service/session',
-      'POST',
-      JSON.stringify({ spaceID: selection.spaceID, quoteID: 'quote_1' }),
-    ],
-    [
-      'https://test.invalid/v0/checkout/space-service/session-status?spaceID=space_1&sessionID=cs_test_123',
-      undefined,
-      undefined,
-    ],
-  ]);
-  for (const [, options] of fetcher.mock.calls) {
-    expect(options?.headers).toMatchObject({ Authorization: 'Bearer token' });
-    expect(options?.cache).toBe('no-store');
-    expect(options?.credentials).toBe('omit');
-  }
-});
-
-it('waits for explicit acknowledgement before session creation and prevents duplicate clicks', async () => {
-  const harness = authHarness();
-  let resolveSession!: (value: unknown) => void;
-  const api = {
-    serviceQuote: vi.fn().mockResolvedValue(quote()),
-    serviceSession: vi.fn(
-      () =>
-        new Promise((resolve) => {
-          resolveSession = resolve;
-        }),
-    ),
-  };
-  const mount = vi.fn().mockResolvedValue({ destroy: vi.fn() });
-  const states: Record<string, unknown>[] = [];
-  const flow = createSpaceServiceCheckoutFlow({
-    auth: harness.auth as never,
-    api: api as never,
-    provider: { mount } as never,
-    selection,
-    render: (state) => states.push(state),
+  await expect(
+    api.serviceStatus(selection.spaceID, 'cs_test_123'),
+  ).rejects.toMatchObject({
+    code: 'coming_soon',
+    status: 503,
   });
-  flow.start();
-  harness.emit(user);
-  await flush();
-  expect(states.at(-1)?.stage).toBe('quote');
-  expect(api.serviceQuote).toHaveBeenCalledOnce();
-  expect(api.serviceSession).not.toHaveBeenCalled();
-
-  const element = {} as HTMLElement;
-  const first = flow.acknowledge(element);
-  const duplicate = flow.acknowledge(element);
-  expect(api.serviceSession).toHaveBeenCalledOnce();
-  resolveSession(session(null));
-  await Promise.all([first, duplicate]);
-  expect(mount).toHaveBeenCalledOnce();
-  expect(states.at(-1)).toMatchObject({
-    stage: 'payment',
-    providerAmountTotal: null,
-  });
-  flow.dispose();
-});
-
-it('reports a lazy Stripe module-load failure safely and retries the same quote', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  const harness = authHarness();
-  const api = {
-    serviceQuote: vi.fn().mockResolvedValue(quote()),
-    serviceSession: vi.fn().mockResolvedValue(session(null)),
-  };
-  const states: Record<string, unknown>[] = [];
-  const flow = createSpaceServiceCheckoutFlow({
-    auth: harness.auth as never,
-    api: api as never,
-    provider: {
-      mount: async (options: unknown) =>
-        (await stripeCheckoutAdapter()).mount(options as never),
-    } as never,
-    selection,
-    render: (state) => states.push(state),
-  });
-  try {
-    flow.start();
-    harness.emit(user);
-    await flush();
-    expect(states.at(-1)?.stage).toBe('quote');
-
-    await flow.acknowledge({} as HTMLElement);
-    expect(states.at(-1)).toMatchObject({
-      stage: 'error',
-      retrySameQuote: true,
-      message:
-        'Checkout is unavailable right now. A previous attempt may still be resolving; retry this same selection later.',
-    });
-
-    await flow.acknowledge({} as HTMLElement);
-    expect(api.serviceQuote).toHaveBeenCalledOnce();
-    expect(api.serviceSession.mock.calls).toEqual([
-      [selection.spaceID, 'quote_1'],
-      [selection.spaceID, 'quote_1'],
-    ]);
-    expect(states.at(-1)).toMatchObject({
-      stage: 'error',
-      retrySameQuote: true,
-    });
-    expect(JSON.stringify(states)).not.toContain('private module load details');
-    expect(warn.mock.calls).toEqual([
-      ['stripe_checkout_stage phase=loadStripe code=unknown'],
-      ['stripe_checkout_stage phase=loadStripe code=unknown'],
-    ]);
-  } finally {
-    flow.dispose();
-    warn.mockRestore();
-  }
-});
-
-it('does not mount a session whose provider total differs from the accepted quote', async () => {
-  const harness = authHarness();
-  const api = {
-    serviceQuote: vi.fn().mockResolvedValue(quote()),
-    serviceSession: vi.fn().mockResolvedValue(session(99_000)),
-  };
-  const mount = vi.fn();
-  const states: Record<string, unknown>[] = [];
-  const flow = createSpaceServiceCheckoutFlow({
-    auth: harness.auth as never,
-    api: api as never,
-    provider: { mount } as never,
-    selection,
-    render: (state) => states.push(state),
-  });
-  flow.start();
-  harness.emit(user);
-  await flush();
-  await flow.acknowledge({} as HTMLElement);
-  expect(mount).not.toHaveBeenCalled();
-  expect(states.at(-1)).toMatchObject({ stage: 'error' });
-  flow.dispose();
-});
-
-it('allows an expired unclaimed quote to be refreshed instead of retrying it', async () => {
-  const harness = authHarness();
-  const api = {
-    serviceQuote: vi.fn().mockResolvedValue(quote()),
-    serviceSession: vi
-      .fn()
-      .mockRejectedValue(new CheckoutError('quote_expired', 410)),
-  };
-  const states: Record<string, unknown>[] = [];
-  const flow = createSpaceServiceCheckoutFlow({
-    auth: harness.auth as never,
-    api: api as never,
-    provider: { mount: vi.fn() } as never,
-    selection,
-    render: (state) => states.push(state),
-  });
-  flow.start();
-  harness.emit(user);
-  await flush();
-  await flow.acknowledge({} as HTMLElement);
-  expect(states.at(-1)).toMatchObject({
-    stage: 'error',
-    code: 'quote_expired',
-    retrySameQuote: false,
-  });
-  expect(states.at(-1)?.quote).toBeUndefined();
-  flow.dispose();
-});
-
-it('drops an old actor quote when auth changes before the response returns', async () => {
-  const harness = authHarness();
-  let resolveOld!: (value: unknown) => void;
-  let quoteCalls = 0;
-  const api = {
-    serviceQuote: vi.fn(() => {
-      quoteCalls++;
-      return quoteCalls === 1
-        ? new Promise((resolve) => {
-            resolveOld = resolve;
-          })
-        : Promise.resolve(quote());
-    }),
-    serviceSession: vi.fn(),
-  };
-  const states: Record<string, unknown>[] = [];
-  const flow = createSpaceServiceCheckoutFlow({
-    auth: harness.auth as never,
-    api: api as never,
-    provider: { mount: vi.fn() } as never,
-    selection,
-    render: (state) => states.push(state),
-  });
-  flow.start();
-  harness.emit(user);
-  harness.emit({ ...user, id: 'other' });
-  await flush();
-  resolveOld({ ...quote(), quoteID: 'stale_quote' });
-  await flush();
-  expect(api.serviceQuote).toHaveBeenCalledTimes(2);
-  expect(
-    states.some(
-      (state) =>
-        (state.quote as { quoteID?: string } | undefined)?.quoteID ===
-        'stale_quote',
-    ),
-  ).toBe(false);
-  expect(states.at(-1)?.stage).toBe('quote');
-  flow.dispose();
-});
-
-it('destroys a provider candidate that resolves after checkout identity invalidation', async () => {
-  const harness = authHarness();
-  let resolveMount!: (value: { destroy: () => void }) => void;
-  const destroyCandidate = vi.fn();
-  const mount = vi.fn(
-    () =>
-      new Promise<{ destroy: () => void }>(
-        (resolve) => (resolveMount = resolve),
-      ),
+  expect(fetcher.mock.calls[0]?.[0]?.toString()).toBe(
+    'https://test.invalid/v0/checkout/space-service/session-status?spaceID=space_1&sessionID=cs_test_123',
   );
+  const options = fetcher.mock.calls[0]?.[1];
+  expect(options?.headers).toMatchObject({ Authorization: 'Bearer token' });
+  expect(options?.cache).toBe('no-store');
+  expect(options?.credentials).toBe('omit');
+});
+
+it('maps 503 coming_soon from Business return status to the coming-soon stage', async () => {
+  const harness = authHarness();
   const states: Record<string, unknown>[] = [];
-  const flow = createSpaceServiceCheckoutFlow({
+  const flow = createReturnFlow({
     auth: harness.auth as never,
     api: {
-      serviceQuote: vi.fn().mockResolvedValue(quote()),
-      serviceSession: vi.fn().mockResolvedValue(session()),
+      serviceStatus: vi
+        .fn()
+        .mockRejectedValue(new CheckoutError('coming_soon', 503)),
     } as never,
-    provider: { mount } as never,
-    selection,
+    mode: 'live',
+    sessionId: 'cs_live_123',
+    serviceScope: { spaceID: selection.spaceID, mode: 'live' },
+    wait: async () => undefined,
     render: (state) => states.push(state),
   });
   flow.start();
   harness.emit(user);
   await flush();
-  expect(states.at(-1)?.stage).toBe('quote');
-
-  const acknowledgement = flow.acknowledge({} as HTMLElement);
-  await flush();
-  expect(mount).toHaveBeenCalledOnce();
-  harness.emit(null);
-  resolveMount({ destroy: destroyCandidate });
-  await acknowledgement;
-
-  expect(destroyCandidate).toHaveBeenCalledOnce();
-  expect(states.at(-1)?.stage).toBe('sign-in');
-  expect(states.some((state) => state.stage === 'payment')).toBe(false);
+  expect(states.at(-1)).toMatchObject({
+    stage: 'coming-soon',
+    code: 'coming_soon',
+    status: 503,
+    message: 'DataTug Business is coming soon.',
+  });
   flow.dispose();
 });
 
@@ -425,20 +159,6 @@ it('accepts a nullable provider total and reports completed Test checkout only a
     providerAmountTotal: null,
     accessStatus: 'pending_reconciliation',
   };
-  expect(
-    validSpaceServiceSession(session(null), {
-      ...selection,
-      quoteID: 'quote_1',
-      quotedDueMinor: 19900,
-    }),
-  ).toBe(true);
-  expect(
-    validSpaceServiceSession(session(9901), {
-      ...selection,
-      quoteID: 'quote_1',
-      quotedDueMinor: 19900,
-    }),
-  ).toBe(false);
   expect(
     validSpaceServiceStatus(testStatus, {
       spaceID: selection.spaceID,
@@ -549,11 +269,14 @@ it('grants the active return state only for a matching LIVE paid status', async 
     }),
   ).toBe(true);
   expect(
-    validSpaceServiceStatus({ ...status, mode: 'test' }, {
-      spaceID: selection.spaceID,
-      sessionID: 'cs_live_123',
-      mode: 'live',
-    }),
+    validSpaceServiceStatus(
+      { ...status, mode: 'test' },
+      {
+        spaceID: selection.spaceID,
+        sessionID: 'cs_live_123',
+        mode: 'live',
+      },
+    ),
   ).toBe(false);
   const flow = createReturnFlow({
     auth: harness.auth as never,

@@ -1,12 +1,11 @@
 import {
   CheckoutError,
+  checkoutUrlOf,
   discountDescription,
+  validCheckoutUrl,
   validQuote,
-  validSpaceServiceQuote,
-  validSpaceServiceSession,
   validSpaceServiceStatus,
 } from './checkout-api.mjs';
-import { StripeCheckoutStageError } from './checkout-provider.mjs';
 
 export function money(cents) {
   return new Intl.NumberFormat('en-IE', {
@@ -47,6 +46,7 @@ function priceSummary(quote) {
 
 export function errorMessage(error, kind) {
   const code = error instanceof CheckoutError ? error.code : '';
+  if (code === 'coming_soon') return 'DataTug Business is coming soon.';
   if (error instanceof CheckoutError && error.status === 401)
     return 'Please sign in again to continue.';
   if (code === 'checkout_resolving')
@@ -56,7 +56,7 @@ export function errorMessage(error, kind) {
   if (code === 'already_subscribed')
     return kind === 'business'
       ? 'This business space already has a DataTug subscription or a checkout in progress. Check the existing purchase or return to pricing to buy for another space.'
-      : 'You already have Pro for your personal space. Manage that subscription, or choose Business for another space.';
+      : 'You already have Pro for your personal space. Manage that subscription from your account.';
   if (code === 'space_admin_required' || code === 'not_account_admin')
     return 'You need an owner or admin role for this Space to continue.';
   if (code === 'test_buyer_not_eligible')
@@ -70,10 +70,10 @@ export function errorMessage(error, kind) {
   return 'Checkout is unavailable right now. A previous attempt may still be resolving; retry this same selection later.';
 }
 
-// Shared auth, generation, busy and disposal lifecycle for both Pro and
-// Space-service checkout. Each auth change or replacement quote invalidates
-// earlier async continuations before they can render another buyer's data or
-// mount a stale client secret.
+// Shared auth, generation, busy and disposal lifecycle for checkout and return
+// polling. Each auth change or replacement quote invalidates earlier async
+// continuations before they can render another buyer's data or redirect to a
+// stale hosted Checkout URL.
 function createCheckoutLifecycle(auth, onInvalidate) {
   let generation = 0;
   let user = null;
@@ -127,34 +127,42 @@ function createCheckoutLifecycle(auth, onInvalidate) {
   };
 }
 
-// The page owns exactly one live quote and embedded form. Pro and Business
-// share the same auth lifecycle and Stripe mounting boundary; their quote and
-// consent-to-session policies remain separate.
+// The page owns one live server-authoritative Pro quote and its hosted Stripe
+// SaveCard Checkout URL. Acknowledgement redirects the browser once to Stripe.
 export function createCheckoutFlow({
   auth,
   api,
-  provider,
+  redirect = (url) => {
+    window.location.assign(url);
+  },
   selection,
   mode,
   render,
 }) {
   let quote = null;
-  let config = null;
-  let embedded = null;
-  const destroy = () => {
-    embedded?.destroy();
-    embedded = null;
-  };
+  let checkoutUrl = null;
+  let redirected = false;
   const lifecycle = createCheckoutLifecycle(auth, () => {
     quote = null;
-    config = null;
-    destroy();
+    checkoutUrl = null;
+    redirected = false;
   });
 
   async function load() {
     const n = lifecycle.begin(true);
     if (n === null) return;
     const user = lifecycle.user();
+    if (selection?.kind === 'business') {
+      lifecycle.finish(n);
+      render({
+        stage: 'coming-soon',
+        user,
+        selection,
+        code: 'coming_soon',
+        message: 'DataTug Business is coming soon.',
+      });
+      return;
+    }
     render({ stage: 'loading', user, selection });
     try {
       const nextConfig = await api.config();
@@ -163,27 +171,19 @@ export function createCheckoutFlow({
       if (
         nextConfig.site !== 'datatug' ||
         nextConfig.mode !== mode ||
-        !nextConfig.publishableKey?.startsWith(
-          mode === 'test' ? 'pk_test_' : 'pk_live_',
-        ) ||
         plan?.accountRequired !== true ||
-        plan.accountKind !==
-          (selection.kind === 'business' ? 'organisation' : 'personal') ||
+        plan.accountKind !== 'personal' ||
         plan.taxIncluded !== true
       )
         throw new Error('invalid_checkout_config');
       const nextQuote = await api.session(selection.plan, selection);
       if (!lifecycle.fresh(n)) return;
-      if (
-        !validQuote(
-          nextQuote,
-          mode,
-          selection.kind === 'business' ? 'organisation' : 'personal',
-        )
-      )
+      if (!validQuote(nextQuote, mode, 'personal'))
         throw new Error('invalid_checkout_quote');
-      config = nextConfig;
+      const nextUrl = checkoutUrlOf(nextQuote);
+      if (!nextUrl) throw new Error('invalid_checkout_quote');
       quote = nextQuote;
+      checkoutUrl = nextUrl;
       render({
         stage: 'quote',
         user,
@@ -199,7 +199,18 @@ export function createCheckoutFlow({
         },
       });
     } catch (error) {
-      if (lifecycle.fresh(n))
+      if (lifecycle.fresh(n)) {
+        if (error instanceof CheckoutError && error.code === 'coming_soon') {
+          render({
+            stage: 'coming-soon',
+            user,
+            selection,
+            message: errorMessage(error, selection.kind),
+            code: error.code,
+            status: error.status,
+          });
+          return;
+        }
         render({
           stage: 'error',
           user,
@@ -211,54 +222,40 @@ export function createCheckoutFlow({
           existingSession:
             error instanceof CheckoutError ? error.sessionId : null,
         });
+      }
     } finally {
       lifecycle.finish(n);
     }
   }
 
-  async function acknowledge(element) {
-    if (!quote || !config || embedded) return;
+  async function acknowledge() {
+    if (!quote || !checkoutUrl || !validCheckoutUrl(checkoutUrl) || redirected)
+      return;
     const n = lifecycle.begin();
     if (n === null) return;
+    redirected = true;
     const user = lifecycle.user();
-    render({ stage: 'mounting', user, selection, quote: priceSummary(quote) });
+    const targetUrl = checkoutUrl;
+    render({
+      stage: 'redirecting',
+      user,
+      selection,
+      mode,
+      quote: priceSummary(quote),
+    });
     try {
-      const candidate = await provider.mount({
-        publishableKey: config.publishableKey,
-        clientSecret: quote.clientSecret,
-        element,
-      });
-      if (!lifecycle.fresh(n)) {
-        candidate.destroy();
-        return;
-      }
-      embedded = candidate;
-      render({
-        stage: 'payment',
-        user,
-        selection,
-        mode,
-        quote: priceSummary(quote),
-      });
-    } catch (error) {
+      await redirect(targetUrl);
+    } catch {
       if (lifecycle.fresh(n)) {
-        const supportReference =
-          mode === 'test' &&
-          error instanceof StripeCheckoutStageError &&
-          (error.phase === 'session_initialize' ||
-            error.phase === 'element_mount') &&
-          /^cs_test_[A-Za-z0-9]+$/.test(quote.sessionId)
-            ? quote.sessionId
-            : null;
+        redirected = false;
         render({
           stage: 'error',
           user,
           selection,
           message:
-            'The payment form could not load. Retry this same selection.',
+            'Could not open the hosted payment page. Retry this same selection.',
           quote: priceSummary(quote),
           retryAfter: null,
-          supportReference,
         });
       }
     } finally {
@@ -271,183 +268,6 @@ export function createCheckoutFlow({
       lifecycle.start((user) => {
         render({ stage: user ? 'loading' : 'sign-in', user, selection });
         if (user) void load();
-      }),
-    load,
-    acknowledge,
-    signIn: () => lifecycle.signIn(load),
-    signOut: () => lifecycle.signOut(),
-    dispose: () => lifecycle.dispose(),
-  };
-}
-
-export function createSpaceServiceCheckoutFlow({
-  auth,
-  api,
-  provider,
-  selection,
-  render,
-  ready = () => true,
-}) {
-  let quote = null;
-  let embedded = null;
-  const destroy = () => {
-    embedded?.destroy();
-    embedded = null;
-  };
-  const lifecycle = createCheckoutLifecycle(auth, () => {
-    quote = null;
-    destroy();
-  });
-
-  async function load() {
-    const n = lifecycle.begin(true);
-    if (n === null) return;
-    const user = lifecycle.user();
-    if (!ready()) {
-      lifecycle.finish(n);
-      render({ stage: 'select-space', user, selection });
-      return;
-    }
-    render({ stage: 'loading', user, selection });
-    try {
-      const nextQuote = await api.serviceQuote(
-        selection.spaceID,
-        selection.planID,
-      );
-      if (!lifecycle.fresh(n)) return;
-      if (!validSpaceServiceQuote(nextQuote, selection))
-        throw new Error('invalid_service_quote');
-      quote = nextQuote;
-      render({
-        stage: 'quote',
-        user,
-        selection,
-        quote: {
-          ...renewalTerms(quote),
-          list: money(quote.amount.list),
-          due: money(quote.amount.due),
-          discountAmount: money(quote.amount.list - quote.amount.due),
-          interval: quote.period.interval,
-          claimed: quote.claimed,
-          discount:
-            quote.appliedDiscount.kind === 'launch'
-              ? `${quote.appliedDiscount.percentOff}% launch discount`
-              : undefined,
-        },
-      });
-    } catch (error) {
-      if (lifecycle.fresh(n))
-        render({
-          stage: 'error',
-          user,
-          selection,
-          message: errorMessage(error),
-          code: error instanceof CheckoutError ? error.code : '',
-          status: error instanceof CheckoutError ? error.status : 0,
-        });
-    } finally {
-      lifecycle.finish(n);
-    }
-  }
-
-  async function acknowledge(element) {
-    if (!quote || embedded) return;
-    const n = lifecycle.begin();
-    if (n === null) return;
-    const user = lifecycle.user();
-    render({
-      stage: 'creating-session',
-      user,
-      selection,
-      quote: {
-        ...renewalTerms(quote),
-        list: money(quote.amount.list),
-        due: money(quote.amount.due),
-        discountAmount: money(quote.amount.list - quote.amount.due),
-        interval: quote.period.interval,
-        claimed: quote.claimed,
-        discount:
-          quote.appliedDiscount.kind === 'launch'
-            ? `${quote.appliedDiscount.percentOff}% launch discount`
-            : undefined,
-      },
-    });
-    try {
-      const session = await api.serviceSession(
-        selection.spaceID,
-        quote.quoteID,
-      );
-      if (!lifecycle.fresh(n)) return;
-      if (
-        !validSpaceServiceSession(session, {
-          ...selection,
-          quoteID: quote.quoteID,
-          quotedDueMinor: quote.amount.due,
-        })
-      )
-        throw new Error('invalid_service_session');
-      const candidate = await provider.mount({
-        publishableKey: session.publishableKey,
-        clientSecret: session.clientSecret,
-        element,
-      });
-      if (!lifecycle.fresh(n)) {
-        candidate.destroy();
-        return;
-      }
-      embedded = candidate;
-      render({
-        stage: 'payment',
-        user,
-        selection,
-        providerAmountTotal: session.providerAmountTotal,
-        quote: priceSummary(quote),
-      });
-    } catch (error) {
-      if (lifecycle.fresh(n)) {
-        const quoteExpired =
-          error instanceof CheckoutError && error.code === 'quote_expired';
-        if (quoteExpired) quote = null;
-        render({
-          stage: 'error',
-          user,
-          selection,
-          ...(quote
-            ? {
-                quote: {
-                  ...renewalTerms(quote),
-                  list: money(quote.amount.list),
-                  due: money(quote.amount.due),
-                  discountAmount: money(quote.amount.list - quote.amount.due),
-                  interval: quote.period.interval,
-                  claimed: quote.claimed,
-                  discount:
-                    quote.appliedDiscount.kind === 'launch'
-                      ? `${quote.appliedDiscount.percentOff}% launch discount`
-                      : undefined,
-                },
-              }
-            : {}),
-          retrySameQuote: !quoteExpired,
-          message: errorMessage(error),
-          code: error instanceof CheckoutError ? error.code : '',
-          status: error instanceof CheckoutError ? error.status : 0,
-        });
-      }
-    } finally {
-      lifecycle.finish(n);
-    }
-  }
-
-  return {
-    start: () =>
-      lifecycle.start((user) => {
-        render({
-          stage: user ? (ready() ? 'loading' : 'select-space') : 'sign-in',
-          user,
-          selection,
-        });
-        if (user && ready()) void load();
       }),
     load,
     acknowledge,
@@ -474,6 +294,7 @@ export function createReturnFlow({
     try {
       render({ stage: 'checking', user });
       let businessCompleted = false;
+      let proCompleted = false;
       for (let attempt = 0; attempt < 5 && lifecycle.fresh(n); attempt++) {
         const status = serviceScope
           ? await api.serviceStatus(serviceScope.spaceID, sessionId)
@@ -531,6 +352,15 @@ export function createReturnFlow({
             });
             return;
           }
+          if (status.status === 'failed' || status.status === 'refused') {
+            render({
+              stage: 'error',
+              user,
+              message:
+                'Your payment could not be completed. Check your card details or retry from pricing.',
+            });
+            return;
+          }
           if (
             [
               'datatug-business-usage-monthly',
@@ -564,12 +394,9 @@ export function createReturnFlow({
             status.plan !== 'datatug-pro-annual'
           )
             throw new Error('unexpected_purchase_plan');
-          if (mode === 'test' && status.status === 'complete') {
-            render({ stage: 'test', user });
-            return;
-          }
+          proCompleted = status.status === 'complete';
           if (status.status === 'complete' && status.ready === true) {
-            render({ stage: 'pro', user });
+            render({ stage: mode === 'test' ? 'test' : 'pro', user });
             return;
           }
         }
@@ -585,16 +412,29 @@ export function createReturnFlow({
               : 'We’re confirming your Business subscription. Check again shortly.'
             : businessCompleted
               ? 'Checkout completed. We’re confirming your Business payment and access. Check again shortly; do not pay again.'
-              : 'Payment is being processed. Your plan is not confirmed yet; check again shortly.',
+              : proCompleted
+                ? 'Card saved. We’re confirming your payment and activating Pro. Check again shortly; do not pay again.'
+                : 'Payment is being processed. Your plan is not confirmed yet; check again shortly.',
         });
     } catch (error) {
-      if (lifecycle.fresh(n))
+      if (lifecycle.fresh(n)) {
+        if (error instanceof CheckoutError && error.code === 'coming_soon') {
+          render({
+            stage: 'coming-soon',
+            user,
+            message: errorMessage(error),
+            code: error.code,
+            status: error.status,
+          });
+          return;
+        }
         render({
           stage: 'error',
           user,
           message: errorMessage(error),
           status: error instanceof CheckoutError ? error.status : 0,
         });
+      }
     } finally {
       lifecycle.finish(n);
     }

@@ -1,11 +1,10 @@
 import type {
   CheckoutApi,
   CheckoutAuth,
-  CheckoutProvider,
+  CheckoutRedirect,
   CheckoutSelection,
   CheckoutState,
   SpaceServiceCheckoutApi,
-  SpaceServiceSelection,
 } from './checkout-contracts';
 interface Common {
   auth: CheckoutAuth;
@@ -25,12 +24,12 @@ interface Flow {
 }
 export function createCheckoutFlow(
   options: CheckoutCommon & {
-    provider: CheckoutProvider;
+    redirect?: CheckoutRedirect;
     selection: CheckoutSelection;
   },
 ): Flow & {
   load(): Promise<void>;
-  acknowledge(element: HTMLElement): Promise<void>;
+  acknowledge(): Promise<void>;
 };
 export function createReturnFlow(
   options: CheckoutCommon & {
@@ -46,17 +45,6 @@ export function createReturnFlow(
     wait?: (ms: number) => Promise<void>;
   },
 ): Flow & { refresh(): Promise<void> };
-export function createSpaceServiceCheckoutFlow(options: {
-  auth: CheckoutAuth;
-  api: SpaceServiceCommon['api'];
-  provider: CheckoutProvider;
-  selection: SpaceServiceSelection;
-  render(state: CheckoutState): void;
-  ready?: () => boolean;
-}): Flow & {
-  load(): Promise<void>;
-  acknowledge(element: HTMLElement): Promise<void>;
-};
 
 export function renewalTerms(quote: unknown): {
   renewal: string;

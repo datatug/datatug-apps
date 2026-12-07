@@ -4,7 +4,6 @@
 # <ion-item-divider color="light"> and lower or delete the entry. The check
 # fails on a new violation and on a stale entry. Never add a new file or raise
 # a count.
-apps/datatug-app/src/app/checkout/checkout-page.component.html: 3
 apps/datatug-app/src/app/checkout/checkout-price-summary.component.ts: 1
 libs/datatug/main/src/lib/agent-links/link-problem/link-problem.component.ts: 1
 libs/datatug/main/src/lib/agent-links/query-result/query-result.page.html: 5
