@@ -161,14 +161,20 @@ test('Business quote validation accepts only the reviewed 30 percent launch amou
       );
       assert.equal(
         validSpaceServiceQuote(
-          { ...businessQuote, appliedDiscount: { kind: 'launch', percentOff: 20 } },
+          {
+            ...businessQuote,
+            appliedDiscount: { kind: 'launch', percentOff: 20 },
+          },
           sel,
         ),
         false,
       );
       assert.equal(
         validSpaceServiceQuote(
-          { ...businessQuote, amount: { ...businessQuote.amount, due: plan.due + 1 } },
+          {
+            ...businessQuote,
+            amount: { ...businessQuote.amount, due: plan.due + 1 },
+          },
           sel,
         ),
         false,
@@ -244,7 +250,10 @@ test('Business selection and 503 coming_soon render coming-soon without redirect
   await flush();
   assert.equal(states503.at(-1).stage, 'coming-soon');
   assert.equal(states503.at(-1).status, 503);
-  assert.equal(errorMessage(new CheckoutError('coming_soon', 503)), 'DataTug Business is coming soon.');
+  assert.equal(
+    errorMessage(new CheckoutError('coming_soon', 503)),
+    'DataTug Business is coming soon.',
+  );
   backend503Flow.dispose();
 });
 
@@ -262,7 +271,10 @@ test('already subscribed and admin-denied errors explain the reason without redi
       api: {
         config: async () => serverConfig,
         session: async () => {
-          throw new CheckoutError(code, code === 'not_account_admin' ? 403 : 409);
+          throw new CheckoutError(
+            code,
+            code === 'not_account_admin' ? 403 : 409,
+          );
         },
       },
       redirect: () => {
@@ -296,13 +308,19 @@ test('quote display faithfully describes invitation continuation and validates h
     /50% invitation discount for 12 months; then 30% launch discount/,
   );
   assert.doesNotMatch(
-    discountDescription(quote({ offer: { ...quote().offer, reserved: false } })),
+    discountDescription(
+      quote({ offer: { ...quote().offer, reserved: false } }),
+    ),
     /then 30%/,
   );
   assert.match(
     discountDescription(
       quote({
-        appliedDiscount: { kind: 'launch', percentOff: 30, duration: 'forever' },
+        appliedDiscount: {
+          kind: 'launch',
+          percentOff: 30,
+          duration: 'forever',
+        },
         offer: { ...quote().offer, applied: true, reserved: false },
       }),
     ),
@@ -314,11 +332,17 @@ test('quote display faithfully describes invitation continuation and validates h
     ),
     'List price',
   );
-  assert.equal(validQuote(quote({ amount: { ...quote().amount, due: 2000 } }), 'test'), false);
+  assert.equal(
+    validQuote(quote({ amount: { ...quote().amount, due: 2000 } }), 'test'),
+    false,
+  );
   assert.equal(validQuote(quote({ mode: 'live' }), 'test'), false);
   assert.equal(validQuote(quote({ accountId: '' }), 'test'), false);
   assert.equal(validQuote(quote({ url: '' }), 'test'), false);
-  assert.equal(validQuote(quote({ url: 'https://evil.invalid/checkout' }), 'test'), false);
+  assert.equal(
+    validQuote(quote({ url: 'https://evil.invalid/checkout' }), 'test'),
+    false,
+  );
 });
 
 test('request adapter uses the host checkout routes and fixed buyer payload without leaking the bearer', async () => {
@@ -337,9 +361,15 @@ test('request adapter uses the host checkout routes and fixed buyer payload with
   assert.deepEqual(
     seen.map(({ url, options }) => [url, options.method ?? 'GET']),
     [
-      ['https://api.example.invalid/v0/checkout/config?site=datatug&mode=test', 'GET'],
+      [
+        'https://api.example.invalid/v0/checkout/config?site=datatug&mode=test',
+        'GET',
+      ],
       ['https://api.example.invalid/v0/checkout/session', 'POST'],
-      ['https://api.example.invalid/v0/checkout/session-status?site=datatug&mode=test&session_id=cs_test_one', 'GET'],
+      [
+        'https://api.example.invalid/v0/checkout/session-status?site=datatug&mode=test&session_id=cs_test_one',
+        'GET',
+      ],
     ],
   );
   assert.deepEqual(JSON.parse(seen[1].options.body), {
@@ -368,7 +398,10 @@ test('request adapter uses the host checkout routes and fixed buyer payload with
       headers: new Headers(),
     }),
   );
-  assert.equal((await split.plan()).at, 'https://plan.example.invalid/v0/datatug/plan');
+  assert.equal(
+    (await split.plan()).at,
+    'https://plan.example.invalid/v0/datatug/plan',
+  );
 });
 
 test('one signed-in buyer sees frozen quote, acknowledgement redirects to hosted Stripe Checkout once, sign-out clears it', async () => {
@@ -392,10 +425,28 @@ test('one signed-in buyer sees frozen quote, acknowledgement redirects to hosted
   await flush();
   assert.equal(states.at(-1).stage, 'quote');
   assert.equal(states.at(-1).quote.due, '€9.50');
-  assert.equal(JSON.stringify(states).includes('checkout.stripe.com'), false);
+  const hasCheckoutHost = (value) => {
+    if (typeof value === 'string') {
+      const urls = value.match(/https?:\/\/\S+/g) ?? [];
+      return urls.some((candidate) => {
+        try {
+          return new URL(candidate).hostname === 'checkout.stripe.com';
+        } catch {
+          return false;
+        }
+      });
+    }
+    if (Array.isArray(value)) return value.some(hasCheckoutHost);
+    if (value && typeof value === 'object')
+      return Object.values(value).some(hasCheckoutHost);
+    return false;
+  };
+  assert.equal(hasCheckoutHost(states), false);
   await flow.acknowledge();
   await flow.acknowledge();
-  assert.deepEqual(redirected, ['https://checkout.stripe.com/c/setup/cs_test_one']);
+  assert.deepEqual(redirected, [
+    'https://checkout.stripe.com/c/setup/cs_test_one',
+  ]);
   assert.equal(states.at(-1).stage, 'redirecting');
   auth.emit(null);
   assert.equal(states.at(-1).stage, 'sign-in');
@@ -459,7 +510,10 @@ test('stale session response after buyer changes cannot render or redirect old b
   release(quote());
   await flush();
   assert.equal(states.at(-1).stage, 'sign-in');
-  assert.equal(states.some((state) => state.stage === 'quote'), false);
+  assert.equal(
+    states.some((state) => state.stage === 'quote'),
+    false,
+  );
   await flow.acknowledge();
   assert.equal(redirects, 0);
   flow.dispose();
@@ -542,9 +596,24 @@ test('test return never claims live Pro; both test and live require invoice.paid
 test('test return only calls a completed and ready Pro session a test checkout', async () => {
   for (const status of [
     { status: 'open', mode: 'test', plan: 'datatug-pro-monthly', ready: true },
-    { status: 'expired', mode: 'test', plan: 'datatug-pro-monthly', ready: true },
-    { status: 'complete', mode: 'test', plan: 'datatug-pro-monthly', ready: false },
-    { status: 'complete', mode: 'test', plan: 'datatug-team-monthly', ready: true },
+    {
+      status: 'expired',
+      mode: 'test',
+      plan: 'datatug-pro-monthly',
+      ready: true,
+    },
+    {
+      status: 'complete',
+      mode: 'test',
+      plan: 'datatug-pro-monthly',
+      ready: false,
+    },
+    {
+      status: 'complete',
+      mode: 'test',
+      plan: 'datatug-team-monthly',
+      ready: true,
+    },
   ]) {
     const auth = fakeAuth();
     const stages = [];
@@ -640,7 +709,10 @@ test('a completed later purchase cannot become ready from an older Pro plan', as
   assert.equal(reads, 5);
   assert.equal(states.at(-1).stage, 'pending');
   assert.match(states.at(-1).message, /Card saved/i);
-  assert.equal(states.some((s) => s.stage === 'pro'), false);
+  assert.equal(
+    states.some((s) => s.stage === 'pro'),
+    false,
+  );
   assert.equal(planReads, 0);
   flow.dispose();
 });
@@ -719,8 +791,18 @@ test('return invalidates a delayed ready response on sign-out or disposal', asyn
 
 test('return refuses wrong mode or plan and never promotes an incomplete session', async () => {
   for (const status of [
-    { status: 'complete', mode: 'test', plan: 'datatug-pro-monthly', ready: true },
-    { status: 'complete', mode: 'live', plan: 'datatug-team-monthly', ready: true },
+    {
+      status: 'complete',
+      mode: 'test',
+      plan: 'datatug-pro-monthly',
+      ready: true,
+    },
+    {
+      status: 'complete',
+      mode: 'live',
+      plan: 'datatug-team-monthly',
+      ready: true,
+    },
     { status: 'open', mode: 'live', plan: 'datatug-pro-monthly', ready: true },
   ]) {
     const auth = fakeAuth();
@@ -823,7 +905,8 @@ test('completed existing purchase exposes only a validated session lookup', asyn
   assert.equal(states.at(-1).existingSession, 'cs_test_prior');
   flow.dispose();
   assert.equal(
-    new CheckoutError('already_subscribed', 409, null, 'cs_test_x/path').sessionId,
+    new CheckoutError('already_subscribed', 409, null, 'cs_test_x/path')
+      .sessionId,
     null,
   );
 });
@@ -1001,29 +1084,42 @@ test('checkout config helpers keep canonical return paths and selection validati
     sessionId: 'cs_live_1',
   });
   assert.deepEqual(checkoutChoice('?checkout=test'), { test: true });
-  assert.equal(pricingReturnUrl('yearly', 'test'), '/pricing/?period=yearly&checkout=test');
+  assert.equal(
+    pricingReturnUrl('yearly', 'test'),
+    '/pricing/?period=yearly&checkout=test',
+  );
 });
 
 test('renewal terms distinguish permanent and temporary discounts', async () => {
-  const { renewalTerms } = await import(
-    '../apps/datatug-app/src/app/checkout/checkout-flow.mjs'
-  );
+  const { renewalTerms } =
+    await import('../apps/datatug-app/src/app/checkout/checkout-flow.mjs');
   const amount = { list: 19900, due: 13930 };
   assert.deepEqual(
-    renewalTerms({ amount, appliedDiscount: { kind: 'launch', percentOff: 30 } }),
+    renewalTerms({
+      amount,
+      appliedDiscount: { kind: 'launch', percentOff: 30 },
+    }),
     { renewal: '€139.30', invitationMonths: undefined },
   );
   assert.deepEqual(
     renewalTerms({
       amount,
-      appliedDiscount: { kind: 'invitation', percentOff: 30, durationMonths: 3 },
+      appliedDiscount: {
+        kind: 'invitation',
+        percentOff: 30,
+        durationMonths: 3,
+      },
     }),
     { renewal: '€199.00', invitationMonths: 3 },
   );
   assert.deepEqual(
     renewalTerms({
       amount,
-      appliedDiscount: { kind: 'invitation', percentOff: 30, durationMonths: 3 },
+      appliedDiscount: {
+        kind: 'invitation',
+        percentOff: 30,
+        durationMonths: 3,
+      },
       offer: { reserved: true, percentOff: 30 },
     }),
     { renewal: '€139.30', invitationMonths: 3 },
