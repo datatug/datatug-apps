@@ -2,6 +2,12 @@ name: 'PNPM install'
 
 description: 'Installs PNPM & runs `pnpm install`'
 
+inputs:
+  use-cache:
+    description: 'Whether to enable setup-node package manager cache'
+    required: false
+    default: 'true'
+
 runs:
   using: 'composite'
   steps:
@@ -18,9 +24,16 @@ runs:
         PNPM_CONFIG_PM_ON_FAIL: ignore
 
     - name: Setup NodeJS
+      if: ${{ inputs.use-cache == 'true' }}
       uses: actions/setup-node@v7
       with:
         cache: 'pnpm'
+        node-version: '26.14.0'
+
+    - name: Setup NodeJS (no cache)
+      if: ${{ inputs.use-cache != 'true' }}
+      uses: actions/setup-node@v7
+      with:
         node-version: '26.14.0'
 
     - run: pnpm --version
