@@ -67,7 +67,8 @@ export interface CheckoutState {
     due: string;
     discount?: string;
     discountAmount?: string;
-    mode?: string;
+    mode?: CheckoutConfig['mode'];
+    taxIncluded?: boolean;
     interval?: 'month' | 'year';
     claimed?: boolean;
   };

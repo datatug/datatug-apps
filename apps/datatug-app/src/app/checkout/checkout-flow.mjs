@@ -32,14 +32,18 @@ export function renewalTerms(quote) {
   };
 }
 
-function priceSummary(quote) {
+/** @returns {NonNullable<import('./checkout-contracts').CheckoutState['quote']>} */
+function priceSummary(quote, mode, period) {
   return {
     ...renewalTerms(quote),
     list: money(quote.amount.list),
     due: money(quote.amount.due),
     discountAmount: money(quote.amount.list - quote.amount.due),
     discount: discountDescription(quote),
-    interval: quote.period?.interval,
+    interval:
+      quote.period?.interval ?? (period === 'yearly' ? 'year' : 'month'),
+    taxIncluded: quote.amount.taxIncluded,
+    mode,
     claimed: quote.claimed,
   };
 }
@@ -182,22 +186,9 @@ export function createCheckoutFlow({
         throw new Error('invalid_checkout_quote');
       const nextUrl = checkoutUrlOf(nextQuote);
       if (!nextUrl) throw new Error('invalid_checkout_quote');
-      quote = nextQuote;
+      quote = priceSummary(nextQuote, mode, selection.period);
       checkoutUrl = nextUrl;
-      render({
-        stage: 'quote',
-        user,
-        selection,
-        quote: {
-          ...renewalTerms(quote),
-          list: money(quote.amount.list),
-          due: money(quote.amount.due),
-          discountAmount: money(quote.amount.list - quote.amount.due),
-          taxIncluded: quote.amount.taxIncluded,
-          discount: discountDescription(quote),
-          mode,
-        },
-      });
+      render({ stage: 'quote', user, selection, quote });
     } catch (error) {
       if (lifecycle.fresh(n)) {
         if (error instanceof CheckoutError && error.code === 'coming_soon') {
@@ -241,7 +232,7 @@ export function createCheckoutFlow({
       user,
       selection,
       mode,
-      quote: priceSummary(quote),
+      quote,
     });
     try {
       await redirect(targetUrl);
@@ -254,7 +245,7 @@ export function createCheckoutFlow({
           selection,
           message:
             'Could not open the hosted payment page. Retry this same selection.',
-          quote: priceSummary(quote),
+          quote,
           retryAfter: null,
         });
       }

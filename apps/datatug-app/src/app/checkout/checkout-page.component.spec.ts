@@ -241,6 +241,65 @@ it.each([
   },
 );
 
+async function acceptAndContinue(root: HTMLElement) {
+  const ack = root.querySelector('input');
+  const pay = Array.from(root.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes('Continue to payment'),
+  );
+  if (!ack || !pay) throw new Error('Missing quote controls');
+  expect(ack.checked).toBe(false);
+  expect(pay.disabled).toBe(true);
+  ack.click();
+  await fixture.whenStable();
+  expect(pay.disabled).toBe(false);
+  pay.click();
+  await fixture.whenStable();
+}
+
+it('Retry reloads the selection and requires fresh consent before a second redirect', async () => {
+  const original = fetcher.getMockImplementation();
+  if (!original) throw new Error('Missing checkout fixture');
+  let sessions = 0;
+  fetcher.mockImplementation(async (url: URL, options?: RequestInit) => {
+    if (!url.pathname.endsWith('/session')) return original(url, options);
+    const sessionId = `cs_test_retry_${++sessions}`;
+    return {
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({
+        ...quote(),
+        sessionId,
+        url: `https://checkout.stripe.com/c/setup/${sessionId}`,
+      }),
+    };
+  });
+  redirect.mockRejectedValueOnce(new Error('redirect failed'));
+  const root = await render({
+    plan: 'pro',
+    period: 'monthly',
+    checkout: 'test',
+  });
+  await acceptAndContinue(root);
+  expect(sessions).toBe(1);
+  expect(redirect).toHaveBeenCalledWith(
+    'https://checkout.stripe.com/c/setup/cs_test_retry_1',
+  );
+  const retry = Array.from(root.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes('Retry this selection'),
+  );
+  if (!retry) throw new Error('Missing Retry button');
+  retry.click();
+  await fixture.whenStable();
+  expect(sessions).toBe(2);
+  expect(redirect).toHaveBeenCalledOnce();
+  await acceptAndContinue(root);
+  expect(redirect).toHaveBeenCalledTimes(2);
+  expect(redirect).toHaveBeenLastCalledWith(
+    'https://checkout.stripe.com/c/setup/cs_test_retry_2',
+  );
+  expect(sessions).toBe(2);
+});
+
 it('cold auth waits, renders the Pro quote, and redirects to hosted Stripe Checkout only after acknowledgement', async () => {
   const root = await render(
     { plan: 'pro', period: 'monthly', checkout: 'test' },
@@ -259,17 +318,7 @@ it('cold auth waits, renders the Pro quote, and redirects to hosted Stripe Check
     'I understand this is early access and my subscription starts now.',
   );
   expect(redirect).not.toHaveBeenCalled();
-  const ack = root.querySelector('input');
-  if (!ack) throw new Error('Missing quote acknowledgement');
-  ack.checked = true;
-  ack.dispatchEvent(new Event('change'));
-  await fixture.whenStable();
-  const pay = Array.from(root.querySelectorAll('button')).find((b) =>
-    b.textContent?.includes('Continue to payment'),
-  );
-  if (!pay) throw new Error('Missing payment button');
-  pay.click();
-  await fixture.whenStable();
+  await acceptAndContinue(root);
   expect(redirect).toHaveBeenCalledOnce();
   expect(redirect).toHaveBeenCalledWith(
     'https://checkout.stripe.com/c/setup/cs_test_fixture',
@@ -303,16 +352,7 @@ it('accepts checkoutUrl alias from backend session response for hosted Stripe re
           },
   }));
   const root = await render({ plan: 'pro', period: 'monthly' });
-  const ack = root.querySelector('input');
-  if (!ack) throw new Error('Missing quote acknowledgement');
-  ack.checked = true;
-  ack.dispatchEvent(new Event('change'));
-  await fixture.whenStable();
-  const pay = Array.from(root.querySelectorAll('button')).find((b) =>
-    b.textContent?.includes('Continue to payment'),
-  );
-  pay?.click();
-  await fixture.whenStable();
+  await acceptAndContinue(root);
   expect(redirect).toHaveBeenCalledWith(
     'https://checkout.stripe.com/c/setup/cs_live_alias',
   );
