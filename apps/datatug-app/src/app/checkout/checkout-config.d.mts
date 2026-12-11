@@ -1,4 +1,4 @@
-import type { CheckoutSelection } from './checkout-contracts';
+import type { CheckoutConfig, CheckoutSelection } from './checkout-contracts';
 export const PRO_PLANS: Readonly<Record<'monthly' | 'yearly', string>>;
 export const BUSINESS_PLANS: Readonly<Record<'monthly' | 'yearly', string>>;
 export function checkoutSelection(search: string): CheckoutSelection | null;
@@ -23,3 +23,11 @@ export function checkoutRail(
   mode: 'test' | 'live';
   apiOrigin: string;
 } | null;
+export function modeForSessionID(
+  value: unknown,
+): CheckoutConfig['mode'] | undefined;
+export function checkoutConfig(
+  mode: CheckoutConfig['mode'],
+  normalApiBaseUrl: string,
+  forceTest: boolean,
+): CheckoutConfig | null;

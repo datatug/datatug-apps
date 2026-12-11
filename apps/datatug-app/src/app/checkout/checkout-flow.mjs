@@ -1,3 +1,4 @@
+import { BUSINESS_PLANS, PRO_PLANS } from './checkout-config.mjs';
 import {
   CheckoutError,
   checkoutUrlOf,
@@ -352,12 +353,7 @@ export function createReturnFlow({
             });
             return;
           }
-          if (
-            [
-              'datatug-business-usage-monthly',
-              'datatug-business-usage-annual',
-            ].includes(status.plan)
-          ) {
+          if (Object.values(BUSINESS_PLANS).includes(status.plan)) {
             businessCompleted = status.status === 'complete';
             const purchase = status.purchase;
             if (
@@ -380,10 +376,7 @@ export function createReturnFlow({
             if (attempt < 4) await wait(2000);
             continue;
           }
-          if (
-            status.plan !== 'datatug-pro-monthly' &&
-            status.plan !== 'datatug-pro-annual'
-          )
+          if (!Object.values(PRO_PLANS).includes(status.plan))
             throw new Error('unexpected_purchase_plan');
           proCompleted = status.status === 'complete';
           if (status.status === 'complete' && status.ready === true) {

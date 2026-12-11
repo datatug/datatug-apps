@@ -20,6 +20,7 @@ import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { AuthPanelComponent } from '@sneat/auth-ui';
 import { Subscription } from 'rxjs';
 import type { CheckoutState } from './checkout-contracts';
+import { modeForSessionID } from './checkout-config.mjs';
 import { appCheckoutAuth } from './checkout-auth';
 import { checkoutApi } from './checkout-api.mjs';
 import { createReturnFlow } from './checkout-flow.mjs';
@@ -33,12 +34,6 @@ type CheckoutMode = 'test' | 'live';
 
 const validSpaceID = (value: string | null): value is string =>
   !!value && /^[A-Za-z0-9_-]{1,128}$/.test(value);
-const modeForSessionID = (value: string | null): CheckoutMode | undefined =>
-  value && /^cs_test_[A-Za-z0-9_]+$/.test(value)
-    ? 'test'
-    : value && /^cs_live_[A-Za-z0-9_]+$/.test(value)
-      ? 'live'
-      : undefined;
 
 @Component({
   selector: 'datatug-business-checkout-page',
@@ -171,8 +166,7 @@ export class BusinessCheckoutPageComponent implements OnDestroy {
     if (!spaceID || !sessionID || !returnMode) {
       this.state.set({
         stage: 'unavailable',
-        message:
-          'This Business checkout return link is incomplete or invalid.',
+        message: 'This Business checkout return link is incomplete or invalid.',
       });
       return;
     }

@@ -1,3 +1,4 @@
+import { subscriptionPage } from './subscription-client';
 import { managedSubscription } from './subscription-settings-provider';
 const item = {
   accountId: 'purchase_one',
@@ -74,4 +75,25 @@ it('rejects cross-rail, malformed prices, non-base plans and Pro transfer capabi
       'test',
     ),
   ).toThrow('Invalid subscription');
+});
+
+it('allows 51 settings rows including personal, with optional session and a checked cursor', () => {
+  const values = Array(51).fill(item);
+  const page = subscriptionPage(
+    { items: values, next: 'billing_next' },
+    'subscription',
+  );
+  expect(page.items).toHaveLength(51);
+  expect(page.next).toBe('billing_next');
+  expect(
+    managedSubscription({ ...item, sessionId: undefined }, 'test').label,
+  ).toBe('DataTug Business');
+  for (const invalid of [
+    { items: [...values, item] },
+    { items: [], next: '../bad' },
+    null,
+  ])
+    expect(() => subscriptionPage(invalid, 'subscription')).toThrow(
+      'Invalid subscription page',
+    );
 });

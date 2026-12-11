@@ -8,10 +8,13 @@ import {
   SubscriptionSettingsPort,
   ManagedSubscription,
 } from '@sneat/components';
-import { appCheckoutAuth } from './checkout-auth';
-import { checkoutRail } from './checkout-config.mjs';
+import { subscriptionClient, subscriptionPage } from './subscription-client';
+import {
+  BUSINESS_PLANS,
+  PRO_PLANS,
+  modeForSessionID,
+} from './checkout-config.mjs';
 import { DATATUG_CHECKOUT_FORCE_TEST } from './checkout-force-test';
-import { checkoutApi } from './checkout-api.mjs';
 import { manageableBusinessSpaces } from './business-checkout-spaces';
 
 export function managedSubscription(
@@ -22,13 +25,8 @@ export function managedSubscription(
   if (!value || typeof value !== 'object')
     throw new Error('Invalid subscription');
   const item = value as ManagedSubscription;
-  const personal = ['datatug-pro-monthly', 'datatug-pro-annual'].includes(
-    item.planId,
-  );
-  const business = [
-    'datatug-business-usage-monthly',
-    'datatug-business-usage-annual',
-  ].includes(item.planId);
+  const personal = Object.values(PRO_PLANS).includes(item.planId);
+  const business = Object.values(BUSINESS_PLANS).includes(item.planId);
   if (
     typeof item.accountId !== 'string' ||
     !/^[A-Za-z0-9_-]{1,128}$/.test(item.accountId) ||
@@ -65,9 +63,7 @@ export function managedSubscription(
       (typeof item.currency !== 'string' ||
         !/^[a-zA-Z]{3}$/.test(item.currency))) ||
     (item.sessionId !== undefined &&
-      !(
-        mode === 'test' ? /^cs_test_[A-Za-z0-9_]+$/ : /^cs_live_[A-Za-z0-9_]+$/
-      ).test(item.sessionId)) ||
+      modeForSessionID(item.sessionId) !== mode) ||
     (personal && item.canTransfer)
   )
     throw new Error('Invalid subscription');
@@ -75,7 +71,10 @@ export function managedSubscription(
     ...item,
     currency: item.currency?.toUpperCase(),
     label: personal ? 'DataTug Pro' : 'DataTug Business',
-    period: item.planId.endsWith('annual') ? 'year' : 'month',
+    period:
+      item.planId === (personal ? PRO_PLANS : BUSINESS_PLANS).yearly
+        ? 'year'
+        : 'month',
     spaceTitle: item.spaceID
       ? spaces[item.spaceID]?.title?.trim() ||
         (personal ? 'Personal space' : `Space ${item.spaceID}`)
@@ -101,42 +100,26 @@ export function provideSubscriptionSettings(): Provider {
       forceTest: boolean,
     ): SubscriptionSettingsPort => {
       const state = toSignal(users.userState);
-      const auth = appCheckoutAuth(
+      const { api, observeIdentity } = subscriptionClient(
+        'subscription',
         authState,
         users,
         router,
-        '/subscribe?plan=pro&period=monthly',
+        origin,
+        forceTest,
       );
-      const api = (mode: 'live' | 'test') => {
-        const rail = checkoutRail(
-          `plan=pro&period=monthly${mode === 'test' ? '&checkout=test' : ''}`,
-          false,
-          origin,
-          forceTest,
-        );
-        if (!rail || rail.mode !== mode)
-          throw new Error('Invalid subscription rail');
-        return checkoutApi(rail, auth);
-      };
       const map = (value: unknown, mode: 'live' | 'test') =>
         managedSubscription(value, mode, state()?.record?.spaces);
       return {
-        observeIdentity(callback) {
-          return auth.observe((user) => callback(user?.id ?? null));
-        },
+        observeIdentity,
         async load(mode, after) {
-          const page = await api(mode).subscriptions(after);
-          if (
-            !Array.isArray(page.items) ||
-            page.items.length > 51 ||
-            (page.next !== undefined &&
-              (typeof page.next !== 'string' ||
-                !/^billing_[A-Za-z0-9_-]{1,128}$/.test(page.next)))
-          )
-            throw new Error('Invalid subscription page');
+          const page = subscriptionPage(
+            await api(mode).subscriptions(after),
+            'subscription',
+          );
           return {
+            ...page,
             items: page.items.map((value: unknown) => map(value, mode)),
-            ...(page.next ? { next: page.next } : {}),
           };
         },
         async read(mode, id) {
