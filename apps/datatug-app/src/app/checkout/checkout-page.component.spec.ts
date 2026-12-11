@@ -1,3 +1,5 @@
+import { By } from '@angular/platform-browser';
+import { BusinessComingSoonComponent } from './business-coming-soon.component';
 import { DatePipe } from '@angular/common';
 import { CheckoutPriceSummaryComponent } from './checkout-price-summary.component';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -120,7 +122,12 @@ async function render(
   })
     .overrideComponent(CheckoutPageComponent, {
       set: {
-        imports: [RouterLink, CheckoutPriceSummaryComponent, DatePipe],
+        imports: [
+          BusinessComingSoonComponent,
+          RouterLink,
+          CheckoutPriceSummaryComponent,
+          DatePipe,
+        ],
         schemas: [CUSTOM_ELEMENTS_SCHEMA],
       },
     })
@@ -672,6 +679,14 @@ it.each([
     expect(html.textContent).toContain('DataTug Business');
     expect(html.textContent).toContain('Coming soon');
     expect(html.textContent).toContain('Subscribe to DataTug Pro');
+    const link = fixture.debugElement
+      .query(By.css('datatug-business-coming-soon ion-button'))
+      .injector.get(RouterLink);
+    expect(link.urlTree?.toString()).toBe(
+      query.checkout === 'test'
+        ? '/subscribe?plan=pro&period=monthly&checkout=test'
+        : '/subscribe?plan=pro&period=monthly',
+    );
     expect(html.textContent).not.toContain('Checkout is unavailable right now');
     expect(fetcher).not.toHaveBeenCalled();
     expect(redirect).not.toHaveBeenCalled();

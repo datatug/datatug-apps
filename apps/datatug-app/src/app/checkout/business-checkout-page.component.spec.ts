@@ -1,3 +1,4 @@
+import { BusinessComingSoonComponent } from './business-coming-soon.component';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import {
@@ -90,7 +91,7 @@ async function render(
   })
     .overrideComponent(BusinessCheckoutPageComponent, {
       set: {
-        imports: [RouterLink],
+        imports: [BusinessComingSoonComponent, RouterLink],
         schemas: [CUSTOM_ELEMENTS_SCHEMA],
       },
     })
@@ -239,7 +240,7 @@ it('renders Coming soon on a real cold /business/checkout route without stalling
   })
     .overrideComponent(BusinessCheckoutPageComponent, {
       set: {
-        imports: [RouterLink],
+        imports: [BusinessComingSoonComponent, RouterLink],
         schemas: [CUSTOM_ELEMENTS_SCHEMA],
       },
     })

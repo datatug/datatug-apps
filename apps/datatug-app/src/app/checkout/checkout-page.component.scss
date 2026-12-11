@@ -43,6 +43,7 @@ ion-content {
   margin: 1.5rem 0 0.75rem;
   line-height: 1.5;
 }
+:host ::ng-deep datatug-business-coming-soon ion-chip,
 ion-chip {
   margin-inline-end: 1rem;
   --background: #fff0c2;
@@ -175,13 +176,16 @@ input:not([type='checkbox']) {
   }
 }
 
+:host ::ng-deep datatug-business-coming-soon ion-card,
 ion-card {
   margin-inline: 0;
   --background: #fff;
 }
+:host ::ng-deep datatug-business-coming-soon ion-card-content p,
 ion-card-content p {
   line-height: 1.5;
 }
+:host ::ng-deep datatug-business-coming-soon ion-card-content ion-button,
 ion-card-content ion-button {
   margin-top: 1rem;
 }

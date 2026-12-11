@@ -36,6 +36,7 @@ import { SPACE_NAV_SERVICE } from '@sneat/space-services';
 import { manageableBusinessSpaces } from './business-checkout-spaces';
 import { Subscription } from 'rxjs';
 import { CheckoutPriceSummaryComponent } from './checkout-price-summary.component';
+import { BusinessComingSoonComponent } from './business-coming-soon.component';
 import { appCheckoutAuth } from './checkout-auth';
 import { checkoutApi } from './checkout-api.mjs';
 import {
@@ -77,6 +78,7 @@ export const DATATUG_CHECKOUT_REDIRECT = new InjectionToken<CheckoutRedirect>(
 @Component({
   selector: 'datatug-checkout-page',
   imports: [
+    BusinessComingSoonComponent,
     IonButton,
     IonCard,
     IonCardContent,
