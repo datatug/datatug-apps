@@ -33,22 +33,28 @@ const (
 	chinookByteSize = 1007616
 )
 
+var (
+	exit         = os.Exit
+	absolutePath = filepath.Abs
+)
+
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.ReadFile, createFixture); err != nil {
 		fmt.Fprintf(os.Stderr, "prepare-browser-fixture: %v\n", err)
-		os.Exit(2)
+		exit(2)
 	}
 }
 
-func run() error {
-	rootArg := flag.String("root", "", "new, nonexistent directory for this fixture")
-	sqliteArg := flag.String("sqlite", "", "path to the public Chinook SQLite file")
-	flag.Parse()
+func run(args []string, readFile func(string) ([]byte, error), build func(string, []byte) error) error {
+	flags := flag.NewFlagSet("prepare-browser-fixture", flag.ExitOnError)
+	rootArg := flags.String("root", "", "new, nonexistent directory for this fixture")
+	sqliteArg := flags.String("sqlite", "", "path to the public Chinook SQLite file")
+	flags.Parse(args)
 
 	if *rootArg == "" || *sqliteArg == "" {
 		return fmt.Errorf("both --root and --sqlite are required")
 	}
-	root, err := filepath.Abs(*rootArg)
+	root, err := absolutePath(*rootArg)
 	if err != nil {
 		return fmt.Errorf("resolve --root: %w", err)
 	}
@@ -58,11 +64,11 @@ func run() error {
 
 	if _, err := os.Lstat(root); err == nil {
 		return fmt.Errorf("refusing existing --root %q; choose a new path", root)
-	} else if !errorsIsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect --root: %w", err)
 	}
 
-	sqlitePath, err := filepath.Abs(*sqliteArg)
+	sqlitePath, err := absolutePath(*sqliteArg)
 	if err != nil {
 		return fmt.Errorf("resolve --sqlite: %w", err)
 	}
@@ -73,7 +79,7 @@ func run() error {
 	if !info.Mode().IsRegular() || info.Size() != chinookByteSize {
 		return fmt.Errorf("--sqlite must be a regular %d-byte Chinook file", chinookByteSize)
 	}
-	sqlite, err := os.ReadFile(sqlitePath)
+	sqlite, err := readFile(sqlitePath)
 	if err != nil {
 		return fmt.Errorf("read --sqlite: %w", err)
 	}
@@ -94,16 +100,12 @@ func run() error {
 			_ = os.RemoveAll(root)
 		}
 	}()
-	if err := createFixture(root, sqlite); err != nil {
+	if err := build(root, sqlite); err != nil {
 		return fmt.Errorf("create fixture: %w", err)
 	}
 	complete = true
 	fmt.Printf("Prepared synthetic browser fixture under %s; session=native-fixture-session check=invoice-check case=native-fixture-case. No server or source query was started.\n", root)
 	return nil
-}
-
-func errorsIsNotExist(err error) bool {
-	return err != nil && errors.Is(err, os.ErrNotExist)
 }
 
 func createFixture(root string, sqlite []byte) error {
@@ -120,12 +122,11 @@ func createFixture(root string, sqlite []byte) error {
 	}
 
 	ctx := context.Background()
-	filestore.SetProjectPath(fixtureID, project)
 	store := filestore.NewProjectStore(fixtureID, project)
 	model := &datatug.Project{Created: &datatug.ProjectCreated{At: time.Now().UTC()}}
 	model.ID, model.Title, model.Access = fixtureID, "Native Context Chinook proof fixture", "private"
 	if err := store.SaveProject(ctx, model); err != nil {
-		return err
+		return fmt.Errorf("save project: %w", err)
 	}
 
 	environment := &datatug.Environment{
@@ -136,7 +137,7 @@ func createFixture(root string, sqlite []byte) error {
 	}
 	environment.ID = "local"
 	if err := store.SaveEnvironment(ctx, environment); err != nil {
-		return err
+		return fmt.Errorf("save environment: %w", err)
 	}
 	serverID := (&datatug.EnvDbServer{ServerRef: datatug.ServerRef{Driver: "sqlite3"}}).GetID()
 	catalog := &datatug.DbCatalog{
@@ -146,17 +147,15 @@ func createFixture(root string, sqlite []byte) error {
 	}
 	catalog.ID = "chinook"
 	if err := store.SaveEnvDbCatalog(ctx, "local", serverID, "chinook", catalog); err != nil {
-		return err
+		return fmt.Errorf("save catalog: %w", err)
 	}
 
 	query := &datatug.QueryDefWithFolderPath{}
 	query.ID, query.Title, query.Type, query.ConnectionID = "invoice-detail", "Invoice detail", datatug.QueryTypeTugQL, "chinook-sqlite"
 	query.Text = "from:\n  name: Invoice\nwhere:\n  op: \"==\"\n  left:\n    field: InvoiceId\n  right:\n    param: InvoiceId\n"
-	if err := json.Unmarshal([]byte(`[{"id":"InvoiceId","type":"integer","isRequired":true}]`), &query.Parameters); err != nil {
-		return err
-	}
+	query.Parameters = datatug.Parameters{{ID: "InvoiceId", Type: "integer", IsRequired: true}}
 	if _, err := store.(datatug.RevisionedQueriesStore).PutQuery(ctx, query, datatug.QueryWriteCondition{IfNoneMatch: true}); err != nil {
-		return err
+		return fmt.Errorf("save query: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Join(project, "connections"), 0o700); err != nil {
 		return err
@@ -175,11 +174,20 @@ func createFixture(root string, sqlite []byte) error {
 		paths,
 		api.Capabilities{AllowWrites: true, NativeSessionDetective: true, EvidencePrivateDir: private},
 	)
+	defer api.CloseSessionContext()
 	service, projectRef, capabilities, err := api.ResolveSessionContext(ctx, "local", fixtureID)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve session: %w", err)
 	}
-	defer api.CloseSessionContext()
+	return finishFixture(ctx, root, service, projectRef, capabilities)
+}
+
+type fixtureSession interface {
+	Execute(context.Context, sessioncontext.Principal, sessioncontext.Command) (sessioncontext.CommandResult, error)
+	GetSnapshot(context.Context, sessioncontext.Principal, string) (sessioncontext.Snapshot, error)
+}
+
+func finishFixture(ctx context.Context, root string, service fixtureSession, projectRef sessioncontext.Principal, capabilities api.SessionContextCapabilities) error {
 	if len(capabilities.Subjects) != 1 || len(capabilities.Environments) != 1 || len(capabilities.Environments[0].QuerySources) != 1 {
 		return fmt.Errorf("fixture source metadata was not independently admitted")
 	}
@@ -210,9 +218,9 @@ func createFixture(root string, sqlite []byte) error {
 	if err != nil {
 		return err
 	}
-	native, err := detective.NewLocalStore(fixtureID, project, private)
+	native, err := detective.NewLocalStore(fixtureID, filepath.Join(root, "project"), filepath.Join(root, "private"))
 	if err != nil {
-		return err
+		return fmt.Errorf("open detective store: %w", err)
 	}
 	expected := apicontract.NewIntegerValue("1")
 	if _, err := native.SaveCheck(ctx, detective.Check{
@@ -224,10 +232,10 @@ func createFixture(root string, sqlite []byte) error {
 			Validators: []detective.Validator{{ID: "one-invoice", Kind: "row-count", Scope: "set", Severity: "error", Expected: &expected}},
 		}},
 	}, fixtureActor); err != nil {
-		return err
+		return fmt.Errorf("save check: %w", err)
 	}
 	if _, err := native.SaveCase(ctx, detective.Case{ID: "native-fixture-case", Title: "Invoice investigation"}, fixtureActor, "create-case"); err != nil {
-		return err
+		return fmt.Errorf("save case: %w", err)
 	}
 	request := api.SessionDetectiveRequest{
 		OperationID: "native-fixture-op", SessionID: "native-fixture-session",

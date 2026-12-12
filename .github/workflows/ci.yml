@@ -135,6 +135,12 @@ jobs:
         run: bash .github/scripts/deploy-gate.test.sh
       - name: Test real browser-provider lane contract
         run: python3 -m unittest discover -s .github/scripts -p 'test_ci_workflow_contract.py' -v
+      - name: Require coverage for every Go source and module
+        shell: bash
+        run: |
+          # The test job measures the standalone browser fixture. A new
+          # Go location also needs a coverage command in that job.
+          git ls-files '*.go' 'go.mod' '*/go.mod' | diff -u <(printf '%s\n' apps/datatug-app/e2e/fixtures/*.go) -
       - name: Classify exact cumulative change
         id: classify
         env:
@@ -517,6 +523,38 @@ jobs:
           node --test tools/public-route-payload.test.cjs
           node --test tools/e2e-startup-contract.test.cjs
           node --test tools/browser-provider-lazy.test.mjs tools/browser-provider-bundle-boundary.test.mjs
+
+      # Use the same CLI module as the local fixture generator and browser
+      # journeys. No server, provider request or private credentials needed.
+      - name: Checkout the pinned CLI for the Context Bag fixture
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: datatug/datatug-cli
+          ref: ${{ env.DATATUG_CLI_REF }}
+          path: tmp/browser-fixture-cli
+          persist-credentials: false
+      - name: Set up the CLI's Go toolchain
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: tmp/browser-fixture-cli/go.mod
+          cache-dependency-path: tmp/browser-fixture-cli/go.sum
+      - name: Require 100% Go statement coverage for the Context Bag fixture
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
+        working-directory: tmp/browser-fixture-cli
+        shell: bash
+        env:
+          GOWORK: 'off'
+          CHINOOK_SQLITE: ${{ github.workspace }}/apps/datatug-app/src/assets/showcase/chinook.sqlite
+        run: |
+          profile="$RUNNER_TEMP/browser-fixture.cover"
+          go test -mod=readonly -count=1 -coverprofile="$profile" "$GITHUB_WORKSPACE"/apps/datatug-app/e2e/fixtures/*.go
+          go tool cover -func="$profile"
+          awk '
+            NR > 1 { statements+=$2; if ($2 > 0 && !$3) {print; bad=1} }
+            END { if (!statements || bad) {print "Expected 100% Go statement coverage"; exit 1} }
+          ' "$profile"
 
   test-main:
     needs: preflight
