@@ -540,7 +540,7 @@ jobs:
         with:
           go-version-file: tmp/browser-fixture-cli/go.mod
           cache-dependency-path: tmp/browser-fixture-cli/go.sum
-      - name: Require 100% Go statement coverage for the Context Bag fixture
+      - name: Require zero uncovered Go lines in the Context Bag fixture
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
         working-directory: tmp/browser-fixture-cli
         shell: bash
@@ -550,10 +550,19 @@ jobs:
         run: |
           profile="$RUNNER_TEMP/browser-fixture.cover"
           go test -mod=readonly -count=1 -coverprofile="$profile" "$GITHUB_WORKSPACE"/apps/datatug-app/e2e/fixtures/*.go
-          go tool cover -func="$profile"
+          # Keep the columns: a missed branch fails even on an otherwise covered line.
           awk '
-            NR > 1 { statements+=$2; if ($2 > 0 && !$3) {print; bad=1} }
-            END { if (!statements || bad) {print "Expected 100% Go statement coverage"; exit 1} }
+            NR == 1 { if ($0 !~ /^mode: (atomic|count|set)$/) bad=1; next }
+            NF != 3 || $1 !~ /[.]go:[1-9][0-9]*[.][1-9][0-9]*,[1-9][0-9]*[.][1-9][0-9]*$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ {
+              print "Invalid Go coverage record:", $0; bad=1; next
+            }
+            { statements+=$2 }
+            $2 > 0 && $3 == 0 { print "Uncovered Go source range:", $1; bad=1 }
+            END {
+              if (!NR || !statements) { print "Missing Go coverage"; exit 1 }
+              if (bad) { print "Expected a valid profile with zero uncovered Go lines"; exit 1 }
+              print statements+0, "statements, zero uncovered Go lines"
+            }
           ' "$profile"
 
   test-main:
