@@ -56,9 +56,13 @@ async function waitForUnpaidTestSetupForm(
     .waitFor({ state: 'visible' });
   let lastEvidence: string | undefined;
   async function observe() {
-    const evidence = await inspectHostedSetupForm(page, hosted);
+    const evidence = await inspectHostedSetupForm(
+      page,
+      hosted,
+      Boolean(logReceiptDiagnostic),
+    );
     if (logReceiptDiagnostic) {
-      const current = `form trustedFrames=${evidence.trustedFrames} card=${evidence.visibleCard} cardTab=${evidence.cardTab ? 'yes' : 'no'} action=${evidence.visibleAction} challenge=${evidence.challenge ? 'yes' : 'no'}`;
+      const current = `form trustedFrames=${evidence.trustedFrames} card=${evidence.visibleCard} cardScope=${evidence.cardScope} cardTab=${evidence.cardTab ? 'yes' : 'no'} action=${evidence.visibleAction} challenge=${evidence.challenge ? 'yes' : 'no'} details=${JSON.stringify(evidence.details)}`;
       if (current !== lastEvidence) logReceiptDiagnostic(current);
       lastEvidence = current;
     }

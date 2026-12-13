@@ -76,7 +76,30 @@ function receiptRequestLabels(request: Request) {
   ].includes(rawMethod)
     ? rawMethod
     : 'OTHER';
+  const resource = request.resourceType();
   let route = request.isNavigationRequest() ? 'document' : 'asset';
+  if (!request.isNavigationRequest()) {
+    switch (resource) {
+      case 'script':
+        route = 'script';
+        break;
+      case 'stylesheet':
+        route = 'style';
+        break;
+      case 'font':
+        route = 'font';
+        break;
+      case 'image':
+        route = 'image';
+        break;
+      case 'xhr':
+      case 'fetch':
+        route = 'api-resource';
+        break;
+    }
+  }
+  if (origin === 'hcaptcha' || origin.startsWith('hcaptcha-'))
+    route = `captcha-${route}`;
   if (url.pathname.startsWith('/v0/checkout/')) route = 'checkout-api';
   else if (url.origin === stripeApiOrigin) {
     if (/^\/v1\/payment_pages\/[^/]+\/init$/.test(url.pathname))

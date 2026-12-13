@@ -72,6 +72,7 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       subframe = false,
       subframeUrl = 'https://js.stripe.com/fixture',
       nested = false,
+      resource = 'other',
       redirects = false,
       allowOrigins = [] as string[],
       body = '',
@@ -82,6 +83,7 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       request: () => ({
         url: () => url,
         method: () => method,
+        resourceType: () => resource,
         allHeaders: async () => ({ origin: checkoutAppOrigin }),
         postData: () => body,
         isNavigationRequest: () => document,
@@ -421,10 +423,12 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     ),
   ).toEqual(['abort']);
   expect(
-    await send('https://newassets.hcaptcha.com/fixture/private-host-test'),
+    await send('https://newassets.hcaptcha.com/fixture/private-host-test', {
+      resource: 'script',
+    }),
   ).toEqual(['abort']);
   expect(receiptDiagnostics).toContain(
-    'blocked origin=hcaptcha-assets route=asset method=GET',
+    'blocked origin=hcaptcha-assets route=captcha-script method=GET',
   );
   expect(receiptDiagnostics).toContain(
     'setup-init sessionMatches=yes mainMatches=no frame=stripe-js-direct navigation=no',
@@ -462,6 +466,7 @@ test('provider guard blocks untrusted frame evidence and observes only visible S
   const hosted = new URL('https://checkout.stripe.com/g/pay/cs_test_fixture');
   const trusted = 'https://js.stripe.com/elements-fixture';
   const untrusted = 'https://unapproved.invalid/elements-fixture';
+  const fakePrivate = 'PrivateValueSentinel';
   const challenge = 'https://hcaptcha.com/challenge-fixture';
   const documents = new Map([
     [
@@ -472,7 +477,11 @@ test('provider guard blocks untrusted frame evidence and observes only visible S
     ],
     [
       trusted,
-      '<input name="cardnumber"><button>Set up payment method</button><button role="tab">Card</button>',
+      `<input name="cardnumber" value="${fakePrivate}"><input type="email" placeholder="${fakePrivate}">
+       <label><input type="radio">Card</label><button>Card</button><button>Link</button>
+       <button>Google Pay</button><button>Add a card</button>
+       <button>Set up payment method</button><button role="tab">Card</button>
+       <p>Card payments are unavailable</p><p>Your card was declined</p>`,
     ],
     [untrusted, '<input autocomplete="cc-number"><button>Save card</button>'],
     [challenge, '<p>challenge fixture</p>'],
@@ -486,9 +495,11 @@ test('provider guard blocks untrusted frame evidence and observes only visible S
   expect(await inspectHostedSetupForm(page, hosted)).toEqual({
     trustedFrames: 1,
     visibleCard: 'none',
+    cardScope: 'none',
     cardTab: false,
     visibleAction: 'none',
     challenge: false,
+    details: undefined,
   });
   await page
     .locator('#trusted')
@@ -496,15 +507,54 @@ test('provider guard blocks untrusted frame evidence and observes only visible S
   await page
     .locator('#challenge')
     .evaluate((frame) => frame.removeAttribute('hidden'));
-  expect(await inspectHostedSetupForm(page, hosted)).toEqual({
+  const observed = await inspectHostedSetupForm(page, hosted, true);
+  expect(observed).toEqual({
     trustedFrames: 1,
     visibleCard: 'card-number-name',
+    cardScope: 'stripe-js',
     cardTab: true,
     visibleAction: 'setup',
     challenge: true,
+    details: {
+      cardRadio: true,
+      cardButton: true,
+      link: true,
+      wallet: true,
+      addCard: true,
+      cardError: true,
+      unsupported: true,
+      inputs: {
+        text: 1,
+        email: 1,
+        tel: 0,
+        number: 0,
+        radio: 1,
+        checkbox: 0,
+        password: 0,
+        other: 0,
+      },
+    },
   });
+  expect(JSON.stringify(observed)).not.toContain(fakePrivate);
   await page
     .locator('#trusted')
     .evaluate((frame) => frame.setAttribute('hidden', ''));
   expect((await inspectHostedSetupForm(page, hosted)).visibleCard).toBe('none');
+  await page.evaluate(() => {
+    const label = document.createElement('label');
+    label.textContent = 'Card number';
+    label.append(document.createElement('input'));
+    document.body.append(label);
+  });
+  expect(await inspectHostedSetupForm(page, hosted)).toMatchObject({
+    visibleCard: 'card-number-label',
+    cardScope: 'hosted',
+  });
+  await page.locator('input').evaluate((input) => {
+    input.id = 'cardNumber';
+  });
+  expect(await inspectHostedSetupForm(page, hosted)).toMatchObject({
+    visibleCard: 'card-number-id',
+    cardScope: 'hosted',
+  });
 });
