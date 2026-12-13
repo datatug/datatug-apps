@@ -8,20 +8,26 @@ export const stripeCheckoutOrigin = 'https://checkout.stripe.com';
 
 const firestoreListen =
   'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel';
-const supportPostOrigins = new Set([
-  'https://identitytoolkit.googleapis.com',
-  'https://securetoken.googleapis.com',
-  'https://api.stripe.com',
-  'https://checkout.stripe.com',
-  'https://m.stripe.com',
-  'https://r.stripe.com',
+const firebaseAuthOrigin = 'https://identitytoolkit.googleapis.com';
+const firebaseTokenOrigin = 'https://securetoken.googleapis.com';
+const stripeApiOrigin = 'https://api.stripe.com';
+const stripeTelemetry = new Set([
+  'https://m.stripe.com/6',
+  'https://r.stripe.com/b',
 ]);
+
+function withoutFragment(value: URL) {
+  const url = new URL(value.href);
+  url.hash = '';
+  return url;
+}
 
 export async function installCheckoutProviderGuard(
   page: Page,
   matchesBuyer: (request: Request) => Promise<boolean>,
 ) {
-  let allowedDocument = '';
+  let allowedDocument: URL | undefined;
+  let stripeTestSession: string | undefined;
   let allowCheckout: ((request: Request) => boolean) | undefined;
   const blocked: string[] = [];
 
@@ -137,27 +143,26 @@ export async function installCheckoutProviderGuard(
       }
       return;
     }
-    if (request.isNavigationRequest()) {
-      // A new top-level window may have no Playwright frame yet.
-      const frame = (() => {
-        try {
-          return request.frame();
-        } catch {
-          return undefined;
-        }
-      })();
-      if (!frame || !frame.parentFrame()) {
-        if (
-          frame !== page.mainFrame() ||
-          request.method() !== 'GET' ||
-          url.href !== allowedDocument
-        ) {
-          await block(route, 'document policy');
-        } else {
-          await forwardWithoutRedirects(route);
-        }
-        return;
+    // A new top-level window may have no Playwright frame yet.
+    const frame = (() => {
+      try {
+        return request.frame();
+      } catch {
+        return undefined;
       }
+    })();
+    const mainFrame = page.mainFrame();
+    if (request.isNavigationRequest() && (!frame || !frame.parentFrame())) {
+      if (
+        frame !== mainFrame ||
+        request.method() !== 'GET' ||
+        url.href !== allowedDocument?.href
+      ) {
+        await block(route, 'document policy');
+      } else {
+        await forwardWithoutRedirects(route);
+      }
+      return;
     }
     if (
       /^checkout\.stripe\.com\.?$/.test(url.hostname) &&
@@ -187,19 +192,75 @@ export async function installCheckoutProviderGuard(
       return;
     }
     const method = request.method();
+    const endpoint = `${url.origin}${url.pathname}`;
+    const mainDocument = withoutFragment(new URL(mainFrame.url()));
+    const fromLocalApp =
+      frame === mainFrame &&
+      mainDocument.origin === checkoutAppOrigin &&
+      allowedDocument?.origin === checkoutAppOrigin;
+
     if (
-      `${url.origin}${url.pathname}` === firestoreListen &&
-      request.frame() === page.mainFrame() &&
+      endpoint === firestoreListen &&
+      fromLocalApp &&
       ['GET', 'POST'].includes(method)
     ) {
       await route.continue();
       return;
     }
+
+    const readMethod = ['GET', 'HEAD', 'OPTIONS'].includes(method);
+    let supported = readMethod;
     if (
-      !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
-      !(method === 'POST' && supportPostOrigins.has(url.origin))
+      url.origin === firebaseAuthOrigin ||
+      url.origin === firebaseTokenOrigin
     ) {
-      await block(route, 'unsupported browser write');
+      // Firebase uses POST for password sign-in, user lookup and token refresh.
+      // Account creation, profile writes and deletion have no place here.
+      supported =
+        fromLocalApp &&
+        ((method === 'GET' &&
+          url.origin === firebaseAuthOrigin &&
+          url.pathname === '/v1/projects') ||
+          (method === 'POST' &&
+            ((endpoint ===
+              `${firebaseAuthOrigin}/v1/accounts:signInWithPassword` &&
+              allowedDocument?.pathname === '/login' &&
+              mainDocument.pathname === '/login') ||
+              endpoint === `${firebaseAuthOrigin}/v1/accounts:lookup` ||
+              (endpoint === `${firebaseTokenOrigin}/v1/token` &&
+                new URLSearchParams(request.postData() ?? '')
+                  .getAll('grant_type')
+                  .join(',') === 'refresh_token'))));
+    } else if (
+      url.origin === stripeApiOrigin ||
+      stripeTelemetry.has(endpoint)
+    ) {
+      const onHostedPage =
+        stripeTestSession !== undefined &&
+        allowedDocument?.origin === stripeCheckoutOrigin &&
+        mainDocument.href === allowedDocument.href;
+      const paymentPage = `/v1/payment_pages/${stripeTestSession}`;
+      const stripeFrame =
+        frame &&
+        /^https:\/\/(?:checkout\.stripe\.com|js\.stripe\.com|m\.stripe\.network)\//.test(
+          frame.url(),
+        );
+      supported =
+        onHostedPage &&
+        ((stripeTelemetry.has(endpoint) &&
+          !!stripeFrame &&
+          (method === 'POST' || readMethod)) ||
+          (url.origin === stripeApiOrigin &&
+            frame === mainFrame &&
+            ((readMethod && url.pathname === paymentPage) ||
+              (method === 'POST' && url.pathname === `${paymentPage}/init`) ||
+              (readMethod &&
+                url.pathname === '/v1/elements/sessions' &&
+                url.searchParams.get('checkout_session') ===
+                  stripeTestSession))));
+    }
+    if (!supported) {
+      await block(route, 'unsupported browser request');
       return;
     }
     // Successive browser redirects can bypass the Playwright route callback.
@@ -212,7 +273,7 @@ export async function installCheckoutProviderGuard(
       allowCheckout = policy;
     },
     allowDocument(document: URL) {
-      const stripeSetupPath = /^\/c\/(?:setup|pay)\/cs_test_[A-Za-z0-9]+$/;
+      const stripeSetupPath = /^\/c\/(?:setup|pay)\/(cs_test_[A-Za-z0-9]+)$/;
       if (
         document.username ||
         document.password ||
@@ -224,9 +285,11 @@ export async function installCheckoutProviderGuard(
       ) {
         throw new Error('Invalid TEST document in the provider guard.');
       }
-      const url = new URL(document.href);
-      url.hash = '';
-      allowedDocument = url.href;
+      allowedDocument = withoutFragment(document);
+      stripeTestSession =
+        document.origin === stripeCheckoutOrigin
+          ? stripeSetupPath.exec(document.pathname)?.[1]
+          : undefined;
     },
     assertNoBlockedRequests() {
       if (blocked.length) {
