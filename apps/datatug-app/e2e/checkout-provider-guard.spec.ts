@@ -6,7 +6,10 @@ import {
   parseHostedTestSetupUrl,
 } from './fixtures/checkout-provider-guard';
 
-import { existingSetupOnly } from './fixtures/checkout-provider-mode';
+import {
+  assertPrivateProviderDebugOff,
+  existingSetupOnly,
+} from './fixtures/checkout-provider-mode';
 
 test.skip(
   existingSetupOnly,
@@ -14,6 +17,20 @@ test.skip(
 );
 
 test('provider guard blocks and counts rejected writes and redirects offline', async () => {
+  expect(() => assertPrivateProviderDebugOff({})).not.toThrow();
+  for (const flag of [
+    'DEBUG',
+    'PWDEBUG',
+    'PWDEBUGIMPL',
+    'NODE_DEBUG',
+    'NODE_DEBUG_NATIVE',
+  ]) {
+    expect(() =>
+      assertPrivateProviderDebugOff({ [flag]: 'privateDebugCanary' }),
+    ).toThrow(
+      /^Private TEST browser checks require debug and protocol logging to be disabled\.$/,
+    );
+  }
   const handlers: Array<(route: Route) => Promise<void>> = [];
   let documentURL = `${checkoutAppOrigin}/login`;
   const mainFrame = { parentFrame: () => null, url: () => documentURL };
@@ -52,6 +69,8 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       method = 'GET',
       document = false,
       subframe = false,
+      subframeUrl = 'https://js.stripe.com/fixture',
+      nested = false,
       redirects = false,
       allowOrigins = [] as string[],
       body = '',
@@ -68,8 +87,11 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
         frame: () =>
           subframe
             ? {
-                parentFrame: () => mainFrame,
-                url: () => 'https://js.stripe.com/fixture',
+                parentFrame: () =>
+                  nested
+                    ? { url: () => 'https://unapproved.invalid' }
+                    : mainFrame,
+                url: () => subframeUrl,
               }
             : mainFrame,
       }),
@@ -121,6 +143,20 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     'abort',
   ]);
   guard.assertNoBlockedRequests();
+  const loginDocument = documentURL;
+  documentURL = 'https://checkout.stripe.com/g/pay/cs_test_telemetryFixture';
+  guard.allowDocument(new URL(documentURL));
+  expect(
+    await send('https://r.stripe.com/b', {
+      method: 'POST',
+      subframe: true,
+      subframeUrl: 'https://newassets.hcaptcha.com/fixture',
+    }),
+  ).toEqual(['abort']);
+  guard.assertNoBlockedRequests();
+  documentURL = loginDocument;
+  guard.allowDocument(new URL(documentURL));
+
   const firebase = 'https://identitytoolkit.googleapis.com/v1/accounts:';
   const refresh = 'https://securetoken.googleapis.com/v1/token';
   const paymentPage = 'https://api.stripe.com/v1/payment_pages/cs_test_guarded';
@@ -242,6 +278,9 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
   ).toBeDefined();
   if (!approved) throw new Error('Missing fixture URL');
   guard.allowDocument(approved);
+  expect(await send(stripeInit, { ...post, subframe: true })).toEqual([
+    'abort',
+  ]);
   expect(await send(`${hosted}Other`, { document: true })).toEqual(['abort']);
   expect(await send(hosted, { document: true })).toEqual(['fetch', 'fulfill']);
   expect(await send(hosted, { document: true, redirects: true })).toEqual([
@@ -277,8 +316,25 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     ),
   ).toEqual(['abort']);
   expect(await send(stripeInit, { ...post, subframe: true })).toEqual([
-    'abort',
+    'fetch',
+    'fulfill',
   ]);
+  expect(
+    await send(stripeInit, { ...post, subframe: true, nested: true }),
+  ).toEqual(['abort']);
+  expect(
+    await send(stripeInit, {
+      ...post,
+      subframe: true,
+      subframeUrl: 'https://js.stripe.com.unapproved.invalid/frame',
+    }),
+  ).toEqual(['abort']);
+  expect(
+    await send(stripeInit, { ...post, subframe: true, document: true }),
+  ).toEqual(['abort']);
+  expect(
+    await send(`${paymentPage}/confirm`, { ...post, subframe: true }),
+  ).toEqual(['abort']);
   expect(await send(`${firebase}lookup`, post)).toEqual(['abort']);
   expect(await send(listener, post)).toEqual(['abort']);
   expect(await send('https://checkout.stripe.com/static/support.js')).toEqual([
@@ -351,6 +407,30 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       { method: 'PROPPATCH' },
     ),
   ).toEqual(['abort']);
+  expect(
+    await send(
+      'https://api.stripe.com/v1/payment_pages/cs_test_wrongPrivate/init',
+      {
+        ...post,
+        subframe: true,
+      },
+    ),
+  ).toEqual(['abort']);
+  expect(
+    await send('https://newassets.hcaptcha.com/fixture/private-host-test'),
+  ).toEqual(['abort']);
+  expect(receiptDiagnostics).toContain(
+    'blocked origin=hcaptcha-assets route=asset method=GET',
+  );
+  expect(receiptDiagnostics).toContain(
+    'setup-init sessionMatches=yes mainMatches=no frame=stripe-js-direct navigation=no',
+  );
+  expect(receiptDiagnostics).toContain(
+    'setup-init sessionMatches=no mainMatches=yes frame=stripe-js-direct navigation=no',
+  );
+  expect(receiptDiagnostics).toContain(
+    'setup-init sessionMatches=yes mainMatches=yes frame=stripe-js-direct navigation=yes',
+  );
   expect(receiptDiagnostics).toContain('setup-init HTTP 200');
   expect(receiptDiagnostics).toContain(
     'blocked origin=stripe-api route=setup-init method=POST',

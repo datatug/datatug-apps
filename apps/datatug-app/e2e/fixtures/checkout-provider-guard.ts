@@ -1,4 +1,4 @@
-import type { Page, Request, Route } from '@playwright/test';
+import type { Frame, Page, Request, Route } from '@playwright/test';
 import { TEST_CHECKOUT_ORIGIN } from '../../src/app/checkout/checkout-config.mjs';
 import { DEMODB_HOST, DEMODB_LIVE, GITHUB_LIVE } from '../helpers/demodb-guard';
 import { GITHUB_HOST } from '../helpers/fake-github';
@@ -11,6 +11,7 @@ const firestoreListen =
 const firebaseAuthOrigin = 'https://identitytoolkit.googleapis.com';
 const firebaseTokenOrigin = 'https://securetoken.googleapis.com';
 const stripeApiOrigin = 'https://api.stripe.com';
+const stripeJsOrigin = 'https://js.stripe.com';
 const stripeTelemetry = new Set([
   'https://m.stripe.com/6',
   'https://r.stripe.com/b',
@@ -18,7 +19,7 @@ const stripeTelemetry = new Set([
 
 const stripeAssetOrigins = new Set([
   stripeCheckoutOrigin,
-  'https://js.stripe.com',
+  stripeJsOrigin,
   'https://hooks.stripe.com',
   'https://m.stripe.network',
   'https://b.stripecdn.com',
@@ -42,7 +43,7 @@ const recaptchaOrigins = new Set([
 const receiptOriginLabels = new Map([
   [stripeCheckoutOrigin, 'stripe-checkout'],
   [stripeApiOrigin, 'stripe-api'],
-  ['https://js.stripe.com', 'stripe-js'],
+  [stripeJsOrigin, 'stripe-js'],
   ['https://hooks.stripe.com', 'stripe-hooks'],
   ['https://m.stripe.network', 'stripe-network'],
   ['https://b.stripecdn.com', 'stripe-cdn'],
@@ -50,6 +51,10 @@ const receiptOriginLabels = new Map([
   ['https://files.stripe.com', 'stripe-files'],
   ['https://m.stripe.com', 'stripe-metrics'],
   ['https://r.stripe.com', 'stripe-reporting'],
+  ['https://hcaptcha.com', 'hcaptcha'],
+  ['https://api.hcaptcha.com', 'hcaptcha-api'],
+  ['https://newassets.hcaptcha.com', 'hcaptcha-assets'],
+  ['https://imgs.hcaptcha.com', 'hcaptcha-images'],
   [checkoutAppOrigin, 'local-app'],
   [TEST_CHECKOUT_ORIGIN, 'checkout-test-host'],
 ]);
@@ -83,6 +88,19 @@ function receiptRequestLabels(request: Request) {
     else route = 'other-stripe-api';
   } else if (stripeTelemetryOrigins.has(url.origin)) route = 'telemetry';
   return { origin, route, method };
+}
+
+function requestFrame(request: Request) {
+  try {
+    return request.frame();
+  } catch {
+    // A new top-level window may have no Playwright frame yet.
+    return undefined;
+  }
+}
+
+function frameOrigin(frame: Frame | undefined) {
+  return new URL(frame?.url() || 'about:blank').origin;
 }
 
 function isRecaptchaAsset(url: URL) {
@@ -135,6 +153,31 @@ export async function installCheckoutProviderGuard(
     const { origin, route, method } = receiptRequestLabels(request);
     logReceiptDiagnostic(
       `blocked origin=${origin} route=${route} method=${method}`,
+    );
+    if (route !== 'setup-init') return;
+    const url = new URL(request.url());
+    const frame = requestFrame(request);
+    const mainFrame = page.mainFrame();
+    const mainDocument = withoutFragment(
+      new URL(mainFrame.url() || 'about:blank'),
+    );
+    const sessionMatches =
+      Boolean(stripeTestSession) &&
+      url.pathname === `/v1/payment_pages/${stripeTestSession}/init`;
+    const mainMatches =
+      allowedDocument?.origin === stripeCheckoutOrigin &&
+      mainDocument.href === allowedDocument.href;
+    const frameLabel =
+      frame === mainFrame
+        ? 'main'
+        : frameOrigin(frame) === stripeJsOrigin &&
+            frame?.parentFrame() === mainFrame
+          ? 'stripe-js-direct'
+          : (receiptOriginLabels.get(frameOrigin(frame)) ??
+            (frame ? 'unknown' : 'unavailable'));
+    const navigation = request.isNavigationRequest();
+    logReceiptDiagnostic(
+      `setup-init sessionMatches=${sessionMatches ? 'yes' : 'no'} mainMatches=${mainMatches ? 'yes' : 'no'} frame=${frameLabel} navigation=${navigation ? 'yes' : 'no'}`,
     );
   }
 
@@ -269,14 +312,7 @@ export async function installCheckoutProviderGuard(
       }
       return;
     }
-    // A new top-level window may have no Playwright frame yet.
-    const frame = (() => {
-      try {
-        return request.frame();
-      } catch {
-        return undefined;
-      }
-    })();
+    const frame = requestFrame(request);
     const mainFrame = page.mainFrame();
     if (request.isNavigationRequest() && (!frame || !frame.parentFrame())) {
       if (
@@ -391,24 +427,33 @@ export async function installCheckoutProviderGuard(
       stripeTelemetry.has(endpoint)
     ) {
       const paymentPage = `/v1/payment_pages/${stripeTestSession}`;
-      const stripeFrame =
-        frame &&
-        stripeAssetOrigins.has(new URL(frame.url() || 'about:blank').origin);
+      const stripeFrame = stripeAssetOrigins.has(frameOrigin(frame));
+      const trustedInitFrame =
+        frame === mainFrame ||
+        (frameOrigin(frame) === stripeJsOrigin &&
+          frame?.parentFrame() === mainFrame);
+      const init = method === 'POST' && url.pathname === `${paymentPage}/init`;
       supported =
         onHostedPage &&
         !request.isNavigationRequest() &&
         ((stripeTelemetry.has(endpoint) &&
-          !!stripeFrame &&
+          stripeFrame &&
           (method === 'POST' || readMethod)) ||
           (url.origin === stripeApiOrigin &&
-            frame === mainFrame &&
-            ((readMethod && url.pathname === paymentPage) ||
-              (method === 'POST' && url.pathname === `${paymentPage}/init`) ||
-              (readMethod &&
-                url.pathname === '/v1/elements/sessions' &&
-                url.searchParams.get('checkout_session') ===
-                  stripeTestSession))));
+            ((init && trustedInitFrame) ||
+              (frame === mainFrame &&
+                readMethod &&
+                (url.pathname === paymentPage ||
+                  (url.pathname === '/v1/elements/sessions' &&
+                    url.searchParams.get('checkout_session') ===
+                      stripeTestSession))))));
+      if (!supported && stripeTelemetry.has(endpoint)) {
+        logBlockedReceiptRequest(request);
+        await route.abort();
+        return;
+      }
     }
+
     if (!supported) {
       await block(
         route,

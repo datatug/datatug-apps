@@ -1,7 +1,12 @@
 import { resolve } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
-import { existingSetupOnly } from './e2e/fixtures/checkout-provider-mode';
+import {
+  assertPrivateProviderDebugOff,
+  existingSetupOnly,
+} from './e2e/fixtures/checkout-provider-mode';
+
+assertPrivateProviderDebugOff();
 
 // Deliberate opt-in: never let the hermetic CI suite reach a deployed payment
 // service. This is the local origin already allowed by the fixed TEST host.
