@@ -1,5 +1,9 @@
 import { subscriptionPage } from './subscription-client';
-import { managedSubscription } from './subscription-settings-provider';
+import {
+  managedSubscription,
+  subscriptionSettingsMessage,
+  verifiedCancellation,
+} from './subscription-settings-provider';
 const item = {
   accountId: 'purchase_one',
   planId: 'datatug-business-usage-monthly',
@@ -49,7 +53,6 @@ it('rejects cross-rail, malformed prices, non-base plans and Pro transfer capabi
   for (const change of [
     { sessionId: 'cs_live_foreign' },
     { renewalMinor: -1 },
-    { paidThroughUTC: 'invalid' },
     { kind: 'personal' },
     { planId: 'separate-sso-addon' },
     { discountPercent: 100 },
@@ -97,3 +100,60 @@ it('allows 51 settings rows including personal, with optional session and a chec
       'Invalid subscription page',
     );
 });
+
+it('retains the payer controls when the backend cannot supply paid dates', () => {
+  const held = {
+    ...item,
+    accountId: 'dtpro_' + '1'.repeat(64),
+    kind: 'personal',
+    planId: 'datatug-pro-monthly',
+    status: 'check_status',
+    paidThroughUTC: '2027-02-30T12:00:00Z',
+    scheduledEndUTC: null,
+    firstPaidUTC: undefined,
+    sessionId: undefined,
+    priceConfirmed: false,
+    currency: null,
+    canTransfer: false,
+  };
+  expect(managedSubscription(held, 'live')).toMatchObject({
+    status: 'check_status',
+    paidThroughUTC: held.paidThroughUTC,
+    scheduledEndUTC: '0001-01-01T00:00:00Z',
+    firstPaidUTC: '0001-01-01T00:00:00Z',
+    currency: undefined,
+    canCancel: true,
+  });
+});
+
+it('accepts cancellation success only when it is scheduled on the requested account', () => {
+  const cancelled = managedSubscription(
+    { ...item, canCancel: false, status: 'cancellation_scheduled' },
+    'test',
+  );
+  expect(verifiedCancellation(cancelled, item.accountId)).toBe(cancelled);
+  for (const [result, id] of [
+    [{ ...cancelled, status: 'active' }, item.accountId],
+    [{ ...cancelled, canCancel: true }, item.accountId],
+    [cancelled, 'another_account'],
+  ] as const) {
+    expect(() => verifiedCancellation(result, id)).toThrow(
+      'cancellation_reconciliation_required',
+    );
+  }
+});
+
+it.each([
+  ['cancellation_resolving', /still being checked.*refresh/],
+  [
+    'cancellation_reconciliation_required',
+    /hasn’t been confirmed.*contact support/,
+  ],
+  ['cancellation_failed', /couldn’t be completed.*contact support/],
+  ['cancellation_outdated', /no longer current.*check its status/],
+])(
+  'explains %s without asserting or retrying cancellation',
+  (code, message) => {
+    expect(subscriptionSettingsMessage({ code })).toMatch(message);
+  },
+);

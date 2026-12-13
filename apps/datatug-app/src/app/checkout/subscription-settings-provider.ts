@@ -9,6 +9,7 @@ import {
   ManagedSubscription,
 } from '@sneat/components';
 import { subscriptionClient, subscriptionPage } from './subscription-client';
+import { CheckoutError } from './checkout-api.mjs';
 import {
   BUSINESS_PLANS,
   PRO_PLANS,
@@ -16,6 +17,16 @@ import {
 } from './checkout-config.mjs';
 import { DATATUG_CHECKOUT_FORCE_TEST } from './checkout-force-test';
 import { manageableBusinessSpaces } from './business-checkout-spaces';
+
+const unknownSubscriptionDate = '0001-01-01T00:00:00Z';
+
+function subscriptionDate(value: unknown): string {
+  // The shared settings component validates the timestamp and calendar
+  // before displaying it. A missing date must never block payer controls.
+  return typeof value === 'string' && value !== ''
+    ? value
+    : unknownSubscriptionDate;
+}
 
 export function managedSubscription(
   value: unknown,
@@ -27,6 +38,10 @@ export function managedSubscription(
   const item = value as ManagedSubscription;
   const personal = Object.values(PRO_PLANS).includes(item.planId);
   const business = Object.values(BUSINESS_PLANS).includes(item.planId);
+  const currency =
+    typeof item.currency === 'string' && /^[A-Za-z]{3}$/.test(item.currency)
+      ? item.currency.toUpperCase()
+      : undefined;
   if (
     typeof item.accountId !== 'string' ||
     !/^[A-Za-z0-9_-]{1,128}$/.test(item.accountId) ||
@@ -43,9 +58,6 @@ export function managedSubscription(
       'setup_required',
       'check_status',
     ].includes(item.status) ||
-    ![item.paidThroughUTC, item.scheduledEndUTC, item.firstPaidUTC].every(
-      (date) => typeof date === 'string' && Number.isFinite(Date.parse(date)),
-    ) ||
     ![
       item.regularMinor,
       item.renewalMinor,
@@ -59,9 +71,7 @@ export function managedSubscription(
       item.canCancel,
       item.canTransfer,
     ].every((v) => typeof v === 'boolean') ||
-    (item.priceConfirmed &&
-      (typeof item.currency !== 'string' ||
-        !/^[a-zA-Z]{3}$/.test(item.currency))) ||
+    (item.priceConfirmed && !currency) ||
     (item.sessionId !== undefined &&
       modeForSessionID(item.sessionId) !== mode) ||
     (personal && item.canTransfer)
@@ -69,7 +79,10 @@ export function managedSubscription(
     throw new Error('Invalid subscription');
   return {
     ...item,
-    currency: item.currency?.toUpperCase(),
+    currency,
+    paidThroughUTC: subscriptionDate(item.paidThroughUTC),
+    scheduledEndUTC: subscriptionDate(item.scheduledEndUTC),
+    firstPaidUTC: subscriptionDate(item.firstPaidUTC),
     label: personal ? 'DataTug Pro' : 'DataTug Business',
     period:
       item.planId === (personal ? PRO_PLANS : BUSINESS_PLANS).yearly
@@ -80,6 +93,75 @@ export function managedSubscription(
         (personal ? 'Personal space' : `Space ${item.spaceID}`)
       : 'Finish setup',
   };
+}
+
+export function verifiedCancellation(
+  item: ManagedSubscription,
+  accountId: string,
+): ManagedSubscription {
+  if (
+    item.accountId !== accountId ||
+    item.status !== 'cancellation_scheduled' ||
+    item.canCancel
+  ) {
+    throw new CheckoutError('cancellation_reconciliation_required', 409);
+  }
+  return item;
+}
+
+const subscriptionMessages = new Map([
+  [
+    'transfer_settlement_required',
+    'Current-period usage needs settlement before this subscription can be transferred. No access was moved.',
+  ],
+  [
+    'already_active',
+    'That space already has a subscription or pending purchase. Choose another space.',
+  ],
+  [
+    'binding_changed',
+    'This subscription changed. Refresh its details before trying again.',
+  ],
+  [
+    'space_admin_required',
+    'Current billing and space administrator permissions are required.',
+  ],
+  [
+    'cancellation_resolving',
+    'Cancellation status is still being checked. Use Retry to refresh the subscription details.',
+  ],
+  [
+    'cancellation_reconciliation_required',
+    'Cancellation hasn’t been confirmed. Use Retry to refresh the subscription details. If the status remains unclear, contact support.',
+  ],
+  [
+    'cancellation_failed',
+    'The cancellation request couldn’t be completed. Refresh the subscription details or contact support.',
+  ],
+  [
+    'cancellation_outdated',
+    'This cancellation request is no longer current. Refresh the subscription details to check its status.',
+  ],
+  [
+    'cannot_cancel',
+    'This subscription cannot currently be cancelled. Refresh its details to check its status.',
+  ],
+  [
+    'not_found',
+    'This subscription is no longer available. Return to Subscriptions to check the current list.',
+  ],
+  [
+    'checkout_reconciliation_required',
+    'Check the payment status before managing this subscription.',
+  ],
+]);
+
+export function subscriptionSettingsMessage(error: unknown): string {
+  const code = (error as { code?: string })?.code;
+  return (
+    subscriptionMessages.get(code ?? '') ??
+    'Your subscriptions could not be checked. Please retry.'
+  );
 }
 
 export function provideSubscriptionSettings(): Provider {
@@ -128,9 +210,10 @@ export function provideSubscriptionSettings(): Provider {
           return item;
         },
         async cancel(mode, id) {
-          const item = map(await api(mode).cancelSubscription(id), mode);
-          if (item.accountId !== id) throw new Error('Invalid subscription');
-          return item;
+          return verifiedCancellation(
+            map(await api(mode).cancelSubscription(id), mode),
+            id,
+          );
         },
         async transfer(mode, item, target, requestId) {
           if (
@@ -167,28 +250,7 @@ export function provideSubscriptionSettings(): Provider {
               }
             : undefined;
         },
-        message(error) {
-          const code = (error as { code?: string })?.code;
-          return (
-            (
-              {
-                transfer_settlement_required:
-                  'Current-period usage needs settlement before this subscription can be transferred. No access was moved.',
-                already_active:
-                  'That space already has a subscription or pending purchase. Choose another space.',
-                binding_changed:
-                  'This subscription changed. Refresh its details before trying again.',
-                space_admin_required:
-                  'Current billing and space administrator permissions are required.',
-                cancellation_resolving:
-                  'Cancellation status is still being checked. Retry to check the same subscription.',
-                checkout_reconciliation_required:
-                  'Check the payment status before managing this subscription.',
-              } as Record<string, string>
-            )[code ?? ''] ??
-            'Your subscriptions could not be checked. Please retry.'
-          );
-        },
+        message: subscriptionSettingsMessage,
       };
     },
   };

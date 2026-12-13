@@ -1052,15 +1052,24 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     canCancel: true,
     canTransfer: true,
   };
+  const personalAccount = 'dtpro_' + '1'.repeat(64);
+  const unknownDate = '0001-01-01T00:00:00Z';
+  let proCancellationConflict = 'cancellation_resolving';
   const subscriptions = [
     {
       ...common,
-      accountId: personal,
+      accountId: personalAccount,
       planId: 'datatug-pro-monthly',
       kind: 'personal',
       spaceID: personal,
-      regularMinor: 1900,
-      renewalMinor: 1330,
+      status: 'check_status',
+      firstPaidUTC: unknownDate,
+      paidThroughUTC: unknownDate,
+      regularMinor: 0,
+      renewalMinor: 0,
+      discountPercent: 0,
+      priceConfirmed: false,
+      launchDiscount: false,
       canTransfer: false,
     },
     {
@@ -1106,6 +1115,13 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
       if (!selected) throw new Error('Missing fixture subscription');
       if (url.pathname.endsWith('/cancel')) {
         expect(body.confirm).toBe(true);
+        if (body.accountId === personalAccount) {
+          await route.fulfill({
+            status: 409,
+            json: { code: proCancellationConflict },
+          });
+          return;
+        }
         selected.status = 'cancellation_scheduled';
         selected.scheduledEndUTC = selected.paidThroughUTC;
         selected.canCancel = false;
@@ -1154,7 +1170,9 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     .getByRole('button', { name: 'Cancel renewal', exact: true })
     .click();
   await expect(
-    settings.getByText(/Your other subscriptions stay active/),
+    settings.getByText('Your other subscriptions won’t change.', {
+      exact: true,
+    }),
   ).toBeVisible();
   expect(mutations).toHaveLength(0);
   await settings
@@ -1170,7 +1188,7 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     })
     .click();
   await expect(settings.getByText(/Renewal cancelled/)).toBeVisible();
-  expect(subscriptions[0].status).toBe('active');
+  expect(subscriptions[0].status).toBe('check_status');
   expect(subscriptions[2].status).toBe('active');
   await settings
     .getByRole('link', { name: 'Transfer paid access', exact: true })
@@ -1220,4 +1238,74 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     path: testInfo.outputPath('subscription-settings.png'),
     fullPage: true,
   });
+
+  // Exercise the Pro hold at mobile width with the released backend's
+  // opaque binding and unknown-date sentinel. The fixture never buys anything.
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.getByRole('link', { name: 'Back to subscriptions' }).click();
+  await settings.getByText('DataTug Pro · Personal', { exact: true }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/subscriptions/${personalAccount}\\?checkout=test$`),
+  );
+  await expect(settings).toHaveCount(1);
+  await expect(
+    settings.getByText('Payment status check required', { exact: true }),
+  ).toBeVisible();
+  await settings.getByRole('button', { name: 'Cancel renewal' }).click();
+  await expect(
+    settings.getByText('The access end date could not be verified.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(settings.getByText(/Paid through|Access ends|0001/)).toHaveCount(
+    0,
+  );
+  const confirm = settings.getByRole('button', {
+    name: 'Confirm cancellation',
+    exact: true,
+  });
+  const buttonBox = await confirm.boundingBox();
+  expect(buttonBox).not.toBeNull();
+  expect((buttonBox?.x ?? 0) + (buttonBox?.width ?? 0)).toBeLessThanOrEqual(
+    320,
+  );
+  await confirm.click();
+  await expect(settings.getByRole('alert')).toContainText(
+    'Cancellation status is still being checked.',
+  );
+  expect(mutations).toHaveLength(3);
+  const refresh = settings.getByRole('button', { name: 'Retry', exact: true });
+  await refresh.click();
+  await expect(settings.getByRole('alert')).toHaveCount(0);
+  expect(mutations).toHaveLength(3);
+
+  proCancellationConflict = 'cancellation_reconciliation_required';
+  await confirm.click();
+  await expect(settings.getByRole('alert')).toContainText(
+    'Cancellation hasn’t been confirmed.',
+  );
+  expect(mutations.at(-1)?.body).toEqual({
+    mode: 'test',
+    accountId: personalAccount,
+    confirm: true,
+  });
+  expect(mutations).toHaveLength(4);
+  subscriptions[0].status = 'cancellation_scheduled';
+  subscriptions[0].canCancel = false;
+  await refresh.click();
+  await expect(
+    settings.getByText('Renewal cancelled.', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    settings.getByText('The access end date could not be verified.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(settings.getByText(/Paid through|Access ends|0001/)).toHaveCount(
+    0,
+  );
+  await expect(
+    settings.getByRole('button', { name: 'Cancel renewal' }),
+  ).toHaveCount(0);
+  expect(mutations).toHaveLength(4);
 });
