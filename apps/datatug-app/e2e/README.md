@@ -234,9 +234,12 @@ its destination. Business payment and return coverage uses the simulated
 checkout journey while the deployed Business preview is on hold. Provider
 browser checks require manual opt-in.
 
-To inspect an existing unpaid TEST setup form, privately supply the exact
-receipt URL and matching session ID in `DATATUG_CHECKOUT_TEST_EXISTING_SETUP_URL`
-and `DATATUG_CHECKOUT_TEST_EXISTING_SETUP_SESSION`. Select the test with
+Before inspecting an existing form, independently verify that the receipt is
+for an unpaid TEST setup-only SaveCard session. Run in a clean child environment
+with buyer credentials and debug logging removed and
+`PLAYWRIGHT_NO_COPY_PROMPT=1`. Privately supply the exact receipt URL and matching
+session ID in `DATATUG_CHECKOUT_TEST_EXISTING_SETUP_URL` and
+`DATATUG_CHECKOUT_TEST_EXISTING_SETUP_SESSION`. Select the test with
 `--grep='existing unpaid TEST setup form is visible'` and keep
 `DATATUG_CHECKOUT_PROVIDER_TEST=1`. Its fresh browser opens only that hosted
 document and checks the TEST badge. If Card is collapsed, it may reveal that

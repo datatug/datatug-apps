@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { TEST_CHECKOUT_ORIGIN } from '../src/app/checkout/checkout-config.mjs';
 import {
+  dispatchVerifiedReceiptCard,
   inspectHostedSetupForm,
   revealReceiptCardOnce,
 } from './fixtures/checkout-provider-form';
@@ -606,19 +607,26 @@ test('provider guard blocks unsafe Card disclosure and permits one exact receipt
       /challenge/,
     ],
   ] as const) {
-    documentHtml = body;
-    await page.goto('about:blank');
-    await page.goto(hosted.href);
-    await page.evaluate(() => {
-      document.body.addEventListener('click', () =>
-        document.body.setAttribute('data-clicked', 'yes'),
+    const refusal = await page.context().newPage();
+    try {
+      await intercept(refusal);
+      documentHtml = body;
+      await refusal.goto(hosted.href);
+      await refusal.evaluate(() => {
+        document.body.addEventListener('click', () =>
+          document.body.setAttribute('data-clicked', 'yes'),
+        );
+      });
+      await expect(revealReceiptCardOnce(refusal, hosted)).rejects.toThrow(
+        reason,
       );
-    });
-    await expect(revealReceiptCardOnce(page, hosted)).rejects.toThrow(reason);
-    await expect(page.locator('body')).not.toHaveAttribute(
-      'data-clicked',
-      'yes',
-    );
+      await expect(refusal.locator('body')).not.toHaveAttribute(
+        'data-clicked',
+        'yes',
+      );
+    } finally {
+      await refusal.close();
+    }
   }
 
   documentHtml = `${badge}<iframe src="${stripeFrame}"></iframe>`;
@@ -656,5 +664,59 @@ test('provider guard blocks unsafe Card disclosure and permits one exact receipt
     );
   } finally {
     await changed.close();
+  }
+});
+
+test('provider guard blocks same-node mutation into a submit control offline', async ({
+  page,
+}) => {
+  await page.route('**/*', (route) => route.abort());
+  await page.setContent(
+    `<form id="other"></form><button type="button">Card</button>`,
+  );
+  const card = page.getByRole('button', { name: 'Card', exact: true });
+  const pinned = await card.elementHandle();
+  if (!pinned) throw new Error('Missing fixture action');
+  try {
+    await pinned.evaluate((node) => {
+      node.addEventListener('click', () =>
+        document.body.setAttribute('data-clicked', 'yes'),
+      );
+      node.setAttribute('type', 'submit');
+      node.setAttribute('form', 'other');
+    });
+    expect(await dispatchVerifiedReceiptCard(card, pinned, page.url())).toBe(
+      false,
+    );
+    await expect(page.locator('body')).not.toHaveAttribute(
+      'data-clicked',
+      'yes',
+    );
+
+    await pinned.evaluate((node) => {
+      node.setAttribute('type', 'button');
+      node.removeAttribute('form');
+      node.addEventListener('click', (event) => {
+        if (event.defaultPrevented)
+          document.body.setAttribute('data-canceled', 'yes');
+        node.setAttribute('type', 'submit');
+        node.setAttribute('form', 'other');
+      });
+      document.querySelector('#other')?.addEventListener('submit', (event) => {
+        event.preventDefault();
+        document.body.setAttribute('data-submitted', 'yes');
+      });
+    });
+    expect(await dispatchVerifiedReceiptCard(card, pinned, page.url())).toBe(
+      true,
+    );
+    await expect(page.locator('body')).toHaveAttribute('data-clicked', 'yes');
+    await expect(page.locator('body')).toHaveAttribute('data-canceled', 'yes');
+    await expect(page.locator('body')).not.toHaveAttribute(
+      'data-submitted',
+      'yes',
+    );
+  } finally {
+    await pinned.dispose();
   }
 });

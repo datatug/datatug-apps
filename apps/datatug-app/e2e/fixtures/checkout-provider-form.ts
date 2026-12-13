@@ -1,4 +1,4 @@
-import type { Frame, Locator, Page } from '@playwright/test';
+import type { ElementHandle, Frame, Locator, Page } from '@playwright/test';
 
 const stripeJsOrigin = 'https://js.stripe.com';
 const cardFields = [
@@ -197,6 +197,58 @@ export async function inspectHostedSetupForm(
   return evidence;
 }
 
+export async function dispatchVerifiedReceiptCard(
+  card: Locator,
+  pinned: ElementHandle,
+  documentUrl: string,
+) {
+  return card.evaluate(
+    (node, expected) => {
+      if (
+        node !== expected.pinned ||
+        !(node instanceof HTMLButtonElement) ||
+        node.ownerDocument.location.href !== expected.documentUrl ||
+        !node.isConnected ||
+        !node.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }) ||
+        node.matches(':disabled') ||
+        node.closest('[aria-disabled="true"], [inert]') ||
+        node.hasAttribute('aria-labelledby') ||
+        (node.getAttribute('aria-label') ?? node.innerText).trim() !== 'Card' ||
+        node.getAttribute('type') !== 'button' ||
+        node.form !== null ||
+        [
+          'form',
+          'formaction',
+          'formenctype',
+          'formmethod',
+          'formnovalidate',
+          'formtarget',
+        ].some((name) => node.hasAttribute(name)) ||
+        node.getAttribute('aria-expanded') === 'true' ||
+        node.getAttribute('aria-pressed') === 'true' ||
+        node.getAttribute('aria-selected') === 'true'
+      )
+        return false;
+
+      // Validate and dispatch in the same browser turn. Suppress native
+      // activation even if a click listener changes the button into Submit.
+      const disclosure = new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      disclosure.preventDefault();
+      node.dispatchEvent(disclosure);
+      return true;
+    },
+    { pinned, documentUrl },
+    { timeout: 1000 },
+  );
+}
+
 const receiptCardAttempts = new WeakSet<Page>();
 
 export async function revealReceiptCardOnce(page: Page, hosted: URL) {
@@ -238,8 +290,8 @@ export async function revealReceiptCardOnce(page: Page, hosted: URL) {
     if (receiptCardAttempts.has(page))
       throw new Error('Card disclosure was already attempted.');
 
-    const candidates: Locator[] = [];
-    for (const frame of originalFrames.keys()) {
+    const candidates: { card: Locator; documentUrl: string }[] = [];
+    for (const [frame, documentUrl] of originalFrames) {
       if (
         !isTrustedStripeFrame(frame, mainFrame) ||
         !(await hasVisibleFramePath(frame, mainFrame))
@@ -252,11 +304,12 @@ export async function revealReceiptCardOnce(page: Page, hosted: URL) {
       if (count > 1 || (count === 1 && candidates.length)) {
         throw new Error('The TEST receipt has ambiguous Card controls.');
       }
-      if (count === 1) candidates.push(cards);
+      if (count === 1) candidates.push({ card: cards, documentUrl });
     }
-    const card = candidates[0];
-    if (!card || !(await card.isEnabled()))
+    const candidate = candidates[0];
+    if (!candidate || !(await candidate.card.isEnabled()))
       throw new Error('A single enabled Card control is required.');
+    const { card, documentUrl } = candidate;
 
     const handle = await card.elementHandle({ timeout: 1000 });
     if (!handle) throw new Error('The Card control is unavailable.');
@@ -265,31 +318,11 @@ export async function revealReceiptCardOnce(page: Page, hosted: URL) {
       if (beforeAction.challenge)
         throw new Error('The Card control is unsafe to reveal.');
       if (beforeAction.visibleCard !== 'none') return 'already-visible';
-      const safe = await card.evaluate(
-        (node, pinned) =>
-          node === pinned &&
-          node instanceof HTMLButtonElement &&
-          node.getAttribute('type') === 'button' &&
-          node.form === null &&
-          ![
-            'form',
-            'formaction',
-            'formenctype',
-            'formmethod',
-            'formnovalidate',
-            'formtarget',
-          ].some((name) => node.hasAttribute(name)) &&
-          node.getAttribute('aria-expanded') !== 'true' &&
-          node.getAttribute('aria-pressed') !== 'true' &&
-          node.getAttribute('aria-selected') !== 'true',
-        handle,
-        { timeout: 1000 },
-      );
-      if (!safe) throw new Error('The Card control is unsafe to reveal.');
       assertStableReceipt();
       receiptCardAttempts.add(page);
-      // The pinned element cannot be re-resolved to a different button.
-      await handle.click({ timeout: 1000, noWaitAfter: true });
+      if (!(await dispatchVerifiedReceiptCard(card, handle, documentUrl))) {
+        throw new Error('The Card control is unsafe to reveal.');
+      }
       assertStableReceipt();
       return 'revealed';
     } finally {
