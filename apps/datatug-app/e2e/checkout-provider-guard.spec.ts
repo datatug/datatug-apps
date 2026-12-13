@@ -8,9 +8,20 @@ import {
 test('provider guard blocks and counts rejected writes and redirects offline', async () => {
   const handlers: Array<(route: Route) => Promise<void>> = [];
   const mainFrame = { parentFrame: () => null };
+  const cdpCalls: string[] = [];
+  const cdpListeners: Array<
+    (event: { requestId: string; responseStatusCode?: number }) => Promise<void>
+  > = [];
   const page = {
     mainFrame: () => mainFrame,
     context: () => ({
+      newCDPSession: async () => ({
+        on: (_: string, handler: (typeof cdpListeners)[number]) =>
+          cdpListeners.push(handler),
+        send: async (method: string) => {
+          cdpCalls.push(method);
+        },
+      }),
       route: (_: string, handler: (route: Route) => Promise<void>) =>
         handlers.push(handler),
     }),
@@ -63,6 +74,9 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       fulfill: async () => {
         calls.push('fulfill');
       },
+      continue: async () => {
+        calls.push('continue');
+      },
       fallback: async () => {
         calls.push('fallback');
       },
@@ -104,7 +118,34 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
   ).toEqual(['abort']);
   expect(await send(hosted)).toEqual(['abort']);
   expect(await send('https://checkout.stripe.com/static/support.js')).toEqual([
+    'fetch',
+    'fulfill',
+  ]);
+  expect(await send('https://demodb.dev/corpus.json')).toEqual(['fallback']);
+  expect(await send('https://api.github.com/repos/datatug/example')).toEqual([
     'fallback',
+  ]);
+  expect(
+    await send('https://unapproved.invalid/write', { method: 'POST' }),
+  ).toEqual(['abort']);
+  expect(
+    await send('https://unapproved.invalid/iframe', {
+      document: true,
+      subframe: true,
+      redirects: true,
+    }),
+  ).toEqual(['fetch', 'abort']);
+
+  const listener =
+    'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel';
+  expect(await send(listener, { method: 'POST' })).toEqual(['continue']);
+  await cdpListeners[0]({ requestId: 'stream', responseStatusCode: 200 });
+  await cdpListeners[0]({ requestId: 'stream' });
+  await cdpListeners[0]({ requestId: 'redirect', responseStatusCode: 302 });
+  expect(cdpCalls).toEqual([
+    'Fetch.enable',
+    'Fetch.continueResponse',
+    'Fetch.failRequest',
   ]);
   buyerValid = true;
   expect(await send(checkout, { method: 'POST', redirects: true })).toEqual([
@@ -125,6 +166,6 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     await send(checkout, { method: 'POST', allowOrigins: [checkoutAppOrigin] }),
   ).toEqual(['fetch', 'fulfill']);
   expect(() => guard.assertNoBlockedRequests()).toThrow(
-    /^The provider guard blocked: checkout origin, checkout policy, checkout buyer, document policy, network redirect, document policy, network redirect, Stripe session outside the main document, Stripe session outside the main document, network redirect, checkout response CORS, checkout response CORS, checkout response CORS\.$/,
+    /^The provider guard blocked: checkout origin, checkout policy, checkout buyer, document policy, network redirect, document policy, network redirect, Stripe session outside the main document, Stripe session outside the main document, unsupported browser write, network redirect, Firestore listener redirect, network redirect, checkout response CORS, checkout response CORS, checkout response CORS\.$/,
   );
 });

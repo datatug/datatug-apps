@@ -1,8 +1,21 @@
 import type { Page, Request, Route } from '@playwright/test';
 import { TEST_CHECKOUT_ORIGIN } from '../../src/app/checkout/checkout-config.mjs';
+import { DEMODB_HOST, DEMODB_LIVE, GITHUB_LIVE } from '../helpers/demodb-guard';
+import { GITHUB_HOST } from '../helpers/fake-github';
 
 export const checkoutAppOrigin = 'http://datatug.localhost:4328';
 export const stripeCheckoutOrigin = 'https://checkout.stripe.com';
+
+const firestoreListen =
+  'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel';
+const supportPostOrigins = new Set([
+  'https://identitytoolkit.googleapis.com',
+  'https://securetoken.googleapis.com',
+  'https://api.stripe.com',
+  'https://checkout.stripe.com',
+  'https://m.stripe.com',
+  'https://r.stripe.com',
+]);
 
 export async function installCheckoutProviderGuard(
   page: Page,
@@ -56,7 +69,56 @@ export async function installCheckoutProviderGuard(
     }
   }
 
-  await page.context().route('**/*', async (route) => {
+  if (DEMODB_LIVE || GITHUB_LIVE) {
+    throw new Error(
+      'Checkout provider acceptance requires fixture-mode DemoDB and GitHub interception.',
+    );
+  }
+
+  // The account-readiness Firestore listener streams its successful response.
+  // Intercept its response headers in Chromium so redirects can be refused
+  // without buffering an open stream or forwarding any Firestore write.
+  const context = page.context();
+  const cdp = await context.newCDPSession(page);
+  cdp.on(
+    'Fetch.requestPaused',
+    async (event: {
+      requestId: string;
+      responseStatusCode?: number;
+      responseHeaders?: { name: string }[];
+    }) => {
+      const { requestId, responseStatusCode, responseHeaders } = event;
+      // Chromium can report a cancelled stream again without a response.
+      if (responseStatusCode === undefined) return;
+      try {
+        if (
+          (responseStatusCode >= 300 && responseStatusCode < 400) ||
+          responseHeaders?.some(({ name }) => name.toLowerCase() === 'refresh')
+        ) {
+          blocked.push('Firestore listener redirect');
+          await cdp.send('Fetch.failRequest', {
+            requestId,
+            errorReason: 'BlockedByClient',
+          });
+        } else {
+          await cdp.send('Fetch.continueResponse', { requestId });
+        }
+      } catch {
+        blocked.push('guarded Firestore failure');
+        await cdp
+          .send('Fetch.failRequest', {
+            requestId,
+            errorReason: 'BlockedByClient',
+          })
+          .catch(() => undefined);
+      }
+    },
+  );
+  await cdp.send('Fetch.enable', {
+    patterns: [{ urlPattern: `${firestoreListen}*`, requestStage: 'Response' }],
+  });
+
+  await context.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
 
@@ -119,7 +181,30 @@ export async function installCheckoutProviderGuard(
       await route.abort();
       return;
     }
-    await route.fallback();
+    if (DEMODB_HOST.test(url.hostname) || GITHUB_HOST.test(url.hostname)) {
+      // The fixture handlers synthesize these responses locally.
+      await route.fallback();
+      return;
+    }
+    const method = request.method();
+    if (
+      `${url.origin}${url.pathname}` === firestoreListen &&
+      request.frame() === page.mainFrame() &&
+      ['GET', 'POST'].includes(method)
+    ) {
+      await route.continue();
+      return;
+    }
+    if (
+      !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+      !(method === 'POST' && supportPostOrigins.has(url.origin))
+    ) {
+      await block(route, 'unsupported browser write');
+      return;
+    }
+    // Successive browser redirects can bypass the Playwright route callback.
+    // Forward all otherwise allowed subresources and subframes one hop only.
+    await forwardWithoutRedirects(route);
   });
 
   return {
