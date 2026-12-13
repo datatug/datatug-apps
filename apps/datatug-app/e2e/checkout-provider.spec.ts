@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures/checkout-test-buyer';
 import { TEST_CHECKOUT_ORIGIN } from '../src/app/checkout/checkout-config.mjs';
 
@@ -5,6 +6,7 @@ import {
   checkoutAppOrigin as origin,
   stripeCheckoutOrigin as stripeOrigin,
   installCheckoutProviderGuard,
+  parseHostedTestSetupUrl,
 } from './fixtures/checkout-provider-guard';
 
 test.skip(
@@ -27,6 +29,25 @@ const proSelection =
 const configPath = '/v0/checkout/config';
 const sessionPath = '/v0/checkout/session';
 const statusPath = '/v0/checkout/session-status';
+
+async function waitForUnpaidTestSetupForm(page: Page, hosted: URL) {
+  await page.waitForURL(
+    (url) =>
+      url.origin === hosted.origin &&
+      url.pathname === hosted.pathname &&
+      url.search === hosted.search,
+  );
+  await page
+    .getByText(/^(Test Mode|Sandbox)$/i)
+    .first()
+    .waitFor({ state: 'visible' });
+  await page
+    .locator('input[autocomplete="cc-number"]')
+    .waitFor({ state: 'visible' });
+  await page
+    .getByRole('button', { name: /^(Save|Save card|Save payment method)$/i })
+    .waitFor({ state: 'visible' });
+}
 
 test('deployed TEST catalog and preflights enforce the Pro-only preview', async ({
   request,
@@ -223,17 +244,16 @@ test(`Pro opens the real unpaid hosted TEST setup form (${proPeriod})`, async ({
     expect(quote.amount?.due).toBe(proSelection.amount);
     expect(quote.amount?.taxIncluded).toBe(true);
 
-    const candidate = new URL(quote.url ?? quote.checkoutUrl);
+    hosted = parseHostedTestSetupUrl(
+      quote.url ?? quote.checkoutUrl,
+      quote.sessionId,
+    );
     if (
-      candidate.origin !== stripeOrigin ||
-      candidate.username ||
-      candidate.password ||
-      (candidate.pathname !== `/c/setup/${quote.sessionId}` &&
-        candidate.pathname !== `/c/pay/${quote.sessionId}`) ||
+      !hosted ||
       (quote.url && quote.checkoutUrl && quote.url !== quote.checkoutUrl)
-    )
+    ) {
       throw new Error('Invalid TEST setup URL.');
-    hosted = candidate;
+    }
     signedInTestBuyer.allowDocument(hosted);
   } catch {
     await page.close().catch(() => undefined);
@@ -272,19 +292,7 @@ test(`Pro opens the real unpaid hosted TEST setup form (${proPeriod})`, async ({
     if (!document.ok())
       throw new Error('Stripe Checkout document did not load');
     phase = 'locating the unpaid TEST form';
-    await page.waitForURL(
-      (url) => url.origin === stripeOrigin && url.pathname === hosted?.pathname,
-    );
-    await page
-      .getByText(/^(Test Mode|Sandbox)$/i)
-      .first()
-      .waitFor({ state: 'visible' });
-    await page
-      .locator('input[autocomplete="cc-number"]')
-      .waitFor({ state: 'visible' });
-    await page
-      .getByRole('button', { name: /^(Save|Save card|Save payment method)$/i })
-      .waitFor({ state: 'visible' });
+    await waitForUnpaidTestSetupForm(page, hosted);
   } catch {
     const status =
       responseStatus === undefined ? '' : ` (HTTP ${responseStatus})`;
@@ -294,6 +302,42 @@ test(`Pro opens the real unpaid hosted TEST setup form (${proPeriod})`, async ({
   }
   expect(sessionAttempts).toEqual([true]);
   // The flow stops at the real unpaid form before card entry or confirmation.
+});
+
+test.describe('Existing unpaid hosted TEST setup', () => {
+  const privateUrl = process.env['DATATUG_CHECKOUT_TEST_EXISTING_SETUP_URL'];
+  const sessionId = process.env['DATATUG_CHECKOUT_TEST_EXISTING_SETUP_SESSION'];
+  test.skip(
+    !privateUrl && !sessionId,
+    'Requires a private, pre-existing unpaid TEST setup URL and session ID.',
+  );
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('an existing unpaid TEST setup form is visible without a new checkout', async ({
+    page,
+  }) => {
+    let phase = 'validating the existing TEST setup document';
+    try {
+      const hosted = parseHostedTestSetupUrl(privateUrl, sessionId);
+      if (!hosted) throw new Error('Invalid existing TEST setup URL.');
+      const guard = await installCheckoutProviderGuard(page, async () => false);
+      guard.allowDocument(hosted);
+      phase = 'opening the existing TEST setup document';
+      const response = await page.goto(hosted.href);
+      if (!response?.ok())
+        throw new Error('Unable to open the existing TEST setup document.');
+      phase = 'locating the existing unpaid TEST form';
+      await waitForUnpaidTestSetupForm(page, hosted);
+      await page.close();
+      phase = 'checking the read-only browser guard';
+      guard.assertNoBlockedRequests();
+    } catch {
+      await page.close().catch(() => undefined);
+      throw new Error(
+        `The existing unpaid TEST setup check failed while ${phase}.`,
+      );
+    }
+  });
 });
 
 test.describe('Paid TEST return', () => {

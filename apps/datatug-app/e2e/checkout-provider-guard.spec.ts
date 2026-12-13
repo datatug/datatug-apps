@@ -3,6 +3,7 @@ import { TEST_CHECKOUT_ORIGIN } from '../src/app/checkout/checkout-config.mjs';
 import {
   checkoutAppOrigin,
   installCheckoutProviderGuard,
+  parseHostedTestSetupUrl,
 } from './fixtures/checkout-provider-guard';
 
 test('provider guard blocks and counts rejected writes and redirects offline', async () => {
@@ -148,8 +149,48 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     'Fetch.continueResponse',
     'Fetch.failRequest',
   ]);
-  const hosted = 'https://checkout.stripe.com/c/pay/cs_test_guarded';
-  guard.allowDocument(new URL(`${hosted}#private-fragment`));
+  const hosted = 'https://checkout.stripe.com/g/pay/cs_test_guarded';
+  const hostedWithFragment = `${hosted}#private-fragment`;
+  const approved = parseHostedTestSetupUrl(
+    hostedWithFragment,
+    'cs_test_guarded',
+  );
+  expect(approved?.href).toBe(hostedWithFragment);
+  expect(
+    parseHostedTestSetupUrl(hostedWithFragment, 'cs_test_other'),
+  ).toBeUndefined();
+  expect(
+    parseHostedTestSetupUrl(
+      hosted.replace('cs_test_', 'cs_live_'),
+      'cs_live_guarded',
+    ),
+  ).toBeUndefined();
+  expect(
+    parseHostedTestSetupUrl(
+      hosted.replace('/g/pay/', '/g/setup/'),
+      'cs_test_guarded',
+    ),
+  ).toBeUndefined();
+  expect(
+    parseHostedTestSetupUrl(
+      hosted.replace('checkout.stripe.com', 'other.invalid'),
+      'cs_test_guarded',
+    ),
+  ).toBeUndefined();
+  expect(
+    parseHostedTestSetupUrl(
+      'https://checkout.stripe.com/c/setup/cs_test_guarded',
+      'cs_test_guarded',
+    ),
+  ).toBeDefined();
+  expect(
+    parseHostedTestSetupUrl(
+      'https://checkout.stripe.com/c/pay/cs_test_guarded',
+      'cs_test_guarded',
+    ),
+  ).toBeDefined();
+  if (!approved) throw new Error('Missing fixture URL');
+  guard.allowDocument(approved);
   expect(await send(`${hosted}Other`, { document: true })).toEqual(['abort']);
   expect(await send(hosted, { document: true })).toEqual(['fetch', 'fulfill']);
   expect(await send(hosted, { document: true, redirects: true })).toEqual([
@@ -157,12 +198,15 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     'abort',
   ]);
   expect(
-    await send('https://checkout.stripe.com/c/pay/cs_live_dummy', {
+    await send('https://checkout.stripe.com/g/pay/cs_live_dummy', {
       document: true,
       subframe: true,
     }),
   ).toEqual(['abort']);
   expect(await send(hosted)).toEqual(['abort']);
+  expect(await send(hosted, { document: true, subframe: true })).toEqual([
+    'abort',
+  ]);
   documentURL = `${hosted}#private-fragment`;
   expect(await send(stripeInit, post)).toEqual(['fetch', 'fulfill']);
   expect(await send(paymentPage)).toEqual(['fetch', 'fulfill']);

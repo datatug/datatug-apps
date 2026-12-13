@@ -22,6 +22,29 @@ function withoutFragment(value: URL) {
   return url;
 }
 
+function hostedTestSession(url: URL) {
+  if (url.origin !== stripeCheckoutOrigin || url.username || url.password)
+    return undefined;
+  return /^\/(?:c\/(?:setup|pay)|g\/pay)\/(cs_test_[A-Za-z0-9]+)$/.exec(
+    url.pathname,
+  )?.[1];
+}
+
+export function parseHostedTestSetupUrl(
+  value: unknown,
+  expectedSession: unknown,
+) {
+  if (typeof value !== 'string' || typeof expectedSession !== 'string') {
+    return undefined;
+  }
+  try {
+    const url = new URL(value);
+    return hostedTestSession(url) === expectedSession ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function installCheckoutProviderGuard(
   page: Page,
   matchesBuyer: (request: Request) => Promise<boolean>,
@@ -166,7 +189,7 @@ export async function installCheckoutProviderGuard(
     }
     if (
       /^checkout\.stripe\.com\.?$/.test(url.hostname) &&
-      /^\/(?:c\/)?(?:pay|setup)\/cs_(?:test|live)_/.test(url.pathname)
+      /^\/(?:(?:c|g)\/)?(?:pay|setup)\/cs_(?:test|live)_/.test(url.pathname)
     ) {
       await block(route, 'Stripe session outside the main document');
       return;
@@ -273,23 +296,16 @@ export async function installCheckoutProviderGuard(
       allowCheckout = policy;
     },
     allowDocument(document: URL) {
-      const stripeSetupPath = /^\/c\/(?:setup|pay)\/(cs_test_[A-Za-z0-9]+)$/;
+      const session = hostedTestSession(document);
       if (
         document.username ||
         document.password ||
-        (document.origin !== checkoutAppOrigin &&
-          !(
-            document.origin === stripeCheckoutOrigin &&
-            stripeSetupPath.test(document.pathname)
-          ))
+        (document.origin !== checkoutAppOrigin && !session)
       ) {
         throw new Error('Invalid TEST document in the provider guard.');
       }
       allowedDocument = withoutFragment(document);
-      stripeTestSession =
-        document.origin === stripeCheckoutOrigin
-          ? stripeSetupPath.exec(document.pathname)?.[1]
-          : undefined;
+      stripeTestSession = session;
     },
     assertNoBlockedRequests() {
       if (blocked.length) {

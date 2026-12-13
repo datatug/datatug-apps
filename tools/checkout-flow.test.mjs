@@ -81,6 +81,12 @@ test('hosted Checkout URL validation accepts only https://checkout.stripe.com pa
     validCheckoutUrl('https://checkout.stripe.com/c/setup/cs_test_123'),
     true,
   );
+  const hostedSetup =
+    'https://checkout.stripe.com/g/pay/cs_test_hosted#fixture';
+  assert.equal(
+    checkoutUrlOf({ url: hostedSetup, checkoutUrl: hostedSetup }),
+    hostedSetup,
+  );
   assert.equal(
     checkoutUrlOf({
       checkoutUrl: 'https://checkout.stripe.com/c/setup/cs_live_456',
