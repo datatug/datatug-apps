@@ -180,16 +180,13 @@ export async function installCheckoutProviderGuard(
     logReceiptDiagnostic(
       `${optionalTelemetry ? 'optional-telemetry-blocked' : 'blocked'} origin=${origin} route=${route} method=${method}`,
     );
-    if (route !== 'setup-init') return;
-    const url = new URL(request.url());
+    const stripeDocument = origin === 'stripe-js' && route === 'document';
+    if (route !== 'setup-init' && !stripeDocument) return;
     const frame = requestFrame(request);
     const mainFrame = page.mainFrame();
     const mainDocument = withoutFragment(
       new URL(mainFrame.url() || 'about:blank'),
     );
-    const sessionMatches =
-      Boolean(stripeTestSession) &&
-      url.pathname === `/v1/payment_pages/${stripeTestSession}/init`;
     const mainMatches =
       allowedDocument?.origin === stripeCheckoutOrigin &&
       mainDocument.href === allowedDocument.href;
@@ -202,6 +199,16 @@ export async function installCheckoutProviderGuard(
           : (receiptOriginLabels.get(frameOrigin(frame)) ??
             (frame ? 'unknown' : 'unavailable'));
     const navigation = request.isNavigationRequest();
+    if (stripeDocument) {
+      logReceiptDiagnostic(
+        `stripe-js-document mainMatches=${mainMatches ? 'yes' : 'no'} frame=${frameLabel}`,
+      );
+      return;
+    }
+    const sessionMatches =
+      Boolean(stripeTestSession) &&
+      new URL(request.url()).pathname ===
+        `/v1/payment_pages/${stripeTestSession}/init`;
     logReceiptDiagnostic(
       `setup-init sessionMatches=${sessionMatches ? 'yes' : 'no'} mainMatches=${mainMatches ? 'yes' : 'no'} frame=${frameLabel} navigation=${navigation ? 'yes' : 'no'}`,
     );

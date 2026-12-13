@@ -204,21 +204,29 @@ export async function dispatchVerifiedReceiptCard(
 ) {
   return card.evaluate(
     (node, expected) => {
+      if (node !== expected.pinned) return 'node-changed';
+      if (!(node instanceof HTMLButtonElement)) return 'not-native-button';
+      if (node.ownerDocument.location.href !== expected.documentUrl)
+        return 'button-frame-url-changed';
+      if (!node.isConnected) return 'button-detached';
       if (
-        node !== expected.pinned ||
-        !(node instanceof HTMLButtonElement) ||
-        node.ownerDocument.location.href !== expected.documentUrl ||
-        !node.isConnected ||
         !node.checkVisibility({
           opacityProperty: true,
           visibilityProperty: true,
-        }) ||
+        })
+      )
+        return 'button-hidden';
+      if (
         node.matches(':disabled') ||
-        node.closest('[aria-disabled="true"], [inert]') ||
-        node.hasAttribute('aria-labelledby') ||
-        (node.getAttribute('aria-label') ?? node.innerText).trim() !== 'Card' ||
-        node.getAttribute('type') !== 'button' ||
-        node.form !== null ||
+        node.closest('[aria-disabled="true"], [inert]')
+      )
+        return 'button-disabled';
+      if (node.hasAttribute('aria-labelledby')) return 'label-reference';
+      if ((node.getAttribute('aria-label') ?? node.innerText).trim() !== 'Card')
+        return 'label-mismatch';
+      if (node.getAttribute('type') !== 'button') return 'button-type';
+      if (node.form !== null) return 'form-owner';
+      if (
         [
           'form',
           'formaction',
@@ -226,12 +234,15 @@ export async function dispatchVerifiedReceiptCard(
           'formmethod',
           'formnovalidate',
           'formtarget',
-        ].some((name) => node.hasAttribute(name)) ||
+        ].some((name) => node.hasAttribute(name))
+      )
+        return 'submit-attribute';
+      if (
         node.getAttribute('aria-expanded') === 'true' ||
         node.getAttribute('aria-pressed') === 'true' ||
         node.getAttribute('aria-selected') === 'true'
       )
-        return false;
+        return 'card-already-selected';
 
       // Validate and dispatch in the same browser turn. Suppress native
       // activation even if a click listener changes the button into Submit.
@@ -242,7 +253,7 @@ export async function dispatchVerifiedReceiptCard(
       });
       disclosure.preventDefault();
       node.dispatchEvent(disclosure);
-      return true;
+      return 'dispatched';
     },
     { pinned, documentUrl },
     { timeout: 1000 },
@@ -251,44 +262,79 @@ export async function dispatchVerifiedReceiptCard(
 
 const receiptCardAttempts = new WeakSet<Page>();
 
-export async function revealReceiptCardOnce(page: Page, hosted: URL) {
+export async function revealReceiptCardOnce(
+  page: Page,
+  hosted: URL,
+  onDiagnostic?: (diagnostic: string) => void,
+) {
   const mainFrame = page.mainFrame();
   const originalFrames = new Map(
     page.frames().map((frame) => [frame, frame.url()]),
   );
-  let framesChanged = false;
-  const markChanged = () => {
-    framesChanged = true;
+  let frameChange:
+    'frame-attached' | 'frame-detached' | 'frame-navigated' | undefined;
+  const attached = () => {
+    frameChange ??= 'frame-attached';
   };
-  page.on('frameattached', markChanged);
-  page.on('framedetached', markChanged);
-  page.on('framenavigated', markChanged);
+  const detached = () => {
+    frameChange ??= 'frame-detached';
+  };
+  const navigated = () => {
+    frameChange ??= 'frame-navigated';
+  };
+  page.on('frameattached', attached);
+  page.on('framedetached', detached);
+  page.on('framenavigated', navigated);
+  let phase = 'preflight';
+  let refusalLogged = false;
+
+  function report(code: string) {
+    onDiagnostic?.(`card-disclosure phase=${phase} code=${code}`);
+  }
+  function refuse(code: string, message: string): never {
+    refusalLogged = true;
+    report(code);
+    throw new Error(message);
+  }
 
   function assertStableReceipt() {
+    const currentUrl = page.url();
+    const current = new URL(currentUrl);
+    const changed =
+      'The TEST receipt or its frames changed during Card disclosure.';
+    if (current.origin !== hosted.origin)
+      refuse('receipt-origin-mismatch', changed);
+    if (current.pathname !== hosted.pathname)
+      refuse('receipt-path-mismatch', changed);
+    if (current.search !== hosted.search)
+      refuse('receipt-query-mismatch', changed);
+    if (current.hash !== hosted.hash)
+      refuse('receipt-fragment-mismatch', changed);
+    if (currentUrl !== hosted.href) refuse('receipt-url-mismatch', changed);
+    if (frameChange) refuse(frameChange, changed);
     const currentFrames = page.frames();
     if (
-      framesChanged ||
-      page.url() !== hosted.href ||
       currentFrames.length !== originalFrames.size ||
       currentFrames.some((frame) => originalFrames.get(frame) !== frame.url())
     ) {
-      throw new Error(
-        'The TEST receipt or its frames changed during Card disclosure.',
-      );
+      refuse('frame-snapshot-changed', changed);
     }
   }
 
   try {
     assertStableReceipt();
     if (!(await visible(page.getByText(/^(Test Mode|Sandbox)$/i)))) {
-      throw new Error('The TEST receipt badge is missing.');
+      refuse('test-badge-missing', 'The TEST receipt badge is missing.');
     }
     const evidence = await inspectHostedSetupForm(page, hosted);
     if (evidence.challenge)
-      throw new Error('A challenge is visible on the TEST receipt.');
+      refuse(
+        'challenge-visible',
+        'A challenge is visible on the TEST receipt.',
+      );
     if (evidence.visibleCard !== 'none') return 'already-visible';
     if (receiptCardAttempts.has(page))
-      throw new Error('Card disclosure was already attempted.');
+      refuse('already-attempted', 'Card disclosure was already attempted.');
 
     const candidates: { card: Locator; documentUrl: string }[] = [];
     for (const [frame, documentUrl] of originalFrames) {
@@ -302,35 +348,57 @@ export async function revealReceiptCardOnce(page: Page, hosted: URL) {
         .filter({ visible: true });
       const count = await cards.count();
       if (count > 1 || (count === 1 && candidates.length)) {
-        throw new Error('The TEST receipt has ambiguous Card controls.');
+        refuse(
+          'card-ambiguous',
+          'The TEST receipt has ambiguous Card controls.',
+        );
       }
       if (count === 1) candidates.push({ card: cards, documentUrl });
     }
     const candidate = candidates[0];
-    if (!candidate || !(await candidate.card.isEnabled()))
-      throw new Error('A single enabled Card control is required.');
+    if (!candidate)
+      refuse('card-unavailable', 'A single enabled Card control is required.');
+    if (!(await candidate.card.isEnabled()))
+      refuse('button-disabled', 'A single enabled Card control is required.');
     const { card, documentUrl } = candidate;
 
     const handle = await card.elementHandle({ timeout: 1000 });
-    if (!handle) throw new Error('The Card control is unavailable.');
+    if (!handle)
+      refuse('handle-unavailable', 'The Card control is unavailable.');
     try {
       const beforeAction = await inspectHostedSetupForm(page, hosted);
       if (beforeAction.challenge)
-        throw new Error('The Card control is unsafe to reveal.');
+        refuse('challenge-visible', 'The Card control is unsafe to reveal.');
       if (beforeAction.visibleCard !== 'none') return 'already-visible';
       assertStableReceipt();
       receiptCardAttempts.add(page);
-      if (!(await dispatchVerifiedReceiptCard(card, handle, documentUrl))) {
-        throw new Error('The Card control is unsafe to reveal.');
-      }
+      phase = 'dispatch';
+      report('attempted');
+      const result = await dispatchVerifiedReceiptCard(
+        card,
+        handle,
+        documentUrl,
+      );
+      if (result !== 'dispatched')
+        refuse(result, 'The Card control is unsafe to reveal.');
+      report('dispatched');
+      phase = 'post-dispatch';
       assertStableReceipt();
       return 'revealed';
     } finally {
       await handle.dispose();
     }
+  } catch (error) {
+    if (!refusalLogged)
+      report(
+        phase === 'dispatch'
+          ? 'dispatch-unconfirmed'
+          : 'inspection-unconfirmed',
+      );
+    throw error;
   } finally {
-    page.off('frameattached', markChanged);
-    page.off('framedetached', markChanged);
-    page.off('framenavigated', markChanged);
+    page.off('frameattached', attached);
+    page.off('framedetached', detached);
+    page.off('framenavigated', navigated);
   }
 }

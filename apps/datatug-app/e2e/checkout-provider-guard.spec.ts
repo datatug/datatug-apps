@@ -231,6 +231,15 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     'abort',
   ]);
   expect(await send('https://js.stripe.com/v3/')).toEqual(['abort']);
+  expect(
+    await send('https://js.stripe.com/v3/', {
+      document: true,
+      subframe: true,
+    }),
+  ).toEqual(['abort']);
+  expect(receiptDiagnostics).toContain(
+    'stripe-js-document mainMatches=no frame=stripe-js-direct',
+  );
   expect(await send('https://demodb.dev/corpus.json')).toEqual(['fallback']);
   expect(await send('https://api.github.com/repos/datatug/example')).toEqual([
     'fallback',
@@ -585,26 +594,47 @@ test('provider guard blocks unsafe Card disclosure and permits one exact receipt
     });
   await intercept(page);
 
-  for (const [body, reason] of [
-    ['<button type="button">Card</button>', /badge is missing/],
+  for (const [body, reason, diagnostic] of [
+    [
+      '<button type="button">Card</button>',
+      /badge is missing/,
+      'preflight:test-badge-missing',
+    ],
     [
       `${badge}<button type="button">Card</button><button type="button">Card</button>`,
       /ambiguous/,
+      'preflight:card-ambiguous',
     ],
-    [`${badge}<form><button type="submit">Card</button></form>`, /unsafe/],
-    [`${badge}<form><button type="button">Card</button></form>`, /unsafe/],
-    [`${badge}<button>Card</button>`, /unsafe/],
+    [
+      `${badge}<form><button type="submit">Card</button></form>`,
+      /unsafe/,
+      'dispatch:button-type',
+    ],
+    [
+      `${badge}<form><button type="button">Card</button></form>`,
+      /unsafe/,
+      'dispatch:form-owner',
+    ],
+    [`${badge}<button>Card</button>`, /unsafe/, 'dispatch:button-type'],
+    [
+      `${badge}<span id="label">Card</span><button type="button" aria-labelledby="label"></button>`,
+      /unsafe/,
+      'dispatch:label-reference',
+    ],
     [
       `${badge}<button type="button" aria-expanded="true">Card</button>`,
       /unsafe/,
+      'dispatch:card-already-selected',
     ],
     [
       `${badge}<button type="button">Link</button><button type="button">Add card</button>`,
       /single enabled Card/,
+      'preflight:card-unavailable',
     ],
     [
       `${badge}<iframe title="Security challenge"></iframe><button type="button">Card</button>`,
       /challenge/,
+      'preflight:challenge-visible',
     ],
   ] as const) {
     const refusal = await page.context().newPage();
@@ -617,8 +647,18 @@ test('provider guard blocks unsafe Card disclosure and permits one exact receipt
           document.body.setAttribute('data-clicked', 'yes'),
         );
       });
-      await expect(revealReceiptCardOnce(refusal, hosted)).rejects.toThrow(
-        reason,
+      const diagnostics: string[] = [];
+      await expect(
+        revealReceiptCardOnce(refusal, hosted, (message) =>
+          diagnostics.push(message),
+        ),
+      ).rejects.toThrow(reason);
+      const [phase, code] = diagnostic.split(':');
+      expect(diagnostics.at(-1)).toBe(
+        `card-disclosure phase=${phase} code=${code}`,
+      );
+      expect(diagnostics).not.toContain(
+        'card-disclosure phase=dispatch code=dispatched',
       );
       await expect(refusal.locator('body')).not.toHaveAttribute(
         'data-clicked',
@@ -635,10 +675,18 @@ test('provider guard blocks unsafe Card disclosure and permits one exact receipt
     <input id="cardNumber" hidden><button type="button">Save card</button>`;
   await page.goto('about:blank');
   await page.goto(hosted.href);
+  const diagnostics: string[] = [];
+  const report = (message: string) => diagnostics.push(message);
   await expect(
-    revealReceiptCardOnce(page, new URL(`${base}#different`)),
+    revealReceiptCardOnce(page, new URL(`${base}#different`), report),
   ).rejects.toThrow(/receipt or its frames changed/);
-  expect(await revealReceiptCardOnce(page, hosted)).toBe('revealed');
+  expect(diagnostics).toEqual([
+    'card-disclosure phase=preflight code=receipt-fragment-mismatch',
+  ]);
+  expect(await revealReceiptCardOnce(page, hosted, report)).toBe('revealed');
+  expect(diagnostics.at(-1)).toBe(
+    'card-disclosure phase=dispatch code=dispatched',
+  );
   expect(await inspectHostedSetupForm(page, hosted)).toMatchObject({
     visibleCard: 'card-number-id',
     cardScope: 'stripe-js',
@@ -659,9 +707,15 @@ test('provider guard blocks unsafe Card disclosure and permits one exact receipt
     await intercept(changed);
     documentHtml = `${badge}<button type="button" onclick="document.body.append(document.createElement('iframe'))">Card</button>`;
     await changed.goto(hosted.href);
-    await expect(revealReceiptCardOnce(changed, hosted)).rejects.toThrow(
-      /receipt or its frames changed/,
-    );
+    diagnostics.length = 0;
+    await expect(
+      revealReceiptCardOnce(changed, hosted, report),
+    ).rejects.toThrow(/receipt or its frames changed/);
+    expect(diagnostics).toEqual([
+      'card-disclosure phase=dispatch code=attempted',
+      'card-disclosure phase=dispatch code=dispatched',
+      'card-disclosure phase=post-dispatch code=frame-attached',
+    ]);
   } finally {
     await changed.close();
   }
@@ -686,7 +740,7 @@ test('provider guard blocks same-node mutation into a submit control offline', a
       node.setAttribute('form', 'other');
     });
     expect(await dispatchVerifiedReceiptCard(card, pinned, page.url())).toBe(
-      false,
+      'button-type',
     );
     await expect(page.locator('body')).not.toHaveAttribute(
       'data-clicked',
@@ -708,7 +762,7 @@ test('provider guard blocks same-node mutation into a submit control offline', a
       });
     });
     expect(await dispatchVerifiedReceiptCard(card, pinned, page.url())).toBe(
-      true,
+      'dispatched',
     );
     await expect(page.locator('body')).toHaveAttribute('data-clicked', 'yes');
     await expect(page.locator('body')).toHaveAttribute('data-canceled', 'yes');

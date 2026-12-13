@@ -83,7 +83,11 @@ async function waitForUnpaidTestSetupForm(
       })
       .toBe(true);
     onStage?.('revealing the collapsed TEST Card control');
-    const disclosure = await revealReceiptCardOnce(page, hosted);
+    const disclosure = await revealReceiptCardOnce(
+      page,
+      hosted,
+      logReceiptDiagnostic,
+    );
     logReceiptDiagnostic?.(`card disclosure=${disclosure}`);
   }
   onStage?.('waiting for the card field');
