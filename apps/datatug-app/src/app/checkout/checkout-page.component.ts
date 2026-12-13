@@ -36,9 +36,14 @@ import { SPACE_NAV_SERVICE } from '@sneat/space-services';
 import { manageableBusinessSpaces } from './business-checkout-spaces';
 import { Subscription } from 'rxjs';
 import { CheckoutPriceSummaryComponent } from './checkout-price-summary.component';
+import { BusinessComingSoonComponent } from './business-coming-soon.component';
 import { appCheckoutAuth } from './checkout-auth';
 import { checkoutApi } from './checkout-api.mjs';
-import { checkoutChoice, checkoutRail } from './checkout-config.mjs';
+import {
+  BUSINESS_PLANS,
+  checkoutChoice,
+  checkoutRail,
+} from './checkout-config.mjs';
 import { DATATUG_CHECKOUT_FORCE_TEST } from './checkout-force-test';
 import {
   createCheckoutFlow,
@@ -73,6 +78,7 @@ export const DATATUG_CHECKOUT_REDIRECT = new InjectionToken<CheckoutRedirect>(
 @Component({
   selector: 'datatug-checkout-page',
   imports: [
+    BusinessComingSoonComponent,
     IonButton,
     IonCard,
     IonCardContent,
@@ -166,8 +172,7 @@ export class CheckoutPageComponent implements OnDestroy {
   protected readonly existingPurchase = signal<string | null>(null);
   protected readonly back = signal('https://datatug.app/en/pricing/');
   private flow?:
-    | ReturnType<typeof createCheckoutFlow>
-    | ReturnType<typeof createReturnFlow>;
+    ReturnType<typeof createCheckoutFlow> | ReturnType<typeof createReturnFlow>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private leftPage = false;
   private readonly subscription: Subscription;
@@ -227,7 +232,9 @@ export class CheckoutPageComponent implements OnDestroy {
       isBusinessSelection ? 'Business' : selected ? 'Pro' : '',
     );
     this.business.set(isBusinessSelection);
-    this.mode.set(rail?.mode ?? (test || this.forceTestCheckout ? 'test' : 'live'));
+    this.mode.set(
+      rail?.mode ?? (test || this.forceTestCheckout ? 'test' : 'live'),
+    );
     this.back.set(
       'https://datatug.app/en/pricing/?' +
         new URLSearchParams({
@@ -430,10 +437,7 @@ export class CheckoutPageComponent implements OnDestroy {
       {
         queryParams: business
           ? {
-              planID:
-                period === 'yearly'
-                  ? 'datatug-business-usage-annual'
-                  : 'datatug-business-usage-monthly',
+              planID: BUSINESS_PLANS[period],
               period: null,
             }
           : { plan: 'pro', period },

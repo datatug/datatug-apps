@@ -1,7 +1,6 @@
 import {
   CheckoutError,
   checkoutApi,
-  validSpaceServiceQuote,
   validSpaceServiceStatus,
 } from './checkout-api.mjs';
 import { createReturnFlow } from './checkout-flow.mjs';
@@ -10,20 +9,6 @@ const selection = {
   spaceID: 'space_1',
   planID: 'datatug-business-usage-monthly' as const,
 };
-const quote = (claimed = false) => ({
-  quoteID: 'quote_1',
-  spaceID: selection.spaceID,
-  serviceID: 'datatug',
-  planID: selection.planID,
-  mode: 'test',
-  accountKind: 'organisation',
-  amount: { currency: 'eur', list: 19900, due: 19900, taxIncluded: true },
-  quantity: 1,
-  period: { interval: 'month', count: 1 },
-  appliedDiscount: { kind: 'none', percentOff: 0 },
-  expiresAtUTC: new Date(Date.now() + 60_000).toISOString(),
-  claimed,
-});
 const user = { id: 'buyer', email: 'buyer@example.invalid' };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -44,47 +29,6 @@ function authHarness() {
     emit: (value: typeof user | null) => observer?.(value),
   };
 }
-
-it('validates the fixed Business quote and lets claimed frozen quotes resume after local expiry', () => {
-  const expired = { ...quote(true), expiresAtUTC: '2020-01-01T00:00:00.000Z' };
-  expect(validSpaceServiceQuote(quote(), selection)).toBe(true);
-  expect(validSpaceServiceQuote(expired, selection)).toBe(true);
-  expect(
-    validSpaceServiceQuote({ ...expired, claimed: false }, selection),
-  ).toBe(false);
-  expect(
-    validSpaceServiceQuote(
-      { ...quote(), amount: { ...quote().amount, due: 1 } },
-      selection,
-    ),
-  ).toBe(false);
-  expect(validSpaceServiceQuote({ ...quote(), mode: 'live' }, selection)).toBe(
-    false,
-  );
-});
-
-it('validates only the server quoted LIVE 30 percent launch amount', () => {
-  const liveSelection = { ...selection, mode: 'live' as const };
-  const liveQuote = {
-    ...quote(),
-    mode: 'live',
-    amount: { currency: 'eur', list: 19900, due: 13930, taxIncluded: true },
-    appliedDiscount: { kind: 'launch', percentOff: 30 },
-  };
-  expect(validSpaceServiceQuote(liveQuote, liveSelection)).toBe(true);
-  expect(
-    validSpaceServiceQuote(
-      { ...liveQuote, appliedDiscount: { kind: 'launch', percentOff: 20 } },
-      liveSelection,
-    ),
-  ).toBe(false);
-  expect(
-    validSpaceServiceQuote(
-      { ...liveQuote, amount: { ...liveQuote.amount, due: 7000 } },
-      liveSelection,
-    ),
-  ).toBe(false);
-});
 
 it('uses the shared bearer/no-store request boundary and surfaces 503 coming_soon cleanly', async () => {
   const fetcher = vi.fn(async (url: URL, options?: RequestInit) => {

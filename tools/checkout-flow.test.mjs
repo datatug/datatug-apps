@@ -113,7 +113,7 @@ test('hosted Checkout URL validation accepts only https://checkout.stripe.com pa
   );
 });
 
-test('Business quote validation accepts only the reviewed 30 percent launch amount in TEST and LIVE', () => {
+test('Business quotes validate full and launch prices, claims and expiry in TEST and LIVE', () => {
   for (const mode of ['test', 'live']) {
     for (const plan of [
       {
@@ -169,23 +169,37 @@ test('Business quote validation accepts only the reviewed 30 percent launch amou
         ),
         false,
       );
-      assert.equal(
-        validSpaceServiceQuote(
-          {
-            ...businessQuote,
-            amount: { ...businessQuote.amount, due: plan.due + 1 },
-          },
-          sel,
-        ),
-        false,
-      );
-      assert.equal(
-        validSpaceServiceQuote(
-          { ...businessQuote, mode: mode === 'test' ? 'live' : 'test' },
-          sel,
-        ),
-        false,
-      );
+      const regular = {
+        ...businessQuote,
+        appliedDiscount: { kind: 'none', percentOff: 0 },
+        amount: { ...businessQuote.amount, due: plan.list },
+      };
+      assert.equal(validSpaceServiceQuote(regular, sel), true);
+      for (const candidate of [regular, businessQuote]) {
+        for (const due of [candidate.amount.due + 1, 7000, 1]) {
+          assert.equal(
+            validSpaceServiceQuote(
+              { ...candidate, amount: { ...candidate.amount, due } },
+              sel,
+            ),
+            false,
+            `${mode} ${plan.interval} ${candidate.appliedDiscount.kind}: ${due}`,
+          );
+        }
+        const expired = { ...candidate, expiresAtUTC: '2020-01-01T00:00:00Z' };
+        assert.equal(validSpaceServiceQuote(expired, sel), false);
+        assert.equal(
+          validSpaceServiceQuote({ ...expired, claimed: true }, sel),
+          true,
+        );
+        assert.equal(
+          validSpaceServiceQuote(
+            { ...candidate, mode: mode === 'test' ? 'live' : 'test' },
+            sel,
+          ),
+          false,
+        );
+      }
     }
   }
 });
@@ -472,6 +486,12 @@ test('redirect failure renders a safe retry error without leaking internals and 
   flow.start();
   auth.emit({ id: 'buyer' });
   await flush();
+  const displayed = states.at(-1).quote;
+  assert.equal(displayed.interval, 'month');
+  assert.equal(displayed.mode, 'test');
+  assert.equal(displayed.taxIncluded, true);
+  assert.equal(displayed.due, '€9.50');
+  assert.equal(displayed.renewal, '€13.30');
   await flow.acknowledge();
   assert.equal(states.at(-1).stage, 'error');
   assert.equal(
@@ -480,6 +500,10 @@ test('redirect failure renders a safe retry error without leaking internals and 
   );
   assert.doesNotMatch(JSON.stringify(states), /private redirect failure/);
   await flow.acknowledge();
+  for (const stage of states.filter((s) =>
+    ['redirecting', 'error'].includes(s.stage),
+  ))
+    assert.deepEqual(stage.quote, displayed);
   assert.equal(attempts, 2);
   assert.equal(states.at(-1).stage, 'redirecting');
   flow.dispose();
