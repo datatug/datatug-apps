@@ -36,20 +36,28 @@ const configPath = '/v0/checkout/config';
 const sessionPath = '/v0/checkout/session';
 const statusPath = '/v0/checkout/session-status';
 
-async function waitForUnpaidTestSetupForm(page: Page, hosted: URL) {
+async function waitForUnpaidTestSetupForm(
+  page: Page,
+  hosted: URL,
+  onStage?: (stage: string) => void,
+) {
+  onStage?.('checking the hosted TEST URL');
   await page.waitForURL(
     (url) =>
       url.origin === hosted.origin &&
       url.pathname === hosted.pathname &&
       url.search === hosted.search,
   );
+  onStage?.('waiting for the TEST badge');
   await page
     .getByText(/^(Test Mode|Sandbox)$/i)
     .first()
     .waitFor({ state: 'visible' });
+  onStage?.('waiting for the card field');
   await page
     .locator('input[autocomplete="cc-number"]')
     .waitFor({ state: 'visible' });
+  onStage?.('waiting for the Save button');
   await page
     .getByRole('button', { name: /^(Save|Save card|Save payment method)$/i })
     .waitFor({ state: 'visible' });
@@ -329,19 +337,30 @@ test.describe('Existing unpaid hosted TEST setup', () => {
   }, testInfo) => {
     assertPrivateProviderCaptureOff({ trace, video, screenshot }, testInfo);
     let phase = 'validating the existing TEST setup document';
+    const logReceiptDiagnostic = (message: string) =>
+      console.log(`[TEST receipt] ${message}`);
+    const reportStage = (stage: string) => {
+      phase = stage;
+      logReceiptDiagnostic(stage);
+    };
     try {
       const hosted = parseHostedTestSetupUrl(privateUrl, sessionId);
       if (!hosted) throw new Error('Invalid existing TEST setup URL.');
-      const guard = await installCheckoutProviderGuard(page, async () => false);
+      const guard = await installCheckoutProviderGuard(
+        page,
+        async () => false,
+        logReceiptDiagnostic,
+      );
       guard.allowDocument(hosted);
-      phase = 'opening the existing TEST setup document';
+      reportStage('opening the existing TEST setup document');
       const response = await page.goto(hosted.href);
+      if (response)
+        logReceiptDiagnostic(`main document HTTP ${response.status()}`);
       if (!response?.ok())
         throw new Error('Unable to open the existing TEST setup document.');
-      phase = 'locating the existing unpaid TEST form';
-      await waitForUnpaidTestSetupForm(page, hosted);
+      await waitForUnpaidTestSetupForm(page, hosted, reportStage);
       await page.close();
-      phase = 'checking the read-only browser guard';
+      reportStage('checking the read-only browser guard');
       guard.assertNoBlockedRequests();
     } catch {
       await page.close().catch(() => undefined);

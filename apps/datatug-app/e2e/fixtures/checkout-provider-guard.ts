@@ -39,6 +39,52 @@ const recaptchaOrigins = new Set([
   'https://www.gstatic.com',
 ]);
 
+const receiptOriginLabels = new Map([
+  [stripeCheckoutOrigin, 'stripe-checkout'],
+  [stripeApiOrigin, 'stripe-api'],
+  ['https://js.stripe.com', 'stripe-js'],
+  ['https://hooks.stripe.com', 'stripe-hooks'],
+  ['https://m.stripe.network', 'stripe-network'],
+  ['https://b.stripecdn.com', 'stripe-cdn'],
+  ['https://images.stripeassets.com', 'stripe-images'],
+  ['https://files.stripe.com', 'stripe-files'],
+  ['https://m.stripe.com', 'stripe-metrics'],
+  ['https://r.stripe.com', 'stripe-reporting'],
+  [checkoutAppOrigin, 'local-app'],
+  [TEST_CHECKOUT_ORIGIN, 'checkout-test-host'],
+]);
+
+function receiptRequestLabels(request: Request) {
+  const url = new URL(request.url());
+  const origin =
+    receiptOriginLabels.get(url.origin) ??
+    (recaptchaOrigins.has(url.origin) ? 'recaptcha' : 'unknown');
+  const rawMethod = request.method();
+  const method = [
+    'GET',
+    'HEAD',
+    'OPTIONS',
+    'POST',
+    'PUT',
+    'PATCH',
+    'DELETE',
+  ].includes(rawMethod)
+    ? rawMethod
+    : 'OTHER';
+  let route = request.isNavigationRequest() ? 'document' : 'asset';
+  if (url.pathname.startsWith('/v0/checkout/')) route = 'checkout-api';
+  else if (url.origin === stripeApiOrigin) {
+    if (/^\/v1\/payment_pages\/[^/]+\/init$/.test(url.pathname))
+      route = 'setup-init';
+    else if (/^\/v1\/payment_pages\/[^/]+$/.test(url.pathname))
+      route = 'payment-page';
+    else if (url.pathname === '/v1/elements/sessions')
+      route = 'elements-session';
+    else route = 'other-stripe-api';
+  } else if (stripeTelemetryOrigins.has(url.origin)) route = 'telemetry';
+  return { origin, route, method };
+}
+
 function isRecaptchaAsset(url: URL) {
   return (
     recaptchaOrigins.has(url.origin) && url.pathname.startsWith('/recaptcha/')
@@ -77,14 +123,24 @@ export function parseHostedTestSetupUrl(
 export async function installCheckoutProviderGuard(
   page: Page,
   matchesBuyer: (request: Request) => Promise<boolean>,
+  logReceiptDiagnostic?: (message: string) => void,
 ) {
   let allowedDocument: URL | undefined;
   let stripeTestSession: string | undefined;
   let allowCheckout: ((request: Request) => boolean) | undefined;
   const blocked: string[] = [];
 
+  function logBlockedReceiptRequest(request: Request) {
+    if (!logReceiptDiagnostic) return;
+    const { origin, route, method } = receiptRequestLabels(request);
+    logReceiptDiagnostic(
+      `blocked origin=${origin} route=${route} method=${method}`,
+    );
+  }
+
   async function block(route: Route, reason: string) {
     blocked.push(reason);
+    logBlockedReceiptRequest(route.request());
     await route.abort().catch(() => undefined);
   }
 
@@ -95,10 +151,28 @@ export async function installCheckoutProviderGuard(
     // Playwright routes only the first hop of a browser redirect. Fetch just
     // that hop and give the browser a response only if it cannot redirect.
     try {
-      const response = await route.fetch({ maxRedirects: 0 });
+      const request = route.request();
+      const requestUrl = new URL(request.url());
+      const options: Parameters<Route['fetch']>[0] = { maxRedirects: 0 };
+      if (requestUrl.origin === checkoutAppOrigin) {
+        // The Playwright API client resolves via Node, outside Chromium's
+        // localhost handling. Keep the browser authority and connect to IPv4.
+        const host = requestUrl.host;
+        requestUrl.hostname = '127.0.0.1';
+        options.url = requestUrl.href;
+        options.headers = { ...(await request.allHeaders()), host };
+      }
+      const response = await route.fetch(options);
+      const status = response.status();
+      if (
+        logReceiptDiagnostic &&
+        requestUrl.origin === stripeApiOrigin &&
+        requestUrl.pathname === `/v1/payment_pages/${stripeTestSession}/init`
+      ) {
+        logReceiptDiagnostic(`setup-init HTTP ${status}`);
+      }
       const redirects =
-        (response.status() >= 300 && response.status() < 400) ||
-        'refresh' in response.headers();
+        (status >= 300 && status < 400) || 'refresh' in response.headers();
       try {
         if (redirects) {
           await block(route, 'network redirect');
@@ -239,6 +313,7 @@ export async function installCheckoutProviderGuard(
       (stripeTelemetryOrigins.has(url.origin) &&
         !stripeTelemetry.has(`${url.origin}${url.pathname}`))
     ) {
+      logBlockedReceiptRequest(request);
       await route.abort();
       return;
     }

@@ -36,9 +36,11 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     }),
   } as unknown as Page;
   let buyerValid = false;
+  const receiptDiagnostics: string[] = [];
   const guard = await installCheckoutProviderGuard(
     page,
     async () => buyerValid,
+    (message) => receiptDiagnostics.push(message),
   );
   const localDocument = new URL('/subscribe?checkout=test', checkoutAppOrigin);
   guard.allowDocument(new URL(documentURL));
@@ -60,6 +62,7 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       request: () => ({
         url: () => url,
         method: () => method,
+        allHeaders: async () => ({ origin: checkoutAppOrigin }),
         postData: () => body,
         isNavigationRequest: () => document,
         frame: () =>
@@ -73,8 +76,21 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       abort: async () => {
         calls.push('abort');
       },
-      fetch: async (options: { maxRedirects: number }) => {
+      fetch: async (options: NonNullable<Parameters<Route['fetch']>[0]>) => {
         expect(options.maxRedirects).toBe(0);
+        const requestUrl = new URL(url);
+        if (requestUrl.origin === checkoutAppOrigin) {
+          expect(options.url).toBe(
+            `http://127.0.0.1:4328${requestUrl.pathname}${requestUrl.search}`,
+          );
+          expect(options.headers).toEqual({
+            origin: checkoutAppOrigin,
+            host: 'datatug.localhost:4328',
+          });
+        } else {
+          expect(options.url).toBeUndefined();
+          expect(options.headers).toBeUndefined();
+        }
         calls.push('fetch');
         return {
           status: () => (redirects ? 302 : 200),
@@ -322,6 +338,32 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
   expect(
     await send(checkout, { method: 'POST', allowOrigins: [checkoutAppOrigin] }),
   ).toEqual(['fetch', 'fulfill']);
+  const privateFixture = 'privateFixtureSentinel';
+  expect(
+    await send(
+      `https://api.stripe.com/v1/payment_pages/cs_test_wrongPrivate/init?token=${privateFixture}`,
+      post,
+    ),
+  ).toEqual(['abort']);
+  expect(
+    await send(
+      `https://${privateFixture}.invalid/private_path?identity=${privateFixture}`,
+      { method: 'PROPPATCH' },
+    ),
+  ).toEqual(['abort']);
+  expect(receiptDiagnostics).toContain('setup-init HTTP 200');
+  expect(receiptDiagnostics).toContain(
+    'blocked origin=stripe-api route=setup-init method=POST',
+  );
+  expect(receiptDiagnostics).toContain(
+    'blocked origin=unknown route=asset method=OTHER',
+  );
+  expect(receiptDiagnostics).toContain(
+    'blocked origin=unknown route=document method=GET',
+  );
+  expect(receiptDiagnostics.join(' ')).not.toMatch(
+    /privateFixtureSentinel|cs_test_|private_path|https?:|chromium/i,
+  );
   expect(() => guard.assertNoBlockedRequests()).toThrow(
     /checkout origin, checkout policy, checkout buyer/,
   );
