@@ -196,3 +196,108 @@ export async function inspectHostedSetupForm(
 
   return evidence;
 }
+
+const receiptCardAttempts = new WeakSet<Page>();
+
+export async function revealReceiptCardOnce(page: Page, hosted: URL) {
+  const mainFrame = page.mainFrame();
+  const originalFrames = new Map(
+    page.frames().map((frame) => [frame, frame.url()]),
+  );
+  let framesChanged = false;
+  const markChanged = () => {
+    framesChanged = true;
+  };
+  page.on('frameattached', markChanged);
+  page.on('framedetached', markChanged);
+  page.on('framenavigated', markChanged);
+
+  function assertStableReceipt() {
+    const currentFrames = page.frames();
+    if (
+      framesChanged ||
+      page.url() !== hosted.href ||
+      currentFrames.length !== originalFrames.size ||
+      currentFrames.some((frame) => originalFrames.get(frame) !== frame.url())
+    ) {
+      throw new Error(
+        'The TEST receipt or its frames changed during Card disclosure.',
+      );
+    }
+  }
+
+  try {
+    assertStableReceipt();
+    if (!(await visible(page.getByText(/^(Test Mode|Sandbox)$/i)))) {
+      throw new Error('The TEST receipt badge is missing.');
+    }
+    const evidence = await inspectHostedSetupForm(page, hosted);
+    if (evidence.challenge)
+      throw new Error('A challenge is visible on the TEST receipt.');
+    if (evidence.visibleCard !== 'none') return 'already-visible';
+    if (receiptCardAttempts.has(page))
+      throw new Error('Card disclosure was already attempted.');
+
+    const candidates: Locator[] = [];
+    for (const frame of originalFrames.keys()) {
+      if (
+        !isTrustedStripeFrame(frame, mainFrame) ||
+        !(await hasVisibleFramePath(frame, mainFrame))
+      )
+        continue;
+      const cards = frame
+        .getByRole('button', { name: 'Card', exact: true })
+        .filter({ visible: true });
+      const count = await cards.count();
+      if (count > 1 || (count === 1 && candidates.length)) {
+        throw new Error('The TEST receipt has ambiguous Card controls.');
+      }
+      if (count === 1) candidates.push(cards);
+    }
+    const card = candidates[0];
+    if (!card || !(await card.isEnabled()))
+      throw new Error('A single enabled Card control is required.');
+
+    const handle = await card.elementHandle({ timeout: 1000 });
+    if (!handle) throw new Error('The Card control is unavailable.');
+    try {
+      const beforeAction = await inspectHostedSetupForm(page, hosted);
+      if (beforeAction.challenge)
+        throw new Error('The Card control is unsafe to reveal.');
+      if (beforeAction.visibleCard !== 'none') return 'already-visible';
+      const safe = await card.evaluate(
+        (node, pinned) =>
+          node === pinned &&
+          node instanceof HTMLButtonElement &&
+          node.getAttribute('type') === 'button' &&
+          node.form === null &&
+          ![
+            'form',
+            'formaction',
+            'formenctype',
+            'formmethod',
+            'formnovalidate',
+            'formtarget',
+          ].some((name) => node.hasAttribute(name)) &&
+          node.getAttribute('aria-expanded') !== 'true' &&
+          node.getAttribute('aria-pressed') !== 'true' &&
+          node.getAttribute('aria-selected') !== 'true',
+        handle,
+        { timeout: 1000 },
+      );
+      if (!safe) throw new Error('The Card control is unsafe to reveal.');
+      assertStableReceipt();
+      receiptCardAttempts.add(page);
+      // The pinned element cannot be re-resolved to a different button.
+      await handle.click({ timeout: 1000, noWaitAfter: true });
+      assertStableReceipt();
+      return 'revealed';
+    } finally {
+      await handle.dispose();
+    }
+  } finally {
+    page.off('frameattached', markChanged);
+    page.off('framedetached', markChanged);
+    page.off('framenavigated', markChanged);
+  }
+}

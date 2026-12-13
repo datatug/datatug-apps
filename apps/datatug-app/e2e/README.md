@@ -239,8 +239,10 @@ receipt URL and matching session ID in `DATATUG_CHECKOUT_TEST_EXISTING_SETUP_URL
 and `DATATUG_CHECKOUT_TEST_EXISTING_SETUP_SESSION`. Select the test with
 `--grep='existing unpaid TEST setup form is visible'` and keep
 `DATATUG_CHECKOUT_PROVIDER_TEST=1`. Its fresh browser opens only that hosted
-document, checks the visible TEST form and closes it before any entry or
-submission. It never uses buyer authentication or requests a new checkout.
+document and checks the TEST badge. If Card is collapsed, it may reveal that
+option once using an unambiguous non-submit button outside a form. It closes the
+page before any entry or submission and checks the network guard separately.
+It never uses buyer authentication or requests a new checkout.
 Setting either receipt variable disables all other provider cases and the app
 server, even when the test command omits the selector.
 

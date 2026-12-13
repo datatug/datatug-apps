@@ -1,6 +1,9 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { TEST_CHECKOUT_ORIGIN } from '../src/app/checkout/checkout-config.mjs';
-import { inspectHostedSetupForm } from './fixtures/checkout-provider-form';
+import {
+  inspectHostedSetupForm,
+  revealReceiptCardOnce,
+} from './fixtures/checkout-provider-form';
 import {
   checkoutAppOrigin,
   installCheckoutProviderGuard,
@@ -557,4 +560,101 @@ test('provider guard blocks untrusted frame evidence and observes only visible S
     visibleCard: 'card-number-id',
     cardScope: 'hosted',
   });
+});
+
+test('provider guard blocks unsafe Card disclosure and permits one exact receipt selection offline', async ({
+  page,
+}) => {
+  const hosted = new URL(
+    'https://checkout.stripe.com/g/pay/cs_test_receiptFixture#offline',
+  );
+  const base = `${hosted.origin}${hosted.pathname}`;
+  const stripeFrame = 'https://js.stripe.com/elements-disclosure-fixture';
+  const badge = '<p>Test Mode</p>';
+  let documentHtml = '';
+  let embedded = '';
+  const intercept = (target: Page) =>
+    target.route('**/*', async (route) => {
+      const url = route.request().url();
+      if (url === base)
+        await route.fulfill({ contentType: 'text/html', body: documentHtml });
+      else if (url === stripeFrame)
+        await route.fulfill({ contentType: 'text/html', body: embedded });
+      else await route.abort();
+    });
+  await intercept(page);
+
+  for (const [body, reason] of [
+    ['<button type="button">Card</button>', /badge is missing/],
+    [
+      `${badge}<button type="button">Card</button><button type="button">Card</button>`,
+      /ambiguous/,
+    ],
+    [`${badge}<form><button type="submit">Card</button></form>`, /unsafe/],
+    [`${badge}<form><button type="button">Card</button></form>`, /unsafe/],
+    [`${badge}<button>Card</button>`, /unsafe/],
+    [
+      `${badge}<button type="button" aria-expanded="true">Card</button>`,
+      /unsafe/,
+    ],
+    [
+      `${badge}<button type="button">Link</button><button type="button">Add card</button>`,
+      /single enabled Card/,
+    ],
+    [
+      `${badge}<iframe title="Security challenge"></iframe><button type="button">Card</button>`,
+      /challenge/,
+    ],
+  ] as const) {
+    documentHtml = body;
+    await page.goto('about:blank');
+    await page.goto(hosted.href);
+    await page.evaluate(() => {
+      document.body.addEventListener('click', () =>
+        document.body.setAttribute('data-clicked', 'yes'),
+      );
+    });
+    await expect(revealReceiptCardOnce(page, hosted)).rejects.toThrow(reason);
+    await expect(page.locator('body')).not.toHaveAttribute(
+      'data-clicked',
+      'yes',
+    );
+  }
+
+  documentHtml = `${badge}<iframe src="${stripeFrame}"></iframe>`;
+  embedded = `<button type="button" aria-expanded="false"
+    onclick="this.setAttribute('aria-expanded','true'); document.querySelector('input').hidden=false">Card</button>
+    <input id="cardNumber" hidden><button type="button">Save card</button>`;
+  await page.goto('about:blank');
+  await page.goto(hosted.href);
+  await expect(
+    revealReceiptCardOnce(page, new URL(`${base}#different`)),
+  ).rejects.toThrow(/receipt or its frames changed/);
+  expect(await revealReceiptCardOnce(page, hosted)).toBe('revealed');
+  expect(await inspectHostedSetupForm(page, hosted)).toMatchObject({
+    visibleCard: 'card-number-id',
+    cardScope: 'stripe-js',
+    visibleAction: 'save',
+  });
+  const frame = page.frameLocator('iframe');
+  await frame
+    .getByRole('button', { name: 'Card', exact: true })
+    .evaluate((button) => button.setAttribute('aria-expanded', 'false'));
+  await frame
+    .locator('#cardNumber')
+    .evaluate((input) => input.setAttribute('hidden', ''));
+  await expect(revealReceiptCardOnce(page, hosted)).rejects.toThrow(
+    /already attempted/,
+  );
+  const changed = await page.context().newPage();
+  try {
+    await intercept(changed);
+    documentHtml = `${badge}<button type="button" onclick="document.body.append(document.createElement('iframe'))">Card</button>`;
+    await changed.goto(hosted.href);
+    await expect(revealReceiptCardOnce(changed, hosted)).rejects.toThrow(
+      /receipt or its frames changed/,
+    );
+  } finally {
+    await changed.close();
+  }
 });
