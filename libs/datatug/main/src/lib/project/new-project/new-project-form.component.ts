@@ -154,13 +154,6 @@ export function isNewProjectFormValid(form: NewProjectFormValidity): boolean {
   return form.hasRepository && form.folderValid && form.hasSpace;
 }
 
-const BRANCHES_UNAVAILABLE =
-  'Branches could not be loaded. Check your repository access and retry.';
-const BRANCH_SELECTION_ERRORS: readonly string[] = [
-  BRANCHES_UNAVAILABLE,
-  'Choose a repository and a valid relative folder.',
-];
-
 /** How long a Create that asked for sign-in may resume by itself after the sign-in completes. */
 const CLOUD_CREATE_AFTER_SIGN_IN_MS = 10 * 60 * 1000;
 
