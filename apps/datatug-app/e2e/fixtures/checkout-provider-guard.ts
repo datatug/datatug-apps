@@ -16,6 +16,35 @@ const stripeTelemetry = new Set([
   'https://r.stripe.com/b',
 ]);
 
+const stripeAssetOrigins = new Set([
+  stripeCheckoutOrigin,
+  'https://js.stripe.com',
+  'https://hooks.stripe.com',
+  'https://m.stripe.network',
+  'https://b.stripecdn.com',
+  'https://images.stripeassets.com',
+  'https://files.stripe.com',
+]);
+const stripeTelemetryOrigins = new Set([
+  'https://m.stripe.com',
+  'https://r.stripe.com',
+]);
+const localReadApiOrigins = new Set([
+  'https://api.sneat.cloud',
+  'https://api.datatug.app',
+]);
+const recaptchaOrigins = new Set([
+  'https://www.google.com',
+  'https://www.recaptcha.net',
+  'https://www.gstatic.com',
+]);
+
+function isRecaptchaAsset(url: URL) {
+  return (
+    recaptchaOrigins.has(url.origin) && url.pathname.startsWith('/recaptcha/')
+  );
+}
+
 function withoutFragment(value: URL) {
   const url = new URL(value.href);
   url.hash = '';
@@ -204,23 +233,37 @@ export async function installCheckoutProviderGuard(
       return;
     }
     if (
-      /(?:sentry\.io|posthog\.com|google-analytics\.com)/.test(url.hostname)
+      /(^|\.)(?:sentry\.io|posthog\.com|google-analytics\.com|googletagmanager\.com)$/.test(
+        url.hostname,
+      ) ||
+      (stripeTelemetryOrigins.has(url.origin) &&
+        !stripeTelemetry.has(`${url.origin}${url.pathname}`))
     ) {
       await route.abort();
       return;
     }
-    if (DEMODB_HOST.test(url.hostname) || GITHUB_HOST.test(url.hostname)) {
+    const method = request.method();
+    const endpoint = `${url.origin}${url.pathname}`;
+    const mainDocument = withoutFragment(
+      new URL(mainFrame.url() || 'about:blank'),
+    );
+    const onLocalPage =
+      mainDocument.origin === checkoutAppOrigin &&
+      allowedDocument?.origin === checkoutAppOrigin;
+    const fromLocalApp = frame === mainFrame && onLocalPage;
+    const onHostedPage =
+      stripeTestSession !== undefined &&
+      allowedDocument?.origin === stripeCheckoutOrigin &&
+      mainDocument.href === allowedDocument.href;
+
+    if (
+      onLocalPage &&
+      (DEMODB_HOST.test(url.hostname) || GITHUB_HOST.test(url.hostname))
+    ) {
       // The fixture handlers synthesize these responses locally.
       await route.fallback();
       return;
     }
-    const method = request.method();
-    const endpoint = `${url.origin}${url.pathname}`;
-    const mainDocument = withoutFragment(new URL(mainFrame.url()));
-    const fromLocalApp =
-      frame === mainFrame &&
-      mainDocument.origin === checkoutAppOrigin &&
-      allowedDocument?.origin === checkoutAppOrigin;
 
     if (
       endpoint === firestoreListen &&
@@ -232,7 +275,21 @@ export async function installCheckoutProviderGuard(
     }
 
     const readMethod = ['GET', 'HEAD', 'OPTIONS'].includes(method);
-    let supported = readMethod;
+    const localAsset =
+      url.origin === checkoutAppOrigin ||
+      (fromLocalApp &&
+        !request.isNavigationRequest() &&
+        localReadApiOrigins.has(url.origin)) ||
+      (url.origin === 'https://auth.sneat.co' &&
+        url.pathname.startsWith('/__/auth/')) ||
+      (url.origin === 'https://www.gstatic.com' &&
+        url.pathname.startsWith('/firebasejs/')) ||
+      isRecaptchaAsset(url);
+    const hostedAsset =
+      stripeAssetOrigins.has(url.origin) || isRecaptchaAsset(url);
+    let supported =
+      readMethod &&
+      ((onLocalPage && localAsset) || (onHostedPage && hostedAsset));
     if (
       url.origin === firebaseAuthOrigin ||
       url.origin === firebaseTokenOrigin
@@ -258,18 +315,13 @@ export async function installCheckoutProviderGuard(
       url.origin === stripeApiOrigin ||
       stripeTelemetry.has(endpoint)
     ) {
-      const onHostedPage =
-        stripeTestSession !== undefined &&
-        allowedDocument?.origin === stripeCheckoutOrigin &&
-        mainDocument.href === allowedDocument.href;
       const paymentPage = `/v1/payment_pages/${stripeTestSession}`;
       const stripeFrame =
         frame &&
-        /^https:\/\/(?:checkout\.stripe\.com|js\.stripe\.com|m\.stripe\.network)\//.test(
-          frame.url(),
-        );
+        stripeAssetOrigins.has(new URL(frame.url() || 'about:blank').origin);
       supported =
         onHostedPage &&
+        !request.isNavigationRequest() &&
         ((stripeTelemetry.has(endpoint) &&
           !!stripeFrame &&
           (method === 'POST' || readMethod)) ||
@@ -283,7 +335,12 @@ export async function installCheckoutProviderGuard(
                   stripeTestSession))));
     }
     if (!supported) {
-      await block(route, 'unsupported browser request');
+      await block(
+        route,
+        onHostedPage
+          ? 'hosted TEST support policy'
+          : 'local app support policy',
+      );
       return;
     }
     // Successive browser redirects can bypass the Playwright route callback.

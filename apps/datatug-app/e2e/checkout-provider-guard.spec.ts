@@ -101,6 +101,10 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     return calls;
   }
 
+  expect(await send('https://www.googletagmanager.com/gtag/js')).toEqual([
+    'abort',
+  ]);
+  guard.assertNoBlockedRequests();
   const firebase = 'https://identitytoolkit.googleapis.com/v1/accounts:';
   const refresh = 'https://securetoken.googleapis.com/v1/token';
   const paymentPage = 'https://api.stripe.com/v1/payment_pages/cs_test_guarded';
@@ -144,6 +148,30 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
   expect(await send(localDocument.href, { document: true })).toEqual([
     'fetch',
     'fulfill',
+  ]);
+  expect(await send(`${checkoutAppOrigin}/main.js`)).toEqual([
+    'fetch',
+    'fulfill',
+  ]);
+  expect(
+    await send('https://auth.sneat.co/__/auth/iframe', {
+      document: true,
+      subframe: true,
+    }),
+  ).toEqual(['fetch', 'fulfill']);
+  expect(
+    await send('https://auth.sneat.co/unapproved', {
+      document: true,
+      subframe: true,
+    }),
+  ).toEqual(['abort']);
+  expect(await send('https://unapproved.invalid/local-read')).toEqual([
+    'abort',
+  ]);
+  expect(await send('https://js.stripe.com/v3/')).toEqual(['abort']);
+  expect(await send('https://demodb.dev/corpus.json')).toEqual(['fallback']);
+  expect(await send('https://api.github.com/repos/datatug/example')).toEqual([
+    'fallback',
   ]);
   const listener =
     'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel';
@@ -241,20 +269,40 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     'fetch',
     'fulfill',
   ]);
-  expect(await send('https://demodb.dev/corpus.json')).toEqual(['fallback']);
+  expect(await send('https://demodb.dev/corpus.json')).toEqual(['abort']);
   expect(await send('https://api.github.com/repos/datatug/example')).toEqual([
-    'fallback',
+    'abort',
   ]);
+  expect(await send('https://api.sneat.cloud/v0/profile')).toEqual(['abort']);
+  expect(await send('https://unapproved.invalid/write', post)).toEqual([
+    'abort',
+  ]);
+  for (const method of ['GET', 'HEAD', 'OPTIONS']) {
+    expect(
+      await send('https://unapproved.invalid/iframe', {
+        method,
+        document: true,
+        subframe: true,
+        redirects: true,
+      }),
+    ).toEqual(['abort']);
+  }
   expect(
-    await send('https://unapproved.invalid/write', { method: 'POST' }),
-  ).toEqual(['abort']);
+    await send('https://js.stripe.com/v3/', {
+      document: true,
+      subframe: true,
+    }),
+  ).toEqual(['fetch', 'fulfill']);
   expect(
-    await send('https://unapproved.invalid/iframe', {
+    await send('https://js.stripe.com/v3/', {
       document: true,
       subframe: true,
       redirects: true,
     }),
   ).toEqual(['fetch', 'abort']);
+  expect(await send('https://js.stripe.com.unapproved.invalid/v3/')).toEqual([
+    'abort',
+  ]);
 
   buyerValid = true;
   expect(await send(checkout, { method: 'POST', redirects: true })).toEqual([
