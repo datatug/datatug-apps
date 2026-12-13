@@ -26,7 +26,13 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
 
   async function send(
     url: string,
-    { method = 'GET', document = false, redirects = false } = {},
+    {
+      method = 'GET',
+      document = false,
+      subframe = false,
+      redirects = false,
+      allowOrigins = [] as string[],
+    } = {},
   ) {
     const calls: string[] = [];
     await handlers[0]({
@@ -34,7 +40,7 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
         url: () => url,
         method: () => method,
         isNavigationRequest: () => document,
-        frame: () => mainFrame,
+        frame: () => (subframe ? { parentFrame: () => mainFrame } : mainFrame),
       }),
       abort: async () => {
         calls.push('abort');
@@ -46,11 +52,19 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
           status: () => (redirects ? 302 : 200),
           headers: () =>
             redirects ? { location: 'https://unapproved.invalid' } : {},
+          headersArray: () =>
+            allowOrigins.map((value) => ({
+              name: 'Access-Control-Allow-Origin',
+              value,
+            })),
           dispose: async () => undefined,
         };
       },
       fulfill: async () => {
         calls.push('fulfill');
+      },
+      fallback: async () => {
+        calls.push('fallback');
       },
     } as unknown as Route);
     return calls;
@@ -82,12 +96,35 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     'fetch',
     'abort',
   ]);
+  expect(
+    await send('https://checkout.stripe.com/c/pay/cs_live_dummy', {
+      document: true,
+      subframe: true,
+    }),
+  ).toEqual(['abort']);
+  expect(await send(hosted)).toEqual(['abort']);
+  expect(await send('https://checkout.stripe.com/static/support.js')).toEqual([
+    'fallback',
+  ]);
   buyerValid = true;
   expect(await send(checkout, { method: 'POST', redirects: true })).toEqual([
     'fetch',
     'abort',
   ]);
+  expect(await send(checkout, { method: 'POST' })).toEqual(['fetch', 'abort']);
+  expect(await send(checkout, { method: 'POST', allowOrigins: ['*'] })).toEqual(
+    ['fetch', 'abort'],
+  );
+  expect(
+    await send(checkout, {
+      method: 'POST',
+      allowOrigins: [checkoutAppOrigin, '*'],
+    }),
+  ).toEqual(['fetch', 'abort']);
+  expect(
+    await send(checkout, { method: 'POST', allowOrigins: [checkoutAppOrigin] }),
+  ).toEqual(['fetch', 'fulfill']);
   expect(() => guard.assertNoBlockedRequests()).toThrow(
-    /^The provider guard blocked: checkout origin, checkout policy, checkout buyer, document policy, network redirect, document policy, network redirect, network redirect\.$/,
+    /^The provider guard blocked: checkout origin, checkout policy, checkout buyer, document policy, network redirect, document policy, network redirect, Stripe session outside the main document, Stripe session outside the main document, network redirect, checkout response CORS, checkout response CORS, checkout response CORS\.$/,
   );
 });

@@ -17,7 +17,10 @@ export async function installCheckoutProviderGuard(
     await route.abort().catch(() => undefined);
   }
 
-  async function forwardWithoutRedirects(route: Route) {
+  async function forwardWithoutRedirects(
+    route: Route,
+    requireCheckoutCors = false,
+  ) {
     // Playwright routes only the first hop of a browser redirect. Fetch just
     // that hop and give the browser a response only if it cannot redirect.
     try {
@@ -26,8 +29,25 @@ export async function installCheckoutProviderGuard(
         (response.status() >= 300 && response.status() < 400) ||
         'refresh' in response.headers();
       try {
-        if (redirects) await block(route, 'network redirect');
-        else await route.fulfill({ response });
+        if (redirects) {
+          await block(route, 'network redirect');
+          return;
+        }
+        // Playwright may supply Allow-Origin itself when fulfilling a route.
+        // Require the checkout host's own exact grant before fulfilling it.
+        if (requireCheckoutCors) {
+          const grants = response
+            .headersArray()
+            .filter(
+              (header) =>
+                header.name.toLowerCase() === 'access-control-allow-origin',
+            );
+          if (grants.length !== 1 || grants[0].value !== checkoutAppOrigin) {
+            await block(route, 'checkout response CORS');
+            return;
+          }
+        }
+        await route.fulfill({ response });
       } finally {
         await response.dispose();
       }
@@ -51,7 +71,7 @@ export async function installCheckoutProviderGuard(
       ) {
         await block(route, 'checkout buyer');
       } else {
-        await forwardWithoutRedirects(route);
+        await forwardWithoutRedirects(route, true);
       }
       return;
     }
@@ -76,6 +96,13 @@ export async function installCheckoutProviderGuard(
         }
         return;
       }
+    }
+    if (
+      /^checkout\.stripe\.com\.?$/.test(url.hostname) &&
+      /^\/(?:c\/)?(?:pay|setup)\/cs_(?:test|live)_/.test(url.pathname)
+    ) {
+      await block(route, 'Stripe session outside the main document');
+      return;
     }
     if (
       url.hostname === 'api.stripe.com' &&
