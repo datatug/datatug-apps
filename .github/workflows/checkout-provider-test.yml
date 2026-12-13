@@ -32,7 +32,7 @@ jobs:
       - run: pnpm nx run datatug-app:build:production
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
-      - name: Authenticate and mount unpaid TEST checkout forms
+      - name: Check the Pro-only preview and hosted unpaid TEST setup
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
           DATATUG_CHECKOUT_PROVIDER_TEST: '1'
@@ -40,4 +40,4 @@ jobs:
           DATATUG_CHECKOUT_TEST_EMAIL: ${{ secrets.DATATUG_CHECKOUT_TEST_EMAIL }}
           DATATUG_CHECKOUT_TEST_PASSWORD: ${{ secrets.DATATUG_CHECKOUT_TEST_PASSWORD }}
           DATATUG_CHECKOUT_TEST_BUYER_UID: ${{ secrets.DATATUG_CHECKOUT_TEST_BUYER_UID }}
-        run: pnpm nx run datatug-app:e2e-checkout-provider -- --grep='catalog|real TEST quote'
+        run: pnpm nx run datatug-app:e2e-checkout-provider -- --grep='deployed TEST catalog|Business shows Coming soon|real unpaid hosted TEST setup form'

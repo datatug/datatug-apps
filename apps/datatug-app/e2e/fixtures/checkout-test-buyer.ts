@@ -1,17 +1,45 @@
+import type { Request } from '@playwright/test';
 import { test as base, expect } from '../helpers/demodb-guard';
 import { TEST_CHECKOUT_ORIGIN } from '../../src/app/checkout/checkout-config.mjs';
 import { SIGN_IN_BUTTON } from '../helpers/sign-in-button';
 
 const origin = 'http://datatug.localhost:4328';
 const project = 'sneat-eur3-1';
+
+function matchesBuyerToken(authorization: string | null, expectedUID: string) {
+  const match =
+    /^Bearer [A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+$/.exec(
+      authorization ?? '',
+    );
+  if (!match) return false;
+  try {
+    const claims = JSON.parse(
+      Buffer.from(match[1], 'base64url').toString('utf8'),
+    );
+    return (
+      claims.sub === expectedUID &&
+      claims.aud === project &&
+      claims.iss === `https://securetoken.google.com/${project}` &&
+      typeof claims.firebase?.sign_in_provider === 'string' &&
+      claims.firebase.sign_in_provider !== 'anonymous'
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Normal dedicated-account authentication; never admin tokens or impersonation.
  * Passwords are injected privately by CI/local environment, never persisted.
  * Failure messages deliberately contain neither identity nor response bodies. */
-export const test = base.extend<{ signedInTestBuyer: void }>({
+export const test = base.extend<{
+  signedInTestBuyer: {
+    allowCheckout: (policy: (request: Request) => boolean) => void;
+  };
+}>({
   signedInTestBuyer: [
     async ({ page }, use, testInfo) => {
       if (
-        process.env.DATATUG_CHECKOUT_PROVIDER_TEST !== '1' ||
+        process.env['DATATUG_CHECKOUT_PROVIDER_TEST'] !== '1' ||
         testInfo.project.use.trace !== 'off' ||
         testInfo.project.use.video !== 'off' ||
         testInfo.project.use.screenshot !== 'off'
@@ -19,31 +47,44 @@ export const test = base.extend<{ signedInTestBuyer: void }>({
         throw new Error(
           'Dedicated TEST authentication requires explicit opt-in and disabled traces, video and screenshots.',
         );
-      const expectedUID = process.env.DATATUG_CHECKOUT_TEST_BUYER_UID;
-      const email = process.env.DATATUG_CHECKOUT_TEST_EMAIL;
-      const password = process.env.DATATUG_CHECKOUT_TEST_PASSWORD;
+      const expectedUID = process.env['DATATUG_CHECKOUT_TEST_BUYER_UID'];
+      const email = process.env['DATATUG_CHECKOUT_TEST_EMAIL'];
+      const password = process.env['DATATUG_CHECKOUT_TEST_PASSWORD'];
       if (
         !expectedUID ||
-        (!process.env.DATATUG_CHECKOUT_TEST_STORAGE_STATE &&
+        (!process.env['DATATUG_CHECKOUT_TEST_STORAGE_STATE'] &&
           (!email || !password))
       )
         throw new Error(
           'Dedicated TEST buyer credentials and expected UID are required. No interactive fallback.',
         );
       // Hold all checkout traffic until the identity and Firebase project agree.
-      let verified = false;
+      let allowCheckout: ((request: Request) => boolean) | undefined;
       await page.route('**/v0/checkout/**', async (route) => {
-        if (
-          !verified ||
-          new URL(route.request().url()).origin !== TEST_CHECKOUT_ORIGIN
-        )
+        const request = route.request();
+        const url = new URL(request.url());
+        if (url.origin !== TEST_CHECKOUT_ORIGIN || !allowCheckout?.(request)) {
           await route.abort();
-        else await route.continue();
+          return;
+        }
+        // Verify the identity in the request as well as the browser record.
+        // The TEST host independently verifies the token's signature.
+        if (
+          url.pathname !== '/v0/checkout/config' &&
+          !matchesBuyerToken(
+            await request.headerValue('authorization'),
+            expectedUID,
+          )
+        ) {
+          await route.abort();
+          return;
+        }
+        await route.continue();
       });
       await page.route('**/api.stripe.com/**', async (route) => {
         if (
-          /\/(?:payment_intents|setup_intents|payment_pages)\/[^/]+\/confirm(?:\?|$)/.test(
-            route.request().url(),
+          /\/(?:payment_intents|setup_intents|payment_pages)\/[^/]+\/confirm\/?$/.test(
+            new URL(route.request().url()).pathname,
           )
         )
           await route.abort();
@@ -57,7 +98,7 @@ export const test = base.extend<{ signedInTestBuyer: void }>({
         `${origin}/checkout/sign-in?plan=pro&period=monthly&checkout=test`,
       );
       try {
-        if (!process.env.DATATUG_CHECKOUT_TEST_STORAGE_STATE) {
+        if (!process.env['DATATUG_CHECKOUT_TEST_STORAGE_STATE']) {
           await page.locator('ion-segment-button[value="in"]').click();
           await page.locator('ion-input[name="email"] input').fill(email ?? '');
           await page
@@ -161,8 +202,11 @@ export const test = base.extend<{ signedInTestBuyer: void }>({
       // Destroy the temporary auth route before admitting checkout traffic.
       // Its Pro continuation must not create a second, unintended quote.
       await page.goto('about:blank');
-      verified = true;
-      await use();
+      await use({
+        allowCheckout: (policy) => {
+          allowCheckout = policy;
+        },
+      });
     },
     { auto: false },
   ],

@@ -204,12 +204,17 @@ DATATUG_CHECKOUT_PROVIDER_TEST=1 \
   pnpm nx run datatug-app:e2e-checkout-provider --grep='deployed TEST catalog'
 ```
 
-For unpaid provider-form mounting, serve the current app at the already allowed
-origin `http://datatug.localhost:4328`. Use the designated TEST buyer's Playwright
-storage state, including IndexedDB, saved outside the repository. The suite
-skips these two authenticated cases when that state is absent; skipped cases
-are not verification. It forwards checkout traffic only to the fixed TEST host,
-disables traces/video/screenshots and never enters cards or clicks Pay.
+The catalog check verifies the €19 monthly and €190 annual Pro plans, their
+tax-inclusive EUR pricing, and the isolated host's route and origin allowlist.
+Business purchase preflights return 404 on this host.
+
+Serve the current app at the approved origin `http://datatug.localhost:4328`
+for the browser checks. The Business check uses a fresh anonymous browser
+context and verifies that Coming soon opens without a checkout request. The Pro
+check requires the designated buyer credentials or private Playwright storage
+state including IndexedDB, plus the expected UID. It creates one monthly Pro
+TEST session, follows the app's acknowledgement to the hosted Stripe SaveCard
+form issued for that session and stops before card entry or confirmation.
 
 ```sh
 DATATUG_CHECKOUT_PROVIDER_TEST=1 \
@@ -218,17 +223,12 @@ DATATUG_CHECKOUT_TEST_STORAGE_STATE=/private/path/test-buyer-state.json \
   pnpm nx run datatug-app:e2e-checkout-provider
 ```
 
-No suite starts or replaces another owner's server on port 4328. Use an owned
-preview with that exact allowed origin; the visual preview on 127.0.0.1:18787
-cannot call the deployed TEST service. Provider charge/decline/3DS, real webhook
-reconciliation and physical Mobile Safari still require separate evidence.
-
-To inspect an already paid TEST return without creating a session or changing
-its destination, also set `DATATUG_CHECKOUT_TEST_RETURN_SESSION` to that existing
-`cs_test_…` identifier. This case allows GET checkout requests only. It is skipped
-when the identifier is absent; authentication requires dedicated credentials or designated buyer state plus expected UID. it never creates the
-paid fixture it needs. Provider-form and return checks are manual opt-in gates,
-not part of the simulated CI suite.
+Use an owned preview with that exact allowed origin. The visual preview on
+127.0.0.1:18787 cannot call the deployed TEST service. To check an existing paid
+return, supply its `cs_test_…` identifier in
+`DATATUG_CHECKOUT_TEST_RETURN_SESSION` alongside the designated buyer's auth.
+This optional case reads session status without creating a checkout or changing
+its destination. Provider browser checks require manual opt-in.
 
 ## First DataTug Cloud project (real datatug-cloud, opt-in)
 
@@ -582,8 +582,8 @@ allowlists or replaces a preview. Traces, screenshots, video and authentication
 state output are off. The separate manual GitHub Actions workflow consumes
 repository secrets; it never runs automatically for a pull request.
 
-This suite creates only unpaid TEST forms. It never enters cards or submits a
-payment; provider intent confirmation requests are blocked. Any future actual
+The Pro browser check opens one unpaid hosted TEST setup form. It stops before
+card entry and blocks provider intent confirmation requests. Any future actual
 TEST payment suite must use a separate explicit opt-in. An existing paid return
 may be checked read-only by supplying `DATATUG_CHECKOUT_TEST_RETURN_SESSION`.
 No configured credentials or executed authenticated provider result are implied

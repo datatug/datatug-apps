@@ -1,17 +1,19 @@
+import { resolve } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 // Deliberate opt-in: never let the hermetic CI suite reach a deployed payment
 // service. This is the local origin already allowed by the fixed TEST host.
-if (process.env.DATATUG_CHECKOUT_PROVIDER_TEST !== '1')
+if (process.env['DATATUG_CHECKOUT_PROVIDER_TEST'] !== '1')
   throw new Error(
     'Set DATATUG_CHECKOUT_PROVIDER_TEST=1 for the isolated TEST smoke suite.',
   );
 
 export default defineConfig({
   webServer:
-    process.env.DATATUG_CHECKOUT_PROVIDER_SERVE === '1'
+    process.env['DATATUG_CHECKOUT_PROVIDER_SERVE'] === '1'
       ? {
           command: 'node tools/serve-checkout-provider.mjs',
+          cwd: resolve(__dirname, '../..'),
           url: 'http://datatug.localhost:4328',
           reuseExistingServer: false,
           gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
@@ -23,10 +25,12 @@ export default defineConfig({
   retries: 0,
   outputDir: '../../coverage/apps/datatug-checkout-provider/results',
   reporter: 'list',
+  preserveOutput: 'never',
   use: {
     baseURL: 'http://datatug.localhost:4328',
-    storageState: process.env.DATATUG_CHECKOUT_TEST_STORAGE_STATE,
+    storageState: process.env['DATATUG_CHECKOUT_TEST_STORAGE_STATE'],
     // Auth state and provider secrets must not enter traces or videos.
+    serviceWorkers: 'block',
     trace: 'off',
     video: 'off',
     screenshot: 'off',
