@@ -14,7 +14,7 @@ export default defineConfig({
       ? {
           command: 'node tools/serve-checkout-provider.mjs',
           cwd: resolve(__dirname, '../..'),
-          url: 'http://datatug.localhost:4328',
+          url: 'http://127.0.0.1:4328',
           reuseExistingServer: false,
           gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
         }

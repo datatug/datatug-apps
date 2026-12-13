@@ -63,6 +63,13 @@ test('deployed TEST catalog and preflights enforce the Pro-only preview', async 
     ],
     ['/v0/checkout/purchase-options', 'GET', 'authorization', 404, origin],
     [
+      '/v0/checkout/purchase-options',
+      'POST',
+      'authorization,content-type',
+      404,
+      origin,
+    ],
+    [
       sessionPath,
       'POST',
       'authorization,content-type',
@@ -281,67 +288,102 @@ test.describe('Paid TEST return', () => {
             url.searchParams.get('session_id') === sessionId))
       );
     });
-    const statusResponse = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).origin === TEST_CHECKOUT_ORIGIN &&
-        new URL(response.url()).pathname === statusPath &&
-        response.request().method() === 'GET',
-    );
-    await page.goto(
-      `/pricing/return?mode=test&session_id=${encodeURIComponent(sessionId)}`,
-    );
-    const response = await statusResponse;
-    expect(response.status()).toBe(200);
-    let status = await response.json();
-    expect(status.mode).toBe('test');
-    expect(status.status).toBe('complete');
-    // A paid provider return can precede webhook projection. Exercise the
-    // user's read-only recovery action instead of freezing the first response.
-    await expect
-      .poll(
-        async () => {
-          if (status.ready) return true;
-          const retry = page.getByRole('button', {
-            name: 'Check again',
-            exact: true,
-          });
-          if (!(await retry.isVisible()) || !(await retry.isEnabled()))
-            return false;
-          const nextStatus = page.waitForResponse(
-            (response) =>
-              new URL(response.url()).origin === TEST_CHECKOUT_ORIGIN &&
-              new URL(response.url()).pathname === statusPath &&
-              response.request().method() === 'GET',
-          );
-          await retry.click();
-          const response = await nextStatus;
-          expect(response.status()).toBe(200);
-          status = await response.json();
-          expect(status.mode).toBe('test');
-          expect(status.status).toBe('complete');
-          return status.ready;
-        },
-        { timeout: 90000, intervals: [1000, 2000, 5000] },
+    let readyStatus:
+      | {
+          plan?: string;
+          purchase?: { paid?: boolean; setupRequired?: boolean };
+        }
+      | undefined;
+    let invalidStatus = false;
+    page.on('response', async (response) => {
+      const url = new URL(response.url());
+      if (
+        url.origin !== TEST_CHECKOUT_ORIGIN ||
+        url.pathname !== statusPath ||
+        url.searchParams.get('session_id') !== sessionId ||
+        response.request().method() !== 'GET'
       )
-      .toBe(true);
-    if (status.plan?.includes('business')) {
-      expect(status.purchase?.paid).toBe(true);
-      await expect(
-        page.getByRole('heading', {
-          name: status.purchase.setupRequired
-            ? 'Your Business subscription is paid. Choose its space.'
-            : 'Your Business space is ready',
-        }),
-      ).toBeVisible();
-    } else {
-      expect(['datatug-pro-monthly', 'datatug-pro-annual']).toContain(
-        status.plan,
+        return;
+
+      try {
+        const status = await response.json();
+        if (
+          response.status() !== 200 ||
+          status.mode !== 'test' ||
+          status.status !== 'complete'
+        ) {
+          invalidStatus = true;
+        } else if (status.ready === true) {
+          readyStatus ??= status;
+        }
+      } catch {
+        invalidStatus = true;
+      }
+    });
+
+    let phase = 'opening the return page';
+    try {
+      await page.goto(
+        `/pricing/return?mode=test&session_id=${encodeURIComponent(sessionId)}`,
       );
-      await expect(
-        page.getByText('Test checkout complete.', { exact: false }),
-      ).toBeVisible();
+      phase = 'reading the paid TEST session status';
+      const retry = page.getByRole('button', {
+        name: 'Check again',
+        exact: true,
+      });
+      // Automatic polling can complete reconciliation before a manual retry is
+      // offered. Keep observing both paths for the same TEST session.
+      await expect
+        .poll(
+          async () => {
+            if (invalidStatus) return 'invalid';
+            if (readyStatus) return 'ready';
+            if ((await retry.isVisible()) && (await retry.isEnabled())) {
+              try {
+                await retry.click({ timeout: 1000 });
+              } catch {
+                if ((await retry.isVisible()) && (await retry.isEnabled())) {
+                  throw new Error('Unable to request another status check.');
+                }
+              }
+            }
+            return invalidStatus
+              ? 'invalid'
+              : readyStatus
+                ? 'ready'
+                : 'pending';
+          },
+          { timeout: 90000, intervals: [1000, 2000, 5000] },
+        )
+        .toBe('ready');
+
+      phase = 'checking the reconciled return';
+      if (readyStatus?.plan?.includes('business')) {
+        expect(readyStatus.purchase?.paid).toBe(true);
+        await expect(
+          page.getByText(
+            readyStatus.purchase?.setupRequired
+              ? 'Your Business subscription is paid. Choose its space.'
+              : 'Your Business space is ready',
+            { exact: true },
+          ),
+        ).toBeVisible();
+      } else {
+        expect(['datatug-pro-monthly', 'datatug-pro-annual']).toContain(
+          readyStatus?.plan,
+        );
+        await expect(
+          page.getByText('Test checkout complete.', { exact: false }),
+        ).toBeVisible();
+      }
+      await expect(page.locator('ion-menu')).toBeHidden();
+      expect(invalidStatus).toBe(false);
+      expect(writes).toEqual([]);
+    } catch {
+      await page.close().catch(() => undefined);
+      // The guarded navigation and Playwright's own errors can include the
+      // private return URL. Discard them after closing the page.
+      throw new Error(`The paid TEST return failed while ${phase}.`);
     }
-    await expect(page.locator('ion-menu')).toBeHidden();
-    expect(writes).toEqual([]);
   });
 });
