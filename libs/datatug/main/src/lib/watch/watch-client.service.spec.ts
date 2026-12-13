@@ -505,7 +505,7 @@ describe('Watch coordinator user transport', () => {
       revoked: false,
       createdAt: '2026-10-24T00:00:00Z',
       updatedAt: '2026-10-24T00:00:00Z',
-      expiresAt: '2026-11-23T00:00:00Z',
+      expiresAt: '2099-11-23T00:00:00Z',
     };
     const sources = [{ id: 'a'.repeat(64), kind: 'native' }];
     const setup = client.runnerSetup(enrollment, sources);

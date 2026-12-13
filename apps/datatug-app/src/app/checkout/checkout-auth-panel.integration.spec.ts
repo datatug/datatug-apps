@@ -27,14 +27,14 @@ import { TelegramLoginConfig } from '@sneat/auth-ui';
 import { DATATUG_BUSINESS_CHECKOUT_API_ORIGIN } from './business-checkout-config';
 import { BusinessCheckoutPageComponent } from './business-checkout-page.component';
 import { TEST_CHECKOUT_ORIGIN } from './checkout-config.mjs';
-import { CheckoutPageComponent } from './checkout-page.component';
+import {
+  CheckoutPageComponent,
+  DATATUG_CHECKOUT_REDIRECT,
+} from './checkout-page.component';
 
-const { mountProvider } = vi.hoisted(() => ({ mountProvider: vi.fn() }));
-vi.mock('./checkout-provider.mjs', () => ({
-  stripeCheckoutAdapter: async () => ({ mount: mountProvider }),
-}));
+const redirectSpy = vi.fn();
 
-type CheckoutKind = 'pro' | 'business';
+type CheckoutKind = 'pro' | 'business-return';
 
 const readyAuth = (uid = 'buyer'): ISneatAuthState =>
   ({
@@ -62,7 +62,7 @@ const readyUser = (
 
 const proQuote = {
   sessionId: 'cs_test_fixture',
-  clientSecret: 'cs_test_fixture_secret_memory',
+  url: 'https://checkout.stripe.com/c/setup/cs_test_fixture',
   mode: 'test',
   accountId: 'buyer',
   accountKind: 'personal',
@@ -74,21 +74,6 @@ const proQuote = {
     duration: 'forever',
     percentOff: 30,
   },
-};
-
-const businessQuote = {
-  quoteID: 'quote_1',
-  spaceID: 'space_1',
-  serviceID: 'datatug',
-  planID: 'datatug-business-usage-monthly',
-  mode: 'test',
-  accountKind: 'organisation',
-  amount: { currency: 'eur', list: 19900, due: 19900, taxIncluded: true },
-  quantity: 1,
-  period: { interval: 'month', count: 1 },
-  appliedDiscount: { kind: 'none', percentOff: 0 },
-  expiresAtUTC: new Date(Date.now() + 60_000).toISOString(),
-  claimed: false,
 };
 
 let fixture:
@@ -109,8 +94,8 @@ function proPath(): string {
   return '/subscribe?plan=pro&period=yearly&checkout=test';
 }
 
-function businessPath(): string {
-  return '/business/checkout?planID=datatug-business-usage-monthly&checkout=test&spaceID=space_1';
+function businessReturnPath(): string {
+  return '/business/checkout/return?spaceID=space_1&mode=test&session_id=cs_test_123';
 }
 
 async function render(
@@ -138,8 +123,6 @@ async function render(
         return currentUser;
       },
     },
-    // The shared login panel follows a pending provider link (an email
-    // that already has an account); none in these checkout journeys.
     pendingCredentialLinkChanges: of(undefined),
     signInFailureChanges: of(undefined),
     dismissSignInFailure: vi.fn(),
@@ -158,6 +141,7 @@ async function render(
     ],
     providers: [
       provideRouter([]),
+      { provide: DATATUG_CHECKOUT_REDIRECT, useValue: redirectSpy },
       {
         provide: ActivatedRoute,
         useValue: {
@@ -165,7 +149,7 @@ async function render(
           snapshot: {
             data: {
               checkoutReturn: false,
-              businessCheckoutReturn: false,
+              businessCheckoutReturn: kind === 'business-return',
               checkoutAuth: authOnly,
             },
             queryParamMap: convertToParamMap(query(kind)),
@@ -242,21 +226,22 @@ async function flush(): Promise<void> {
 }
 
 function continuation(kind: CheckoutKind): string {
-  return kind === 'pro' ? proPath() : businessPath();
+  return kind === 'pro' ? proPath() : businessReturnPath();
 }
 
 function query(kind: CheckoutKind): Record<string, string> {
   return kind === 'pro'
     ? { plan: 'pro', period: 'yearly', checkout: 'test' }
     : {
-        planID: 'datatug-business-usage-monthly',
-        checkout: 'test',
         spaceID: 'space_1',
+        mode: 'test',
+        session_id: 'cs_test_123',
       };
 }
 
-function mountProviderMocks() {
+function setupFetchMocks() {
   fetcher = vi.fn(async (url: URL, options?: RequestInit) => {
+    void options;
     if (url.pathname.startsWith('/svg/')) {
       return {
         ok: true,
@@ -272,7 +257,6 @@ function mountProviderMocks() {
         json: async () => ({
           site: 'datatug',
           mode: 'test',
-          publishableKey: 'pk_test_fixture',
           plans: [
             {
               id: 'datatug-pro-annual',
@@ -285,18 +269,21 @@ function mountProviderMocks() {
       };
     }
     if (url.pathname.endsWith('/session')) {
-      void options;
       return {
         ok: true,
         headers: new Headers(),
         json: async () => proQuote,
       };
     }
-    if (url.pathname.endsWith('/space-service/quote')) {
+    if (url.pathname.endsWith('/space-service/session-status')) {
       return {
-        ok: true,
+        ok: false,
+        status: 503,
         headers: new Headers(),
-        json: async () => businessQuote,
+        json: async () => ({
+          code: 'coming_soon',
+          message: 'DataTug Business is coming soon.',
+        }),
       };
     }
     return {
@@ -316,10 +303,9 @@ function checkoutRequests() {
 }
 
 beforeEach(() => {
-  mountProvider.mockReset();
-  mountProvider.mockResolvedValue({ destroy: vi.fn() });
+  redirectSpy.mockReset();
   localStorage.removeItem('emailForSignIn');
-  mountProviderMocks();
+  setupFetchMocks();
 });
 
 afterEach(() => {
@@ -329,80 +315,44 @@ afterEach(() => {
   TestBed.resetTestingModule();
 });
 
-it.each(['pro', 'business'] as const)(
-  'mounts the real shared email sign-up and sign-in controls inline for %s',
-  async (kind) => {
-    const root = await render(
-      kind,
-      { status: 'notAuthenticated' },
-      { status: 'notAuthenticated' },
-      kind === 'pro',
-    );
-    const renderedFixture = fixture;
-    if (!renderedFixture) {
-      throw new Error('Checkout fixture was not rendered');
-    }
-    const panel = renderedFixture.debugElement.query(
-      By.css('sneat-auth-panel'),
-    );
-    const emailForm = renderedFixture.debugElement.query(
-      By.css('sneat-email-login-form'),
-    );
-
-    expect(panel).not.toBeNull();
-    expect(panel.componentInstance.returnTo()).toBe(continuation(kind));
-    expect(panel.componentInstance.initialMode()).toBe('sign-up');
-    expect(emailForm).not.toBeNull();
-    expect(emailForm.componentInstance.returnTo()).toBe(continuation(kind));
-    expect(emailForm.componentInstance.initialMode()).toBe('sign-up');
-    expect(root.querySelector('ion-input[name="email"]')).not.toBeNull();
-    expect(root.querySelector('ion-input[name="first_name"]')).not.toBeNull();
-    expect(root.querySelector('ion-segment-button[value="in"]')).not.toBeNull();
-    expect(
-      Array.from(root.querySelectorAll('ion-button')).some((button) =>
-        button.textContent?.replace(/\s+/g, ' ').includes('Sign up'),
-      ),
-    ).toBe(true);
-    expect(checkoutRequests()).toHaveLength(0);
-
-    root.querySelector<HTMLElement>('ion-segment-button[value="in"]')?.click();
-    await flush();
-    expect(root.querySelector('ion-input[name="first_name"]')).toBeNull();
-    expect(root.querySelector('ion-input[type="password"]')).not.toBeNull();
-    expect(root.textContent?.replace(/\s+/g, ' ')).toContain(
-      'Sign in with password',
-    );
-  },
-);
-
-it('keeps a Business deep link unquoted while its selected Space record is loading', async () => {
+it('mounts the real shared email sign-up and sign-in controls inline for Pro checkout auth', async () => {
   const root = await render(
-    'business',
-    readyAuth(),
-    readyUser('buyer', 'loading'),
+    'pro',
+    { status: 'notAuthenticated' },
+    { status: 'notAuthenticated' },
+    true,
   );
-  expect(root.querySelector('sneat-auth-panel')).not.toBeNull();
-  expect(root.textContent).toContain('Preparing your account');
+  const renderedFixture = fixture;
+  if (!renderedFixture) {
+    throw new Error('Checkout fixture was not rendered');
+  }
+  const panel = renderedFixture.debugElement.query(By.css('sneat-auth-panel'));
+  const emailForm = renderedFixture.debugElement.query(
+    By.css('sneat-email-login-form'),
+  );
+
+  expect(panel).not.toBeNull();
+  expect(panel.componentInstance.returnTo()).toBe(continuation('pro'));
+  expect(panel.componentInstance.initialMode()).toBe('sign-up');
+  expect(emailForm).not.toBeNull();
+  expect(emailForm.componentInstance.returnTo()).toBe(continuation('pro'));
+  expect(emailForm.componentInstance.initialMode()).toBe('sign-up');
+  expect(root.querySelector('ion-input[name="email"]')).not.toBeNull();
+  expect(root.querySelector('ion-input[name="first_name"]')).not.toBeNull();
+  expect(root.querySelector('ion-segment-button[value="in"]')).not.toBeNull();
   expect(checkoutRequests()).toHaveLength(0);
 
-  userStates.next(readyUser());
+  root.querySelector<HTMLElement>('ion-segment-button[value="in"]')?.click();
   await flush();
-
-  expect(root.textContent).toContain('Your Business TEST quote');
-  expect(
-    checkoutRequests().filter(([url]) =>
-      new URL(String(url)).pathname.endsWith('/space-service/quote'),
-    ),
-  ).toHaveLength(1);
-  expect(
-    fetcher.mock.calls.some(([url]) =>
-      new URL(String(url)).pathname.endsWith('/space-service/session'),
-    ),
-  ).toBe(false);
+  expect(root.querySelector('ion-input[name="first_name"]')).toBeNull();
+  expect(root.querySelector('ion-input[type="password"]')).not.toBeNull();
+  expect(root.textContent?.replace(/\s+/g, ' ')).toContain(
+    'Sign in with password',
+  );
 });
 
-it.each(['pro', 'business'] as const)(
-  'offers setup retry and resumes a quote only after the persisted record is ready for %s',
+it.each(['pro', 'business-return'] as const)(
+  'offers setup retry and resumes only after the persisted record is ready for %s',
   async (kind) => {
     const root = await render(
       kind,
@@ -425,20 +375,15 @@ it.each(['pro', 'business'] as const)(
       expect(checkoutRequests()).toHaveLength(0);
     } else {
       expect(checkoutRequests().length).toBeGreaterThan(0);
-      expect(root.textContent).toContain('Your Business TEST quote');
+      expect(root.textContent).toContain('Coming soon');
     }
     expect(root.textContent).not.toContain('Retry account setup');
-    if (kind === 'business')
-      expect(
-        root.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked,
-      ).toBe(false);
-    else expect(root.querySelector('input[type="checkbox"]')).toBeNull();
-    expect(mountProvider).not.toHaveBeenCalled();
+    expect(redirectSpy).not.toHaveBeenCalled();
   },
 );
 
-it.each(['pro', 'business'] as const)(
-  'restores shared credentials on token failure and resumes checkout after same-UID recovery for %s',
+it.each(['pro', 'business-return'] as const)(
+  'restores shared credentials on token failure and resumes after same-UID recovery for %s',
   async (kind) => {
     const root = await render(
       kind,
@@ -459,95 +404,74 @@ it.each(['pro', 'business'] as const)(
       expect(checkoutRequests()).toHaveLength(0);
     } else {
       expect(checkoutRequests().length).toBeGreaterThan(0);
-      expect(root.textContent).toContain('Your Business TEST quote');
+      expect(root.textContent).toContain('Coming soon');
     }
-    if (kind === 'business')
-      expect(
-        root.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked,
-      ).toBe(false);
-    else expect(root.querySelector('input[type="checkbox"]')).toBeNull();
-    expect(mountProvider).not.toHaveBeenCalled();
+    expect(redirectSpy).not.toHaveBeenCalled();
   },
 );
 
-it.each(['pro', 'business'] as const)(
-  'shows the shared form on HTTP 401 and recovers on the same checkout for %s',
-  async (kind) => {
-    let rejectOnce = true;
-    fetcher.mockImplementation(async (url: URL) => {
-      const protectedPath =
-        kind === 'pro'
-          ? url.pathname.endsWith('/session')
-          : url.pathname.endsWith('/space-service/quote');
-      if (protectedPath && rejectOnce) {
-        rejectOnce = false;
-        return {
-          ok: false,
-          status: 401,
-          headers: new Headers(),
-          json: async () => ({ code: 'sign_in_required' }),
-        };
-      }
-      if (url.pathname.endsWith('/config')) {
-        return {
-          ok: true,
-          headers: new Headers(),
-          json: async () => ({
-            site: 'datatug',
-            mode: 'test',
-            publishableKey: 'pk_test_fixture',
-            plans: [
-              {
-                id: 'datatug-pro-annual',
-                accountRequired: true,
-                accountKind: 'personal',
-                taxIncluded: true,
-              },
-            ],
-          }),
-        };
-      }
+it('shows the shared form on HTTP 401 and recovers on the same Pro checkout', async () => {
+  let rejectOnce = true;
+  fetcher.mockImplementation(async (url: URL) => {
+    if (url.pathname.endsWith('/session') && rejectOnce) {
+      rejectOnce = false;
+      return {
+        ok: false,
+        status: 401,
+        headers: new Headers(),
+        json: async () => ({ code: 'sign_in_required' }),
+      };
+    }
+    if (url.pathname.endsWith('/config')) {
       return {
         ok: true,
         headers: new Headers(),
-        json: async () =>
-          url.pathname.endsWith('/session') ? proQuote : businessQuote,
+        json: async () => ({
+          site: 'datatug',
+          mode: 'test',
+          plans: [
+            {
+              id: 'datatug-pro-annual',
+              accountRequired: true,
+              accountKind: 'personal',
+              taxIncluded: true,
+            },
+          ],
+        }),
       };
-    });
-    let root = await render(kind, readyAuth(), readyUser());
-    if (kind === 'pro') {
-      expect(root.querySelector('sneat-email-login-form')).toBeNull();
-      expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith(
-        ['/checkout/sign-in'],
-        { queryParams: query(kind), replaceUrl: true },
-      );
-      fixture?.destroy();
-      TestBed.resetTestingModule();
-      root = await render(kind, readyAuth(), readyUser());
-    } else {
-      expect(root.querySelector('sneat-email-login-form')).not.toBeNull();
-      expect(root.querySelector('ion-input[name="email"]')).not.toBeNull();
     }
-
-    authStates.next({ status: 'notAuthenticated' });
-    userStates.next({ status: 'notAuthenticated' });
-    await flush();
-    currentUser = {
-      uid: 'buyer',
-      isAnonymous: false,
-      getIdToken: async () => 'request-bound-token',
+    return {
+      ok: true,
+      headers: new Headers(),
+      json: async () => proQuote,
     };
-    authStates.next(readyAuth());
-    userStates.next(readyUser());
-    await flush();
+  });
+  let root = await render('pro', readyAuth(), readyUser());
+  expect(root.querySelector('sneat-email-login-form')).toBeNull();
+  expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith(
+    ['/checkout/sign-in'],
+    { queryParams: query('pro'), replaceUrl: true },
+  );
+  fixture?.destroy();
+  TestBed.resetTestingModule();
+  root = await render('pro', readyAuth(), readyUser());
 
-    expect(checkoutRequests().length).toBeGreaterThan(0);
-    expect(root.textContent).toContain(
-      kind === 'pro' ? '€133.00' : 'Your Business TEST quote',
-    );
-    expect(
-      root.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked,
-    ).toBe(false);
-    expect(mountProvider).not.toHaveBeenCalled();
-  },
-);
+  authStates.next({ status: 'notAuthenticated' });
+  userStates.next({ status: 'notAuthenticated' });
+  await flush();
+  currentUser = {
+    uid: 'buyer',
+    isAnonymous: false,
+    getIdToken: async () => 'request-bound-token',
+  };
+  authStates.next(readyAuth());
+  userStates.next(readyUser());
+  await flush();
+
+  expect(checkoutRequests().length).toBeGreaterThan(0);
+  expect(root.textContent).toContain('€133.00');
+  expect(
+    root.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked,
+  ).toBe(false);
+  expect(redirectSpy).not.toHaveBeenCalled();
+});

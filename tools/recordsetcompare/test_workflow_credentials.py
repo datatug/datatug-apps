@@ -44,7 +44,7 @@ class PrivateCoreWorkflowTests(unittest.TestCase):
 
     def test_artifact_action_requests_only_core_read_permissions(self):
         action = (ROOT / ".github/actions/private-core-artifact/action.yml").read_text()
-        for required in ("uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510", "client-id: Iv23li26w131Kv6u3IdM", "owner: datatug", "repositories: datatug-core", "permission-contents: read", "permission-attestations: read"):
+        for required in ("uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc", "client-id: Iv23li26w131Kv6u3IdM", "owner: datatug", "repositories: datatug-core", "permission-contents: read", "permission-attestations: read"):
             self.assertIn(required, action)
         self.assertNotIn("GITHUB_ENV", action)
         self.assertNotIn(": write", action)

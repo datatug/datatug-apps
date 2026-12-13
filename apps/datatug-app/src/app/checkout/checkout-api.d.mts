@@ -33,6 +33,8 @@ export interface SubscriptionManagementApi {
     expectedRevision: number;
   }): Promise<{ accountId: string; spaceID: string; bindingRevision: number }>;
 }
+export function validCheckoutUrl(value: unknown): boolean;
+export function checkoutUrlOf(quote: unknown): string | null;
 export function validQuote(
   quote: unknown,
   mode: string,
@@ -41,19 +43,10 @@ export function validQuote(
 export function discountDescription(quote: unknown): string;
 export function validSpaceServiceQuote(
   quote: unknown,
-  selection: { spaceID: string; planID: string },
+  selection: { spaceID: string; planID: string; mode?: 'test' | 'live' },
   now?: number,
-): boolean;
-export function validSpaceServiceSession(
-  session: unknown,
-  selection: {
-    spaceID: string;
-    planID: string;
-    quoteID: string;
-    quotedDueMinor: number;
-  },
 ): boolean;
 export function validSpaceServiceStatus(
   status: unknown,
-  selection: { spaceID: string; sessionID: string },
+  selection: { spaceID: string; sessionID: string; mode?: 'test' | 'live' },
 ): boolean;

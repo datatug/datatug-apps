@@ -722,7 +722,12 @@ export async function setSql(page: Page, sql: string): Promise<void> {
         // own stale draft and must never satisfy this typed input.
         const draft = challengeControl(page, 'challenge-sql-draft');
         if ((await draft.count()) === 0) return 'missing';
-        return sqlSha256((await draft.textContent()) ?? '');
+        const text = (await draft.textContent()) ?? '';
+        // Replacing a very long virtualized document can leave CodeMirror's
+        // generated terminal line after trusted keyboard input.
+        if (text === `${sql}\n`) await page.keyboard.press('Delete');
+        const retained = (await draft.textContent()) ?? '';
+        return sqlSha256(retained);
       },
       {
         message:

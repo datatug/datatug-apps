@@ -23,8 +23,8 @@ function retryDelay(value) {
     : 5000;
 }
 
-// The sole request boundary for short-lived ID tokens. Neither token nor the
-// embedded client secret is copied into URLs, storage, markup or telemetry.
+// The sole request boundary for short-lived ID tokens. Neither tokens nor
+// hosted Checkout URLs are copied into storage, markup or telemetry.
 export function checkoutApi(
   { apiOrigin, planApiOrigin = apiOrigin, mode },
   auth,
@@ -237,33 +237,37 @@ export function validSpaceServiceQuote(quote, selection, now = Date.now()) {
   );
 }
 
-export function validSpaceServiceSession(session, selection) {
-  const id = session?.sessionID;
-  const mode = selection?.mode ?? 'test';
-  return (
-    !!selection &&
-    validSpaceID(selection.spaceID) &&
-    Number.isSafeInteger(selection.quotedDueMinor) &&
-    selection.quotedDueMinor > 0 &&
-    typeof selection.quoteID === 'string' &&
-    session?.quoteID === selection.quoteID &&
-    session.spaceID === selection.spaceID &&
-    session.serviceID === 'datatug' &&
-    session.planID === selection.planID &&
-    (mode === 'test' || mode === 'live') &&
-    session.mode === mode &&
-    (mode === 'test'
-      ? /^cs_test_[A-Za-z0-9_]+$/.test(id ?? '')
-      : /^cs_live_[A-Za-z0-9_]+$/.test(id ?? '')) &&
-    typeof session.clientSecret === 'string' &&
-    session.clientSecret.startsWith(`${id}_secret_`) &&
-    (mode === 'test'
-      ? /^pk_test_[A-Za-z0-9_]+$/.test(session.publishableKey ?? '')
-      : /^pk_live_[A-Za-z0-9_]+$/.test(session.publishableKey ?? '')) &&
-    (session.providerAmountTotal === null ||
-      (Number.isSafeInteger(session.providerAmountTotal) &&
-        session.providerAmountTotal === selection.quotedDueMinor))
-  );
+export function validCheckoutUrl(value) {
+  if (typeof value !== 'string' || !value) return false;
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'checkout.stripe.com' &&
+      !parsed.username &&
+      !parsed.password &&
+      parsed.pathname.length > 1
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function checkoutUrlOf(quote) {
+  const primary = quote?.url;
+  const fallback = quote?.checkoutUrl;
+  if (primary !== undefined && primary !== null && primary !== '') {
+    if (!validCheckoutUrl(primary)) return null;
+    if (
+      fallback !== undefined &&
+      fallback !== null &&
+      fallback !== '' &&
+      fallback !== primary
+    )
+      return null;
+    return primary;
+  }
+  return validCheckoutUrl(fallback) ? fallback : null;
 }
 
 export function validSpaceServiceStatus(status, selection) {
@@ -300,15 +304,12 @@ export function validQuote(quote, mode, accountKind = 'personal') {
   const discount = quote?.appliedDiscount;
   if (
     !/^cs_[A-Za-z0-9_]+$/.test(quote?.sessionId ?? '') ||
-    typeof quote?.clientSecret !== 'string' ||
-    !quote.clientSecret ||
+    !checkoutUrlOf(quote) ||
     quote.mode !== mode ||
     quote.accountKind !== accountKind ||
     typeof quote.accountId !== 'string' ||
     !quote.accountId
   )
-    return false;
-  if (!quote.clientSecret.startsWith(`${quote.sessionId}_secret_`))
     return false;
   if (
     (quote.sessionId.startsWith('cs_test_') && mode !== 'test') ||

@@ -2,23 +2,22 @@ import { CheckoutTitle } from './checkout-title';
 import {
   ChangeDetectionStrategy,
   Component,
+  InjectionToken,
   computed,
   effect,
-  ElementRef,
   OnDestroy,
-  ViewChild,
   inject,
   signal,
 } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
 import { IonButton } from '@ionic/angular/ion-button';
 import { IonCard } from '@ionic/angular/ion-card';
-import { IonCardHeader } from '@ionic/angular/ion-card-header';
-import { IonCardTitle } from '@ionic/angular/ion-card-title';
 import { IonCardContent } from '@ionic/angular/ion-card-content';
 import { IonItem } from '@ionic/angular/ion-item';
+import { IonItemDivider } from '@ionic/angular/ion-item-divider';
+import { IonLabel } from '@ionic/angular/ion-label';
 import { IonInput } from '@ionic/angular/ion-input';
 import { IonSelect } from '@ionic/angular/ion-select';
 import { IonSelectOption } from '@ionic/angular/ion-select-option';
@@ -47,10 +46,25 @@ import {
   errorMessage,
 } from './checkout-flow.mjs';
 import type {
+  CheckoutRedirect,
   CheckoutState,
   CheckoutSelection,
   PurchaseOptions,
 } from './checkout-contracts';
+
+/** Browser redirect boundary for hosted Stripe Checkout; tests replace it directly. */
+export const DATATUG_CHECKOUT_REDIRECT = new InjectionToken<CheckoutRedirect>(
+  'DATATUG_CHECKOUT_REDIRECT',
+  {
+    providedIn: 'root',
+    factory: () => {
+      const doc = inject(DOCUMENT);
+      return (url: string) => {
+        doc.defaultView?.location.assign(url);
+      };
+    },
+  },
+);
 
 // Explicit TEST selection is pinned to its isolated backend. The default LIVE
 // rail can only query the configured normal API. URL inputs cannot supply an
@@ -61,10 +75,10 @@ import type {
   imports: [
     IonButton,
     IonCard,
-    IonCardHeader,
-    IonCardTitle,
     IonCardContent,
     IonItem,
+    IonItemDivider,
+    IonLabel,
     IonInput,
     IonSelect,
     IonSelectOption,
@@ -85,11 +99,11 @@ import type {
 })
 export class CheckoutPageComponent implements OnDestroy {
   private readonly documentTitle = inject(Title);
-  private readonly priorTitle = this.documentTitle
-    .getTitle()
-    .startsWith('Complete your DataTug')
-    ? 'DataTug.app'
-    : this.documentTitle.getTitle();
+  private readonly priorTitle =
+    this.documentTitle.getTitle().startsWith('Complete your DataTug') ||
+    this.documentTitle.getTitle().startsWith('DataTug Business — Coming soon')
+      ? 'DataTug.app'
+      : this.documentTitle.getTitle();
   private readonly titleActive = signal(true);
   private readonly checkoutTitle = inject(CheckoutTitle);
   private readonly route = inject(ActivatedRoute);
@@ -98,6 +112,7 @@ export class CheckoutPageComponent implements OnDestroy {
   private readonly userService = inject(SneatUserService);
   private readonly normalApiBaseUrl = inject(SneatApiBaseUrl);
   private readonly forceTestCheckout = inject(DATATUG_CHECKOUT_FORCE_TEST);
+  private readonly redirectToCheckout = inject(DATATUG_CHECKOUT_REDIRECT);
   private readonly spaceNav = inject(SPACE_NAV_SERVICE, { optional: true });
   private readonly userState = toSignal(this.userService.userState);
   private readonly authState = toSignal(this.auth.authState);
@@ -140,13 +155,16 @@ export class CheckoutPageComponent implements OnDestroy {
       'DataTug' +
       (this.subscriptionType() ? ` ${this.subscriptionType()}` : ''),
   );
+  protected readonly pageTitle = computed(() =>
+    this.state().stage === 'coming-soon'
+      ? 'DataTug Business — Coming soon'
+      : `Complete your ${this.subscriptionLabel()} subscription`,
+  );
   private stopAuthPage?: () => void;
   protected readonly period = signal('monthly');
   protected readonly enabled = signal(false);
   protected readonly existingPurchase = signal<string | null>(null);
   protected readonly back = signal('https://datatug.app/en/pricing/');
-  @ViewChild('embedded', { static: true })
-  private embedded?: ElementRef<HTMLElement>;
   private flow?:
     | ReturnType<typeof createCheckoutFlow>
     | ReturnType<typeof createReturnFlow>;
@@ -156,11 +174,7 @@ export class CheckoutPageComponent implements OnDestroy {
 
   constructor() {
     effect(() => {
-      if (this.titleActive())
-        this.checkoutTitle.claim(
-          this,
-          `Complete your ${this.subscriptionLabel()} subscription`,
-        );
+      if (this.titleActive()) this.checkoutTitle.claim(this, this.pageTitle());
     });
     this.subscription = this.route.queryParamMap.subscribe((params) =>
       this.start(params),
@@ -201,24 +215,19 @@ export class CheckoutPageComponent implements OnDestroy {
     const selected = !this.returning()
       ? (chosen as CheckoutSelection | undefined)
       : undefined;
-    this.subscriptionType.set(
-      selected ? (selected.kind === 'business' ? 'Business' : 'Pro') : '',
-    );
-    this.business.set(selected?.kind === 'business');
-    if (selected?.kind === 'business' && !selected.purchaseId) {
-      const purchaseId = crypto.randomUUID();
-      void this.router.navigate([], {
-        relativeTo: this.route,
-        queryParams: { purchaseId },
-        queryParamsHandling: 'merge',
-        replaceUrl: true,
-      });
-      return;
-    }
     const test =
       checkoutChoice(search.toString(), this.returning())?.test === true;
-    this.enabled.set(Boolean(rail));
-    this.mode.set(rail?.mode ?? 'test');
+    const isBusinessRoute =
+      this.route.snapshot.routeConfig?.path === 'business/checkout' ||
+      (this.route.snapshot.data['businessCheckoutReturn'] === false &&
+        !selected);
+    const isBusinessSelection =
+      !this.returning() && (isBusinessRoute || selected?.kind === 'business');
+    this.subscriptionType.set(
+      isBusinessSelection ? 'Business' : selected ? 'Pro' : '',
+    );
+    this.business.set(isBusinessSelection);
+    this.mode.set(rail?.mode ?? (test || this.forceTestCheckout ? 'test' : 'live'));
     this.back.set(
       'https://datatug.app/en/pricing/?' +
         new URLSearchParams({
@@ -228,6 +237,16 @@ export class CheckoutPageComponent implements OnDestroy {
           ...(test ? { checkout: 'test' } : {}),
         }),
     );
+    if (isBusinessSelection) {
+      this.enabled.set(false);
+      this.state.set({
+        stage: 'coming-soon',
+        code: 'coming_soon',
+        message: 'DataTug Business is coming soon.',
+      });
+      return;
+    }
+    this.enabled.set(Boolean(rail));
     if (!rail || !chosen) {
       this.state.set({
         stage: 'unavailable',
@@ -381,13 +400,7 @@ export class CheckoutPageComponent implements OnDestroy {
         selection: selected,
         mode: rail.mode,
         render,
-        provider: {
-          async mount(options) {
-            const { stripeCheckoutAdapter } =
-              await import('./checkout-provider.mjs');
-            return (await stripeCheckoutAdapter()).mount(options);
-          },
-        },
+        redirect: (url) => this.redirectToCheckout(url),
       });
     }
     this.flow.start();
@@ -397,8 +410,8 @@ export class CheckoutPageComponent implements OnDestroy {
     return (
       !this.returning() &&
       ![
-        'mounting',
-        'payment',
+        'redirecting',
+        'coming-soon',
         'checking',
         'pro',
         'test',
@@ -551,22 +564,13 @@ export class CheckoutPageComponent implements OnDestroy {
   }
 
   protected pay(): void {
-    if (
-      this.accepted() &&
-      this.embedded &&
-      this.flow &&
-      'acknowledge' in this.flow
-    )
-      void this.flow.acknowledge(this.embedded.nativeElement);
+    if (this.accepted() && this.flow && 'acknowledge' in this.flow)
+      void this.flow.acknowledge();
   }
 
   private releaseTitle(): void {
     this.titleActive.set(false);
-    this.checkoutTitle.release(
-      this,
-      `Complete your ${this.subscriptionLabel()} subscription`,
-      this.priorTitle,
-    );
+    this.checkoutTitle.release(this, this.pageTitle(), this.priorTitle);
   }
 
   ionViewWillLeave(): void {

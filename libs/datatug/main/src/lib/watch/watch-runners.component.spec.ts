@@ -28,7 +28,7 @@ const enrollment: WatchRunnerEnrollment = {
   revoked: false,
   createdAt: '2026-10-24T00:00:00Z',
   updatedAt: '2026-10-24T00:00:00Z',
-  expiresAt: '2026-11-23T00:00:00Z',
+  expiresAt: '2099-11-23T00:00:00Z',
 };
 describe('Scoped runner enrollment consent and credentials', () => {
   let owner: object;

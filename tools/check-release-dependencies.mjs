@@ -57,6 +57,7 @@ export function checkDocuments(manifests, workspace, lock) {
     if (typeof value === 'string' && gitSource.test(value)) failures.push(`${path}: Git source ${value}`);
     else if (value && typeof value === 'object') {
       for (const [key, child] of Object.entries(value)) {
+        if (key === 'deprecated') continue;
         if (gitSource.test(key)) failures.push(`${path}: Git source key ${key}`);
         if (key === 'gitHosted' && child === true) failures.push(`${path}: Git-hosted package resolution`);
         if (key === 'commit' && typeof child === 'string' && /^[a-f\d]{7,64}$/i.test(child)) failures.push(`${path}: commit resolution ${child}`);

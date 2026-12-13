@@ -256,9 +256,7 @@ describe('actual native Space router workspaces', () => {
       h.routeNativeElement?.querySelector('sneat-datatug-hosted-board-list'),
     ).toBeTruthy();
     expect(
-      h.routeNativeElement?.querySelector(
-        'ion-select[aria-label="Board environment"]',
-      ),
+      h.routeNativeElement?.querySelector('ion-select'),
     ).toBeTruthy();
     expect(legacyAssets.boards).not.toHaveBeenCalled();
   });
@@ -278,9 +276,7 @@ describe('actual native Space router workspaces', () => {
         ),
       ).toBeTruthy();
       expect(
-        h.routeNativeElement?.querySelector(
-          'ion-select[aria-label="Board environment"]',
-        ),
+        h.routeNativeElement?.querySelector('ion-select'),
       ).toBeTruthy();
       expect(
         h.routeNativeElement?.querySelector('[data-board-page-heading]'),

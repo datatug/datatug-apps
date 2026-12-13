@@ -253,6 +253,7 @@ async function paymentFake(page: Page) {
     selectedPlan = 'datatug-business-usage-monthly';
   let statusOverride: Record<string, unknown> = {};
   let sessionFailure: { code: string; status: number } | undefined;
+  let sessionFailureOnce = false;
   await page.route('**/v0/**', async (route) => {
     const request = route.request(),
       url = new URL(request.url());
@@ -264,10 +265,15 @@ async function paymentFake(page: Page) {
     }
     seen.push({ path: url.pathname, body, origin: url.origin });
     if (url.pathname.endsWith('/session') && sessionFailure) {
+      const failure = sessionFailure;
+      if (sessionFailureOnce) {
+        sessionFailure = undefined;
+        sessionFailureOnce = false;
+      }
       await route.fulfill({
-        status: sessionFailure.status,
+        status: failure.status,
         contentType: 'application/json',
-        body: JSON.stringify({ code: sessionFailure.code }),
+        body: JSON.stringify({ code: failure.code }),
       });
       return;
     }
@@ -315,7 +321,7 @@ async function paymentFake(page: Page) {
       data = {
         mode: 'test',
         sessionId: 'cs_test_fixture',
-        clientSecret: 'cs_test_fixture_secret_local',
+        url: 'https://checkout.stripe.com/c/setup/cs_test_fixture',
         accountId: 'billing_fixture',
         accountKind: business ? 'organisation' : 'personal',
         amount: { currency: 'eur', list, due: list * 0.7, taxIncluded: true },
@@ -409,6 +415,11 @@ async function paymentFake(page: Page) {
     },
     rejectSession: (code: string, status: number) => {
       sessionFailure = { code, status };
+      sessionFailureOnce = false;
+    },
+    rejectSessionOnce: (code: string, status: number) => {
+      sessionFailure = { code, status };
+      sessionFailureOnce = true;
     },
   };
 }
@@ -420,11 +431,143 @@ for (const plan of ['pro', 'business'])
       const email = unsigned
         ? ''
         : await seed(page, situation.company, situation.project);
-      await page.goto(
-        plan === 'pro'
-          ? '/subscribe?plan=pro&period=monthly&checkout=test'
-          : '/business/checkout?planID=datatug-business-usage-monthly&checkout=test',
-      );
+      if (plan === 'business' && unsigned) {
+        for (const entryPath of [
+          '/business/checkout?planID=datatug-business-usage-monthly&checkout=test',
+          '/subscribe?plan=business&period=monthly&checkout=test',
+        ]) {
+          await page.goto(entryPath);
+          const checkout = await readyCheckout(page, 'purchase');
+          await expect(page.locator('ion-menu')).toBeHidden();
+          await expect(page.locator('sneat-auth-panel')).toHaveCount(0);
+          await expect(page).toHaveTitle('DataTug Business — Coming soon');
+          await expect(
+            checkout.getByRole('heading', {
+              name: 'DataTug Business',
+              exact: true,
+            }),
+          ).toBeVisible();
+          await expect(
+            checkout.getByText('Coming soon', { exact: true }),
+          ).toBeVisible();
+          await expect(
+            checkout.getByText('DataTug Business is coming soon.', {
+              exact: true,
+            }),
+          ).toBeVisible();
+          await expect(
+            checkout.getByText('Subscribe to DataTug Pro', { exact: true }),
+          ).toBeVisible();
+          expect(
+            fake.seen.filter((x) => x.path.includes('/checkout/')),
+          ).toHaveLength(0);
+        }
+        await page.reload();
+        const reloaded = await readyCheckout(page, 'purchase');
+        await expect(
+          reloaded.getByText('DataTug Business is coming soon.', {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await page.screenshot({
+          path: testInfo.outputPath('checkout-coming-soon.png'),
+          fullPage: true,
+        });
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+          ),
+        ).toBe(true);
+        await reloaded
+          .getByText('Subscribe to DataTug Pro', { exact: true })
+          .click();
+        await expect(page).toHaveURL(
+          /\/checkout\/sign-in\?plan=pro&period=monthly&checkout=test$/,
+        );
+        await expect(page.locator('sneat-auth-panel')).toBeVisible({
+          timeout: 30_000,
+        });
+        return;
+      }
+      if (plan === 'business') {
+        await page.goto(
+          '/business/checkout?planID=datatug-business-usage-monthly&checkout=test',
+        );
+        const comingSoon = await readyCheckout(page, 'purchase');
+        await expect(
+          comingSoon.getByText('DataTug Business is coming soon.', {
+            exact: true,
+          }),
+        ).toBeVisible();
+        expect(
+          fake.seen.filter((x) => x.path.includes('/checkout/')),
+        ).toHaveLength(0);
+        fake.confirm();
+        await page.goto('/pricing/return?mode=test&session_id=cs_test_fixture');
+        // The first cases share a cold Vite dev server whose first-page
+        // initialization can exceed five seconds on CI; the assertion is about
+        // the rendered auth panel, not about cold-start latency.
+        await expect(page.locator('sneat-auth-panel')).toBeVisible({
+          timeout: 30_000,
+        });
+        await expect(page.locator('ion-menu')).toBeHidden();
+        await expect(page).toHaveURL(/\/checkout\/sign-in\?/);
+        await expect(page).toHaveTitle('Complete your DataTug subscription');
+        await signIn(page, email);
+        await readyCheckout(page, 'purchase');
+        await expect(
+          page.getByText(
+            'Your Business subscription is paid. Choose its space.',
+            { exact: true },
+          ),
+        ).toBeVisible();
+        await expect(page.locator('ion-menu')).toBeHidden();
+        expect(
+          fake.seen.some(
+            (x) =>
+              x.path.endsWith('/purchase-options') &&
+              x.body.cancelPersonalAtPeriodEnd,
+          ),
+        ).toBe(false);
+        if (situation.company)
+          await chooseBusinessSpace(page, 'Existing Business');
+        else
+          await page
+            .getByLabel('Business name', { exact: true })
+            .fill('New Business');
+        await activateBusiness(page);
+        const readyBusinessCheckout = await readyCheckout(page, 'purchase');
+        await expect(
+          readyBusinessCheckout.getByText('Your Business space is ready', {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await page.reload();
+        const reloadedBusinessCheckout = await readyCheckout(page, 'purchase');
+        await expect(
+          reloadedBusinessCheckout.getByText('Your Business space is ready', {
+            exact: true,
+          }),
+        ).toBeVisible();
+        expect(
+          fake.seen.filter((x) => x.path.endsWith('/purchase-setup')),
+        ).toHaveLength(1);
+        await expect(page.locator('sneat-auth-panel')).toBeHidden();
+        await expect(
+          page.locator('datatug-checkout-page.ion-page:not(.ion-page-hidden)'),
+        ).toHaveCount(1);
+        await page.screenshot({
+          path: testInfo.outputPath('checkout-completion.png'),
+          fullPage: true,
+        });
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+          ),
+        ).toBe(true);
+        return;
+      }
+      await page.goto('/subscribe?plan=pro&period=monthly&checkout=test');
       // The first cases share a cold Vite dev server whose first-page
       // initialization can exceed five seconds on CI; the assertion is about
       // the rendered auth panel, not about cold-start latency.
@@ -433,14 +576,12 @@ for (const plan of ['pro', 'business'])
       });
       await expect(page.locator('ion-menu')).toBeHidden();
       await expect(page).toHaveURL(/\/checkout\/sign-in\?/);
-      await expect(page).toHaveTitle(
-        `Complete your DataTug ${plan === 'pro' ? 'Pro' : 'Business'} subscription`,
-      );
+      await expect(page).toHaveTitle('Complete your DataTug Pro subscription');
       await expect(
         page
           .locator('[data-checkout-page=authentication]')
           .getByRole('heading', {
-            name: `Complete your DataTug ${plan === 'pro' ? 'Pro' : 'Business'} subscription`,
+            name: 'Complete your DataTug Pro subscription',
             exact: true,
           }),
       ).toBeVisible();
@@ -495,27 +636,21 @@ for (const plan of ['pro', 'business'])
           fullPage: true,
         });
       }
-      const purchaseId = new URL(page.url()).searchParams.get('purchaseId');
-      if (plan === 'business') expect(purchaseId).toBeTruthy();
       if (unsigned) {
         expect(
           fake.seen.filter((x) => x.path.endsWith('/session')),
         ).toHaveLength(0);
         await signUp(page);
       } else await signIn(page, email);
-      await expectDue(page, plan === 'pro' ? '€13.30' : '€139.30');
-      expect(new URL(page.url()).pathname).toBe(
-        plan === 'pro' ? '/subscribe' : '/business/checkout',
-      );
-      await expect(page).toHaveTitle(
-        `Complete your DataTug ${plan === 'pro' ? 'Pro' : 'Business'} subscription`,
-      );
+      await expectDue(page, '€13.30');
+      expect(new URL(page.url()).pathname).toBe('/subscribe');
+      await expect(page).toHaveTitle('Complete your DataTug Pro subscription');
       await expect(page.locator('sneat-auth-panel')).toBeHidden();
-      await expect(
-        page
-          .locator('datatug-checkout-price-summary ion-card')
-          .getByRole('button', { name: 'Continue to payment' }),
-      ).toBeVisible();
+      const payButton = page
+        .locator('datatug-checkout-price-summary ion-card')
+        .getByRole('button', { name: 'Continue to payment' });
+      await expect(payButton).toBeVisible();
+      await expect(payButton).toBeDisabled();
       for (const art of await page.locator('.checkout-art img').all()) {
         await expect
           .poll(() => art.evaluate((img: HTMLImageElement) => img.naturalWidth))
@@ -525,23 +660,39 @@ for (const plan of ['pro', 'business'])
       if (unsigned)
         await page.getByRole('button', { name: /Switch to yearly/ }).click();
       else await page.getByRole('tab', { name: /Yearly/ }).click();
-      await expectDue(page, plan === 'pro' ? '€133.00' : '€1,393.00');
+      await expectDue(page, '€133.00');
       expect(new URL(page.url()).searchParams.get('checkout')).toBe('test');
-      if (plan === 'business')
-        expect(new URL(page.url()).searchParams.get('purchaseId')).toBe(
-          purchaseId,
-        );
       await page.goBack();
-      await expectDue(page, plan === 'pro' ? '€13.30' : '€139.30');
+      await expectDue(page, '€13.30');
       await page.goForward();
       await page.reload();
-      await expectDue(page, plan === 'pro' ? '€133.00' : '€1,393.00');
+      await expectDue(page, '€133.00');
       expect(
         fake.seen
           .filter((x) => x.path.includes('/checkout/'))
           .every((x) => x.origin.includes('datatug-checkout-test')),
       ).toBe(true);
       expect(fake.seen.some((x) => x.path.includes('project'))).toBe(false);
+      const redirected: string[] = [];
+      await page.route('https://checkout.stripe.com/**', async (route) => {
+        redirected.push(route.request().url());
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/html',
+          body: '<!doctype html><title>Stripe Hosted Checkout Stub</title>',
+        });
+      });
+      await page
+        .getByLabel(
+          'I understand this is early access and my subscription starts now.',
+        )
+        .check();
+      await expect(payButton).toBeEnabled();
+      await payButton.click();
+      await expect
+        .poll(() => redirected)
+        .toEqual(['https://checkout.stripe.com/c/setup/cs_test_fixture']);
+      await page.unroute('https://checkout.stripe.com/**');
       fake.confirm();
       await page.goto('/pricing/return?mode=test&session_id=cs_test_fixture');
       // The cold document must bootstrap Angular before checkout/auth interactivity.
@@ -549,64 +700,24 @@ for (const plan of ['pro', 'business'])
         'ng-version',
         /^\d/,
       );
-      if (plan === 'business') {
-        await readyCheckout(page, 'purchase');
-        await expect(
-          page.getByRole('heading', {
-            name: 'Your Business subscription is paid. Choose its space.',
-          }),
-        ).toBeVisible();
-        await expect(page.locator('ion-menu')).toBeHidden();
-        expect(
-          fake.seen.some(
-            (x) =>
-              x.path.endsWith('/purchase-options') &&
-              x.body.cancelPersonalAtPeriodEnd,
-          ),
-        ).toBe(false);
-        if (situation.company)
-          await chooseBusinessSpace(page, 'Existing Business');
-        else
-          await page
-            .getByLabel('Business name', { exact: true })
-            .fill('New Business');
-        await activateBusiness(page);
-        const readyBusinessCheckout = await readyCheckout(page, 'purchase');
-        await expect(
-          readyBusinessCheckout.getByRole('heading', {
-            name: 'Your Business space is ready',
-          }),
-        ).toBeVisible();
-        await page.reload();
-        const reloadedBusinessCheckout = await readyCheckout(page, 'purchase');
-        await expect(
-          reloadedBusinessCheckout.getByRole('heading', {
-            name: 'Your Business space is ready',
-          }),
-        ).toBeVisible();
-        expect(
-          fake.seen.filter((x) => x.path.endsWith('/purchase-setup')),
-        ).toHaveLength(1);
-      } else {
-        const checkout = await readyCheckout(page, 'purchase');
-        await expect(
-          checkout.getByText('Test checkout complete.', { exact: false }),
-        ).toBeVisible();
-        await expect(
-          checkout.getByRole('link', {
-            name: 'Continue to DataTug',
-            exact: true,
-          }),
-        ).toBeVisible();
-        await page.reload();
-        await readyCheckout(page, 'purchase');
-        await expect(
-          checkout.getByText('Test checkout complete.', { exact: false }),
-        ).toBeVisible();
-        expect(fake.seen.some((x) => x.path.endsWith('/purchase-setup'))).toBe(
-          false,
-        );
-      }
+      const checkout = await readyCheckout(page, 'purchase');
+      await expect(
+        checkout.getByText('Test checkout complete.', { exact: false }),
+      ).toBeVisible();
+      await expect(
+        checkout.getByRole('link', {
+          name: 'Continue to DataTug',
+          exact: true,
+        }),
+      ).toBeVisible();
+      await page.reload();
+      await readyCheckout(page, 'purchase');
+      await expect(
+        checkout.getByText('Test checkout complete.', { exact: false }),
+      ).toBeVisible();
+      expect(fake.seen.some((x) => x.path.endsWith('/purchase-setup'))).toBe(
+        false,
+      );
       await expect(page.locator('sneat-auth-panel')).toBeHidden();
       await expect(
         page.locator('datatug-checkout-page.ion-page:not(.ion-page-hidden)'),
@@ -662,7 +773,7 @@ test('Business recovery: delayed reconciliation and permission retry never repay
     .fill('Alternative business');
   await activateBusiness(page);
   await expect(
-    page.getByRole('heading', { name: 'Your Business space is ready' }),
+    page.getByText('Your Business space is ready', { exact: true }),
   ).toBeVisible();
   const cancellation = page.getByRole('checkbox', {
     name: 'Cancel Pro renewal at the end of its paid period',
@@ -687,57 +798,56 @@ test('Business recovery: delayed reconciliation and permission retry never repay
   ).toHaveLength(2);
 });
 
-for (const plan of ['pro', 'business']) {
-  test(`${plan}: payment form failure remains retryable and keeps the TEST selection`, async ({
-    page,
-  }) => {
-    const fake = await paymentFake(page);
-    const email = await seed(page, false);
-    // Exercise the actual app adapter's loader failure; never load or submit a
-    // provider form with a fake key. Successful provider mounting has a separate
-    // opt-in suite that uses the real isolated TEST service.
-    await page.route('https://js.stripe.com/**', (route) => route.abort());
-    await page.goto(
-      plan === 'pro'
-        ? '/subscribe?plan=pro&period=monthly&checkout=test'
-        : '/business/checkout?planID=datatug-business-usage-monthly&checkout=test',
-    );
-    await signIn(page, email);
-    const purchaseId = new URL(page.url()).searchParams.get('purchaseId');
-    await page
-      .getByLabel(
-        'I understand this is early access and my subscription starts now.',
-      )
-      .check();
-    await page
-      .getByRole('button', { name: 'Continue to payment', exact: true })
-      .click();
-    await expect(
-      page.getByText(
-        'The payment form could not load. Retry this same selection.',
-        { exact: true },
-      ),
-    ).toBeVisible();
-    await expect(page.locator('ion-menu')).toBeHidden();
-    await page
-      .getByRole('button', { name: 'Retry this selection', exact: true })
-      .click();
-    await expect(
-      page.getByRole('button', { name: 'Continue to payment', exact: true }),
-    ).toBeVisible();
-    expect(new URL(page.url()).searchParams.get('checkout')).toBe('test');
-    expect(new URL(page.url()).searchParams.get('purchaseId')).toBe(purchaseId);
-    const attempts = fake.seen.filter((x) => x.path.endsWith('/session'));
-    expect(attempts).toHaveLength(2);
-    expect(attempts[0].body).toEqual(attempts[1].body);
-    expect(
-      attempts.every((x) => x.origin.includes('datatug-checkout-test')),
-    ).toBe(true);
-    expect(fake.seen.some((x) => x.path.endsWith('/purchase-setup'))).toBe(
-      false,
-    );
+test('pro: payment form failure remains retryable and keeps the TEST selection', async ({
+  page,
+}) => {
+  const fake = await paymentFake(page);
+  const email = await seed(page, false);
+  fake.rejectSessionOnce('checkout_not_available', 503);
+  await page.goto('/subscribe?plan=pro&period=monthly&checkout=test');
+  await signIn(page, email);
+  await expect(
+    page.getByText(
+      'Checkout is unavailable right now. A previous attempt may still be resolving; retry this same selection later.',
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(page.locator('ion-menu')).toBeHidden();
+  await page
+    .getByRole('button', { name: 'Retry this selection', exact: true })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Continue to payment', exact: true }),
+  ).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('checkout')).toBe('test');
+  const redirected: string[] = [];
+  await page.route('https://checkout.stripe.com/**', async (route) => {
+    redirected.push(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><title>Stripe Hosted Checkout Stub</title>',
+    });
   });
-}
+  await page
+    .getByLabel(
+      'I understand this is early access and my subscription starts now.',
+    )
+    .check();
+  await page
+    .getByRole('button', { name: 'Continue to payment', exact: true })
+    .click();
+  await expect
+    .poll(() => redirected)
+    .toEqual(['https://checkout.stripe.com/c/setup/cs_test_fixture']);
+  const attempts = fake.seen.filter((x) => x.path.endsWith('/session'));
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].body).toEqual(attempts[1].body);
+  expect(
+    attempts.every((x) => x.origin.includes('datatug-checkout-test')),
+  ).toBe(true);
+  expect(fake.seen.some((x) => x.path.endsWith('/purchase-setup'))).toBe(false);
+});
 
 test('expired payment return checks status without creating another payment or business space', async ({
   page,
@@ -781,61 +891,74 @@ test('a mismatched TEST session and LIVE return is rejected before authenticatio
   expect(fake.seen.some((x) => x.path.includes('/checkout/'))).toBe(false);
 });
 
-test('Business existing subscription explains the destination conflict and cannot mount another payment', async ({
+test('Pro existing subscription explains the conflict and cannot continue to payment', async ({
   page,
 }) => {
   const fake = await paymentFake(page);
   fake.rejectSession('already_subscribed', 409);
   const email = await seed(page, true);
-  await page.goto(
-    '/business/checkout?planID=datatug-business-usage-monthly&checkout=test&spaceID=existing_company',
-  );
+  await page.goto('/subscribe?plan=pro&period=monthly&checkout=test');
   await signIn(page, email);
   await expect(
     page.getByText(
-      'This business space already has a DataTug subscription or a checkout in progress.',
-      { exact: false },
+      'You already have Pro for your personal space. Manage that subscription from your account.',
+      { exact: true },
     ),
   ).toBeVisible();
   await expect(
-    page.getByText('You already have Pro', { exact: false }),
-  ).toHaveCount(0);
+    page.getByRole('link', { name: 'Check your account', exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Continue to payment', exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Retry this selection', exact: true }),
   ).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.get('spaceID')).toBe(
-    'existing_company',
-  );
   expect(fake.seen.filter((x) => x.path.endsWith('/session'))).toHaveLength(1);
 });
 
-test('Business permission denial explains the required role and retains the optional destination', async ({
+test('Business permission denial explains the required role and Business return shows Coming soon when unconfigured', async ({
   page,
 }) => {
   const fake = await paymentFake(page);
-  fake.rejectSession('not_account_admin', 403);
-  const email = await seed(page, true);
   await page.goto(
-    '/business/checkout?planID=datatug-business-usage-monthly&checkout=test&spaceID=referenced_company',
+    '/business/checkout/return?spaceID=referenced_company&mode=test&session_id=cs_test_fixture',
   );
+  await expect(
+    page.getByText('DataTug Business is coming soon.', { exact: true }),
+  ).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('spaceID')).toBe(
+    'referenced_company',
+  );
+  expect(fake.seen.filter((x) => x.path.includes('/checkout/'))).toHaveLength(
+    0,
+  );
+
+  const email = await seed(page, true);
+  fake.confirm();
+  fake.rejectSetupOnce();
+  await page.goto('/pricing/return?mode=test&session_id=cs_test_fixture');
   await signIn(page, email);
+  await readyCheckout(page, 'purchase');
+  await chooseBusinessSpace(page, 'Existing Business');
+  await activateBusiness(page);
   await expect(
     page.getByText(
       'You need an owner or admin role for this Space to continue.',
       { exact: true },
     ),
   ).toBeVisible();
+  await expect(page.locator('#business-destination')).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Continue to payment', exact: true }),
   ).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.get('spaceID')).toBe(
-    'referenced_company',
+  expect(new URL(page.url()).searchParams.get('session_id')).toBe(
+    'cs_test_fixture',
   );
   await expect(page.locator('ion-menu')).toBeHidden();
-  expect(fake.seen.some((x) => x.path.endsWith('/purchase-setup'))).toBe(false);
+  expect(
+    fake.seen.filter((x) => x.path.endsWith('/purchase-setup')),
+  ).toHaveLength(1);
 });
 
 test('paid Business setup is recoverable from the account after leaving and refreshing, without another checkout', async ({
@@ -843,12 +966,9 @@ test('paid Business setup is recoverable from the account after leaving and refr
 }) => {
   const fake = await paymentFake(page);
   const email = await seed(page, false);
-  await page.goto(
-    '/business/checkout?planID=datatug-business-usage-monthly&checkout=test',
-  );
-  await signIn(page, email);
   fake.confirm();
   await page.goto('/pricing/return?mode=test&session_id=cs_test_fixture');
+  await signIn(page, email);
   await readyCheckout(page, 'purchase');
   await page
     .getByRole('link', { name: 'Finish later from my account' })
@@ -871,7 +991,7 @@ test('paid Business setup is recoverable from the account after leaving and refr
     .fill('Recovered Business');
   await activateBusiness(page);
   await expect(
-    page.getByRole('heading', { name: 'Your Business space is ready' }),
+    page.getByText('Your Business space is ready', { exact: true }),
   ).toBeVisible();
   expect(fake.seen.filter((x) => x.path.endsWith('/session')).length).toBe(
     sessionsBefore,
