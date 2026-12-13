@@ -17,6 +17,7 @@ import {
   inspectHostedSetupForm,
   isExpectedHostedSetup,
   revealReceiptCardOnce,
+  waitForStableReceipt,
 } from './fixtures/checkout-provider-form';
 
 test.skip(
@@ -47,7 +48,7 @@ async function waitForUnpaidTestSetupForm(
   hosted: URL,
   onStage?: (stage: string) => void,
   logReceiptDiagnostic?: (message: string) => void,
-  revealExistingCard = false,
+  settledReceiptInitialization?: () => number | undefined,
 ) {
   onStage?.('checking the hosted TEST URL');
   await page.waitForURL((url) => isExpectedHostedSetup(url, hosted));
@@ -70,7 +71,7 @@ async function waitForUnpaidTestSetupForm(
     }
     return evidence;
   }
-  if (revealExistingCard) {
+  if (settledReceiptInitialization) {
     onStage?.('waiting for the existing receipt Card control');
     await expect
       .poll(async () => {
@@ -82,13 +83,25 @@ async function waitForUnpaidTestSetupForm(
         );
       })
       .toBe(true);
-    onStage?.('revealing the collapsed TEST Card control');
-    const disclosure = await revealReceiptCardOnce(
-      page,
-      hosted,
-      logReceiptDiagnostic,
-    );
-    logReceiptDiagnostic?.(`card disclosure=${disclosure}`);
+    const evidence = await observe();
+    if (evidence.challenge)
+      throw new Error('A challenge is visible on the TEST receipt.');
+    if (evidence.visibleCard === 'none') {
+      onStage?.('waiting for stable TEST setup initialization');
+      await waitForStableReceipt(
+        page,
+        hosted,
+        settledReceiptInitialization,
+        logReceiptDiagnostic,
+      );
+      onStage?.('revealing the collapsed TEST Card control');
+      const disclosure = await revealReceiptCardOnce(
+        page,
+        hosted,
+        logReceiptDiagnostic,
+      );
+      logReceiptDiagnostic?.(`card disclosure=${disclosure}`);
+    }
   }
   onStage?.('waiting for the card field');
   await expect.poll(async () => (await observe()).visibleCard).not.toBe('none');
@@ -403,7 +416,7 @@ test.describe('Existing unpaid hosted TEST setup', () => {
         hosted,
         reportStage,
         logReceiptDiagnostic,
-        true,
+        guard.settledSetupInitialization,
       );
       logReceiptDiagnostic('visible unpaid TEST form verified');
       await page.close();

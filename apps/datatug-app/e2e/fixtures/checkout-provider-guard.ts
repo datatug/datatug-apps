@@ -168,6 +168,7 @@ export async function installCheckoutProviderGuard(
 ) {
   let allowedDocument: URL | undefined;
   let stripeTestSession: string | undefined;
+  let setupInitialization = { started: 0, succeeded: 0, inFlight: 0 };
   let allowCheckout: ((request: Request) => boolean) | undefined;
   const blocked: string[] = [];
 
@@ -226,9 +227,18 @@ export async function installCheckoutProviderGuard(
   ) {
     // Playwright routes only the first hop of a browser redirect. Fetch just
     // that hop and give the browser a response only if it cannot redirect.
+    const request = route.request();
+    const requestUrl = new URL(request.url());
+    const initialization = setupInitialization;
+    const initSequence =
+      stripeTestSession &&
+      request.method() === 'POST' &&
+      requestUrl.origin === stripeApiOrigin &&
+      requestUrl.pathname === `/v1/payment_pages/${stripeTestSession}/init`
+        ? ++initialization.started
+        : 0;
+    if (initSequence) initialization.inFlight++;
     try {
-      const request = route.request();
-      const requestUrl = new URL(request.url());
       const options: Parameters<Route['fetch']>[0] = { maxRedirects: 0 };
       if (requestUrl.origin === checkoutAppOrigin) {
         // The Playwright API client resolves via Node, outside Chromium's
@@ -240,13 +250,7 @@ export async function installCheckoutProviderGuard(
       }
       const response = await route.fetch(options);
       const status = response.status();
-      if (
-        logReceiptDiagnostic &&
-        requestUrl.origin === stripeApiOrigin &&
-        requestUrl.pathname === `/v1/payment_pages/${stripeTestSession}/init`
-      ) {
-        logReceiptDiagnostic(`setup-init HTTP ${status}`);
-      }
+      if (initSequence) logReceiptDiagnostic?.(`setup-init HTTP ${status}`);
       const redirects =
         (status >= 300 && status < 400) || 'refresh' in response.headers();
       try {
@@ -269,11 +273,19 @@ export async function installCheckoutProviderGuard(
           }
         }
         await route.fulfill({ response });
+        if (initSequence && status === 200) {
+          initialization.succeeded = Math.max(
+            initialization.succeeded,
+            initSequence,
+          );
+        }
       } finally {
         await response.dispose();
       }
     } catch {
       await block(route, 'guarded network failure');
+    } finally {
+      if (initSequence) initialization.inFlight--;
     }
   }
 
@@ -516,6 +528,13 @@ export async function installCheckoutProviderGuard(
       }
       allowedDocument = withoutFragment(document);
       stripeTestSession = session;
+      setupInitialization = { started: 0, succeeded: 0, inFlight: 0 };
+    },
+    settledSetupInitialization() {
+      const { started, succeeded, inFlight } = setupInitialization;
+      return started > 0 && succeeded === started && inFlight === 0
+        ? succeeded
+        : undefined;
     },
     assertNoBlockedRequests() {
       if (blocked.length) {

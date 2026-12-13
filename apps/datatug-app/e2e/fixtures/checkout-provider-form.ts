@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { ElementHandle, Frame, Locator, Page } from '@playwright/test';
 
 const stripeJsOrigin = 'https://js.stripe.com';
@@ -195,6 +196,68 @@ export async function inspectHostedSetupForm(
   }
 
   return evidence;
+}
+
+export async function waitForStableReceipt(
+  page: Page,
+  hosted: URL,
+  settledInitialization: () => number | undefined,
+  onDiagnostic?: (diagnostic: string) => void,
+  { quietMs = 750, timeoutMs = 8000 } = {},
+) {
+  const deadline = performance.now() + timeoutMs;
+  let frames = new Map(page.frames().map((frame) => [frame, frame.url()]));
+  let quietSince = performance.now();
+  let initialization: number | undefined;
+  let lastCode: string | undefined;
+  const report = (code: string) => {
+    if (lastCode !== code) onDiagnostic?.(`card-readiness code=${code}`);
+    lastCode = code;
+  };
+  const frameChanged = () => {
+    quietSince = performance.now();
+  };
+  page.on('frameattached', frameChanged);
+  page.on('framedetached', frameChanged);
+  page.on('framenavigated', frameChanged);
+  try {
+    while (performance.now() < deadline) {
+      if (page.url() !== hosted.href) {
+        report('receipt-url-changed');
+        throw new Error('The TEST receipt changed before Card disclosure.');
+      }
+      const currentFrames = page.frames();
+      if (
+        currentFrames.length !== frames.size ||
+        currentFrames.some((frame) => frames.get(frame) !== frame.url())
+      ) {
+        frameChanged();
+        frames = new Map(currentFrames.map((frame) => [frame, frame.url()]));
+      }
+      const currentInitialization = settledInitialization();
+      if (currentInitialization !== initialization) {
+        initialization = currentInitialization;
+        quietSince = performance.now();
+      }
+      if (initialization === undefined) {
+        report('waiting-for-initialization');
+      } else if (performance.now() - quietSince >= quietMs) {
+        report('ready');
+        return;
+      } else {
+        report('waiting-for-quiet-frames');
+      }
+      await sleep(Math.max(0, Math.min(50, deadline - performance.now())));
+    }
+    report('deadline');
+    throw new Error(
+      'The TEST receipt did not become ready for Card disclosure.',
+    );
+  } finally {
+    page.off('frameattached', frameChanged);
+    page.off('framedetached', frameChanged);
+    page.off('framenavigated', frameChanged);
+  }
 }
 
 export async function dispatchVerifiedReceiptCard(

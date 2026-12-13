@@ -4,6 +4,7 @@ import {
   dispatchVerifiedReceiptCard,
   inspectHostedSetupForm,
   revealReceiptCardOnce,
+  waitForStableReceipt,
 } from './fixtures/checkout-provider-form';
 import {
   checkoutAppOrigin,
@@ -80,6 +81,7 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       redirects = false,
       allowOrigins = [] as string[],
       body = '',
+      waitForFetch = undefined as Promise<void> | undefined,
     } = {},
   ) {
     const calls: string[] = [];
@@ -121,6 +123,7 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
           expect(options.headers).toBeUndefined();
         }
         calls.push('fetch');
+        if (waitForFetch) await waitForFetch;
         return {
           status: () => (redirects ? 302 : 200),
           headers: () =>
@@ -317,7 +320,26 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
     'abort',
   ]);
   documentURL = `${hosted}#private-fragment`;
+  expect(guard.settledSetupInitialization()).toBeUndefined();
+  expect(await send(stripeInit, { ...post, redirects: true })).toEqual([
+    'fetch',
+    'abort',
+  ]);
+  expect(guard.settledSetupInitialization()).toBeUndefined();
   expect(await send(stripeInit, post)).toEqual(['fetch', 'fulfill']);
+  expect(guard.settledSetupInitialization()).toBe(2);
+  let releaseInit = () => undefined;
+  const waitForFetch = new Promise<void>((resolve) => {
+    releaseInit = () => {
+      resolve();
+      return undefined;
+    };
+  });
+  const pendingInit = send(stripeInit, { ...post, waitForFetch });
+  expect(guard.settledSetupInitialization()).toBeUndefined();
+  releaseInit();
+  expect(await pendingInit).toEqual(['fetch', 'fulfill']);
+  expect(guard.settledSetupInitialization()).toBe(3);
   expect(await send(paymentPage)).toEqual(['fetch', 'fulfill']);
   expect(await send('https://m.stripe.com/6', post)).toEqual([
     'fetch',
@@ -773,4 +795,64 @@ test('provider guard blocks same-node mutation into a submit control offline', a
   } finally {
     await pinned.dispose();
   }
+});
+
+test('provider guard blocks premature disclosure and waits for hosted readiness offline', async ({
+  page,
+}) => {
+  const hosted = new URL(
+    'https://checkout.stripe.com/g/pay/cs_test_readinessFixture',
+  );
+  await page.route('**/*', async (route) => {
+    if (route.request().url() === hosted.href) {
+      await route.fulfill({
+        contentType: 'text/html',
+        body: '<p>Test Mode</p><button type="button">Card</button>',
+      });
+    } else await route.abort();
+  });
+  await page.goto(hosted.href);
+
+  const diagnostics: string[] = [];
+  const report = (message: string) => diagnostics.push(message);
+  const quietMs = 120;
+  const initialization: { value?: number } = {};
+  let frameAttachedAt: number | undefined;
+  page.once('frameattached', () => {
+    frameAttachedAt = performance.now();
+  });
+  const ready = waitForStableReceipt(
+    page,
+    hosted,
+    () => initialization.value,
+    report,
+    {
+      quietMs,
+      timeoutMs: 2000,
+    },
+  );
+  initialization.value = 1;
+  await page.evaluate(() => {
+    setTimeout(
+      () => document.body.append(document.createElement('iframe')),
+      40,
+    );
+  });
+  await ready;
+  expect(frameAttachedAt).toBeDefined();
+  expect(performance.now() - (frameAttachedAt ?? 0)).toBeGreaterThanOrEqual(
+    quietMs - 5,
+  );
+  expect(diagnostics).toContain(
+    'card-readiness code=waiting-for-initialization',
+  );
+  expect(diagnostics.at(-1)).toBe('card-readiness code=ready');
+
+  await expect(
+    waitForStableReceipt(page, hosted, () => undefined, report, {
+      quietMs,
+      timeoutMs: 170,
+    }),
+  ).rejects.toThrow(/did not become ready/);
+  expect(diagnostics.at(-1)).toBe('card-readiness code=deadline');
 });
