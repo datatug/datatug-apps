@@ -4,6 +4,10 @@ import {
   installCheckoutProviderGuard,
 } from './checkout-provider-guard';
 import { SIGN_IN_BUTTON } from '../helpers/sign-in-button';
+import {
+  assertPrivateProviderCaptureOff,
+  existingSetupOnly,
+} from './checkout-provider-mode';
 
 const project = 'sneat-eur3-1';
 
@@ -36,16 +40,13 @@ export const test = base.extend<{
   signedInTestBuyer: Awaited<ReturnType<typeof installCheckoutProviderGuard>>;
 }>({
   signedInTestBuyer: [
-    async ({ page }, use, testInfo) => {
-      if (
-        process.env['DATATUG_CHECKOUT_PROVIDER_TEST'] !== '1' ||
-        testInfo.project.use.trace !== 'off' ||
-        testInfo.project.use.video !== 'off' ||
-        testInfo.project.use.screenshot !== 'off'
-      )
+    async ({ page, trace, video, screenshot }, use, testInfo) => {
+      if (existingSetupOnly) {
         throw new Error(
-          'Dedicated TEST authentication requires explicit opt-in and disabled traces, video and screenshots.',
+          'Buyer sign-in is disabled in existing TEST setup mode.',
         );
+      }
+      assertPrivateProviderCaptureOff({ trace, video, screenshot }, testInfo);
       const expectedUID = process.env['DATATUG_CHECKOUT_TEST_BUYER_UID'];
       const email = process.env['DATATUG_CHECKOUT_TEST_EMAIL'];
       const password = process.env['DATATUG_CHECKOUT_TEST_PASSWORD'];

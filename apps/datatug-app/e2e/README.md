@@ -241,6 +241,8 @@ and `DATATUG_CHECKOUT_TEST_EXISTING_SETUP_SESSION`. Select the test with
 `DATATUG_CHECKOUT_PROVIDER_TEST=1`. Its fresh browser opens only that hosted
 document, checks the visible TEST form and closes it before any entry or
 submission. It never uses buyer authentication or requests a new checkout.
+Setting either receipt variable disables all other provider cases and the app
+server, even when the test command omits the selector.
 
 ## First DataTug Cloud project (real datatug-cloud, opt-in)
 

@@ -1,6 +1,10 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures/checkout-test-buyer';
 import { TEST_CHECKOUT_ORIGIN } from '../src/app/checkout/checkout-config.mjs';
+import {
+  assertPrivateProviderCaptureOff,
+  existingSetupOnly,
+} from './fixtures/checkout-provider-mode';
 
 import {
   checkoutAppOrigin as origin,
@@ -14,10 +18,12 @@ test.skip(
   'Deployed-provider checks require the explicit isolated TEST opt-in.',
 );
 
+const checkoutTest = existingSetupOnly ? test.skip : test;
+
 const monthlyPlan = 'datatug-pro-monthly';
 const annualPlan = 'datatug-pro-annual';
 const proPeriod = process.env['DATATUG_CHECKOUT_TEST_PRO_PERIOD'] ?? 'monthly';
-if (proPeriod !== 'monthly' && proPeriod !== 'annual') {
+if (!existingSetupOnly && proPeriod !== 'monthly' && proPeriod !== 'annual') {
   throw new Error(
     'DATATUG_CHECKOUT_TEST_PRO_PERIOD must be monthly or annual.',
   );
@@ -49,273 +55,279 @@ async function waitForUnpaidTestSetupForm(page: Page, hosted: URL) {
     .waitFor({ state: 'visible' });
 }
 
-test('deployed TEST catalog and preflights enforce the Pro-only preview', async ({
-  request,
-}) => {
-  const response = await request.get(
-    `${TEST_CHECKOUT_ORIGIN}${configPath}?site=datatug&mode=test`,
-    { headers: { Origin: origin }, maxRedirects: 0 },
-  );
-  expect(response.status()).toBe(200);
-  expect(response.headers()['access-control-allow-origin']).toBe(origin);
-  const config = await response.json();
-  expect(config.site).toBe('datatug');
-  expect(config.mode).toBe('test');
-  expect(/^pk_test_.+$/.test(config.publishableKey ?? '')).toBe(true);
-  expect(config.plans).toHaveLength(2);
-  for (const [id, interval, amount] of [
-    [monthlyPlan, 'month', 1900],
-    [annualPlan, 'year', 19000],
-  ] as const) {
-    expect(config.plans).toContainEqual(
-      expect.objectContaining({
-        id,
-        family: 'datatug',
-        tier: 'pro',
-        interval,
-        accountKind: 'personal',
-        accountRequired: true,
-        amount,
-        amounts: { eur: amount },
-        currency: 'eur',
-        taxIncluded: true,
-        perSeat: false,
-        trialDays: 0,
-      }),
+checkoutTest(
+  'deployed TEST catalog and preflights enforce the Pro-only preview',
+  async ({ request }) => {
+    const response = await request.get(
+      `${TEST_CHECKOUT_ORIGIN}${configPath}?site=datatug&mode=test`,
+      { headers: { Origin: origin }, maxRedirects: 0 },
     );
-  }
+    expect(response.status()).toBe(200);
+    expect(response.headers()['access-control-allow-origin']).toBe(origin);
+    const config = await response.json();
+    expect(config.site).toBe('datatug');
+    expect(config.mode).toBe('test');
+    expect(/^pk_test_.+$/.test(config.publishableKey ?? '')).toBe(true);
+    expect(config.plans).toHaveLength(2);
+    for (const [id, interval, amount] of [
+      [monthlyPlan, 'month', 1900],
+      [annualPlan, 'year', 19000],
+    ] as const) {
+      expect(config.plans).toContainEqual(
+        expect.objectContaining({
+          id,
+          family: 'datatug',
+          tier: 'pro',
+          interval,
+          accountKind: 'personal',
+          accountRequired: true,
+          amount,
+          amounts: { eur: amount },
+          currency: 'eur',
+          taxIncluded: true,
+          perSeat: false,
+          trialDays: 0,
+        }),
+      );
+    }
 
-  for (const [path, method, headers, expectedStatus, requestOrigin] of [
-    [configPath, 'GET', '', 204, origin],
-    [sessionPath, 'POST', 'authorization,content-type', 204, origin],
-    [statusPath, 'GET', 'authorization', 204, origin],
-    [
-      '/v0/checkout/purchase-setup',
-      'POST',
-      'authorization,content-type',
-      404,
-      origin,
-    ],
-    ['/v0/checkout/purchase-options', 'GET', 'authorization', 404, origin],
-    [
-      '/v0/checkout/purchase-options',
-      'POST',
-      'authorization,content-type',
-      404,
-      origin,
-    ],
-    [
-      '/v0/checkout/space-service/quote',
-      'POST',
-      'authorization,content-type',
-      404,
-      origin,
-    ],
-    [
-      '/v0/checkout/space-service/session',
-      'POST',
-      'authorization,content-type',
-      404,
-      origin,
-    ],
-    [
-      '/v0/checkout/space-service/session-status',
-      'GET',
-      'authorization',
-      404,
-      origin,
-    ],
-    [
-      sessionPath,
-      'POST',
-      'authorization,content-type',
-      404,
-      'https://unapproved.invalid',
-    ],
-  ] as const) {
-    const preflight = await request.fetch(`${TEST_CHECKOUT_ORIGIN}${path}`, {
-      method: 'OPTIONS',
-      maxRedirects: 0,
-      headers: {
-        Origin: requestOrigin,
-        'Access-Control-Request-Method': method,
-        ...(headers ? { 'Access-Control-Request-Headers': headers } : {}),
-      },
-    });
-    const label = `TEST preflight for ${method} ${path} from ${requestOrigin}`;
-    expect(preflight.status(), label).toBe(expectedStatus);
-    const allowed = preflight.headers();
-    if (expectedStatus === 404) {
-      expect(allowed['access-control-allow-origin'], label).toBeUndefined();
-      continue;
-    }
-    expect(allowed['access-control-allow-origin'], label).toBe(origin);
-    expect(
-      allowed['access-control-allow-methods']?.split(/,\s*/),
-      label,
-    ).toContain(method);
-    if (headers) {
+    for (const [path, method, headers, expectedStatus, requestOrigin] of [
+      [configPath, 'GET', '', 204, origin],
+      [sessionPath, 'POST', 'authorization,content-type', 204, origin],
+      [statusPath, 'GET', 'authorization', 204, origin],
+      [
+        '/v0/checkout/purchase-setup',
+        'POST',
+        'authorization,content-type',
+        404,
+        origin,
+      ],
+      ['/v0/checkout/purchase-options', 'GET', 'authorization', 404, origin],
+      [
+        '/v0/checkout/purchase-options',
+        'POST',
+        'authorization,content-type',
+        404,
+        origin,
+      ],
+      [
+        '/v0/checkout/space-service/quote',
+        'POST',
+        'authorization,content-type',
+        404,
+        origin,
+      ],
+      [
+        '/v0/checkout/space-service/session',
+        'POST',
+        'authorization,content-type',
+        404,
+        origin,
+      ],
+      [
+        '/v0/checkout/space-service/session-status',
+        'GET',
+        'authorization',
+        404,
+        origin,
+      ],
+      [
+        sessionPath,
+        'POST',
+        'authorization,content-type',
+        404,
+        'https://unapproved.invalid',
+      ],
+    ] as const) {
+      const preflight = await request.fetch(`${TEST_CHECKOUT_ORIGIN}${path}`, {
+        method: 'OPTIONS',
+        maxRedirects: 0,
+        headers: {
+          Origin: requestOrigin,
+          'Access-Control-Request-Method': method,
+          ...(headers ? { 'Access-Control-Request-Headers': headers } : {}),
+        },
+      });
+      const label = `TEST preflight for ${method} ${path} from ${requestOrigin}`;
+      expect(preflight.status(), label).toBe(expectedStatus);
+      const allowed = preflight.headers();
+      if (expectedStatus === 404) {
+        expect(allowed['access-control-allow-origin'], label).toBeUndefined();
+        continue;
+      }
+      expect(allowed['access-control-allow-origin'], label).toBe(origin);
       expect(
-        allowed['access-control-allow-headers']?.toLowerCase().split(/,\s*/),
+        allowed['access-control-allow-methods']?.split(/,\s*/),
         label,
-      ).toEqual(expect.arrayContaining(headers.split(',')));
+      ).toContain(method);
+      if (headers) {
+        expect(
+          allowed['access-control-allow-headers']?.toLowerCase().split(/,\s*/),
+          label,
+        ).toEqual(expect.arrayContaining(headers.split(',')));
+      }
     }
-  }
-});
+  },
+);
 
 test.describe('Business preview hold', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
-  test('Business shows Coming soon without starting a checkout session', async ({
-    page,
-  }) => {
-    const guard = await installCheckoutProviderGuard(page, async () => false);
-    const business = new URL(
-      `/business/checkout?planID=datatug-business-usage-monthly&checkout=test&purchaseId=${crypto.randomUUID()}`,
+  checkoutTest(
+    'Business shows Coming soon without starting a checkout session',
+    async ({ page }) => {
+      const guard = await installCheckoutProviderGuard(page, async () => false);
+      const business = new URL(
+        `/business/checkout?planID=datatug-business-usage-monthly&checkout=test&purchaseId=${crypto.randomUUID()}`,
+        origin,
+      );
+      guard.allowDocument(business);
+      await page.goto(business.href);
+      await expect(page).toHaveTitle('DataTug Business — Coming soon');
+      await expect(
+        page.getByText('DataTug Business is coming soon.', { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Continue to payment', exact: true }),
+      ).toHaveCount(0);
+      guard.assertNoBlockedRequests();
+    },
+  );
+});
+
+checkoutTest(
+  `Pro opens the real unpaid hosted TEST setup form (${proPeriod})`,
+  async ({ page, signedInTestBuyer }) => {
+    test.setTimeout(90000);
+    const sessionAttempts: boolean[] = [];
+    signedInTestBuyer.allowCheckout((request) => {
+      const url = new URL(request.url());
+      if (url.pathname === configPath)
+        return (
+          request.method() === 'GET' && url.search === '?site=datatug&mode=test'
+        );
+
+      const approvedSession =
+        url.pathname === sessionPath &&
+        url.search === '' &&
+        request.method() === 'POST' &&
+        request.postData() ===
+          JSON.stringify({
+            site: 'datatug',
+            plan: proSelection.id,
+            mode: 'test',
+          });
+      sessionAttempts.push(approvedSession);
+      return approvedSession && sessionAttempts.length === 1;
+    });
+
+    // Keep the hosted URL private, including on assertion failures. Only the
+    // exact TEST setup document issued by the quote may be opened.
+    let hosted: URL | undefined;
+    const checkout = new URL(
+      `/subscribe?plan=pro&period=${proSelection.routePeriod}&checkout=test`,
       origin,
     );
-    guard.allowDocument(business);
-    await page.goto(business.href);
-    await expect(page).toHaveTitle('DataTug Business — Coming soon');
-    await expect(
-      page.getByText('DataTug Business is coming soon.', { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Continue to payment', exact: true }),
-    ).toHaveCount(0);
-    guard.assertNoBlockedRequests();
-  });
-});
+    signedInTestBuyer.allowDocument(checkout);
+    let phase = 'requesting the selected Pro TEST session';
+    let responseStatus: number | undefined;
+    try {
+      const [, quoteResponse] = await Promise.all([
+        page.goto(checkout.href),
+        page.waitForResponse(
+          (response) =>
+            response.url() === `${TEST_CHECKOUT_ORIGIN}${sessionPath}` &&
+            response.request().method() === 'POST',
+        ),
+      ]);
+      responseStatus = quoteResponse.status();
+      expect(responseStatus).toBe(200);
+      phase = 'validating the selected Pro TEST quote';
+      const quote = await quoteResponse.json();
+      expect(quote.mode).toBe('test');
+      expect(/^cs_test_[A-Za-z0-9]+$/.test(quote.sessionId ?? '')).toBe(true);
+      expect(quote.accountKind).toBe('personal');
+      expect(quote.amount?.currency).toBe('eur');
+      expect(quote.amount?.list).toBe(proSelection.amount);
+      expect(quote.amount?.due).toBe(proSelection.amount);
+      expect(quote.amount?.taxIncluded).toBe(true);
 
-test(`Pro opens the real unpaid hosted TEST setup form (${proPeriod})`, async ({
-  page,
-  signedInTestBuyer,
-}) => {
-  test.setTimeout(90000);
-  const sessionAttempts: boolean[] = [];
-  signedInTestBuyer.allowCheckout((request) => {
-    const url = new URL(request.url());
-    if (url.pathname === configPath)
-      return (
-        request.method() === 'GET' && url.search === '?site=datatug&mode=test'
+      hosted = parseHostedTestSetupUrl(
+        quote.url ?? quote.checkoutUrl,
+        quote.sessionId,
       );
-
-    const approvedSession =
-      url.pathname === sessionPath &&
-      url.search === '' &&
-      request.method() === 'POST' &&
-      request.postData() ===
-        JSON.stringify({
-          site: 'datatug',
-          plan: proSelection.id,
-          mode: 'test',
-        });
-    sessionAttempts.push(approvedSession);
-    return approvedSession && sessionAttempts.length === 1;
-  });
-
-  // Keep the hosted URL private, including on assertion failures. Only the
-  // exact TEST setup document issued by the quote may be opened.
-  let hosted: URL | undefined;
-  const checkout = new URL(
-    `/subscribe?plan=pro&period=${proSelection.routePeriod}&checkout=test`,
-    origin,
-  );
-  signedInTestBuyer.allowDocument(checkout);
-  let phase = 'requesting the selected Pro TEST session';
-  let responseStatus: number | undefined;
-  try {
-    const [, quoteResponse] = await Promise.all([
-      page.goto(checkout.href),
-      page.waitForResponse(
-        (response) =>
-          response.url() === `${TEST_CHECKOUT_ORIGIN}${sessionPath}` &&
-          response.request().method() === 'POST',
-      ),
-    ]);
-    responseStatus = quoteResponse.status();
-    expect(responseStatus).toBe(200);
-    phase = 'validating the selected Pro TEST quote';
-    const quote = await quoteResponse.json();
-    expect(quote.mode).toBe('test');
-    expect(/^cs_test_[A-Za-z0-9]+$/.test(quote.sessionId ?? '')).toBe(true);
-    expect(quote.accountKind).toBe('personal');
-    expect(quote.amount?.currency).toBe('eur');
-    expect(quote.amount?.list).toBe(proSelection.amount);
-    expect(quote.amount?.due).toBe(proSelection.amount);
-    expect(quote.amount?.taxIncluded).toBe(true);
-
-    hosted = parseHostedTestSetupUrl(
-      quote.url ?? quote.checkoutUrl,
-      quote.sessionId,
-    );
-    if (
-      !hosted ||
-      (quote.url && quote.checkoutUrl && quote.url !== quote.checkoutUrl)
-    ) {
-      throw new Error('Invalid TEST setup URL.');
+      if (
+        !hosted ||
+        (quote.url && quote.checkoutUrl && quote.url !== quote.checkoutUrl)
+      ) {
+        throw new Error('Invalid TEST setup URL.');
+      }
+      signedInTestBuyer.allowDocument(hosted);
+    } catch {
+      await page.close().catch(() => undefined);
+      const status =
+        responseStatus === undefined ? '' : ` (HTTP ${responseStatus})`;
+      throw new Error(`The Pro TEST smoke failed while ${phase}${status}.`);
     }
-    signedInTestBuyer.allowDocument(hosted);
-  } catch {
-    await page.close().catch(() => undefined);
-    const status =
-      responseStatus === undefined ? '' : ` (HTTP ${responseStatus})`;
-    throw new Error(`The Pro TEST smoke failed while ${phase}${status}.`);
-  }
-  await expect(page.locator('sneat-auth-panel')).toBeHidden();
-  await expect(page.locator('ion-menu')).toBeHidden();
-  await expect(page.locator('#business-destination')).toHaveCount(0);
-  const continueButton = page.getByRole('button', {
-    name: 'Continue to payment',
-    exact: true,
-  });
-  await expect(continueButton).toBeDisabled();
-  await page
-    .getByLabel(
-      'I understand this is early access and my subscription starts now.',
-    )
-    .check();
+    await expect(page.locator('sneat-auth-panel')).toBeHidden();
+    await expect(page.locator('ion-menu')).toBeHidden();
+    await expect(page.locator('#business-destination')).toHaveCount(0);
+    const continueButton = page.getByRole('button', {
+      name: 'Continue to payment',
+      exact: true,
+    });
+    await expect(continueButton).toBeDisabled();
+    await page
+      .getByLabel(
+        'I understand this is early access and my subscription starts now.',
+      )
+      .check();
 
-  phase = 'opening the hosted TEST document';
-  responseStatus = undefined;
-  try {
-    const [document] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          response.request().isNavigationRequest() &&
-          response.frame() === page.mainFrame() &&
-          new URL(response.url()).origin === stripeOrigin &&
-          new URL(response.url()).pathname === hosted?.pathname,
-      ),
-      continueButton.click(),
-    ]);
-    responseStatus = document.status();
-    if (!document.ok())
-      throw new Error('Stripe Checkout document did not load');
-    phase = 'locating the unpaid TEST form';
-    await waitForUnpaidTestSetupForm(page, hosted);
-  } catch {
-    const status =
-      responseStatus === undefined ? '' : ` (HTTP ${responseStatus})`;
-    throw new Error(`The Pro TEST smoke failed while ${phase}${status}.`);
-  } finally {
-    await page.close();
-  }
-  expect(sessionAttempts).toEqual([true]);
-  // The flow stops at the real unpaid form before card entry or confirmation.
-});
+    phase = 'opening the hosted TEST document';
+    responseStatus = undefined;
+    try {
+      const [document] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().isNavigationRequest() &&
+            response.frame() === page.mainFrame() &&
+            new URL(response.url()).origin === stripeOrigin &&
+            new URL(response.url()).pathname === hosted?.pathname,
+        ),
+        continueButton.click(),
+      ]);
+      responseStatus = document.status();
+      if (!document.ok())
+        throw new Error('Stripe Checkout document did not load');
+      phase = 'locating the unpaid TEST form';
+      await waitForUnpaidTestSetupForm(page, hosted);
+    } catch {
+      const status =
+        responseStatus === undefined ? '' : ` (HTTP ${responseStatus})`;
+      throw new Error(`The Pro TEST smoke failed while ${phase}${status}.`);
+    } finally {
+      await page.close();
+    }
+    expect(sessionAttempts).toEqual([true]);
+    // The flow stops at the real unpaid form before card entry or confirmation.
+  },
+);
 
 test.describe('Existing unpaid hosted TEST setup', () => {
   const privateUrl = process.env['DATATUG_CHECKOUT_TEST_EXISTING_SETUP_URL'];
   const sessionId = process.env['DATATUG_CHECKOUT_TEST_EXISTING_SETUP_SESSION'];
   test.skip(
-    !privateUrl && !sessionId,
+    !existingSetupOnly,
     'Requires a private, pre-existing unpaid TEST setup URL and session ID.',
   );
   test.use({ storageState: { cookies: [], origins: [] } });
 
   test('an existing unpaid TEST setup form is visible without a new checkout', async ({
     page,
-  }) => {
+    trace,
+    video,
+    screenshot,
+  }, testInfo) => {
+    assertPrivateProviderCaptureOff({ trace, video, screenshot }, testInfo);
     let phase = 'validating the existing TEST setup document';
     try {
       const hosted = parseHostedTestSetupUrl(privateUrl, sessionId);
@@ -342,7 +354,8 @@ test.describe('Existing unpaid hosted TEST setup', () => {
 
 test.describe('Paid TEST return', () => {
   test.skip(
-    () => !process.env['DATATUG_CHECKOUT_TEST_RETURN_SESSION'],
+    () =>
+      existingSetupOnly || !process.env['DATATUG_CHECKOUT_TEST_RETURN_SESSION'],
     'Requires an existing paid TEST session; this case never creates a payment.',
   );
 

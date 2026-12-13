@@ -6,6 +6,13 @@ import {
   parseHostedTestSetupUrl,
 } from './fixtures/checkout-provider-guard';
 
+import { existingSetupOnly } from './fixtures/checkout-provider-mode';
+
+test.skip(
+  existingSetupOnly,
+  'Existing TEST setup mode runs only the hosted display check.',
+);
+
 test('provider guard blocks and counts rejected writes and redirects offline', async () => {
   const handlers: Array<(route: Route) => Promise<void>> = [];
   let documentURL = `${checkoutAppOrigin}/login`;
