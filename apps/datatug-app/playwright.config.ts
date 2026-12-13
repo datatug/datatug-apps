@@ -53,6 +53,7 @@ export default defineConfig({
     'watch-cloud.spec.ts', // Own isolated Firebase ports and app build: e2e-watch-cloud.
     'project-ai.spec.ts',
     'checkout-provider.spec.ts',
+    'checkout-provider-guard.spec.ts',
     'business-project-preview.spec.ts',
     'enterprise-sso.spec.ts',
     'error-dialog.spec.ts',
@@ -178,6 +179,7 @@ export default defineConfig({
         'watch-cloud.spec.ts',
         'project-ai.spec.ts',
         'checkout-provider.spec.ts',
+        'checkout-provider-guard.spec.ts',
         'business-project-preview.spec.ts',
         'enterprise-sso.spec.ts',
         'error-dialog.spec.ts',

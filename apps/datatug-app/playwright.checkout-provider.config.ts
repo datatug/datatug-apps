@@ -20,7 +20,7 @@ export default defineConfig({
         }
       : undefined,
   testDir: './e2e',
-  testMatch: 'checkout-provider.spec.ts',
+  testMatch: ['checkout-provider.spec.ts', 'checkout-provider-guard.spec.ts'],
   workers: 1,
   retries: 0,
   outputDir: '../../coverage/apps/datatug-checkout-provider/results',

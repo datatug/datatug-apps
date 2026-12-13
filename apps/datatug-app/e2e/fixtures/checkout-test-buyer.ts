@@ -1,9 +1,10 @@
-import type { Request } from '@playwright/test';
 import { test as base, expect } from '../helpers/demodb-guard';
-import { TEST_CHECKOUT_ORIGIN } from '../../src/app/checkout/checkout-config.mjs';
+import {
+  checkoutAppOrigin,
+  installCheckoutProviderGuard,
+} from './checkout-provider-guard';
 import { SIGN_IN_BUTTON } from '../helpers/sign-in-button';
 
-const origin = 'http://datatug.localhost:4328';
 const project = 'sneat-eur3-1';
 
 function matchesBuyerToken(authorization: string | null, expectedUID: string) {
@@ -32,9 +33,7 @@ function matchesBuyerToken(authorization: string | null, expectedUID: string) {
  * Passwords are injected privately by CI/local environment, never persisted.
  * Failure messages deliberately contain neither identity nor response bodies. */
 export const test = base.extend<{
-  signedInTestBuyer: {
-    allowCheckout: (policy: (request: Request) => boolean) => void;
-  };
+  signedInTestBuyer: Awaited<ReturnType<typeof installCheckoutProviderGuard>>;
 }>({
   signedInTestBuyer: [
     async ({ page }, use, testInfo) => {
@@ -58,53 +57,27 @@ export const test = base.extend<{
         throw new Error(
           'Dedicated TEST buyer credentials and expected UID are required. No interactive fallback.',
         );
-      // Hold all checkout traffic until the identity and Firebase project agree.
-      let allowCheckout: ((request: Request) => boolean) | undefined;
-      await page.route('**/v0/checkout/**', async (route) => {
-        const request = route.request();
-        const url = new URL(request.url());
-        if (url.origin !== TEST_CHECKOUT_ORIGIN || !allowCheckout?.(request)) {
-          await route.abort();
-          return;
-        }
-        // Verify the identity in the request as well as the browser record.
-        // The TEST host independently verifies the token's signature.
-        if (
-          url.pathname !== '/v0/checkout/config' &&
-          !matchesBuyerToken(
-            await request.headerValue('authorization'),
-            expectedUID,
-          )
-        ) {
-          await route.abort();
-          return;
-        }
-        await route.continue();
-      });
-      await page.route('**/api.stripe.com/**', async (route) => {
-        if (
-          /\/(?:payment_intents|setup_intents|payment_pages)\/[^/]+\/confirm\/?$/.test(
-            new URL(route.request().url()).pathname,
-          )
-        )
-          await route.abort();
-        else await route.continue();
-      });
-      await page.route(
-        /(?:sentry\.io|posthog\.com|google-analytics\.com)/,
-        (route) => route.abort(),
+      const guard = await installCheckoutProviderGuard(page, async (request) =>
+        matchesBuyerToken(
+          await request.headerValue('authorization'),
+          expectedUID,
+        ),
       );
-      await page.goto(
-        `${origin}/checkout/sign-in?plan=pro&period=monthly&checkout=test`,
-      );
+      // Login has no Pro continuation, so the guard can treat every
+      // checkout attempt before buyer verification as a test failure.
+      const signIn = new URL('/login', checkoutAppOrigin);
       try {
+        guard.allowDocument(signIn);
+        await page.goto(signIn.href);
         if (!process.env['DATATUG_CHECKOUT_TEST_STORAGE_STATE']) {
-          await page.locator('ion-segment-button[value="in"]').click();
-          await page.locator('ion-input[name="email"] input').fill(email ?? '');
-          await page
-            .locator('ion-input[type="password"] input')
+          const login = page.locator('sneat-login');
+          await login
+            .locator('ion-input[name="email"] input')
+            .fill(email ?? '');
+          await login
+            .locator('ion-input[type="password"] input:not(.cloned-input)')
             .fill(password ?? '');
-          await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
+          await login.getByRole('button', { name: SIGN_IN_BUTTON }).click();
         }
         await expect
           .poll(
@@ -199,14 +172,11 @@ export const test = base.extend<{
           'Dedicated TEST authentication failed. Check the private fixture credentials and expected UID.',
         );
       }
-      // Destroy the temporary auth route before admitting checkout traffic.
-      // Its Pro continuation must not create a second, unintended quote.
+      // Destroy the login document before admitting checkout traffic.
       await page.goto('about:blank');
-      await use({
-        allowCheckout: (policy) => {
-          allowCheckout = policy;
-        },
-      });
+      await use(guard);
+      await page.close().catch(() => undefined);
+      guard.assertNoBlockedRequests();
     },
     { auto: false },
   ],

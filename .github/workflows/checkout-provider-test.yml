@@ -40,4 +40,4 @@ jobs:
           DATATUG_CHECKOUT_TEST_EMAIL: ${{ secrets.DATATUG_CHECKOUT_TEST_EMAIL }}
           DATATUG_CHECKOUT_TEST_PASSWORD: ${{ secrets.DATATUG_CHECKOUT_TEST_PASSWORD }}
           DATATUG_CHECKOUT_TEST_BUYER_UID: ${{ secrets.DATATUG_CHECKOUT_TEST_BUYER_UID }}
-        run: pnpm nx run datatug-app:e2e-checkout-provider -- --grep='deployed TEST catalog|Business shows Coming soon|real unpaid hosted TEST setup form'
+        run: pnpm nx run datatug-app:e2e-checkout-provider -- --grep='provider guard blocks|deployed TEST catalog|Business shows Coming soon|real unpaid hosted TEST setup form'

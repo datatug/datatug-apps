@@ -212,8 +212,10 @@ Serve the current app at the approved origin `http://datatug.localhost:4328`
 for the browser checks. The Business check uses a fresh anonymous browser
 context and verifies that Coming soon opens without a checkout request. The Pro
 check requires the designated buyer credentials or private Playwright storage
-state including IndexedDB, plus the expected UID. It creates one monthly Pro
-TEST session, follows the app's acknowledgement to the hosted Stripe SaveCard
+state including IndexedDB, plus the expected UID. It creates one Pro TEST
+session for the monthly plan by default. Set
+`DATATUG_CHECKOUT_TEST_PRO_PERIOD=annual` to check the annual plan instead.
+The browser follows the app's acknowledgement to the hosted Stripe SaveCard
 form issued for that session and stops before card entry or confirmation.
 
 ```sh
@@ -224,11 +226,13 @@ DATATUG_CHECKOUT_TEST_STORAGE_STATE=/private/path/test-buyer-state.json \
 ```
 
 Use an owned preview with that exact allowed origin. The visual preview on
-127.0.0.1:18787 cannot call the deployed TEST service. To check an existing paid
+127.0.0.1:18787 cannot call the deployed TEST service. To check an existing paid Pro TEST
 return, supply its `cs_test_…` identifier in
 `DATATUG_CHECKOUT_TEST_RETURN_SESSION` alongside the designated buyer's auth.
 This optional case reads session status without creating a checkout or changing
-its destination. Provider browser checks require manual opt-in.
+its destination. Business payment and return coverage uses the simulated
+checkout journey while the deployed Business preview is on hold. Provider
+browser checks require manual opt-in.
 
 ## First DataTug Cloud project (real datatug-cloud, opt-in)
 
