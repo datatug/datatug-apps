@@ -13,6 +13,11 @@ import {
   parseHostedTestSetupUrl,
 } from './fixtures/checkout-provider-guard';
 
+import {
+  inspectHostedSetupForm,
+  isExpectedHostedSetup,
+} from './fixtures/checkout-provider-form';
+
 test.skip(
   process.env['DATATUG_CHECKOUT_PROVIDER_TEST'] !== '1',
   'Deployed-provider checks require the explicit isolated TEST opt-in.',
@@ -40,27 +45,36 @@ async function waitForUnpaidTestSetupForm(
   page: Page,
   hosted: URL,
   onStage?: (stage: string) => void,
+  logReceiptDiagnostic?: (message: string) => void,
 ) {
   onStage?.('checking the hosted TEST URL');
-  await page.waitForURL(
-    (url) =>
-      url.origin === hosted.origin &&
-      url.pathname === hosted.pathname &&
-      url.search === hosted.search,
-  );
+  await page.waitForURL((url) => isExpectedHostedSetup(url, hosted));
   onStage?.('waiting for the TEST badge');
   await page
     .getByText(/^(Test Mode|Sandbox)$/i)
     .first()
     .waitFor({ state: 'visible' });
+  let lastEvidence: string | undefined;
+  async function observe() {
+    const evidence = await inspectHostedSetupForm(page, hosted);
+    if (logReceiptDiagnostic) {
+      const current = `form trustedFrames=${evidence.trustedFrames} card=${evidence.visibleCard} cardTab=${evidence.cardTab ? 'yes' : 'no'} action=${evidence.visibleAction} challenge=${evidence.challenge ? 'yes' : 'no'}`;
+      if (current !== lastEvidence) logReceiptDiagnostic(current);
+      lastEvidence = current;
+    }
+    return evidence;
+  }
   onStage?.('waiting for the card field');
-  await page
-    .locator('input[autocomplete="cc-number"]')
-    .waitFor({ state: 'visible' });
+  await expect.poll(async () => (await observe()).visibleCard).not.toBe('none');
   onStage?.('waiting for the Save button');
-  await page
-    .getByRole('button', { name: /^(Save|Save card|Save payment method)$/i })
-    .waitFor({ state: 'visible' });
+  await expect
+    .poll(async () => {
+      const evidence = await observe();
+      return (
+        evidence.visibleCard !== 'none' && evidence.visibleAction !== 'none'
+      );
+    })
+    .toBe(true);
 }
 
 checkoutTest(
@@ -358,7 +372,12 @@ test.describe('Existing unpaid hosted TEST setup', () => {
         logReceiptDiagnostic(`main document HTTP ${response.status()}`);
       if (!response?.ok())
         throw new Error('Unable to open the existing TEST setup document.');
-      await waitForUnpaidTestSetupForm(page, hosted, reportStage);
+      await waitForUnpaidTestSetupForm(
+        page,
+        hosted,
+        reportStage,
+        logReceiptDiagnostic,
+      );
       await page.close();
       reportStage('checking the read-only browser guard');
       guard.assertNoBlockedRequests();

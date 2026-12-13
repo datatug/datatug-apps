@@ -148,11 +148,14 @@ export async function installCheckoutProviderGuard(
   let allowCheckout: ((request: Request) => boolean) | undefined;
   const blocked: string[] = [];
 
-  function logBlockedReceiptRequest(request: Request) {
+  function logBlockedReceiptRequest(
+    request: Request,
+    optionalTelemetry = false,
+  ) {
     if (!logReceiptDiagnostic) return;
     const { origin, route, method } = receiptRequestLabels(request);
     logReceiptDiagnostic(
-      `blocked origin=${origin} route=${route} method=${method}`,
+      `${optionalTelemetry ? 'optional-telemetry-blocked' : 'blocked'} origin=${origin} route=${route} method=${method}`,
     );
     if (route !== 'setup-init') return;
     const url = new URL(request.url());
@@ -349,7 +352,7 @@ export async function installCheckoutProviderGuard(
       (stripeTelemetryOrigins.has(url.origin) &&
         !stripeTelemetry.has(`${url.origin}${url.pathname}`))
     ) {
-      logBlockedReceiptRequest(request);
+      logBlockedReceiptRequest(request, true);
       await route.abort();
       return;
     }
@@ -448,7 +451,7 @@ export async function installCheckoutProviderGuard(
                     url.searchParams.get('checkout_session') ===
                       stripeTestSession))))));
       if (!supported && stripeTelemetry.has(endpoint)) {
-        logBlockedReceiptRequest(request);
+        logBlockedReceiptRequest(request, true);
         await route.abort();
         return;
       }

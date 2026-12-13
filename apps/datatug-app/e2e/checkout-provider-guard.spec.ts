@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { TEST_CHECKOUT_ORIGIN } from '../src/app/checkout/checkout-config.mjs';
+import { inspectHostedSetupForm } from './fixtures/checkout-provider-form';
 import {
   checkoutAppOrigin,
   installCheckoutProviderGuard,
@@ -153,6 +154,9 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
       subframeUrl: 'https://newassets.hcaptcha.com/fixture',
     }),
   ).toEqual(['abort']);
+  expect(receiptDiagnostics).toContain(
+    'optional-telemetry-blocked origin=stripe-reporting route=telemetry method=POST',
+  );
   guard.assertNoBlockedRequests();
   documentURL = loginDocument;
   guard.allowDocument(new URL(documentURL));
@@ -450,4 +454,57 @@ test('provider guard blocks and counts rejected writes and redirects offline', a
   expect(() => guard.assertNoBlockedRequests()).toThrow(
     /checkout response CORS, checkout response CORS, checkout response CORS/,
   );
+});
+
+test('provider guard blocks untrusted frame evidence and observes only visible Stripe setup controls offline', async ({
+  page,
+}) => {
+  const hosted = new URL('https://checkout.stripe.com/g/pay/cs_test_fixture');
+  const trusted = 'https://js.stripe.com/elements-fixture';
+  const untrusted = 'https://unapproved.invalid/elements-fixture';
+  const challenge = 'https://hcaptcha.com/challenge-fixture';
+  const documents = new Map([
+    [
+      hosted.href,
+      `<iframe src="${trusted}" id="trusted" hidden></iframe>
+      <iframe src="${untrusted}"></iframe>
+      <iframe src="${challenge}" title="Security challenge" id="challenge" hidden></iframe>`,
+    ],
+    [
+      trusted,
+      '<input name="cardnumber"><button>Set up payment method</button><button role="tab">Card</button>',
+    ],
+    [untrusted, '<input autocomplete="cc-number"><button>Save card</button>'],
+    [challenge, '<p>challenge fixture</p>'],
+  ]);
+  await page.route('**/*', async (route) => {
+    const body = documents.get(route.request().url());
+    if (body === undefined) await route.abort();
+    else await route.fulfill({ contentType: 'text/html', body });
+  });
+  await page.goto(hosted.href);
+  expect(await inspectHostedSetupForm(page, hosted)).toEqual({
+    trustedFrames: 1,
+    visibleCard: 'none',
+    cardTab: false,
+    visibleAction: 'none',
+    challenge: false,
+  });
+  await page
+    .locator('#trusted')
+    .evaluate((frame) => frame.removeAttribute('hidden'));
+  await page
+    .locator('#challenge')
+    .evaluate((frame) => frame.removeAttribute('hidden'));
+  expect(await inspectHostedSetupForm(page, hosted)).toEqual({
+    trustedFrames: 1,
+    visibleCard: 'card-number-name',
+    cardTab: true,
+    visibleAction: 'setup',
+    challenge: true,
+  });
+  await page
+    .locator('#trusted')
+    .evaluate((frame) => frame.setAttribute('hidden', ''));
+  expect((await inspectHostedSetupForm(page, hosted)).visibleCard).toBe('none');
 });

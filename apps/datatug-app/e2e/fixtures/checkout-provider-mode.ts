@@ -29,13 +29,14 @@ export function assertPrivateProviderCaptureOff(
   const { trace, video, screenshot } = options;
   if (
     process.env['DATATUG_CHECKOUT_PROVIDER_TEST'] !== '1' ||
+    process.env['PLAYWRIGHT_NO_COPY_PROMPT'] !== '1' ||
     trace !== 'off' ||
     video !== 'off' ||
     screenshot !== 'off' ||
     testInfo.config.preserveOutput !== 'never'
   ) {
     throw new Error(
-      'Private TEST browser checks require explicit opt-in and disabled traces, video, and screenshots, with no retained output.',
+      'Private TEST browser checks require explicit opt-in and disabled traces, video, screenshots, and error snapshots, with no retained output.',
     );
   }
 }

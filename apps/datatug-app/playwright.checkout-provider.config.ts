@@ -7,6 +7,7 @@ import {
 } from './e2e/fixtures/checkout-provider-mode';
 
 assertPrivateProviderDebugOff();
+process.env['PLAYWRIGHT_NO_COPY_PROMPT'] = '1';
 
 // Deliberate opt-in: never let the hermetic CI suite reach a deployed payment
 // service. This is the local origin already allowed by the fixed TEST host.
