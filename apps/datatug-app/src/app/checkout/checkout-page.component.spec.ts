@@ -678,7 +678,7 @@ it.each([
     );
     expect(html.textContent).toContain('DataTug Business');
     expect(html.textContent).toContain('Coming soon');
-    expect(html.textContent).toContain('Subscribe to DataTug Pro');
+    expect(html.textContent).toContain('Check DataTug Pro availability');
     const link = fixture.debugElement
       .query(By.css('datatug-business-coming-soon ion-button'))
       .injector.get(RouterLink);

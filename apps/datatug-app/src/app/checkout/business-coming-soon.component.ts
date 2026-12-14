@@ -32,10 +32,6 @@ import type { CheckoutConfig } from './checkout-contracts';
         <p role="status" aria-live="polite">
           {{ message() || 'DataTug Business is coming soon.' }}
         </p>
-        <p>
-          Business checkout is not open yet. DataTug Pro is available now for
-          your personal space.
-        </p>
         <ion-button
           expand="block"
           routerLink="/subscribe"
@@ -44,7 +40,7 @@ import type { CheckoutConfig } from './checkout-contracts';
               ? { plan: 'pro', period: 'monthly', checkout: 'test' }
               : { plan: 'pro', period: 'monthly' }
           "
-          >Subscribe to DataTug Pro</ion-button
+          >Check DataTug Pro availability</ion-button
         >
       </ion-card-content>
     </ion-card>

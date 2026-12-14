@@ -1,7 +1,8 @@
+import { CheckoutError } from './checkout-api.mjs';
 import { subscriptionPage } from './subscription-client';
 import {
+  cancellationOutcome,
   managedSubscription,
-  subscriptionSettingsMessage,
   verifiedCancellation,
 } from './subscription-settings-provider';
 const item = {
@@ -143,17 +144,98 @@ it('accepts cancellation success only when it is scheduled on the requested acco
   }
 });
 
+const pro = {
+  ...item,
+  accountId: 'dtpro_' + '1'.repeat(64),
+  planId: 'datatug-pro-monthly',
+  kind: 'personal',
+  canTransfer: false,
+};
+
+it('treats the pre-dispatch 409 as a refusal', () => {
+  expect(cancellationOutcome(new CheckoutError('cannot_cancel', 409))).toEqual({
+    kind: 'refused',
+    message: expect.stringContaining('cannot currently be cancelled'),
+  });
+});
+
 it.each([
-  ['cancellation_resolving', /still being checked.*refresh/],
-  [
-    'cancellation_reconciliation_required',
-    /hasn’t been confirmed.*contact support/,
-  ],
-  ['cancellation_failed', /couldn’t be completed.*contact support/],
-  ['cancellation_outdated', /no longer current.*check its status/],
+  ['cancellation_resolving', 'unconfirmed', 'still being processed'],
+  ['cancellation_reconciliation_required', 'unconfirmed', 'still unverified'],
+  ['cancellation_failed', 'closed', 'could not be completed'],
+  ['cancellation_outdated', 'closed', 'no longer current'],
 ])(
-  'explains %s without asserting or retrying cancellation',
-  (code, message) => {
-    expect(subscriptionSettingsMessage({ code })).toMatch(message);
+  'classifies %s on a same-account detail read or 409 without assuming renewal stopped',
+  (code, kind, message) => {
+    const outcome = {
+      kind,
+      message: expect.stringContaining(message),
+    };
+    const read = managedSubscription(
+      { ...pro, cancellationCode: code },
+      'test',
+      {},
+      pro.accountId,
+    );
+    expect(read.cancellationOutcome).toEqual(outcome);
+    expect(read).not.toHaveProperty('cancellationCode');
+    expect(cancellationOutcome(new CheckoutError(code, 409))).toEqual(outcome);
   },
 );
+
+it('maps progress only from a recognized code on the requested Pro detail', () => {
+  const code = 'cancellation_outdated';
+  const otherAccountId = 'dtpro_' + '2'.repeat(64);
+  expect(() =>
+    managedSubscription(
+      { ...pro, accountId: otherAccountId, cancellationCode: code },
+      'test',
+      {},
+      pro.accountId,
+    ),
+  ).toThrow('Invalid subscription');
+  expect(
+    managedSubscription({ ...pro, cancellationCode: code }, 'test')
+      .cancellationOutcome,
+  ).toBeUndefined();
+  expect(
+    managedSubscription(
+      { ...item, cancellationCode: code },
+      'test',
+      {},
+      item.accountId,
+    ).cancellationOutcome,
+  ).toBeUndefined();
+  for (const cancellationCode of [
+    undefined,
+    'cannot_cancel',
+    'https://example.invalid/',
+    { kind: 'closed' },
+  ]) {
+    const read = managedSubscription(
+      {
+        ...pro,
+        cancellationCode,
+        cancellationOutcome: { kind: 'closed', message: 'Untrusted message' },
+      },
+      'test',
+      {},
+      pro.accountId,
+    );
+    expect(read.cancellationOutcome).toBeUndefined();
+    expect(read).not.toHaveProperty('cancellationCode');
+  }
+});
+
+it('keeps transport failures and unrecognized replies unconfirmed', () => {
+  for (const error of [
+    new CheckoutError('cannot_cancel', 503),
+    new CheckoutError('cancellation_failed', 503),
+    new CheckoutError('not_found', 404),
+    new CheckoutError('conflict', 409),
+    { code: 'cannot_cancel', status: 409 },
+    new Error('Transport unavailable'),
+  ]) {
+    expect(cancellationOutcome(error)).toBeUndefined();
+  }
+});

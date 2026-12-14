@@ -456,7 +456,9 @@ for (const plan of ['pro', 'business'])
             }),
           ).toBeVisible();
           await expect(
-            checkout.getByText('Subscribe to DataTug Pro', { exact: true }),
+            checkout.getByText('Check DataTug Pro availability', {
+              exact: true,
+            }),
           ).toBeVisible();
           expect(
             fake.seen.filter((x) => x.path.includes('/checkout/')),
@@ -479,7 +481,7 @@ for (const plan of ['pro', 'business'])
           ),
         ).toBe(true);
         await reloaded
-          .getByText('Subscribe to DataTug Pro', { exact: true })
+          .getByText('Check DataTug Pro availability', { exact: true })
           .click();
         await expect(page).toHaveURL(
           /\/checkout\/sign-in\?plan=pro&period=monthly&checkout=test$/,
@@ -1054,7 +1056,6 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
   };
   const personalAccount = 'dtpro_' + '1'.repeat(64);
   const unknownDate = '0001-01-01T00:00:00Z';
-  let proCancellationConflict = 'cancellation_resolving';
   const subscriptions = [
     {
       ...common,
@@ -1115,13 +1116,6 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
       if (!selected) throw new Error('Missing fixture subscription');
       if (url.pathname.endsWith('/cancel')) {
         expect(body.confirm).toBe(true);
-        if (body.accountId === personalAccount) {
-          await route.fulfill({
-            status: 409,
-            json: { code: proCancellationConflict },
-          });
-          return;
-        }
         selected.status = 'cancellation_scheduled';
         selected.scheduledEndUTC = selected.paidThroughUTC;
         selected.canCancel = false;
@@ -1238,14 +1232,95 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     path: testInfo.outputPath('subscription-settings.png'),
     fullPage: true,
   });
+});
 
-  // Exercise the Pro hold at mobile width with the released backend's
-  // opaque binding and unknown-date sentinel. The fixture never buys anything.
-  await page.setViewportSize({ width: 320, height: 780 });
-  await page.getByRole('link', { name: 'Back to subscriptions' }).click();
-  await settings.getByText('DataTug Pro · Personal', { exact: true }).click();
-  await expect(page).toHaveURL(
-    new RegExp(`/subscriptions/${personalAccount}\\?checkout=test$`),
+type ProCancellationFixture =
+  | { kind: 'verified' }
+  | {
+      kind: 'conflict';
+      code:
+        'cannot_cancel' | 'cancellation_resolving' | 'cancellation_outdated';
+    };
+
+async function openProCancellationFixture(
+  page: Page,
+  width: number,
+  fixture: ProCancellationFixture,
+) {
+  await page.setViewportSize({ width, height: 780 });
+  await paymentFake(page);
+  const email = await seed(page, false);
+  const accountId = 'dtpro_' + '1'.repeat(64);
+  const unknownDate = '0001-01-01T00:00:00Z';
+  const subscription = {
+    accountId,
+    planId: 'datatug-pro-monthly',
+    kind: 'personal',
+    spaceID: 'personal_fixture',
+    status: 'check_status',
+    paidThroughUTC: unknownDate,
+    scheduledEndUTC: unknownDate,
+    firstPaidUTC: unknownDate,
+    regularMinor: 0,
+    renewalMinor: 0,
+    discountPercent: 0,
+    priceConfirmed: false,
+    launchDiscount: false,
+    bindingRevision: 1,
+    canCancel: true,
+    canTransfer: false,
+    cancellationCode: undefined as string | undefined,
+  };
+  const requests = { reads: 0, cancels: 0 };
+  const confirmSchedule = () => {
+    subscription.status = 'cancellation_scheduled';
+    subscription.canCancel = false;
+    subscription.cancellationCode = undefined;
+  };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/v0/checkout/subscription**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    expect(url.origin).toBe(
+      'https://datatug-checkout-test-588648831063.europe-west1.run.app',
+    );
+    expect(request.headers()['authorization']).toBeTruthy();
+    if (request.method() === 'GET') {
+      expect(url.pathname).toBe('/v0/checkout/subscription');
+      expect(url.searchParams.get('mode')).toBe('test');
+      expect(url.searchParams.get('account_id')).toBe(accountId);
+      requests.reads++;
+      await route.fulfill({ json: subscription });
+      return;
+    }
+    expect(request.method()).toBe('POST');
+    expect(url.pathname).toBe('/v0/checkout/subscription/cancel');
+    expect(request.postDataJSON()).toEqual({
+      mode: 'test',
+      accountId,
+      confirm: true,
+    });
+    requests.cancels++;
+    await pending;
+    if (fixture.kind === 'verified') {
+      confirmSchedule();
+      await route.fulfill({ json: subscription });
+    } else {
+      await route.fulfill({ status: 409, json: { code: fixture.code } });
+    }
+  });
+
+  await page.goto(`/subscriptions/${accountId}?checkout=test`);
+  await expect(page.locator('sneat-auth-panel')).toBeVisible();
+  await page.locator('ion-segment-button[value="in"]').click();
+  await page.locator('ion-input[name="email"] input').fill(email);
+  await page.locator('ion-input[type="password"] input').fill(password);
+  await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
+  const settings = page.locator(
+    'datatug-subscription-settings-page.ion-page:not(.ion-page-hidden):not(.ion-page-invisible) sneat-subscription-settings',
   );
   await expect(settings).toHaveCount(1);
   await expect(
@@ -1253,59 +1328,169 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
   ).toBeVisible();
   await settings.getByRole('button', { name: 'Cancel renewal' }).click();
   await expect(
+    settings.getByRole('heading', { name: 'Confirm cancellation' }),
+  ).toBeFocused();
+  await expect(
     settings.getByText('The access end date could not be verified.', {
       exact: true,
     }),
   ).toBeVisible();
-  await expect(settings.getByText(/Paid through|Access ends|0001/)).toHaveCount(
-    0,
-  );
   const confirm = settings.getByRole('button', {
     name: 'Confirm cancellation',
     exact: true,
   });
-  const buttonBox = await confirm.boundingBox();
-  expect(buttonBox).not.toBeNull();
-  expect((buttonBox?.x ?? 0) + (buttonBox?.width ?? 0)).toBeLessThanOrEqual(
-    320,
-  );
-  await confirm.click();
-  await expect(settings.getByRole('alert')).toContainText(
-    'Cancellation status is still being checked.',
-  );
-  expect(mutations).toHaveLength(3);
-  const refresh = settings.getByRole('button', { name: 'Retry', exact: true });
-  await refresh.click();
-  await expect(settings.getByRole('alert')).toHaveCount(0);
-  expect(mutations).toHaveLength(3);
-
-  proCancellationConflict = 'cancellation_reconciliation_required';
-  await confirm.click();
-  await expect(settings.getByRole('alert')).toContainText(
-    'Cancellation hasn’t been confirmed.',
-  );
-  expect(mutations.at(-1)?.body).toEqual({
-    mode: 'test',
-    accountId: personalAccount,
-    confirm: true,
-  });
-  expect(mutations).toHaveLength(4);
-  subscriptions[0].status = 'cancellation_scheduled';
-  subscriptions[0].canCancel = false;
-  await refresh.click();
+  await expect(confirm).toBeVisible();
+  const bounds = await confirm.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(width);
+  await page.keyboard.press('Tab');
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => requests.cancels).toBe(1);
   await expect(
-    settings.getByText('Renewal cancelled.', { exact: true }),
-  ).toBeVisible();
-  await expect(
-    settings.getByText('The access end date could not be verified.', {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(settings.getByText(/Paid through|Access ends|0001/)).toHaveCount(
-    0,
-  );
-  await expect(
-    settings.getByRole('button', { name: 'Cancel renewal' }),
+    settings.getByRole('button', { name: 'Keep subscription' }),
   ).toHaveCount(0);
-  expect(mutations).toHaveLength(4);
-});
+
+  return { settings, requests, release, confirmSchedule, subscription };
+}
+
+for (const width of [320, 1280]) {
+  test(`Pro cancellation at ${width}px checks fresh evidence and reopens without another POST`, async ({
+    page,
+  }) => {
+    const code =
+      width === 320 ? 'cancellation_resolving' : 'cancellation_outdated';
+    const { settings, requests, release, confirmSchedule, subscription } =
+      await openProCancellationFixture(page, width, { kind: 'conflict', code });
+    release();
+    const unconfirmed = settings.getByRole('heading', {
+      name: 'Cancellation hasn’t been confirmed',
+    });
+    await expect(unconfirmed).toBeFocused();
+    const message =
+      code === 'cancellation_resolving'
+        ? 'The cancellation request is still being processed.'
+        : 'This cancellation request is no longer current.';
+    const reported = settings.getByText(
+      'The last reported cancellation status was',
+      {
+        exact: false,
+      },
+    );
+    await expect(reported).toContainText(message);
+    await expect(
+      settings.getByText('Your request may still take effect.', {
+        exact: false,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      settings.getByText('Renewal cancelled.', { exact: true }),
+    ).toHaveCount(0);
+    const check = settings.getByRole('button', {
+      name: 'Check cancellation status',
+      exact: true,
+    });
+    const checkBounds = await check.boundingBox();
+    expect(checkBounds?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect(
+      (checkBounds?.x ?? width) + (checkBounds?.width ?? width),
+    ).toBeLessThanOrEqual(width);
+    const firstRead = requests.reads;
+    await page.keyboard.press('Tab');
+    await expect(check).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => requests.reads).toBeGreaterThan(firstRead);
+    await expect(check).toBeEnabled();
+    await expect(
+      settings.getByText('Checking cancellation status…'),
+    ).toHaveCount(0);
+    await expect(check).toBeFocused();
+    await expect(reported).toContainText(message);
+    const writeControls = settings.getByRole('button', {
+      name: /^(Keep subscription|Cancel renewal|Confirm cancellation)$/,
+    });
+    await expect(writeControls).toHaveCount(0);
+    expect(requests.cancels).toBe(1);
+
+    subscription.cancellationCode = 'cancellation_failed';
+    await page.keyboard.press('Enter');
+    const failed = 'This cancellation request could not be completed.';
+    await expect(reported).toContainText(failed);
+    await expect(reported).not.toContainText(message);
+    await expect(check).toBeFocused();
+    await expect(writeControls).toHaveCount(0);
+    expect(requests.cancels).toBe(1);
+
+    await page.reload();
+    await expect(unconfirmed).toBeVisible();
+    await expect(reported).toContainText(failed);
+    await expect(check).toBeVisible();
+    await expect(writeControls).toHaveCount(0);
+    expect(requests.cancels).toBe(1);
+
+    confirmSchedule();
+    await check.click();
+    await expect(
+      settings.getByText('Renewal cancelled.', { exact: true }),
+    ).toBeVisible();
+    await expect(settings.locator(':focus')).toContainText(
+      'Renewal cancelled.',
+    );
+    await expect(reported).toHaveCount(0);
+    await expect(
+      settings.getByText(/Paid through|Access ends|0001/),
+    ).toHaveCount(0);
+    expect(requests.cancels).toBe(1);
+  });
+
+  test(`Pro cancellation at ${width}px shows the authoritative refusal`, async ({
+    page,
+  }) => {
+    const { settings, requests, release, subscription } =
+      await openProCancellationFixture(page, width, {
+        kind: 'conflict',
+        code: 'cannot_cancel',
+      });
+    release();
+    await expect(settings.getByRole('alert')).toContainText(
+      'This subscription cannot currently be cancelled.',
+    );
+    await expect(
+      settings.getByRole('button', {
+        name: /^(Check cancellation status|Keep subscription|Cancel renewal)$/,
+      }),
+    ).toHaveCount(0);
+    subscription.status = 'ended';
+    subscription.canCancel = false;
+    await settings.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(settings.getByText('Ended', { exact: true })).toBeVisible();
+    await expect(settings.getByRole('alert')).toHaveCount(0);
+    expect(requests.cancels).toBe(1);
+  });
+
+  test(`Pro cancellation at ${width}px focuses the verified result`, async ({
+    page,
+  }) => {
+    const { settings, requests, release } = await openProCancellationFixture(
+      page,
+      width,
+      { kind: 'verified' },
+    );
+    release();
+    await expect(
+      settings.getByText('Renewal cancelled.', { exact: true }),
+    ).toBeVisible();
+    await expect(settings.locator(':focus')).toContainText(
+      'Renewal cancelled.',
+    );
+    await expect(
+      settings.getByRole('button', {
+        name: /^(Check cancellation status|Keep subscription|Cancel renewal)$/,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      settings.getByText(/Paid through|Access ends|0001/),
+    ).toHaveCount(0);
+    expect(requests.cancels).toBe(1);
+  });
+}

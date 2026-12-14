@@ -7,6 +7,8 @@ import {
   SUBSCRIPTION_SETTINGS,
   SubscriptionSettingsPort,
   ManagedSubscription,
+  type SubscriptionCancellationOutcome,
+  type SubscriptionCancellationProgress,
 } from '@sneat/components';
 import { subscriptionClient, subscriptionPage } from './subscription-client';
 import { CheckoutError } from './checkout-api.mjs';
@@ -32,10 +34,13 @@ export function managedSubscription(
   value: unknown,
   mode: 'test' | 'live',
   spaces: Record<string, { title?: string }> = {},
+  expectedAccountId?: string,
 ): ManagedSubscription {
   if (!value || typeof value !== 'object')
     throw new Error('Invalid subscription');
-  const item = value as ManagedSubscription;
+  const { cancellationCode, ...item } = value as ManagedSubscription & {
+    cancellationCode?: unknown;
+  };
   const personal = Object.values(PRO_PLANS).includes(item.planId);
   const business = Object.values(BUSINESS_PLANS).includes(item.planId);
   const currency =
@@ -45,6 +50,7 @@ export function managedSubscription(
   if (
     typeof item.accountId !== 'string' ||
     !/^[A-Za-z0-9_-]{1,128}$/.test(item.accountId) ||
+    (expectedAccountId !== undefined && item.accountId !== expectedAccountId) ||
     !(personal || business) ||
     item.kind !== (personal ? 'personal' : 'organisation') ||
     (item.spaceID !== undefined &&
@@ -83,6 +89,10 @@ export function managedSubscription(
     paidThroughUTC: subscriptionDate(item.paidThroughUTC),
     scheduledEndUTC: subscriptionDate(item.scheduledEndUTC),
     firstPaidUTC: subscriptionDate(item.firstPaidUTC),
+    cancellationOutcome:
+      personal && expectedAccountId !== undefined
+        ? cancellationProgress(cancellationCode)
+        : undefined,
     label: personal ? 'DataTug Pro' : 'DataTug Business',
     period:
       item.planId === (personal ? PRO_PLANS : BUSINESS_PLANS).yearly
@@ -127,26 +137,6 @@ const subscriptionMessages = new Map([
     'Current billing and space administrator permissions are required.',
   ],
   [
-    'cancellation_resolving',
-    'Cancellation status is still being checked. Use Retry to refresh the subscription details.',
-  ],
-  [
-    'cancellation_reconciliation_required',
-    'Cancellation hasn’t been confirmed. Use Retry to refresh the subscription details. If the status remains unclear, contact support.',
-  ],
-  [
-    'cancellation_failed',
-    'The cancellation request couldn’t be completed. Refresh the subscription details or contact support.',
-  ],
-  [
-    'cancellation_outdated',
-    'This cancellation request is no longer current. Refresh the subscription details to check its status.',
-  ],
-  [
-    'cannot_cancel',
-    'This subscription cannot currently be cancelled. Refresh its details to check its status.',
-  ],
-  [
     'not_found',
     'This subscription is no longer available. Return to Subscriptions to check the current list.',
   ],
@@ -160,8 +150,54 @@ export function subscriptionSettingsMessage(error: unknown): string {
   const code = (error as { code?: string })?.code;
   return (
     subscriptionMessages.get(code ?? '') ??
-    'Your subscriptions could not be checked. Please retry.'
+    'Subscription information could not be confirmed. Refresh the details to check its status.'
   );
+}
+
+export function cancellationOutcome(
+  error: unknown,
+): SubscriptionCancellationOutcome | undefined {
+  if (!(error instanceof CheckoutError) || error.status !== 409) {
+    return undefined;
+  }
+  if (error.code === 'cannot_cancel') {
+    // The Pro endpoint sends this before dispatching cancellation.
+    return {
+      kind: 'refused',
+      message:
+        'This subscription cannot currently be cancelled. Refresh the subscription details.',
+    };
+  }
+  return cancellationProgress(error.code);
+}
+
+function cancellationProgress(
+  code: unknown,
+): SubscriptionCancellationProgress | undefined {
+  switch (code) {
+    case 'cancellation_resolving':
+      return {
+        kind: 'unconfirmed',
+        message: 'The cancellation request is still being processed.',
+      };
+    case 'cancellation_reconciliation_required':
+      return {
+        kind: 'unconfirmed',
+        message: 'The cancellation schedule is still unverified.',
+      };
+    case 'cancellation_failed':
+      return {
+        kind: 'closed',
+        message: 'This cancellation request could not be completed.',
+      };
+    case 'cancellation_outdated':
+      return {
+        kind: 'closed',
+        message: 'This cancellation request is no longer current.',
+      };
+    default:
+      return undefined;
+  }
 }
 
 export function provideSubscriptionSettings(): Provider {
@@ -190,8 +226,17 @@ export function provideSubscriptionSettings(): Provider {
         origin,
         forceTest,
       );
-      const map = (value: unknown, mode: 'live' | 'test') =>
-        managedSubscription(value, mode, state()?.record?.spaces);
+      const map = (
+        value: unknown,
+        mode: 'live' | 'test',
+        expectedAccountId?: string,
+      ) =>
+        managedSubscription(
+          value,
+          mode,
+          state()?.record?.spaces,
+          expectedAccountId,
+        );
       return {
         observeIdentity,
         async load(mode, after) {
@@ -205,9 +250,7 @@ export function provideSubscriptionSettings(): Provider {
           };
         },
         async read(mode, id) {
-          const item = map(await api(mode).subscription(id), mode);
-          if (item.accountId !== id) throw new Error('Invalid subscription');
-          return item;
+          return map(await api(mode).subscription(id), mode, id);
         },
         async cancel(mode, id) {
           return verifiedCancellation(
@@ -251,6 +294,7 @@ export function provideSubscriptionSettings(): Provider {
             : undefined;
         },
         message: subscriptionSettingsMessage,
+        cancellationOutcome,
       };
     },
   };

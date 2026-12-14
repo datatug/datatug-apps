@@ -142,7 +142,7 @@ it('displays Coming soon cleanly on Business checkout entry without calling back
   expect(root.textContent).toContain('DataTug Business');
   expect(root.textContent).toContain('Coming soon');
   expect(root.textContent).toContain('DataTug Business is coming soon.');
-  expect(root.textContent).toContain('Subscribe to DataTug Pro');
+  expect(root.textContent).toContain('Check DataTug Pro availability');
   expect(fetcher).not.toHaveBeenCalled();
 });
 
