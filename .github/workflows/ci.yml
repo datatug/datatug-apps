@@ -1538,7 +1538,7 @@ jobs:
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
         run: echo 'Docs-only change or verdict reused from the pull request; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
-        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -1549,14 +1549,14 @@ jobs:
         uses: ./.github/actions/block-demodb
 
       - name: Authenticate private Core artifact verification
-        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         id: core-artifact-token
         uses: ./.github/actions/private-core-artifact
         with:
           private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
 
       - uses: ./.github/actions/pnpm
-        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
 
       # GitHub pins (apps/datatug-app/e2e/github-pins.json, the one list of GitHub commits the suites read): Playwright's
       # globalSetup (scripts/fetch-github-pins.mjs) makes a shallow checkout of each pinned commit under tmp/github-checkouts,
