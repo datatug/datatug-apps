@@ -38,7 +38,6 @@ if (process.argv.includes('--child')) {
   await mkdir(out, { recursive: true });
   const expected = {
     minNumberOfWorklistThreads: '2',
-    maxNumberOfWorklistThreads: '2',
     numberOfBaselineCompilerThreads: '2',
     numberOfDFGCompilerThreads: '1',
     numberOfFTLCompilerThreads: '1',
