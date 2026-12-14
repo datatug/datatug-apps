@@ -664,10 +664,7 @@ export async function feedbackAcceptance(
         grid: await rect(grid),
         contentRect: await rect(content),
         theme: await page
-          .getByRole('tab', {
-            name: theme === 'light' ? 'Light' : 'Dark',
-            exact: true,
-          })
+          .getByTestId(`theme-${theme}`)
           .getAttribute('aria-selected'),
       };
       const expected = {

@@ -3194,7 +3194,9 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     'many invoices to one customer · declared',
   );
   const originalSource = savedQuerySource('chinook-invoice-author');
-  await sourceDiscovery.getByTestId('author-related-join').click();
+  const relatedJoin = sourceDiscovery.getByTestId('author-related-join');
+  await relatedJoin.scrollIntoViewIfNeeded();
+  await relatedJoin.click();
   await expect(editor).toContainText(/join Customer as c/u);
   await expectContextCount('sources', 2, '2 participating sources');
   await expectAuthorMode(author, 'code');
@@ -4458,7 +4460,11 @@ test('query workspace clarity keeps the Preview heading and SQL readable at desk
 // query-workspace#ac:author-workspace-clarity — cold desktop action visibility.
 test('query workspace clarity shows the cold Related Join action inside the desktop sidebar', async ({
   page,
-}) => {
+}, testInfo) => {
+  test.skip(
+    testInfo.project.use.isMobile === true,
+    'Desktop sidebar action only',
+  );
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(AUTHOR_URL);
   const author = page.getByTestId('tugql-author');
@@ -4793,7 +4799,9 @@ test('query workspace clarity preserves active context, inspected row and explic
     .locator('input:not(.cloned-input)')
     .fill('1');
   await tabs.locator('ion-segment-button[value="related"]').click();
-  await author.getByTestId('author-related-join').click();
+  const relatedJoin = author.getByTestId('author-related-join');
+  await relatedJoin.scrollIntoViewIfNeeded();
+  await relatedJoin.click();
   await expect(
     tabs.locator('ion-segment-button[value="sources"] ion-chip'),
   ).toHaveText('2');
