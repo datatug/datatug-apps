@@ -6,20 +6,16 @@ import {
   signal,
 } from '@angular/core';
 import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
-import { IonButton } from '@ionic/angular/ion-button';
-import { IonCard } from '@ionic/angular/ion-card';
-import { IonCardContent } from '@ionic/angular/ion-card-content';
-import { IonChip } from '@ionic/angular/ion-chip';
 import { IonContent } from '@ionic/angular/ion-content';
 import { IonHeader } from '@ionic/angular/ion-header';
-import { IonItemDivider } from '@ionic/angular/ion-item-divider';
-import { IonLabel } from '@ionic/angular/ion-label';
 import { IonTitle } from '@ionic/angular/ion-title';
 import { IonToolbar } from '@ionic/angular/ion-toolbar';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { AuthPanelComponent } from '@sneat/auth-ui';
 import { Subscription } from 'rxjs';
 import type { CheckoutState } from './checkout-contracts';
+import { modeForSessionID } from './checkout-config.mjs';
+import { BusinessComingSoonComponent } from './business-coming-soon.component';
 import { appCheckoutAuth } from './checkout-auth';
 import { checkoutApi } from './checkout-api.mjs';
 import { createReturnFlow } from './checkout-flow.mjs';
@@ -33,24 +29,13 @@ type CheckoutMode = 'test' | 'live';
 
 const validSpaceID = (value: string | null): value is string =>
   !!value && /^[A-Za-z0-9_-]{1,128}$/.test(value);
-const modeForSessionID = (value: string | null): CheckoutMode | undefined =>
-  value && /^cs_test_[A-Za-z0-9_]+$/.test(value)
-    ? 'test'
-    : value && /^cs_live_[A-Za-z0-9_]+$/.test(value)
-      ? 'live'
-      : undefined;
 
 @Component({
   selector: 'datatug-business-checkout-page',
   imports: [
+    BusinessComingSoonComponent,
     RouterLink,
-    IonButton,
-    IonCard,
-    IonCardContent,
-    IonChip,
     IonHeader,
-    IonItemDivider,
-    IonLabel,
     IonToolbar,
     IonTitle,
     IonContent,
@@ -171,8 +156,7 @@ export class BusinessCheckoutPageComponent implements OnDestroy {
     if (!spaceID || !sessionID || !returnMode) {
       this.state.set({
         stage: 'unavailable',
-        message:
-          'This Business checkout return link is incomplete or invalid.',
+        message: 'This Business checkout return link is incomplete or invalid.',
       });
       return;
     }

@@ -93,6 +93,14 @@ class ClassificationTest(unittest.TestCase):
     def test_incidentius_landing_only_is_landing_only(self):
         self.assertEqual(self.landing("landings/incidentius/src/pages/index.astro"), classifier.LANDING_ONLY)
 
+    def test_go_fixture_and_ci_changes_run_the_full_test_job(self):
+        for path in ("apps/datatug-app/e2e/fixtures/prepare-browser-fixture.go",
+                     "apps/datatug-app/e2e/fixtures/new_helper_test.go",
+                     ".github/scripts/check-go-coverage.sh", ".github/workflows/ci.yml"):
+            with self.subTest(path=path):
+                self.assertEqual(self.landing(path), "path is outside documentation and the Incidentius landing")
+                self.base = self.git("rev-parse", "HEAD")
+
     def test_incidentius_landing_with_documentation_is_landing_only(self):
         self.assertEqual(self.landing("landings/incidentius/src/a.ts", "docs/a.md"), classifier.LANDING_ONLY)
 

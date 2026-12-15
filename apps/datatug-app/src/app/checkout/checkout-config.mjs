@@ -130,22 +130,32 @@ export function checkoutRail(search, returning, normalApiBaseUrl, forceTest) {
     : checkoutSelection(search);
   const choice = checkoutChoice(search, returning);
   if (!chosen || !choice) return null;
-  if (forceTest) {
-    if (returning && chosen.mode !== 'test') return null;
-    return { chosen, mode: 'test', apiOrigin: TEST_CHECKOUT_ORIGIN };
-  }
-  if (choice.test)
-    return { chosen, mode: 'test', apiOrigin: TEST_CHECKOUT_ORIGIN };
-  if (returning && chosen.mode !== 'live') return null;
+  const mode = returning
+    ? chosen.mode
+    : forceTest || choice.test
+      ? 'test'
+      : 'live';
+  const config = checkoutConfig(mode, normalApiBaseUrl, forceTest);
+  return config && { chosen, ...config };
+}
+
+// An explicit account or return mode must never be rebound to another backend.
+export function checkoutConfig(mode, normalApiBaseUrl, forceTest) {
+  if (mode === 'test') return { mode, apiOrigin: TEST_CHECKOUT_ORIGIN };
+  if (mode !== 'live' || forceTest) return null;
   try {
     const url = new URL(normalApiBaseUrl);
     if (url.protocol !== 'https:' || url.username || url.password) return null;
-    return {
-      chosen,
-      mode: returning ? chosen.mode : 'live',
-      apiOrigin: url.origin,
-    };
+    return { mode, apiOrigin: url.origin };
   } catch {
     return null;
   }
+}
+
+// Account and service records require a mode-prefixed session ID.
+export function modeForSessionID(value) {
+  if (typeof value !== 'string') return undefined;
+  if (/^cs_test_[A-Za-z0-9_]+$/.test(value)) return 'test';
+  if (/^cs_live_[A-Za-z0-9_]+$/.test(value)) return 'live';
+  return undefined;
 }

@@ -1,3 +1,5 @@
+import { BUSINESS_PLANS, modeForSessionID } from './checkout-config.mjs';
+
 export class CheckoutError extends Error {
   constructor(code, status, retryAfter = null, sessionId = null) {
     super(code);
@@ -184,8 +186,8 @@ export function checkoutApi(
 }
 
 const servicePlans = {
-  'datatug-business-usage-monthly': { interval: 'month' },
-  'datatug-business-usage-annual': { interval: 'year' },
+  [BUSINESS_PLANS.monthly]: { interval: 'month' },
+  [BUSINESS_PLANS.yearly]: { interval: 'year' },
 };
 
 function validSpaceID(spaceID) {
@@ -284,18 +286,13 @@ export function validSpaceServiceStatus(status, selection) {
     status.serviceID === 'datatug' &&
     status.sessionID === selection.sessionID &&
     status.mode === mode &&
-    (mode === 'test'
-      ? /^cs_test_[A-Za-z0-9_]+$/.test(status.sessionID ?? '')
-      : /^cs_live_[A-Za-z0-9_]+$/.test(status.sessionID ?? '')) &&
+    modeForSessionID(status.sessionID) === mode &&
     ['open', 'complete', 'expired'].includes(status.status) &&
     validAccessStatus &&
     (status.providerAmountTotal === null ||
       (Number.isSafeInteger(status.providerAmountTotal) &&
         status.providerAmountTotal >= 0)) &&
-    [
-      'datatug-business-usage-monthly',
-      'datatug-business-usage-annual',
-    ].includes(status.planID)
+    Object.values(BUSINESS_PLANS).includes(status.planID)
   );
 }
 

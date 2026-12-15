@@ -342,6 +342,9 @@ if (localMismatch) {
         useValue: {
           showQuickLoginHeader: false,
           quickLoginProviders: ['google.com', 'microsoft.com', 'github.com'],
+          // Company SSO is off by default in @sneat/auth-ui; DataTug opts in.
+          // Read once @sneat/auth-ui includes sneat-libs#208.
+          showCompanySso: true,
         },
       },
       // App-specific providers

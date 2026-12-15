@@ -57,6 +57,8 @@ it('lists authenticated purchases from the fixed TEST rail and returns only navi
 it('rejects cross-rail returns, unsupported plans and malformed pagination', async () => {
   for (const page of [
     { items: [{ ...item, sessionId: 'cs_live_one' }] },
+    { items: [{ ...item, sessionId: undefined }] },
+    { items: Array(51).fill(item) },
     { items: [{ ...item, planId: 'datatug-pro-monthly' }] },
     { items: [item], next: '../foreign' },
     { items: [null] },
@@ -107,4 +109,19 @@ it('identifies same-plan purchases by date, amount, destination and stable refer
   await expect(port().load('test', '')).rejects.toThrow(
     'Invalid recovery details',
   );
+});
+
+it('allows 50 recovery rows and preserves the annual plan and LIVE session', async () => {
+  const annual = {
+    ...item,
+    planId: 'datatug-business-usage-annual',
+    sessionId: 'cs_live_one',
+  };
+  mocks.purchases.mockResolvedValue({ items: Array(50).fill(annual) });
+  const result = await port().load('live', '');
+  expect(result.items).toHaveLength(50);
+  expect(result.items[0]).toMatchObject({
+    label: 'DataTug Business · Yearly',
+    query: { mode: 'live', session_id: annual.sessionId },
+  });
 });
