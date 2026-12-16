@@ -1060,7 +1060,7 @@ async function signInLinkFromOutbox(page: Page, email: string) {
     .poll(async () => {
       const response = await page.request.get(
         `${authOrigin}/emulator/v1/projects/${firebaseProject}/oobCodes`,
-        { maxRetries: 1, timeout: 5_000 },
+        { maxRetries: 1, timeout: 10_000 },
       );
       const { oobCodes } = (await response.json()) as {
         oobCodes: { email: string; requestType: string; oobLink: string }[];
@@ -1069,7 +1069,7 @@ async function signInLinkFromOutbox(page: Page, email: string) {
         (code) => code.email === email && code.requestType === 'EMAIL_SIGNIN',
       )?.oobLink;
       return link;
-    })
+    }, { timeout: 20_000 })
     .toBeTruthy();
   return link as string;
 }

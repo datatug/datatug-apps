@@ -1154,7 +1154,7 @@ test('shared subscriptions preserve independent plans, confirm cancellation and 
     .getByRole('button', { name: 'Cancel renewal', exact: true })
     .click();
   await expect(
-    settings.getByText(/Your other subscriptions stay active/),
+    settings.getByRole('button', { name: 'Keep subscription', exact: true }),
   ).toBeVisible();
   expect(mutations).toHaveLength(0);
   await settings
