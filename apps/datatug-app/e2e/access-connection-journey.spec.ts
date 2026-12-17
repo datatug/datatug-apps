@@ -1353,7 +1353,7 @@ async function googleSignIn(
     progress('login-opened');
     const popup = page.waitForEvent('popup');
     await page
-      .getByRole('button', { name: 'Login with Google', exact: true })
+      .getByRole('button', { name: /Google/i })
       .click();
     google = await popup;
     progress('popup-opened');

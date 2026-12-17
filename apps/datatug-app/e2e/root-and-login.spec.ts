@@ -97,9 +97,9 @@ test('renders the login page', async ({ page }) => {
     page.getByRole('link', { name: 'Return to DataTug.app' }),
   ).toHaveCount(0);
   await expect(page.getByText('Quick login')).toHaveCount(0);
-  await expect(page.getByText('Login with Google')).toBeVisible();
-  await expect(page.getByText('Login with Microsoft')).toBeVisible();
-  await expect(page.getByText('Login with GitHub')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Google/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Microsoft/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /GitHub/i })).toBeVisible();
   await expect(page.getByText('Login with Apple')).toHaveCount(0);
   await expect(page.getByText('Login with Facebook')).toHaveCount(0);
   await expect(page.locator('sneat-login-with-telegram')).toHaveCount(0);
