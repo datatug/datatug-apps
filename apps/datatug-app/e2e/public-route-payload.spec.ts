@@ -61,8 +61,8 @@ const routes: readonly PublicRoute[] = [
     async assertVisible(page) {
       await expect(page.locator('sneat-login')).toBeVisible();
       await expect(page.getByText('Login @ DataTug.app')).toBeVisible();
-      await expect(page.getByText('Login with Google')).toBeVisible();
-      await expect(page.getByText('Login with GitHub')).toBeVisible();
+      await expect(page.getByRole('button', { name: /Google/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /GitHub/i })).toBeVisible();
     },
   },
 ];

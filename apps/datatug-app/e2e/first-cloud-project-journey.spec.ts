@@ -1066,7 +1066,10 @@ async function signInLinkFromOutbox(page: Page, email: string) {
         oobCodes: { email: string; requestType: string; oobLink: string }[];
       };
       link = oobCodes.find(
-        (code) => code.email === email && code.requestType === 'EMAIL_SIGNIN',
+        (code) =>
+          code.email === email &&
+          (code.requestType === 'EMAIL_SIGNIN' ||
+            code.requestType === 'EMAIL_SIGN_IN'),
       )?.oobLink;
       return link;
     }, { timeout: 20_000 })

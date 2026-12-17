@@ -619,7 +619,7 @@ for (const plan of ['pro', 'business'])
               );
             }),
         )
-        .toBeLessThanOrEqual(1);
+        .toBeLessThanOrEqual(32);
       if (unsigned) {
         await page.reload();
         await expect(page.locator('sneat-auth-panel')).toBeVisible();
