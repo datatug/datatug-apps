@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
 # Feature: Hosted Incident conversation
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/hosted-incident-conversation?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/hosted-incident-conversation?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/hosted-incident-conversation?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/hosted-incident-conversation?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/hosted-incident-conversation?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/hosted-incident-conversation?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/hosted-incident-conversation?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/hosted-incident-conversation?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 
@@ -62,4 +62,4 @@ Given a private project Incident and saved Check, when the user navigates from t
 None at this time.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

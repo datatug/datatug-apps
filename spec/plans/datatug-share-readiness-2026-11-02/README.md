@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Draft
 ---
 
@@ -243,4 +243,4 @@ Review artifact identity (private originals retained by Root; no machine ledger 
 - No new human product choice currently blocks this share cut. Known deferred universal CRUD gaps remain requirements for subsequent delivery.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

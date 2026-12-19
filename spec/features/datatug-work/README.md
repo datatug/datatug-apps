@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
 # Feature: DataTug Work web workspace
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 
@@ -48,3 +48,6 @@ See [acceptance evidence](acceptance.md) for exact commands, source versions, ob
 ## Open Questions
 
 Production rollout requires coordinated Backend/Core deployment, existing-project migration and the Backend-documented Firestore access-control audit. The implementation does not deploy or merge these draft PRs automatically.
+
+---
+*This document follows the https://specscore.org/feature-specification*

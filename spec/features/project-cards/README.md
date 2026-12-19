@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 
 # Feature: Project cards
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/project-cards?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/project-cards?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/project-cards?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/project-cards?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/project-cards?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/project-cards?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/project-cards?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/project-cards?op=request-change) |
 **Status:** Approved
 
 **Source Ideas:** —
@@ -108,4 +108,7 @@ None at this time.
 
 ---
 
-_This document follows the https://specscore.md/feature-specification_
+_This document follows the https://specscore.org/feature-specification_
+
+---
+*This document follows the https://specscore.org/feature-specification*

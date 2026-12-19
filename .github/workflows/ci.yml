@@ -201,9 +201,9 @@ jobs:
       - name: Install SpecScore for metadata validation
         if: steps.classify.outputs.mode == 'metadata-only' && steps.classify.outputs.reused != 'true'
         env:
-          SPECSCORE_VERSION: v0.53.1
+          SPECSCORE_VERSION: v0.68.1
         run: |
-          curl -fsSL https://specscore.md/install/get-cli | sh
+          curl -fsSL https://specscore.org/install/get-cli | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       # Some features `**Implements:**` a capability in datatug/datatug (public). specscore resolves those through the
       # `projects` paths in specscore.yaml, the first being `../datatug`; without that sibling, v0.53.1 fails every

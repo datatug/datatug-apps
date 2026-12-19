@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
 # Feature: Checkout Journey
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/checkout-journey?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/checkout-journey?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/checkout-journey?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/checkout-journey?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/checkout-journey?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/checkout-journey?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/checkout-journey?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/checkout-journey?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 
@@ -495,7 +495,7 @@ The common checkout, post-payment selection, optional `spaceID`, price breakdown
 Self-review checked the ten rows, fields/actions/exits, timing, ownership and rail separation against source and captured UI; corrected the narrow-screen sidebar inference and avoided treating radio synchronization as a fault. No independent agent review was run because Alex explicitly requested Sol without additional agents. Alex approved implementation after the review. Implementing status does not imply launch acceptance or verification of the follow-up settings/transfer work.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
 
 
 ## Checkout presentation refinements, 12 October 2026
@@ -599,3 +599,6 @@ Alex requested four further improvements: real-provider/device verification, dis
 See the [subscription-management evidence](subscription-management-evidence-20261013.md) for the current local journey, transfer limitations, dependency delivery and remaining provider/device verification.
 
 The latest [Business provider acceptance and notification regressions](subscription-management-evidence-20261013.md#business-provider-acceptance-and-notification-regressions) supersede the earlier unpaid Business checkpoint. Real monthly/yearly TEST purchases, two new spaces, an existing-space reference, decline/3DS recovery, independent refund expiry/place release, six lifecycle delivery receipts and mobile WebKit returns are verified. Three Business billing accounts and launch places belong to the same payer. Approved fixtures were fully refunded/cancelled and the original TEST runtime/IAM restored. The linked PRs track final delivery; no intermediate merge was performed before this acceptance. Physical iPhone Safari, other identity-provider returns and real settings/transfer acceptance remain separate; see the [aggregate receipt](business-provider-acceptance-20261013.json).
+
+---
+*This document follows the https://specscore.org/feature-specification*

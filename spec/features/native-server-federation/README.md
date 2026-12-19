@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
 # Feature: Native server federation for saved queries
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/native-server-federation?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/native-server-federation?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/native-server-federation?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/native-server-federation?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/native-server-federation?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/native-server-federation?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/native-server-federation?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/native-server-federation?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 
@@ -92,4 +92,4 @@ The authoritative release/live receipt is `/Users/alex/projects/.wb/reports/show
 None at this time.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
