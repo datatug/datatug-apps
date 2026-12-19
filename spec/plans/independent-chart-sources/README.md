@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Executing
 ---
 
@@ -57,4 +57,4 @@ Live comparison acceptance is blocked on genuine provider source-rights publicat
 None at this time.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

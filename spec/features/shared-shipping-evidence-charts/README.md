@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
 # Feature: Shared shipping evidence charts
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shared-shipping-evidence-charts?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shared-shipping-evidence-charts?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shared-shipping-evidence-charts?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shared-shipping-evidence-charts?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shared-shipping-evidence-charts?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shared-shipping-evidence-charts?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shared-shipping-evidence-charts?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shared-shipping-evidence-charts?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 
@@ -66,10 +66,13 @@ BoardWidget consumes the same EvidenceChartComponent for DataTug and the declara
 Actual authenticated provider identity enrichment and current-rights retained opening are not yet bound to published client APIs. Missing expected identity displays unavailable; selecting admitted held evidence does not invent a route or claim that opening succeeded. Browser-authored actual Go Project Store save/reload in both profiles remains a runtime acceptance gate. The source-only consumer does not establish source publication, direct-log opening, healthy11038 comparison, elapsed lane-start anchoring, red-to-green recovery, or full screencast readiness.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
 
 ### Canonical retained consumer boundary
 
 Canonical QueryExecutionSession, the single bounded BoardQueryResults cache and BoardResultSnapshot retain the complete Result with its authenticated response SourcePin and applied manifest reference. Sidecar self-claims and current UI source choices cannot supply the trusted expected identity. The existing canonical renderer and declarative Dashboardius profile consume the same snapshot and shared EvidenceChartComponent. Table row controls and chart marks open exact retained selectors through the published current-rights API; they do not rerun queries or persist protected results in Board definitions. Actor/project/environment/input/reset/destroy invalidation clears the pair together. Missing provider metadata remains visibly unavailable.
 
 Go v0.44 Backend response fixtures exercise the actual Core v0.63 wire codec only; synthetic fixture provenance is not runtime authorization or SQLite execution proof. Deployed provider, current-source publication, retained execution and signed-in browser acceptance remain required. Healthy11038 comparison, an admitted attempt-start anchor for elapsed timing, semantic relationship publication and evidence-bound Resolve remain open story gates.
+
+---
+*This document follows the https://specscore.org/feature-specification*

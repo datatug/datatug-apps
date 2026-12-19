@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
 # Feature: Work and Watch integration
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 
@@ -136,3 +136,6 @@ journey.
 ## Open Questions
 
 None at this time.
+
+---
+*This document follows the https://specscore.org/feature-specification*

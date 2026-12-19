@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Stable
 ---
 
 # Feature: In-browser query dispatch
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/browser-query-dispatch?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/browser-query-dispatch?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/browser-query-dispatch?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/browser-query-dispatch?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/browser-query-dispatch?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/browser-query-dispatch?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/browser-query-dispatch?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/browser-query-dispatch?op=request-change) |
 **Status:** Stable
 **Source Ideas:** —
 
@@ -65,4 +65,4 @@ Saved project definitions can be read from local, GitHub, and cloud stores, whil
 Whether a future agent API should expose an atomic expected query revision/branch binding is unresolved. Until it exists, this dispatcher must reject cross-storage or branch-qualified SQL execution through that API when it cannot prove the requested definition matches the server-side saved query.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

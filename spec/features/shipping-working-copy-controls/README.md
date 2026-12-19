@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
 # Feature: Shipping working copy controls
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shipping-working-copy-controls?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shipping-working-copy-controls?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shipping-working-copy-controls?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shipping-working-copy-controls?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shipping-working-copy-controls?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shipping-working-copy-controls?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shipping-working-copy-controls?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/shipping-working-copy-controls?op=request-change) |
 **Status:** Draft
 
 **Source Ideas:** —
@@ -58,4 +58,7 @@ None at this time.
 
 ---
 
-_This document follows the https://specscore.md/feature-specification_
+_This document follows the https://specscore.org/feature-specification_
+
+---
+*This document follows the https://specscore.org/feature-specification*

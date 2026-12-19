@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Specified
 ---
 
@@ -132,4 +132,7 @@ This idea promotes to [the Enterprise SSO feature specification](../features/ent
 
 ---
 
-_This document follows the https://specscore.md/idea-specification_
+_This document follows the https://specscore.org/idea-specification_
+
+---
+*This document follows the https://specscore.org/idea-specification*

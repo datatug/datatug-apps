@@ -24,8 +24,8 @@ class ClassificationTest(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
-        self.write("spec/plans/example.md", "---\nformat: https://specscore.md/plan-specification\nstatus: Draft\n---\n# Plan: Example\n\n**Status:** Draft\n\nProse.\n")
-        self.write("spec/plans/README.md", "---\nformat: https://specscore.md/plans-index-specification\n---\n\n# Plans\n\n## Contents\n\n| Plan | Status | Owner |\n| --- | --- | --- |\n| [example](example.md) | Draft | alex |\n")
+        self.write("spec/plans/example.md", "---\nformat: https://specscore.org/plan-specification\nstatus: Draft\n---\n# Plan: Example\n\n**Status:** Draft\n\nProse.\n")
+        self.write("spec/plans/README.md", "---\nformat: https://specscore.org/plans-index-specification\n---\n\n# Plans\n\n## Contents\n\n| Plan | Status | Owner |\n| --- | --- | --- |\n| [example](example.md) | Draft | alex |\n")
         self.base = self.commit()
 
     def git(self, *args):

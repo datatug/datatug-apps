@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Draft
 ---
 
@@ -115,4 +115,4 @@ Run focused units, owning Nx lint and focused production browser journeys on fin
 - Dataset catalog coverage is not universal. Missing/mismatched declarations are explicit unsupported continuation until an independently approved source-project update exists.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

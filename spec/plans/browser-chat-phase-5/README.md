@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 
@@ -76,4 +76,4 @@ Run synthetic tests, actual Chinook IndexedDB browser journey, reload/project/se
 None. Browser Phase 4 is a required dependency and part of this release plan.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

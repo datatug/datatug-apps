@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
 # Feature: Local preview of public server federation
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/local-federation-preview?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/local-federation-preview?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/local-federation-preview?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/local-federation-preview?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/local-federation-preview?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/local-federation-preview?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/local-federation-preview?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/local-federation-preview?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 
@@ -62,4 +62,4 @@ Focused main transport/service/worker/dispatch/native gates passed74 distinct ca
 None at this time.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

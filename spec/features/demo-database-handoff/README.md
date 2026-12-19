@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
 # Feature: Continue an edited demo database in my project
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/demo-database-handoff?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/demo-database-handoff?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/demo-database-handoff?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/demo-database-handoff?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/demo-database-handoff?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/demo-database-handoff?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/demo-database-handoff?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/demo-database-handoff?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 
@@ -79,4 +79,4 @@ Focused tests cover async, error, actor-switch, stale-catalog and reload paths. 
 - A dataset whose current public demo source does not contain a matching SQLite connection must receive explicit recovery; adding catalog declarations outside these repositories requires a separately owned source-project change.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

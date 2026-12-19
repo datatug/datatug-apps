@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Executing
 ---
 
@@ -61,7 +61,7 @@ Coordinate with the DataTug Launch Epic’s `space-subscription-management` spec
 None at this time.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*
 
 
 ### Latest presentation direction, 12 October 2026
@@ -118,3 +118,6 @@ The [2026-10-13 verification record](../../features/checkout-journey/subscriptio
 ### Business TEST acceptance and notification fixes (2026-10-13)
 
 The [completed Business provider checks](../../features/checkout-journey/subscription-management-evidence-20261013.md#business-provider-acceptance-and-notification-regressions) supersede the earlier unpaid-payment blocker. Monthly/yearly base payments, post-payment new/existing-space linking, multiple independently discounted Business purchases, decline/3DS recovery, independent full-refund expiry and actual lifecycle delivery receipts now have dedicated TEST evidence. Automated mobile WebKit returns also pass. No LIVE payment or intermediate merge was performed. Keep physical Safari, real alternative authentication providers, active Pro's optional cancellation and settings/transfer acceptance explicitly open. The linked notification PRs track final coordinated dependency delivery. The isolated TEST-image receipt is not deployed-production proof.
+
+---
+*This document follows the https://specscore.org/plan-specification*

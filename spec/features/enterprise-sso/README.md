@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 
 # Feature: Enterprise SSO
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/enterprise-sso?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/enterprise-sso?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/enterprise-sso?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/enterprise-sso?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/enterprise-sso?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/enterprise-sso?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/enterprise-sso?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/enterprise-sso?op=request-change) |
 
 **Status:** Approved
 **Date:** 2026-09-03
@@ -177,4 +177,7 @@ Sneat-owned short tenant hosts are a first-come namespace. The fixed email-domai
 
 ---
 
-_This document follows the https://specscore.md/feature-specification_
+_This document follows the https://specscore.org/feature-specification_
+
+---
+*This document follows the https://specscore.org/feature-specification*

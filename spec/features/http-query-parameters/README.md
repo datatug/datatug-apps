@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
 # Feature: HTTP Query Parameters
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/http-query-parameters?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/http-query-parameters?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/http-query-parameters?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/http-query-parameters?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/http-query-parameters?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/http-query-parameters?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/http-query-parameters?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/http-query-parameters?op=request-change) |
 **Status:** Draft
 
 **Source Ideas:** —
@@ -386,4 +386,4 @@ Founder-approved on 2026-10-22, as recorded in the header of datatug-core `pkg/d
 None open. The earlier questions are recorded under Resolved decisions.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
