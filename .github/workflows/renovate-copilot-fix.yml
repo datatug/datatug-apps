@@ -15,8 +15,7 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    # Pull request branches only, so a merge to main starts nothing but CI.
-    branches-ignore: [main]
+    # A successful main run also refreshes repairs that fell behind.
   workflow_dispatch:
     inputs:
       pr:
@@ -53,6 +52,7 @@ jobs:
   refresh-repair:
     if: >-
       github.event_name == 'workflow_run' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success' &&
       ((github.event.workflow_run.event == 'pull_request' &&
@@ -69,3 +69,4 @@ jobs:
       - uses: sneat-co/cicd/actions/renovate-copilot-refresh@045fef0250c3028f9f115f8b8911d5091170968b
         with:
           copilot-trigger-token: ${{ secrets.COPILOT_TRIGGER_TOKEN }}
+          required-check: preflight
