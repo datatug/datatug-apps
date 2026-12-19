@@ -1,0 +1,392 @@
+@if (node(); as node) {
+  <header>
+    <label for="pl-node-id">Node</label>
+    <input
+      id="pl-node-id"
+      type="text"
+      data-testid="inspector-node-id"
+      autocomplete="off"
+      spellcheck="false"
+      [value]="node.id"
+      [attr.aria-invalid]="!!renameError()"
+      aria-describedby="pl-node-id-help"
+      (change)="rename(node, $any($event.target).value)"
+    />
+    <p class="help" id="pl-node-id-help">
+      @if (renameError()) {
+        <span class="err" role="alert">{{ renameError() }}</span>
+      }
+      <code>{{ node.pipe }}</code>
+      @if (contract(); as contract) {
+        · {{ contract.kind }}{{ contract.version ? ' · ' + contract.version : '' }}
+      }
+    </p>
+  </header>
+
+  @if (contract(); as contract) {
+    @if (contract.description) {
+      <p class="about">{{ contract.description }}</p>
+    }
+    @if (availability(); as availability) {
+      @if (availability.reason; as reason) {
+        <div class="notice" role="note" data-testid="inspector-availability">
+          <b>{{ availability.usable ? 'This agent will not run this pipe' : 'Not available on this agent' }}</b>
+          <p>{{ reason }}</p>
+          @if (availability.allowWith; as flag) {
+            <p>
+              Restart the agent with
+              <button type="button" class="chip" (click)="copyFlag(flag)" [attr.aria-label]="'Copy ' + flag">
+                <code>{{ flag }}</code> {{ copied() ? 'Copied' : 'Copy' }}
+              </button>
+            </p>
+          }
+        </div>
+      }
+    }
+  } @else {
+    <div class="notice" role="note">
+      <b>Unknown pipe</b>
+      <p>
+        This agent has no pipe <code>{{ node.pipe }}</code
+        >. Its ports are guessed from the connections. Check the reference, or import the pipe.
+      </p>
+    </div>
+  }
+
+  @if (isQuery()) {
+    <section data-testid="query-source">
+      <h3>Query</h3>
+      <div class="seg" role="radiogroup" aria-label="Where the rows come from">
+        <button
+          type="button"
+          role="radio"
+          [attr.aria-checked]="querySource() === 'query'"
+          (click)="setQuerySource('query')"
+        >
+          Saved query
+        </button>
+        <button
+          type="button"
+          role="radio"
+          data-testid="query-source-inline"
+          [attr.aria-checked]="querySource() === 'tugql'"
+          (click)="setQuerySource('tugql')"
+        >
+          Inline TugQL
+        </button>
+      </div>
+      @if (querySource() === 'query') {
+        <label for="pl-query-id">Saved query</label>
+        @if (queryOptions().length) {
+          <select
+            id="pl-query-id"
+            data-testid="query-select"
+            [value]="queryId()"
+            (change)="setQueryParameter('query', $any($event.target).value)"
+          >
+            <option value="">Choose a query</option>
+            @for (id of queryOptions(); track id) {
+              <option [value]="id" [selected]="id === queryId()">{{ id }}</option>
+            }
+          </select>
+        } @else {
+          <input
+            id="pl-query-id"
+            type="text"
+            data-testid="query-select"
+            placeholder="folder/query-id"
+            autocomplete="off"
+            spellcheck="false"
+            [value]="queryId()"
+            (input)="setQueryParameter('query', $any($event.target).value)"
+          />
+        }
+        <p class="help">
+          @if (serverErrors().get('query'); as said) {
+            <span class="err" role="alert">{{ said }}</span>
+          }
+          The query runs through the project's row and column policies.
+        </p>
+      } @else {
+        <label for="pl-tugql">TugQL</label>
+        <textarea
+          id="pl-tugql"
+          rows="6"
+          spellcheck="false"
+          data-testid="query-tugql"
+          placeholder="from:&#10;  name: Customer"
+          [value]="tugql()"
+          (input)="setQueryParameter('tugql', $any($event.target).value)"
+        ></textarea>
+        <p class="help">
+          @if (serverErrors().get('tugql'); as said) {
+            <span class="err" role="alert">{{ said }}</span>
+          }
+          A TugQL document (YAML). Name the database it reads below.
+        </p>
+      }
+      @if (hasInlineSql()) {
+        <div class="notice" role="note">
+          <b>Inline SQL is not run by the agent</b>
+          <p>
+            This node carries <code>sql</code>. The agent runs saved queries and inline TugQL only.
+            <button type="button" class="link" (click)="setQueryParameter('sql', '')">Remove it</button>
+          </p>
+        </div>
+      }
+    </section>
+  }
+
+  @if (parameters().length) {
+    <section>
+      <h3>Parameters</h3>
+      @for (parameter of parameters(); track parameter.name) {
+        <sneat-datatug-parameter-field
+          [parameter]="parameter"
+          [value]="node.parameters?.[parameter.name]"
+          [pipelineParameters]="pipelineParameterNames()"
+          [serverError]="serverErrors().get(parameter.name) ?? ''"
+          (changed)="setParameter(node, parameter.name, $event)"
+        />
+      }
+    </section>
+  }
+  @if (unknownParameters().length) {
+    <section>
+      <h3>Not parameters of this pipe</h3>
+      @for (name of unknownParameters(); track name) {
+        <p class="rowline">
+          <code>{{ name }}</code>
+          <span class="err">{{ serverErrors().get(name) }}</span>
+          <button type="button" class="link" (click)="setParameter(node, name, undefined)">Remove</button>
+        </p>
+      }
+    </section>
+  }
+
+  @if (secrets().length) {
+    <section data-testid="inspector-secrets">
+      <h3>Secrets</h3>
+      @for (secret of secrets(); track secret.name) {
+        <p class="rowline">
+          <code>{{ secret.name }}</code>
+          <span>reference <code>{{ secret.reference }}</code></span>
+        </p>
+      }
+      <p class="help">
+        Only the reference is kept in the pipeline. The value stays with the runner and is never shown here.
+      </p>
+    </section>
+  }
+
+  @if (inputs().length) {
+    <section>
+      <h3>Inputs</h3>
+      @for (row of inputs(); track row.port.name) {
+        <div class="port" [class.opt]="!row.port.required">
+          <p class="rowline">
+            <b>{{ row.port.name }}{{ row.port.variadic ? '…' : '' }}</b>
+            <span class="k">{{ row.port.kind }}{{ row.port.required ? '' : ' · optional' }}</span>
+          </p>
+          @if (row.port.description) {
+            <p class="help">{{ row.port.description }}</p>
+          }
+          @for (source of row.sources; track source) {
+            <p class="rowline src">
+              @if (sourceNode(source); as from) {
+                <button type="button" class="link" (click)="reveal.emit(from)">{{ source }}</button>
+              } @else {
+                <code>{{ source }}</code>
+              }
+              <button
+                type="button"
+                class="link"
+                [attr.aria-label]="'Disconnect ' + source + ' from ' + row.port.name"
+                (click)="disconnect(node, row.port.name, source)"
+              >
+                Disconnect
+              </button>
+            </p>
+          } @empty {
+            <p class="help">{{ row.port.required ? 'Not connected: it needs a producer.' : 'Not connected.' }}</p>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  @if (outputs().length) {
+    <section>
+      <h3>Outputs</h3>
+      @for (row of outputs(); track row.port.name) {
+        <div class="port" [class.opt]="!row.port.required">
+          <p class="rowline">
+            <b>{{ row.port.name }}</b>
+            <span class="k">{{ row.port.kind }}{{ row.port.required ? '' : ' · optional' }}</span>
+          </p>
+          @if (row.port.description) {
+            <p class="help">{{ row.port.description }}</p>
+          }
+          <p class="help">
+            {{ row.consumers }} consumer{{ row.consumers === 1 ? '' : 's' }}
+            @if (row.exposedAs.length) {
+              · pipeline output {{ row.exposedAs.join(', ') }}
+            }
+            @if (row.discarded) {
+              · {{ row.port.required ? 'discarded' : 'disabled' }}
+            }
+          </p>
+          <p class="rowline">
+            <button
+              type="button"
+              class="link"
+              [attr.data-testid]="'expose-' + row.port.name"
+              (click)="store.exposeOutput(node.id, row.port.name)"
+            >
+              Make a pipeline output
+            </button>
+            <button type="button" class="link" (click)="toggleDiscard(node, row)">
+              {{ row.discarded ? 'Keep' : row.port.required ? 'Discard' : 'Disable' }}
+            </button>
+          </p>
+        </div>
+      }
+    </section>
+  }
+
+  @if (contract()?.documentation; as documentation) {
+    <details>
+      <summary>Documentation</summary>
+      <pre>{{ documentation }}</pre>
+    </details>
+  }
+} @else if (selectionSize() > 1) {
+  <header>
+    <h2>{{ selectionSize() }} nodes selected</h2>
+    <p class="help">Drag or use the arrow keys to move them together. Delete removes them.</p>
+    <button type="button" class="link" (click)="store.deleteSelection()">Delete {{ selectionSize() }} nodes</button>
+  </header>
+} @else {
+  <header>
+    <h2>Pipeline</h2>
+    <p class="help"><code>{{ store.pipelineId() }}</code> · {{ store.document().nodes.length }} nodes</p>
+  </header>
+
+  <section data-testid="pipeline-outputs">
+    <h3>Outputs</h3>
+    @for (output of pipelineOutputs(); track output.name) {
+      <div class="port">
+        <p class="rowline">
+          <input
+            type="text"
+            [attr.aria-label]="'Name of output ' + output.name"
+            [value]="output.name"
+            autocomplete="off"
+            spellcheck="false"
+            (change)="renameOutput(output.name, $any($event.target).value)"
+          />
+          <button
+            type="button"
+            class="link"
+            [attr.aria-label]="'Remove output ' + output.name"
+            (click)="store.setPipelineOutput(output.name, undefined)"
+          >
+            Remove
+          </button>
+        </p>
+        <p class="help">
+          @if (outputErrors()[output.name]; as error) {
+            <span class="err" role="alert">{{ error }}</span>
+          }
+          from
+          @if (sourceNode(output.source); as from) {
+            <button type="button" class="link" (click)="reveal.emit(from)">{{ output.source }}</button>
+          } @else {
+            <code>{{ output.source }}</code>
+          }
+        </p>
+      </div>
+    } @empty {
+      <p class="help">
+        None yet. Select a node and choose "Make a pipeline output" on one of its outputs: what arrives there is
+        what the pipeline returns.
+      </p>
+    }
+  </section>
+
+  <section>
+    <h3>Inputs</h3>
+    @for (name of pipelineInputs(); track name) {
+      <p class="rowline">
+        <code>inputs.{{ name }}</code><span class="k">records</span>
+      </p>
+    } @empty {
+      <p class="help">None. A node that reads <code>inputs.&lt;name&gt;</code> makes one.</p>
+    }
+  </section>
+
+  <section data-testid="pipeline-parameters">
+    <h3>Parameters</h3>
+    @for (parameter of pipelineParameters(); track parameter.name) {
+      <div class="port">
+        <p class="rowline">
+          <b>{{ parameter.name }}</b>
+          <button
+            type="button"
+            class="link"
+            [attr.aria-label]="'Remove parameter ' + parameter.name"
+            (click)="store.setPipelineParameter(parameter.name, undefined)"
+          >
+            Remove
+          </button>
+        </p>
+        <p class="rowline">
+          <select
+            [attr.aria-label]="'Type of ' + parameter.name"
+            [value]="parameter.type"
+            (change)="updateParameter(parameter.name, parameter.definition, { type: $any($event.target).value })"
+          >
+            @for (type of types; track type) {
+              <option [value]="type" [selected]="type === parameter.type">{{ type }}</option>
+            }
+          </select>
+          <input
+            type="text"
+            placeholder="Default"
+            [attr.aria-label]="'Default of ' + parameter.name"
+            [value]="parameter.default"
+            autocomplete="off"
+            (change)="updateParameter(parameter.name, parameter.definition, { default: $any($event.target).value })"
+          />
+        </p>
+        <label class="check">
+          <input
+            type="checkbox"
+            [checked]="parameter.required"
+            (change)="updateParameter(parameter.name, parameter.definition, { required: $any($event.target).checked })"
+          />
+          Required at run time
+        </label>
+      </div>
+    } @empty {
+      <p class="help">None. A node binds one of its parameters to a pipeline parameter with <code>$param</code>.</p>
+    }
+    <form class="rowline" (submit)="$event.preventDefault(); addParameter()">
+      <input
+        type="text"
+        placeholder="New parameter name"
+        aria-label="New parameter name"
+        data-testid="new-parameter-name"
+        autocomplete="off"
+        spellcheck="false"
+        [value]="newParameter()"
+        [attr.aria-invalid]="!!newParameterError()"
+        (input)="newParameter.set($any($event.target).value)"
+      />
+      <button type="submit" class="link" data-testid="add-parameter">Add</button>
+    </form>
+    @if (newParameterError()) {
+      <p class="help"><span class="err" role="alert">{{ newParameterError() }}</span></p>
+    }
+  </section>
+}

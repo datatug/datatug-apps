@@ -1,0 +1,179 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--pl-text);
+  font-size: 13px;
+}
+.search {
+  padding: 8px;
+  border-bottom: 1px solid var(--pl-line);
+}
+input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--pl-line-strong);
+  border-radius: 6px;
+  background: var(--pl-node);
+  color: inherit;
+  font: inherit;
+}
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: 1px;
+}
+.list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 16px;
+}
+h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 12px 4px 6px;
+  background: var(--pl-panel);
+  color: var(--pl-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+h3 span {
+  font-weight: 400;
+}
+// Rows off screen are not laid out or painted until they scroll near: a long library stays cheap.
+.row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+.pipe {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+}
+button.pipe:hover {
+  border-color: var(--pl-line);
+  background: var(--pl-node);
+}
+.off .pipe {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.kind {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--pl-muted);
+}
+[data-kind='source'] .kind {
+  border-radius: 50%;
+  background: var(--pl-source);
+}
+[data-kind='sink'] .kind {
+  background: var(--pl-sink);
+}
+.text {
+  min-width: 0;
+  flex: 1;
+}
+b,
+small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+b {
+  font-weight: 600;
+}
+small {
+  color: var(--pl-muted);
+  font-size: 11px;
+}
+small.desc {
+  white-space: normal;
+}
+.why {
+  margin: 0 8px 6px 26px;
+  color: var(--pl-muted);
+  font-size: 11px;
+}
+.why.warn {
+  color: var(--pl-text);
+}
+.flag {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--pl-line-strong);
+  border-radius: 4px;
+  background: var(--pl-node);
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.flag code {
+  // The whole flag: it is what the operator types, so it wraps rather than being cut.
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.flag code span {
+  // Lines end only after `=`, `:` or `/` (a <wbr> in the template), never at a dash inside a name.
+  color: inherit;
+  margin: 0;
+  white-space: nowrap;
+}
+.flag > span {
+  flex: none;
+  margin-left: auto;
+  color: var(--ion-color-primary);
+}
+.reg {
+  cursor: default;
+}
+.import,
+.link {
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ion-color-primary);
+  border-radius: 6px;
+  background: none;
+  color: var(--ion-color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.state {
+  margin: 4px;
+  color: var(--pl-muted);
+}
+.state.err {
+  color: var(--ion-color-danger);
+}
+.allowed small {
+  display: block;
+  overflow-wrap: anywhere;
+}

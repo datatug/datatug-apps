@@ -1,0 +1,227 @@
+{
+  "format": "datatug-labels/v1",
+  "revision": "500cd081c4a868685c74cc78854e3068a5824e4cb159f3539d3d9cc0845565fb",
+  "labels": [
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Customer",
+        "column": "FirstName"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Customer",
+        "column": "LastName"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Customer",
+        "column": "Address"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Customer",
+        "column": "PostalCode"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Customer",
+        "column": "Phone"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Customer",
+        "column": "Fax"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Customer",
+        "column": "Email"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Employee",
+        "column": "LastName"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Employee",
+        "column": "FirstName"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Employee",
+        "column": "BirthDate"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Employee",
+        "column": "Address"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Employee",
+        "column": "PostalCode"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Employee",
+        "column": "Phone"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Employee",
+        "column": "Fax"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Employee",
+        "column": "Email"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Invoice",
+        "column": "BillingAddress"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    },
+    {
+      "target": {
+        "source": "chinook",
+        "table": "Invoice",
+        "column": "BillingPostalCode"
+      },
+      "class": "none",
+      "state": "confirmed",
+      "origin": "owner",
+      "by": "user:demo",
+      "at": "1970-01-01T00:00:00Z",
+      "reason": "demo fixture: reviewed"
+    }
+  ]
+}

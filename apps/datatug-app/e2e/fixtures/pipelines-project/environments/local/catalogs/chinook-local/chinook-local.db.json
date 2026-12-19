@@ -1,0 +1,7 @@
+{
+	"id": "chinook-local",
+	"driver": "sqlite3",
+	"path": "__CHINOOK__",
+	"dbModel": "chinook",
+	"schemas": null
+}

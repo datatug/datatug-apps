@@ -21,6 +21,14 @@
         "command": "playwright test -c apps/datatug-app/playwright.meanings.config.ts --forbid-only"
       }
     },
+    "e2e-pipelines": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-app-pipelines-e2e"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.pipelines.config.ts --forbid-only"
+      }
+    },
     "typecheck-first-cloud-project-e2e": {
       "executor": "nx:run-commands",
       "cache": false,

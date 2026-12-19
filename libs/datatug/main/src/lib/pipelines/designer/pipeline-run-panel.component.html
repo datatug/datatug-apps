@@ -1,0 +1,174 @@
+<form class="start" (submit)="$event.preventDefault(); start()" aria-label="Run this pipeline">
+  <div class="field">
+    <label for="pl-run-env">Environment</label>
+    @if (environments().length) {
+      <select
+        id="pl-run-env"
+        data-testid="run-environment"
+        [value]="environment()"
+        (change)="environment.set($any($event.target).value)"
+      >
+        @for (id of environments(); track id) {
+          <option [value]="id" [selected]="id === environment()">{{ id }}</option>
+        }
+      </select>
+    } @else {
+      <input
+        id="pl-run-env"
+        type="text"
+        data-testid="run-environment"
+        placeholder="Environment id"
+        autocomplete="off"
+        [value]="environment()"
+        (input)="environment.set($any($event.target).value.trim())"
+      />
+    }
+  </div>
+  @for (parameter of parameters(); track parameter.name) {
+    <sneat-datatug-parameter-field
+      class="field"
+      [parameter]="parameter"
+      [value]="value(parameter.name)"
+      (changed)="setValue(parameter.name, $event)"
+    />
+  }
+  <div class="go">
+    @if (store.running()) {
+      <button type="button" class="stop" data-testid="run-cancel" (click)="store.cancelRun()">Cancel run</button>
+    } @else {
+      <button type="submit" class="run" data-testid="run-start" [disabled]="!!blocked()">
+        {{ store.run() ? 'Run again' : 'Run' }}
+      </button>
+    }
+    @if (blocked() && !store.running()) {
+      <p class="why" data-testid="run-blocked">{{ blocked() }}</p>
+    }
+    @if (store.readOnly() && store.unsavedEdits()) {
+      <p class="why" data-testid="run-read-only">
+        This agent is read-only: a run uses the pipeline as saved, without the edits on the canvas.
+      </p>
+    }
+  </div>
+</form>
+
+@if (store.runLost(); as lost) {
+  <div class="fail" role="alert" data-testid="run-lost">
+    <b>Not known whether the run is still going</b>
+    <p>{{ lost }}</p>
+    <button type="button" class="link" (click)="store.checkRun()" data-testid="run-check">Check again</button>
+  </div>
+}
+
+@if (store.runError(); as error) {
+  <div class="fail" role="alert" data-testid="run-error">
+    <b>The run did not start</b>
+    <p>{{ error.message }}</p>
+    @if (error.hint) {
+      <p class="hint">{{ error.hint }}</p>
+    }
+  </div>
+}
+
+@if (store.run(); as run) {
+  <div class="summary" [attr.data-state]="run.state" role="status" data-testid="run-status">
+    <span class="chip">{{ stateWord() }}</span>
+    <span>{{ run.durationMs }} ms</span>
+    <span>started {{ time(run.startedAt) }}</span>
+    <code>{{ run.runId }}</code>
+    @if (run.partialOutput) {
+      <span class="warn">Some output had already been written when it stopped.</span>
+    }
+  </div>
+  @if (run.error; as error) {
+    <div class="fail" role="alert" data-testid="run-failure">
+      <b>
+        @if (error.node; as node) {
+          Failed at <button type="button" class="link" (click)="reveal.emit(node)">{{ node }}</button>
+        } @else {
+          The run failed
+        }
+      </b>
+      <p>{{ error.message }}</p>
+      @if (error.hint) {
+        <p class="hint">{{ error.hint }}</p>
+      }
+    </div>
+  }
+  @if (run.datasets?.length) {
+    <p class="made" data-testid="run-datasets">
+      Wrote pipeline dataset{{ run.datasets!.length === 1 ? '' : 's' }}
+      @for (name of run.datasets; track name) {
+        <code>{{ name }}</code>
+      }
+      @if (datasetsLink(); as link) {
+        <a [routerLink]="link" queryParamsHandling="preserve">Open datasets</a>
+      }
+    </p>
+  }
+  <div class="scroll">
+    <table>
+      <caption class="sr">
+        Nodes of this run
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Node</th>
+          <th scope="col">State</th>
+          <th scope="col" class="num">In</th>
+          <th scope="col" class="num">Out</th>
+          <th scope="col" class="num">Time</th>
+          <th scope="col">Previews</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (node of run.nodes; track node.id) {
+          <tr [attr.data-state]="node.state" [attr.data-testid]="'run-node-' + node.id">
+            <th scope="row">
+              <button type="button" class="link" (click)="reveal.emit(node.id)">{{ node.id }}</button>
+            </th>
+            <td><span class="chip">{{ word(node.state) }}</span></td>
+            <td class="num">{{ node.recordsIn }}</td>
+            <td class="num">{{ node.recordsOut }}</td>
+            <td class="num">{{ node.durationMs }} ms</td>
+            <td class="pv">
+              @for (port of ports(node.inputs); track port.name) {
+                @if (port.preview) {
+                  <button type="button" class="link" (click)="openPreview(node.id, port.name, 'inputs')">
+                    in {{ port.name }} ({{ port.records }})
+                  </button>
+                }
+              }
+              @for (port of ports(node.outputs); track port.name) {
+                @if (port.preview) {
+                  <button
+                    type="button"
+                    class="link"
+                    [attr.data-testid]="'preview-' + node.id + '-' + port.name"
+                    (click)="openPreview(node.id, port.name, 'outputs')"
+                  >
+                    {{ port.name }} ({{ port.records }})
+                  </button>
+                }
+              }
+            </td>
+          </tr>
+          @if (node.error; as error) {
+            <tr class="errrow">
+              <td colspan="6">
+                <code>{{ error.code }}</code> {{ error.message }}
+                @if (error.hint) {
+                  <span class="hint">{{ error.hint }}</span>
+                }
+              </td>
+            </tr>
+          }
+        }
+      </tbody>
+    </table>
+  </div>
+} @else if (!store.runError()) {
+  <p class="idle">
+    Not run yet. A run reads through the project's policies in the environment you choose; each node then shows
+    how many records went in and out.
+  </p>
+}

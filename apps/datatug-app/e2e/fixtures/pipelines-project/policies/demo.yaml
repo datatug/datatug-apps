@@ -1,0 +1,15 @@
+apiVersion: dalgo.io/access/v1
+kind: AccessPolicy
+metadata:
+  name: pipelines-demo
+default: deny
+ruleSets:
+  admin:
+    - path: /**
+      rules:
+        - id: admin-full-access
+          effect: allow
+          operations: [readwrite]
+bindings:
+  roles:
+    admin: [admin]
