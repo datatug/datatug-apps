@@ -1,4 +1,4 @@
-# Disposable PostgreSQL 17 + PostgREST 16.5 + Supabase-style Kong 3.9.3
+# Disposable PostgreSQL 17 + PostgREST 16.8 + Supabase-style Kong 3.9.3
 # fixture for the DataTug browser provider acceptance journeys. Every run gets
 # its own Compose project name and random loopback ports; scripts own the
 # project and remove its containers and volume. The app origin is passed in so
@@ -33,7 +33,7 @@ services:
       retries: 60
 
   postgrest:
-    image: postgrest/postgrest:v16.6
+    image: postgrest/postgrest:v16.8
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,7 +52,7 @@ services:
   # below the SDK's logical page size is what makes short-page continuation and
   # the cached-tail Next cancellation observable.
   supabase-rest:
-    image: postgrest/postgrest:v16.6
+    image: postgrest/postgrest:v16.8
     depends_on:
       postgres:
         condition: service_healthy
