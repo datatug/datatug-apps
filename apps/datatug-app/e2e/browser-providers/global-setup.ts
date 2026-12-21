@@ -686,7 +686,7 @@ async function setup(): Promise<void> {
     `libSQL fixture: ${libsqlImage.image} (server ${libsqlImage.sourceCommit.slice(0, 7)}) at ${libsqlDirect}, 250 native rows\n`,
   );
 
-  // --- PostgreSQL 17 + PostgREST 16.5 -------------------------------------
+  // --- PostgreSQL 17 + PostgREST 16.8 -------------------------------------
   run([...composeArgs, 'up', '-d'], composeEnv);
   const postgresId = run([...composeArgs, 'ps', '-q', 'postgres'], composeEnv).trim();
   const postgrestId = run([...composeArgs, 'ps', '-q', 'postgrest'], composeEnv).trim();
@@ -719,7 +719,7 @@ async function setup(): Promise<void> {
   // this fixture depends on, still bounded and still fatal after the bound.
   await waitFor('PostgREST seeded relation', 120_000, async () => {
     const root = await fetch(`${postgrestDirect}/`);
-    if (root.headers.get('server')?.startsWith('postgrest/16.6') !== true)
+    if (root.headers.get('server')?.startsWith('postgrest/16.8') !== true)
       return false;
     const response = await fetch(
       `${postgrestDirect}/orders?select=id&limit=1`,
