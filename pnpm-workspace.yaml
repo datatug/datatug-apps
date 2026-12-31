@@ -20,7 +20,7 @@ overrides:
   '@opentelemetry/core@<2.8.0': 2.12.1
   # Dependabot GHSA-3g3m-2fjr-6pw4 & GHSA-g3hv-75wg-m249: firebase-tools 15.36.0 and its transitive deps
   # (archiver-utils, exegesis, rimraf) still depend on glob ^10.x (which also pulls minimatch 9.x).
-  'glob@>=9.0.0 <=14.0.1': 14.0.7
+  'glob@>=9.0.0 <=14.0.1': 15.0.14
   # Dependabot GHSA-g3hv-75wg-m249: eslint 10.14.0, @eslint/config-array 0.23.5,
   # @typescript-eslint/typescript-estree 8.72.x, and nx/@nx/devkit 24.0.6 still pull minimatch 10.x.
   'minimatch@>=7.0.0 <11.0.1': 11.0.25
